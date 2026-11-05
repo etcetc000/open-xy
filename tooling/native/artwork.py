@@ -286,10 +286,15 @@ def extend_catalog(catalog, profile, machines):
     return result
 
 
+# The SDK's overlay over every page (Overlay.hpp), installed with every build.
+OVERLAY_ARTWORK = 'sdk/platform/opxy-1.2.1/display/overlay.svg'
+
+
 def prepare_assets(catalog, profile, machines):
     from . import extend_catalog
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
-    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
+    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines),
+               'content/display/openxy_overlay.svg': (ROOT / OVERLAY_ARTWORK).read_bytes()}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
         if m.display != 'stock':
