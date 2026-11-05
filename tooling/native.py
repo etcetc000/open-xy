@@ -28,6 +28,7 @@ from .adapters import (generate_third_send_table, kit_controls, model_edit, pad_
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
 from .contributors import validate_source_boundary
+from . import overlay_clients
 from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
@@ -53,6 +54,8 @@ DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_gui_role=0x8d5c3eac, s
 # 'telemetry'); defined only for a build that links them.
 TELEMETRY_DEFINITIONS = dict(stock_telemetry_tick=0x8d4d6a10, stock_telemetry_receive=0x8d4d669e)
 TEMPLATES = 'sdk/platform/opxy-1.2.1/'
+# The SDK's overlay over every page (overlay.hpp), installed with every build.
+OVERLAY_ARTWORK = TEMPLATES + 'overlay.svg'
 RUNTIME_ASM, RUNTIME_CXX = 'sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'
 # The sample kernel (opxy/sample_kernel.hpp): linked only for a machine that includes it.
 KERNEL_ASM = 'sdk/platform/blackfin/sample_kernel.s'
@@ -745,7 +748,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
-             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets',
+             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'overlay', 'overlay_clients',
              'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
@@ -1883,6 +1886,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'overlay_clients':
+            linked = sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
+                              linked_extensions(machines), master_shared(machines))
+            return cxx(overlay_clients.generate(folder, {unit for _n, _m, unit in linked}))
         if step == 'third_send_table':
             return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
         if step == 'master_filter_collection':
@@ -2567,7 +2574,8 @@ def extend_catalog(catalog, profile, machines):
 
 def prepare_assets(catalog, profile, machines):
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
-    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
+    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines),
+               'content/display/openxy_overlay.svg': (ROOT / OVERLAY_ARTWORK).read_bytes()}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
         if m.display != 'stock':
