@@ -106,7 +106,7 @@ from .loader import (
     l2_loader_view, l2_wide_on, loader_facts, loader_reads, write_l2_records
 )
 from .artwork import (
-    check_bindings, check_extended_outlines, check_glyphs, check_outlines, check_palette,
+    OVERLAY_ARTWORK, check_bindings, check_extended_outlines, check_glyphs, check_outlines, check_palette,
     check_rgba, display_ids, extend_catalog, glyph_commands, glyph_ids, header_ids, page_artwork,
     panel_root, player_header_ids, player_page_ids, prepare_assets, validate_panel
 )

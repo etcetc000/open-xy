@@ -28,6 +28,7 @@ void sdk_project_locks_loaded(void*, u32) __asm__("sdk_project_locks_loaded");
 u32 sdk_project_locks_held_value(u32, u32, u32, i32*) __asm__("sdk_project_locks_held_value");
 u32 sdk_project_locks_held_set(u32, u32, u32, u32, i32) __asm__("sdk_project_locks_held_set");
 void sdk_project_locks_frame() __asm__("sdk_project_locks_frame");
+void sdk_overlay_startup() __asm__("sdk_overlay_startup");
 u32 sdk_sample_screen(u32) __asm__("sdk_sample_screen");
 int sdk_engine_installed(const void*) __asm__("sdk_engine_installed");
 int sdk_stock_engine_known(const void*) __asm__("sdk_stock_engine_known");
@@ -85,6 +86,7 @@ void sdk_startup_screen() {
     for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kPlayer) record(i).register_screen();
 @AUX_STARTUP@
+    sdk_overlay_startup();  // the SDK's overlay over every page, last
 }
 
 // The stock catalog insertion ABI. An own name is admitted only with its

@@ -360,7 +360,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
-             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets',
+             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'overlay', 'overlay_clients',
              'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
@@ -585,6 +585,12 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'overlay_clients':
+            from .. import overlay_clients
+            from .settings import linked_extensions
+            linked = sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
+                              linked_extensions(machines), master_shared(machines))
+            return cxx(overlay_clients.generate(folder, {unit for _n, _m, unit in linked}))
         if step == 'third_send_table':
             from ..adapters import generate_third_send_table
             return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
