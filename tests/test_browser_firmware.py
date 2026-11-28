@@ -20,6 +20,14 @@ class BrowserFirmware(unittest.TestCase):
                          {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
+    def test_a_sample_studio_extension_links_its_services_as_the_builder_does(self):
+        kit = {'profile': config(), 'machines': [{'id': 'sampler', 'kind': 'sample'}],
+               'extensions': [{'id': 'studio', 'sample_studio': {'asset': 'sample_studio.svg'}}]}
+        result = {'selected': ['sampler'], 'extensions': ['studio']}
+        uses = ['sample', 'extension', 'sampleStudio']
+        self.assertEqual(release.selection_services(kit, result), release.active_services(kit['profile'], uses))
+        self.assertIn('sample_studio', release.selection_services(kit, result))
+
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [
             {'id': 'chosen', 'linked': False, 'settings': {'release_floor': {'value': 12}}},
@@ -41,15 +49,23 @@ class BrowserFirmware(unittest.TestCase):
 
     def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
         """A hook several services share enters the handler the builder links for the active one
-        (tooling.firmware.hook_symbol), not always its default `symbol`."""
-        hook = next(p for p in config()['patches'] if p['kind'] == 'hook' and len(set(p.get('symbols', {}).values())) > 1)
+        (tooling.firmware.hook_symbol), not always its default `symbol`: the track call hook of a
+        selection with a track stage but no drum sends links only the stage's handler."""
+        hook = next(p for p in config()['patches'] if p['kind'] == 'hook' and p.get('service') == 'track_call')
         site = int(hook['address'], 16)
-        handlers = {symbol: {'value': site + 0x100 * (i + 1)} for i, symbol in enumerate(hook['symbols'].values())}
+        handlers = {symbol: site + 0x100 * (i + 1) for i, symbol in enumerate(hook['symbols'].values())}
         for service, symbol in hook['symbols'].items():
             with patch.object(release, 'assemble', return_value=b'') as assemble:
-                release.assembled(b'stock', b'module', handlers, {'patches': [hook]}, {hook['service'], service}, True)
+                release.assembled(b'stock', b'module', {symbol: {'value': handlers[symbol]}},
+                                  {'patches': [hook]}, {hook['service'], service}, True)
             self.assertEqual(assemble.call_args.args[2]['patches'][0]['after'],
-                             release.hook_instruction(hook, handlers[symbol]['value']).hex())
+                             release.hook_instruction(hook, handlers[symbol]).hex())
+        with patch.object(release, 'assemble', return_value=b'') as assemble:
+            release.assembled(b'stock', b'module', {s: {'value': v} for s, v in handlers.items()},
+                              {'patches': [hook]}, {hook['service'], *hook['symbols']}, True)
+        first = next(iter(hook['symbols'].values()))
+        self.assertEqual(assemble.call_args.args[2]['patches'][0]['after'],
+                         release.hook_instruction(hook, handlers[first]).hex())
 
 
 if __name__ == '__main__':
