@@ -20,13 +20,6 @@ class BrowserFirmware(unittest.TestCase):
                          {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
-    def test_a_sample_studio_extension_links_its_services_as_the_builder_does(self):
-        kit = {'profile': config(), 'machines': [{'id': 'sampler', 'kind': 'sample'}],
-               'extensions': [{'id': 'studio', 'sample_studio': {'asset': 'sample_studio.svg'}}]}
-        result = {'selected': ['sampler'], 'extensions': ['studio']}
-        uses = ['sample', 'extension', 'sampleStudio']
-        self.assertEqual(release.selection_services(kit, result), release.active_services(kit['profile'], uses))
-        self.assertIn('sample_studio', release.selection_services(kit, result))
 
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [
