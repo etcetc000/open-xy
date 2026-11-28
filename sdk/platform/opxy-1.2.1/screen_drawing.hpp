@@ -20,14 +20,21 @@ u32 display_activation;
 draw::Input display_input;
 binding::Frame display_frame;
 
-// A drum kit's display is struck only by its selected pad's notes. Audio and
+// The track's note-start counter: stock counts live and sequenced note starts
+// alike. A synth's, a sample engine's and, from SDK 1.21, a drum kit's serial,
+// which reads the played pad from its snapshot (sdk_drum_trigger).
+u32 track_note_serial(const Controls& controls) {
+    return controls.track < 8 ? note_serial(controls.track) : 0;
+}
+// A drum kit declaring an SDK before 1.21 keeps the serial it was written
+// against: its display is struck only by its selected pad's notes. Audio and
 // GUI are separate roles, so this reads only GUI state: when stock's note
 // counter moves, the pitches that started since the last frame (newly held,
 // or released since) are mapped to their pads. A start no pitch accounts for
 // strikes as before, so the screen never misses a hit it cannot place.
 struct PadNotes { u32 track, valid, notes, serial; u8 held[128], released[128], now[128], now_released[128]; };
 PadNotes pad_notes;
-u32 display_note_serial(const Controls& controls) {
+u32 selected_pad_serial(const Controls& controls) {
     if (controls.track >= 8) return 0;
     const u32 notes = note_serial(controls.track);
     if (!controls.pad) {
@@ -55,9 +62,12 @@ u32 display_note_serial(const Controls& controls) {
     s.valid = 1;
     return s.serial;
 }
+}}} // namespace opxy::screen::<unnamed>
+// Kept here, in this order, so a kit's screen compiles as it did before the extended renderer shared it.
+#include "kit_screen.hpp"
+namespace opxy { namespace screen { namespace {
 
-// Machine: ids[] names the artwork's nodes (the first are the mutable paths),
-// then its text slots, then its palette entries.
+// Machine: ids[] names mutable paths, other nodes, text slots, then palette entries.
 template <class Machine> struct Drawing {
     typedef binding::Frame Frame;
     enum { path_count = Frame::path_count, point_count = Frame::point_count, node_count = Frame::node_count,
@@ -69,6 +79,7 @@ template <class Machine> struct Drawing {
     static void init(Object* o) {
         clear(o);
         display_activation=0;
+        played.valid=0;
         binding::display_reset(&display_state,&display_frame);
         if(!o->base.svg)return;
         bind_controls(&o->base);
@@ -83,6 +94,7 @@ template <class Machine> struct Drawing {
             // A reset may reuse earlier nonzero geometry keys with new points.
             for (u32 p = 0; p < path_count; ++p) o->keys[p] = 0;
             display_activation = activation;
+            played.valid = 0;
         }
         for (u32 i = 0; i < page_controls; ++i) {
             display_input.parameters[i] = controls.values[i];
@@ -93,7 +105,9 @@ template <class Machine> struct Drawing {
         display_input.pan = static_cast<i8>(controls.pan);
         display_input.level = static_cast<i8>(controls.level);
         display_input.line = static_cast<u8>(controls.line);
-        display_input.reserved = 0;
+        // A kit declaring SDK 1.23 or later: its selected key, 0..23 (pad 53 + n); 0 otherwise.
+        display_input.selected_key = Machine::selected_key && controls.pad >= 53 && controls.pad < 77
+            ? static_cast<u8>(controls.pad - 53) : 0;
         const u32 pads = sizeof(controls.pads) / sizeof(controls.pads[0]);
         for (u32 i = 0; i < 4; ++i) display_input.pad[i] = static_cast<i8>(i < pads ? controls.pads[i] : 0);
         // FX I and FX II: a send's index (drum_send.hpp) as the kit's SDK reads it.
@@ -103,7 +117,16 @@ template <class Machine> struct Drawing {
         for (u32 i = 0; i < 4; ++i) display_input.choices[i] = controls.choices[i];
         display_input.elapsed = o->delta;
         display_input.track = controls.track;
-        display_input.note_serial = display_note_serial(controls);
+        // played_pad: a drum kit declaring SDK 1.21 or later, which reads the
+        // track's serial and, once it has moved since activation, the played
+        // pad's snapshot; selected_pad: an older kit, struck by its selected
+        // pad only. Other screens never write the snapshot, which stays zero.
+        if (Machine::selected_pad) {
+            display_input.note_serial = selected_pad_serial(controls);
+        } else {
+            display_input.note_serial = track_note_serial(controls);
+            if (Machine::played_pad) played_pad_snapshot(controls, display_input.note_serial, display_input);
+        }
         sdk_display_note_activity(controls.track, &display_input);
         // A sample engine's own screen reads its sample (opxy_sample_overview).
         if (Machine::sample) sdk_sample_overview_update(controls.track);
@@ -121,6 +144,7 @@ template <class Machine> struct Drawing {
         o->delta = elapsed;
         Controls controls;
         if (!refresh_controls(&o->base, controls)) return;
+        if (Machine::kit_controls) kit_cells(&o->base, controls);
         animate(o, controls);
         draw(&o->base);
         // A drum kit's held pad: Drumline's slide-up strip, over the page.

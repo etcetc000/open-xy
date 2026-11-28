@@ -144,10 +144,23 @@
     "master_filter": [
       "master_filter"
     ],
+    "master_bus": [
+      "master_filter",
+      "sampleStudio"
+    ],
     "drums": [
       "drum",
       "drumline_page",
       "synthShift"
+    ],
+    "played_pad": [
+      "playedPad"
+    ],
+    "kit_controls": [
+      "kitControls"
+    ],
+    "amp_envelope": [
+      "ampEnvelope"
     ],
     "players": [
       "player"
@@ -168,6 +181,20 @@
       "padMix",
       "drumline_page"
     ],
+    "mixer": [
+      "padMix",
+      "drumline_page",
+      "sampleStudio"
+    ],
+    "track_stage": [
+      "trackStage"
+    ],
+    "track_call": [
+      "padMix",
+      "drumline_page",
+      "trackStage",
+      "sampleStudio"
+    ],
     "drum_locks": [
       "padMix",
       "drumline_page",
@@ -178,6 +205,41 @@
     ],
     "synth_shift": [
       "synthShift"
+    ],
+    "idle": [
+      "idle"
+    ],
+    "block_trims": [
+      "block_trims"
+    ],
+    "output_slack": [
+      "output_slack"
+    ],
+    "boot_log_fix": [
+      "boot_log_fix"
+    ],
+    "load_governor": [
+      "load_governor"
+    ],
+    "fast_helpers": [
+      "fast_helpers"
+    ],
+    "pitch_constants": [
+      "pitch_constants"
+    ],
+    "sample_studio": [
+      "sampleStudio"
+    ],
+    "device_identity": [
+      "deviceIdentity"
+    ],
+    "parameter_receive": [
+      "master_filter",
+      "deviceIdentity",
+      "sampleStudio"
+    ],
+    "telemetry": [
+      "audioTransport"
     ]
   },
   "patches": [
@@ -1052,6 +1114,28 @@
     },
     {
       "kind": "hook",
+      "name": "Audio transport: the audio processor's background service, after stock's",
+      "address": "0x8c0ba4f4",
+      "file_offset": "0xf1730",
+      "length": 8,
+      "before": "00de4d8d106a0000",
+      "symbol": "sdk_telemetry_tick",
+      "service": "telemetry",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Audio transport: SDK packets between the processors, before stock's receive",
+      "address": "0x8d5b1af4",
+      "file_offset": "0x1e8d4c",
+      "length": 4,
+      "before": "f9e3d525",
+      "symbol": "sdk_telemetry_receive_hook",
+      "service": "telemetry",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c08fade",
       "file_offset": "0xc6d1a",
       "length": 8,
@@ -1675,6 +1759,17 @@
     },
     {
       "kind": "hook",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "address": "0x8d51b38a",
+      "file_offset": "0x1525e6",
+      "length": 4,
+      "before": "ffe3e797",
+      "symbol": "sdk_drum_envelope_setup",
+      "service": "amp_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "name": "Preset load, its first call of the preset import: a padMix kit's loaded keys set up as the preset holds them",
       "address": "0x8d4dda96",
       "file_offset": "0x114cf2",
@@ -1781,6 +1876,17 @@
     },
     {
       "kind": "hook",
+      "name": "Device identity: the GUI's main loop, after stock's call there",
+      "address": "0x8c0b73a8",
+      "file_offset": "0xee5e4",
+      "length": 8,
+      "before": "00de578df8c00000",
+      "symbol": "sdk_identity_gui_tick",
+      "call": true,
+      "service": "device_identity"
+    },
+    {
+      "kind": "hook",
       "address": "0x8d5ad5ae",
       "file_offset": "0x1e4806",
       "length": 4,
@@ -1884,6 +1990,84 @@
       "symbol": "sdk_cv_output",
       "call": true,
       "service": "aux"
+    },
+    {
+      "kind": "hook",
+      "name": "Send FX I: skipped while it has nothing to play",
+      "address": "0x8d5116a0",
+      "file_offset": "0x1488fc",
+      "length": 4,
+      "before": "ffe37aef",
+      "symbol": "sdk_send_fx",
+      "call": true,
+      "service": "idle"
+    },
+    {
+      "kind": "hook",
+      "name": "Send FX II: skipped while it has nothing to play",
+      "address": "0x8d511908",
+      "file_offset": "0x148b64",
+      "length": 4,
+      "before": "ffe346ee",
+      "symbol": "sdk_send_fx",
+      "call": true,
+      "service": "idle"
+    },
+    {
+      "kind": "hook",
+      "name": "A sounding track's five bus mixes: skipped for a zero gain or an all-zero track buffer",
+      "address": "0x8d511014",
+      "file_offset": "0x148270",
+      "length": 6,
+      "before": "1090c1e00afc",
+      "symbol": "sdk_track_mix",
+      "call": false,
+      "service": "block_trims"
+    },
+    {
+      "kind": "hook",
+      "name": "Without profiling, a sounding track's monitor-tap timer is not recorded: straight to its bus mixes",
+      "address": "0x8d510f04",
+      "file_offset": "0x148160",
+      "length": 4,
+      "before": "30009631",
+      "symbol": "sdk_track_mix",
+      "call": false,
+      "profiling": false,
+      "service": "block_trims"
+    },
+    {
+      "kind": "hook",
+      "name": "LFO evaluator: its pass check without the two DDR helper calls",
+      "address": "0x11a044e6",
+      "file_offset": "0x7b76",
+      "length": 8,
+      "before": "00de508dd44a0000",
+      "symbol": "sdk_lfo_pass",
+      "call": false,
+      "service": "block_trims"
+    },
+    {
+      "kind": "hook",
+      "name": "Tape playback skipped while the tape is silent: heads and crossfade stepped, output zeroed",
+      "address": "0x8d503878",
+      "file_offset": "0x13aad4",
+      "length": 4,
+      "before": "ffe368fe",
+      "symbol": "sdk_tape_play",
+      "call": false,
+      "service": "block_trims"
+    },
+    {
+      "kind": "hook",
+      "name": "Tape track mixing skipped for an all-zero tape buffer: ramps, pan curve and meter kept",
+      "address": "0x8d50fac4",
+      "file_offset": "0x146d20",
+      "length": 8,
+      "before": "09dab011d51d0000",
+      "symbol": "sdk_tape_tail",
+      "call": false,
+      "service": "block_trims"
     },
     {
       "kind": "hook",
@@ -2339,14 +2523,29 @@
     },
     {
       "kind": "hook",
-      "name": "Master EQ parameter receiver: atomic processor snapshot",
+      "name": "Global parameter receiver: the device identity's numbers, then the master processor's snapshot",
       "address": "0x8d5b145e",
       "file_offset": "0x1e86b6",
       "length": 4,
       "before": "fae397eb",
       "symbol": "sdk_master_receive",
       "call": true,
-      "service": "master_filter"
+      "service": "parameter_receive",
+      "symbols": {
+        "device_identity": "sdk_identity_receive",
+        "master_bus": "sdk_master_receive"
+      }
+    },
+    {
+      "kind": "hook",
+      "name": "The DSP callback's per-block hook: output slack's arming",
+      "address": "0x8c0c6ffe",
+      "file_offset": "0xfe23a",
+      "length": 8,
+      "before": "00dea01164280000",
+      "symbol": "sdk_dsp_block_audio",
+      "call": true,
+      "service": "output_slack"
     },
     {
       "kind": "hook",
@@ -2357,7 +2556,7 @@
       "before": "00dea011102c0000",
       "symbol": "sdk_master_process",
       "call": true,
-      "service": "master_filter"
+      "service": "master_bus"
     },
     {
       "kind": "hook",
@@ -2383,14 +2582,18 @@
     },
     {
       "kind": "hook",
-      "name": "Mixer: a track's voice loop starts, per-key send state reset",
+      "name": "Mixer: a track's voice loop, after the per-key send state reset and before the track stage",
       "address": "0x8d510bea",
       "file_offset": "0x147e46",
       "length": 4,
       "before": "00e38f5d",
       "symbol": "sdk_drum_send_track",
       "call": true,
-      "service": "drum_sends"
+      "service": "track_call",
+      "symbols": {
+        "track_stage": "sdk_track_call",
+        "mixer": "sdk_drum_send_track"
+      }
     },
     {
       "kind": "hook",
@@ -2401,7 +2604,7 @@
       "before": "0adab01148150000",
       "symbol": "sdk_drum_send_voice_hook",
       "call": true,
-      "service": "drum_sends"
+      "service": "mixer"
     },
     {
       "kind": "hook",
@@ -2412,7 +2615,7 @@
       "before": "0ada901100360000",
       "symbol": "sdk_drum_send_gain_hook",
       "call": true,
-      "service": "drum_sends"
+      "service": "mixer"
     },
     {
       "kind": "hook",
@@ -2445,7 +2648,7 @@
       "before": "30e51200",
       "symbol": "sdk_drum_send_own",
       "call": true,
-      "service": "drum_sends"
+      "service": "mixer"
     },
     {
       "kind": "hook",
@@ -2501,6 +2704,170 @@
       "symbol": "sdk_drumline_page_hook",
       "call": true,
       "service": "drumline"
+    },
+    {
+      "kind": "hook",
+      "name": "The track's voice loop asks the idle cut about each voice it renders and has not finished",
+      "address": "0x8d51c7a6",
+      "file_offset": "0x153a02",
+      "length": 4,
+      "before": "ffe302fa",
+      "symbol": "sdk_idle_render",
+      "call": true,
+      "service": "idle"
+    },
+    {
+      "kind": "limit",
+      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte; boot_log_fix)",
+      "address": "0x8400ea65",
+      "file_offset": "0x1d759",
+      "length": 1,
+      "before": "01",
+      "after": "00",
+      "service": "boot_log_fix"
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the budget cut's threshold (8d51c420, called only by the 94.5 % test 8d51e560): R1 = 0xf200 (Z) becomes R1 = 0xfd70 (Z), the cut at 99.0 % of the load byte's scale (93.8 % of a real block) (load_governor)",
+      "address": "0x8d51c430",
+      "file_offset": "0x15368c",
+      "length": 4,
+      "before": "81e100f2",
+      "after": "81e170fd",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the smoother's rise test and branch to its hold, decay and floor paths become R2 = L >> 1 (half the block's load, for its return), so every block takes the one path (8d51c480; load_governor)",
+      "address": "0x8d51c48c",
+      "file_offset": "0x1536e8",
+      "length": 4,
+      "before": "88090d10",
+      "after": "82c6f985",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the smoothed load moves 1/8 of the signed gap every block, up or down (8d51c480: LSHIFT R1 >>= 2 becomes ASHIFT R1 >>>= 3), a mean of about 8 blocks (load_governor)",
+      "address": "0x8d51c492",
+      "file_offset": "0x1536ee",
+      "length": 2,
+      "before": "114e",
+      "after": "194d",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the smoother's hold reload (R0 = 0x100; [P1 + 0xe4] = R0) goes: no hold, it returns 0x6680 + L / 2 (R0 = 0x6680 (Z); R0 = R0 + R2; NOP), so the single-block test fires only on a block at the load byte's ceiling (8d51c480; load_governor)",
+      "address": "0x8d51c49a",
+      "file_offset": "0x1536f6",
+      "length": 8,
+      "before": "20e1000108e63900",
+      "after": "80e1806610500000",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the single-block kill (8d51e3fc) tests what the smoother returned in R0, not the block's own load (R4 = R0 before the 89.8 % test; marks the capability on; load_governor)",
+      "address": "0x8d51e4f0",
+      "file_offset": "0x15574c",
+      "length": 8,
+      "before": "ffe3b0ef200a0660",
+      "after": "2030ffe3afef200a",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Load governor: the recovery's threshold call (CALL 8d51c468, 0xd900 = 84.8 %, a routine the pacing of stolen notes shares) becomes CALL 8d51c438 (0xee00 = 93.0 %), so the budget comes back one voice per 32 blocks under 93 % (88.1 % of a real block) (load_governor)",
+      "address": "0x8d51e4fe",
+      "file_offset": "0x15575a",
+      "length": 4,
+      "before": "ffe3b5ef",
+      "after": "ffe39def",
+      "service": "load_governor",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Pitch constants: the note-to-pitch routine (8d5c09d6) loads 1200.0f and calls 8d5bf5ec, stock's float-to-fixed conversion; the load becomes R0 = 0x04b00000, the word that call returns, and the call two NOPs (pitch_constants)",
+      "address": "0x8d5c0a1e",
+      "file_offset": "0x1f7c76",
+      "length": 12,
+      "before": "00da964400000000ffe3e3f5",
+      "after": "00dab0040000000000000000",
+      "service": "pitch_constants",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Pitch constants: the same routine's second constant, R0 = 100.0f then CALL 8d5bf5ec, becomes R0 = 0x00640000, the word that call returns, and two NOPs (pitch_constants)",
+      "address": "0x8d5c0a2c",
+      "file_offset": "0x1f7c84",
+      "length": 12,
+      "before": "00dac84200000000ffe3dcf5",
+      "after": "00da64000000000000000000",
+      "service": "pitch_constants",
+      "build": true
+    },
+    {
+      "kind": "hook",
+      "name": "Sample Studio: the sample library controller's press: the studio's label key and, while it is open, its keys",
+      "address": "0x8c0a330a",
+      "file_offset": "0xda546",
+      "length": 8,
+      "before": "083200e80000f505",
+      "symbol": "sdk_sample_studio_press",
+      "call": false,
+      "service": "sample_studio"
+    },
+    {
+      "kind": "hook",
+      "name": "Sample Studio: the sample library controller's Shift press: Shift + M1 opens the studio; undo, compare, save",
+      "address": "0x8c0a2be4",
+      "file_offset": "0xd9e20",
+      "length": 8,
+      "before": "00e80000f405a66f",
+      "symbol": "sdk_sample_studio_shift_press",
+      "call": false,
+      "service": "sample_studio"
+    },
+    {
+      "kind": "hook",
+      "name": "Sample Studio: the sample library controller's release: compare ends",
+      "address": "0x8c0a2d68",
+      "file_offset": "0xd9fa4",
+      "length": 8,
+      "before": "00e80700b8617005",
+      "symbol": "sdk_sample_studio_release",
+      "call": false,
+      "service": "sample_studio"
+    },
+    {
+      "kind": "hook",
+      "name": "Sample Studio: the sample library controller's encoder turns go to the studio while it is open",
+      "address": "0x8c0a24d0",
+      "file_offset": "0xd970c",
+      "length": 8,
+      "before": "00e8000060058064",
+      "symbol": "sdk_sample_studio_turn",
+      "call": false,
+      "service": "sample_studio"
+    },
+    {
+      "kind": "hook",
+      "name": "Sample Studio: the browser screen's frame paints the studio, or the label over the library",
+      "address": "0x8d55341c",
+      "file_offset": "0x18a678",
+      "length": 8,
+      "before": "00e80e00e305666f",
+      "symbol": "sdk_sample_studio_frame",
+      "call": false,
+      "service": "sample_studio"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",
