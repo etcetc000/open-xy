@@ -39,6 +39,18 @@ class BrowserFirmware(unittest.TestCase):
             self.assertEqual([(call.args[5], call.args[6]) for call in assembled.call_args_list],
                              [(True, {'release_floor': 12}), (False, {'release_floor': 12})])
 
+    def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
+        """A hook several services share enters the handler the builder links for the active one
+        (tooling.firmware.hook_symbol), not always its default `symbol`."""
+        hook = next(p for p in config()['patches'] if p['kind'] == 'hook' and len(set(p.get('symbols', {}).values())) > 1)
+        site = int(hook['address'], 16)
+        handlers = {symbol: {'value': site + 0x100 * (i + 1)} for i, symbol in enumerate(hook['symbols'].values())}
+        for service, symbol in hook['symbols'].items():
+            with patch.object(release, 'assemble', return_value=b'') as assemble:
+                release.assembled(b'stock', b'module', handlers, {'patches': [hook]}, {hook['service'], service}, True)
+            self.assertEqual(assemble.call_args.args[2]['patches'][0]['after'],
+                             release.hook_instruction(hook, handlers[symbol]['value']).hex())
+
 
 if __name__ == '__main__':
     unittest.main()
