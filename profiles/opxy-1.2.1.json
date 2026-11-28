@@ -3,6 +3,76 @@
   "id": "opxy-1.2.1",
   "firmware_version": "1.2.1+0",
   "cpu": "bf707",
+  "boot_rom": {
+    "chip": "ADSP-BF70x utility ROM, silicon revisions 1.0 and 1.1 (byte-identical images)",
+    "revisions": [
+      "1.0",
+      "1.1"
+    ],
+    "map": "CrossCore Embedded Studio 2.12.1 Blackfin/lib/bf707_rev_<revision>/ADSP-BF707-ROM_LIBCC.h and ADSP-BF707-ROM_LIBDSP.h",
+    "routines": {
+      "__addsf3": {
+        "address": "0x040218e2",
+        "vendor": "___float32_add",
+        "stack_bytes": 8
+      },
+      "__subsf3": {
+        "address": "0x040218e0",
+        "vendor": "___float32_sub",
+        "stack_bytes": 8
+      },
+      "__mulsf3": {
+        "address": "0x04021ac0",
+        "vendor": "___float32_mul",
+        "stack_bytes": 4
+      },
+      "__divsf3": {
+        "address": "0x040219e4",
+        "vendor": "___float32_div",
+        "stack_bytes": 16
+      },
+      "__floatsisf": {
+        "address": "0x04021854",
+        "vendor": "___int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__floatunsisf": {
+        "address": "0x040218a0",
+        "vendor": "___unsigned_int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__fixsfsi": {
+        "address": "0x04020fd8",
+        "vendor": "___float32_to_int32_round_to_zero",
+        "stack_bytes": 0
+      },
+      "__fixunssfsi": {
+        "address": "0x0402101c",
+        "vendor": "___float32_to_unsigned_int32",
+        "stack_bytes": 0
+      },
+      "sqrtf": {
+        "address": "0x0401d7e0",
+        "vendor": "__sqrtf",
+        "stack_bytes": 8
+      },
+      "sinf": {
+        "address": "0x0401cfb8",
+        "vendor": "__sinf",
+        "stack_bytes": 56
+      },
+      "logf": {
+        "address": "0x0401a76c",
+        "vendor": "__logf",
+        "stack_bytes": 52
+      },
+      "log10f": {
+        "address": "0x0401a450",
+        "vendor": "__log10f",
+        "stack_bytes": 52
+      }
+    }
+  },
   "stock_sha256": "60358afdaa9b58ed40411602f6d5d4e1e3e02553ff2da7e25038e71dd002b52f",
   "stock_bytes": 2373336,
   "stock_catalog_sha256": "36d14444dcc12cac8f33784c4d0e96079cfa0b5042ac9edfe31d34cc9b303ff0",
@@ -242,6 +312,9 @@
     ],
     "telemetry": [
       "audioTransport"
+    ],
+    "rom_float": [
+      "romFloat"
     ]
   },
   "patches": [

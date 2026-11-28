@@ -20,7 +20,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, native, preview, screen, voice_heap
+from . import extensions, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -272,8 +272,10 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # carries the stock calls the audio transport's hooks continue to, whether its collection
     # links them or not, so a machine pack's addresses equal its site's whatever either's
     # catalog holds (builder/core.mjs importMachinePack); a selection that links no transport
-    # names none of them.
-    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS}
+    # names none of them. A collection with a romFloat machine also carries the boot ROM's
+    # routines (rom_float.definitions).
+    rom = rom_float.definitions(profile)
+    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS or key in rom}
     stock.update(native.TELEMETRY_DEFINITIONS)
     # The machines the native package links, whose selection reproduces it.
     linked = document(package / 'analysis/compile-report.json')['linked']

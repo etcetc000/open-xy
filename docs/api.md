@@ -121,7 +121,8 @@ host does fast and the Blackfin does not:
   quotient by a divisor below 32768, such as a sub-sample edge position,
   [`divide.hpp`](../sdk/include/opxy/divide.hpp)'s `quotient16` is exact and
   inline: 17 single-cycle divide steps on the device.
-- **Floating point** has no hardware either. Keep audio in integers;
+- **Floating point** has no hardware either. Keep audio in integers (a screen
+  that needs float can run it in the chip's [boot ROM](#rom-float));
   [`q31.hpp`](../sdk/include/opxy/q31.hpp) has the fixed-point helpers: a
   saturating multiply, (SDK 1.7) a saturating add and (SDK 1.16) a saturating
   left shift, `shift_left`, one instruction each on the device. Use it rather
@@ -434,7 +435,8 @@ stock is not known to pass; indirect calls were not traced) gets a shared silent
 object and adds one to `<prefix>_voice_refusals`, an exported per-engine word
 that nothing in the SDK reads: a debugger, a simulator or a build's own code may. It also declares the
 optional [sample services](#sample-engines) it uses. An effect requires no resources (`{}`). Any kind may
-also declare `deviceIdentity` (SDK 1.30) to read the [device identity](#device-identity).
+also declare `deviceIdentity` (SDK 1.30) to read the [device identity](#device-identity), and
+`romFloat` (SDK 1.32) to run its float maths in the chip's [boot ROM](#rom-float).
 A synth declares:
 
 | Field | Required value or meaning |
@@ -449,6 +451,7 @@ A synth declares:
 | `trackControl` | Optional: the [track control](#track-control) state's `stateBytes` and `stateAlignment`, and optionally `unique`, `savedBytes`, `aux` and `sharedLfo` |
 | `trackStage` | Optional (SDK 1.24): the [track stage](#track-stage)'s `stateBytes`, `stateAlignment` and `tailFrames`, and from SDK 1.27 an optional `audio` |
 | `deviceIdentity` | Optional integer 0/1 (SDK 1.30, the key itself, even as 0): read the [device identity](#device-identity); any kind may declare it |
+| `romFloat` | Optional integer 0/1 (SDK 1.32, the key itself, even as 0): the machine's own single-precision float add, subtract, multiply, divide and integer conversions, and four maths functions, run in the chip's [boot ROM](#rom-float); any kind may declare it |
 
 The SDK never runs constructors or destructors for `Voice`, `Shared` or
 `DisplayState`: their storage starts zeroed and the callbacks set it up.
@@ -758,6 +761,95 @@ ABI](abi-1.2.1.md#device-identity)). A machine pack may add a machine
 declaring `"deviceIdentity": 1` only to a site whose own catalog already links
 its `device_identity` and `parameter_receive` services ([machine
 packs](catalog.md#import-custom-machines)).
+
+## ROM float
+
+SDK 1.32. A machine of any kind may run its own single-precision float
+arithmetic in routines of the chip's boot ROM instead of linked software. It
+declares `"romFloat": 1` in `resources`. Its add, subtract, multiply, divide
+and conversions between `float` and 32-bit integers, which GCC otherwise
+calls libgcc's software helpers for, then call the ROM, and it may call four
+maths functions that only ROM float provides, declared by
+[`opxy/rom_float.hpp`](../sdk/include/opxy/rom_float.hpp) (the SDK has no
+`<math.h>`, so a machine's own header of that name is never shadowed):
+
+```cpp
+#include <opxy/rom_float.hpp>  // sqrtf, sinf, logf, log10f
+
+const float x = 320.0f + 200.0f * sinf(angle);
+```
+
+Only the declaring machine's compiled objects change (its own units and the
+adapter code the SDK generates for it): other machines in the same firmware
+keep libgcc's helpers, and a firmware without such a machine is unchanged. A
+call to one of the four functions without the key fails the native link with
+a message that says so (the browser preview's link names only the missing
+function); a machine that defines one of them itself while
+declaring the key is refused. Its [native routines](#native-routines) keep
+libgcc's helpers and cannot call the four functions (call them from C++: the
+ROM's `sinf`, `logf` and `log10f` write the caller's 12-byte argument area,
+which compiled code always leaves). A C++ declaration of your own without `extern "C"`
+names a different function: include the header.
+Everything else, such as comparisons (`<`,
+`==`), `double`, 64-bit arithmetic and conversions between `float` and 64-bit
+integers, still uses libgcc. The ROM is part of the processor, not of the
+OS ([firmware ABI](abi-1.2.1.md#boot-rom-float-routines)).
+
+On the host, tests use the host's own float and `<math.h>` (which the header
+includes there); the browser preview
+uses wasm's float and the SDK's own maths functions
+([`float_maths.cpp`](../sdk/host/float_maths.cpp): `sqrtf` exact,
+the others within one unit in the last place). **Results can differ** between
+the three, and the ROM's differ from libgcc's: measured in the vendor's BF707
+simulator over 18,000 to 24,000 operands per routine (a separate run from
+the register and stack checks in the [firmware ABI](abi-1.2.1.md#boot-rom-float-routines)), including subnormals, infinities, NaNs and rounding ties, against
+libgcc for the operations and correctly rounded results for the functions:
+
+| Routine | ROM against libgcc or the correctly rounded result |
+| --- | --- |
+| add, subtract, multiply | Identical, except NaN payloads (multiply returns `0xffffffff` for every invalid product); the ROM multiply is right in 4 subnormal cases where libgcc is not |
+| divide | Subnormal dividends are treated as 0 and subnormal quotients flushed to 0 (970 of 20,000 cases); a subnormal divisor gives the largest finite value, not infinity; NaN payloads differ |
+| `int`/`unsigned` to `float` | Identical |
+| `float` to `int`/`unsigned` | Identical wherever C defines the result (in range); out of range and NaN differ |
+| `sqrtf` | Within 1 unit in the last place (17 % of operands are 1 off); subnormals give 0; a negative subnormal gives -0, not NaN |
+| `sinf` | Within 2 units for \|x\| below 100,000; above that, do not rely on it: from about 120,000 up, and for infinity and NaN, it returns 0 |
+| `logf`, `log10f` | Within 2 (`logf`) and 3 (`log10f`) units; a negative operand gives -infinity, not NaN; subnormal operands are inexact; `logf(inf)` is finite |
+
+`fmodf` is not served: the ROM's is slower than software and wrong once the
+quotient passes 4096.
+
+A machine whose audio must be bit-exact between host and device should keep
+its audio in integers, as the [CPU](#cpu) notes advise anyway, and use ROM
+float where results that differ (in edge cases by more than the last bit,
+above) do no harm, such as a screen.
+
+Cycles per call in the same simulator, ROM against the software a build
+would otherwise link (libgcc for the operations, musl 1.2.5 compiled with the
+SDK's flags for the functions), over typical screen operands:
+
+| Routine | Software | ROM |
+| --- | --- | --- |
+| add, subtract | 233 | 67 |
+| multiply | 228 | 55 |
+| divide | 333 | 235 |
+| `int` to `float`, `unsigned` to `float` | 109, 107 | 31, 33 |
+| `float` to `int`, `float` to `unsigned` | 64, 217 | 25, 22 |
+| `sqrtf` | 433 | 61 |
+| `sinf` | 5236 | 420 |
+| `logf`, `log10f` | 5223, 7213 | 1377, 1427 |
+
+Both include the call; the ROM figures include the entry's load and jump,
+which cost 3 cycles more than a call that reached the ROM routine directly
+(measured with its address already in a register).
+
+The ROM routines take no module memory (their 12 entries take about 120 bytes
+of code), and the libgcc members a machine no longer
+calls leave the build. A screen spends most of its float time in these calls:
+the SDK's test fixture's screen (probefloat) took 22,435 cycles a frame with
+software float and 4,790 (79 % less) with the key, drawing the same frames (no catalog machine's screen uses float yet). Each call counts its routine's
+measured stack in the [audio stack bound](abi-1.2.1.md#boot-rom-float-routines).
+A machine pack cannot add a machine declaring `"romFloat": 1` to a site yet: the
+builder's list of features a pack machine may use does not include it.
 
 ## Track control
 
@@ -1863,7 +1955,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.31 and builds 1.0 to 1.31 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.32 and builds 1.0 to 1.32 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
