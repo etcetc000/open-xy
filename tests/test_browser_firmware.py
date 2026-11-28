@@ -20,7 +20,6 @@ class BrowserFirmware(unittest.TestCase):
                          {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
-
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [
             {'id': 'chosen', 'linked': False, 'settings': {'release_floor': {'value': 12}}},
