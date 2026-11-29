@@ -4,23 +4,29 @@ import {readFileSync} from 'node:fs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
-// Tiny authored ELF fixture, independent of firmware and toolchains: one global, `symbol`,
-// at the start of four code bytes.
+// Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
+// `symbol` (a name or a list), each at the start of four code bytes.
 function elf(symbol = 'entry') {
-  const strings = Buffer.from('\0' + symbol + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
+  const list = [symbol].flat(), symtab = 56, strtab = symtab + 16 * (list.length + 1);
+  const strings = Buffer.from('\0' + list.join('\0') + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
   // The names' last byte may share the null section header's first, which is 0 too.
-  const at = 89 + strings.length, table = Math.max(128, (at + names.length - 1 + 3) & ~3);
+  const at = strtab + 1 + strings.length, table = Math.max(128, (at + names.length - 1 + 3) & ~3);
   const bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
   const w16 = (at, n) => d.setUint16(at, n, true), w32 = (at, n) => d.setUint32(at, n, true);
   bytes.set([127,69,76,70,1,1,1]); w16(16,1); w16(18,106); w32(20,1); w32(32,table);
   w16(40,52); w16(46,40); w16(48,5); w16(50,4);
   bytes.set([0,96,16,0],52); // R0=0; RTS.
-  w32(72,1); w32(80,4); bytes[84] = 0x12; w16(86,1);
-  bytes.set(strings,88); bytes.set(names,at);
+  let name = 1;
+  list.forEach((s, i) => {
+    const entry = symtab + 16 * (i + 1);
+    w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1);
+    name += Buffer.byteLength(s) + 1;
+  });
+  bytes.set(strings,strtab); bytes.set(names,at);
   const section = (i, fields) => fields.forEach((v,j) => w32(table + i * 40 + j * 4,v));
   section(1,[1,1,6,0,52,4,0,0,4,0]);
-  section(2,[7,2,0,0,56,32,3,1,4,16]);
-  section(3,[15,3,0,0,88,strings.length,0,0,1,0]);
+  section(2,[7,2,0,0,symtab,16 * (list.length + 1),3,1,4,16]);
+  section(3,[15,3,0,0,strtab,strings.length,0,0,1,0]);
   section(4,[23,3,0,0,at,names.length,0,0,1,0]);
   return bytes;
 }
@@ -63,17 +69,16 @@ async function packFixture() {
       await capsuleOf('another/voice.o', 'another', 'another_record')], notices:'Author license'};
   return {base, pack};
 }
-// The site links the objects of these services (a kit's `service` objects), one defining every
-// handler their hooks may enter; a pack never carries them.
+// The site links the objects of these services (a kit's `service` objects), each defining every
+// handler its hooks may enter; a pack never carries them.
 async function withServices(base, services) {
   const defined = new Set();
   for (const service of services) {
     const handlers = base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
       .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]).filter(s => !defined.has(s));
-    for (const symbol of new Set(['svc_' + service, ...handlers])) {
-      defined.add(symbol);
-      base.objects.push({...await capsuleOf('sdk/' + service + '_' + symbol + '.o', null, symbol), service});
-    }
+    const symbols = [...new Set(['svc_' + service, ...handlers])];
+    symbols.forEach(s => defined.add(s));
+    base.objects.push({...await capsuleOf('sdk/' + service + '.o', null, symbols), service});
   }
   base.build.services.push(...services);
 }
@@ -431,7 +436,8 @@ test('a pack machine is refused where the site records a hooked service but lack
     const handlers = new Set(base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
       .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]));
     assert.ok(handlers.size > 0, service);
-    base.objects = base.objects.filter(o => !(o.service === service && handlers.has(o.name.slice(service.length + 5, -2))));
+    const at = base.objects.findIndex(o => o.name === 'sdk/' + service + '.o');
+    base.objects[at] = {...await capsuleOf('sdk/' + service + '.o', null, 'svc_' + service), service};
     assert.ok(base.build.services.includes(service), service);
     await assert.rejects(importMachinePack(base, pack), new RegExp(`${id} needs the ${service} service, which this site does not link`), service);
   }
