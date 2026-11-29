@@ -1971,6 +1971,9 @@ export async function importMachinePack(base, pack) {
       const owners = definedBy.get(s.name) ?? new Set();
       owners.add(o.owner); definedBy.set(s.name, owners);
     }
+  // What the SDK's objects define: the handlers a pack machine's hooks may enter.
+  const sdkDefined = new Set(candidate.objects.filter(o => o.owner === null)
+    .flatMap(o => o.symbols.filter(s => s.binding === 1 && s.section && s.name).map(s => s.name)));
   for (const m of added) {
     const own = candidate.objects.filter(o => o.owner === m.id);
     const defined = own.flatMap(o => o.symbols.filter(s => s.binding === 1 && s.section && s.name).map(s => s.name));
@@ -1981,11 +1984,13 @@ export async function importMachinePack(base, pack) {
     if (shared !== undefined)
       throw new Error(`${m.id} defines ${shared}, which ${[...definedBy.get(shared)].find(id => id !== m.id)} also defines`);
     if (m.preview) check(await sha256(decode64(m.preview.wasm)) === m.preview.sha256, 'Machine preview hash mismatch');
-    // A service it switches on with hooks must have its objects in this kit as well as in its
-    // build record: a pack never adds them, and a build would hook into nothing.
+    // A service it switches on with hooks must have the handlers those hooks enter, with the site's
+    // machines (hookSymbol), among this kit's SDK objects as well as in its build record: a pack
+    // never adds them, and a build would hook into nothing.
+    const services = activeServices(base.profile, [...base.machines, m]);
     for (const service of activeServices(base.profile, [m]))
-      check(!base.profile.patches.some(edit => edit.service === service && edit.kind === 'hook') ||
-        candidate.objects.some(o => o.service === service), `${m.id} needs the ${service} service, which this site does not link`);
+      check(base.profile.patches.every(edit => edit.service !== service || edit.kind !== 'hook' ||
+        sdkDefined.has(hookSymbol(edit, services))), `${m.id} needs the ${service} service, which this site does not link`);
     // Catch missing imports (an SDK header unit, arithmetic runtime member or service
     // object the site does not link), duplicate exports and machines that cannot fit even
     // alone, in the larger memory a site offers. The user's combined selection is
