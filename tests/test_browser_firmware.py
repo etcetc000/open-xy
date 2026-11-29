@@ -39,6 +39,26 @@ class BrowserFirmware(unittest.TestCase):
             self.assertEqual([(call.args[5], call.args[6]) for call in assembled.call_args_list],
                              [(True, {'release_floor': 12}), (False, {'release_floor': 12})])
 
+    def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
+        """A hook several services share enters the handler the builder links for the active one
+        (tooling.firmware.hook_symbol), not always its default `symbol`: the track call hook of a
+        selection with a track stage but no drum sends links only the stage's handler."""
+        hook = next(p for p in config()['patches'] if p['kind'] == 'hook' and p.get('service') == 'track_call')
+        site = int(hook['address'], 16)
+        handlers = {symbol: site + 0x100 * (i + 1) for i, symbol in enumerate(hook['symbols'].values())}
+        for service, symbol in hook['symbols'].items():
+            with patch.object(release, 'assemble', return_value=b'') as assemble:
+                release.assembled(b'stock', b'module', {symbol: {'value': handlers[symbol]}},
+                                  {'patches': [hook]}, {hook['service'], service}, True)
+            self.assertEqual(assemble.call_args.args[2]['patches'][0]['after'],
+                             release.hook_instruction(hook, handlers[symbol]).hex())
+        with patch.object(release, 'assemble', return_value=b'') as assemble:
+            release.assembled(b'stock', b'module', {s: {'value': v} for s, v in handlers.items()},
+                              {'patches': [hook]}, {hook['service'], *hook['symbols']}, True)
+        first = next(iter(hook['symbols'].values()))
+        self.assertEqual(assemble.call_args.args[2]['patches'][0]['after'],
+                         release.hook_instruction(hook, handlers[first]).hex())
+
 
 if __name__ == '__main__':
     unittest.main()
