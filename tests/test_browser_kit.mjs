@@ -5,7 +5,7 @@ import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kit
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
-// `symbol` (a name or a list), each at the start of four code bytes.
+// `symbol` (a name or a list), all at the start of the same four code bytes.
 function elf(symbol = 'entry') {
   const list = [symbol].flat(), symtab = 56, strtab = symtab + 16 * (list.length + 1);
   const strings = Buffer.from('\0' + list.join('\0') + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
@@ -69,8 +69,9 @@ async function packFixture() {
       await capsuleOf('another/voice.o', 'another', 'another_record')], notices:'Author license'};
   return {base, pack};
 }
-// The site links the objects of these services (a kit's `service` objects), each defining every
-// handler its hooks may enter; a pack never carries them.
+// The site links the objects of these services (a kit's `service` objects), each defining its
+// marker and the handlers its hooks may enter (a handler two services share, in the first one's);
+// a pack never carries them.
 async function withServices(base, services) {
   const defined = new Set();
   for (const service of services) {
