@@ -63,8 +63,8 @@ async function packFixture() {
       await capsuleOf('another/voice.o', 'another', 'another_record')], notices:'Author license'};
   return {base, pack};
 }
-// The site links the objects of these services (a kit's `service` objects); a pack never carries them.
-// The site links each service's objects: one defining every handler its hooks may enter.
+// The site links the objects of these services (a kit's `service` objects), one defining every
+// handler their hooks may enter; a pack never carries them.
 async function withServices(base, services) {
   const defined = new Set();
   for (const service of services) {
@@ -402,9 +402,6 @@ test('a pack machine needs every service, define and header unit it uses to be t
   await importMachinePack(site, synths);
 });
 
-// A synth or effect showing its own audio (audioTransport), a machine of any kind reading the
-// device identity (deviceIdentity) and a note player drawing its own page, as machine_entry
-// writes them: each imports where the site links what it uses, and names the service otherwise.
 // A hook several services share enters one handler per service (hookSymbol): a site with a
 // track stage and no drum sends links only the stage's, under the track stage's objects.
 test('a pack machine with a track stage imports where the site links the handler its hooks enter', async () => {
@@ -443,6 +440,9 @@ test('a pack machine is refused where the site records a hooked service but lack
   }
 });
 
+// A synth or effect showing its own audio (audioTransport), a machine of any kind reading the
+// device identity (deviceIdentity) and a note player drawing its own page, as machine_entry
+// writes them: each imports where the site links what it uses, and names the service otherwise.
 test('pack machines with audio snapshots, the device identity or a drawn player page import as the site builds them', async () => {
   const {base, pack} = await kindsFixture();
   const {auxPresets, ...synth} = pack.machines[2];
