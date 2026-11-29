@@ -1362,6 +1362,7 @@ def track_control_row(m):
     callbacks = f'{p}_control_save, {p}_control_load' if saved else 'nullptr, nullptr'
     unique = 'true' if track_control(m).get('unique') else 'false'
     shared_lfo = 'true' if track_control(m).get('sharedLfo') else 'false'
+    input_notes = 'true' if track_control(m).get('inputNotes') else 'false'
     # The aux tracks it may take over, by index; there it shows its own page
     # and starts from its defaults, as stock applies them on tracks 1-8.
     aux = sum(1 << (t - 1) for t in track_control(m).get('aux', ()))
@@ -1375,7 +1376,7 @@ def track_control_row(m):
             'A machine that takes over aux tracks names its presets in at most 15 characters')
     return Row(tuple(declarations),
                f'{{{p}_engine_id, {p}_ready, {p}_control_reset, {p}_control, "{m.id}", {saved}, {callbacks}, '
-               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}}}')
+               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}, {input_notes}}}')
 
 
 def generate_track_controls(directory, machines):
