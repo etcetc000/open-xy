@@ -63,10 +63,18 @@ async function packFixture() {
       await capsuleOf('another/voice.o', 'another', 'another_record')], notices:'Author license'};
   return {base, pack};
 }
-// The site links the objects of these services (a kit's `service` objects); a pack never carries them.
+// The site links the objects of these services (a kit's `service` objects), one defining every
+// handler their hooks may enter; a pack never carries them.
 async function withServices(base, services) {
-  for (const service of services)
-    base.objects.push({...await capsuleOf('sdk/' + service + '.o', null, 'svc_' + service), service});
+  const defined = new Set();
+  for (const service of services) {
+    const handlers = base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
+      .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]).filter(s => !defined.has(s));
+    for (const symbol of new Set(['svc_' + service, ...handlers])) {
+      defined.add(symbol);
+      base.objects.push({...await capsuleOf('sdk/' + service + '_' + symbol + '.o', null, symbol), service});
+    }
+  }
   base.build.services.push(...services);
 }
 
@@ -392,6 +400,44 @@ test('a pack machine needs every service, define and header unit it uses to be t
   const {base:site, pack:synths} = await packFixture();
   synths.build.unitDefines.player.push(define);
   await importMachinePack(site, synths);
+});
+
+// A hook several services share enters one handler per service (hookSymbol): a site with a
+// track stage and no drum sends links only the stage's, under the track stage's objects.
+test('a pack machine with a track stage imports where the site links the handler its hooks enter', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines[0].features = ['trackStage'];
+  const call = base.profile.patches.find(e => e.kind === 'hook' && e.service === 'track_call');
+  // The site's stage objects (tooling.native.UNIT_SERVICES): the stage's handlers, none tagged track_call.
+  for (const symbol of new Set([call.symbols.track_stage, ...base.profile.patches
+    .filter(e => e.kind === 'hook' && e.service === 'track_stage').map(e => e.symbol)]))
+    base.objects.push({...await capsuleOf('sdk/stage_' + symbol + '.o', null, symbol), service:'track_stage'});
+  base.build.services.push('track_stage', 'track_call');
+  assert.ok(!base.objects.some(o => o.service === 'track_call'));
+  const candidate = await importMachinePack(base, pack);
+  assert.deepEqual(candidate.machines.map(m => m.id), ['a', 'custom', 'another']);
+  // Without the handler the call hook enters, the same site refuses it, whatever else it links.
+  const without = structuredClone(base);
+  without.objects = without.objects.filter(o => o.name !== 'sdk/stage_' + call.symbols.track_stage + '.o');
+  without.objects.push({...await capsuleOf('sdk/sends.o', null, call.symbols.mixer), service:'mixer'});
+  await assert.rejects(importMachinePack(without, pack), /custom needs the track_call service, which this site does not link/);
+});
+
+// Its build record naming a service is not enough: every hook the service switches on must find
+// its handler among the site's objects, as a native build links them.
+test('a pack machine is refused where the site records a hooked service but lacks its handlers', async () => {
+  for (const [service, id] of [['telemetry', 'third'], ['device_identity', 'custom'], ['drums', 'custom'], ['players', 'another']]) {
+    const {base, pack} = await kindsFixture();
+    pack.machines[2].features = ['trackControl', 'auxTrack', 'audioTransport'];
+    pack.machines[0].features = ['deviceIdentity'];
+    await withServices(base, ['telemetry', 'device_identity', 'parameter_receive']);
+    const handlers = new Set(base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
+      .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]));
+    assert.ok(handlers.size > 0, service);
+    base.objects = base.objects.filter(o => !(o.service === service && handlers.has(o.name.slice(service.length + 5, -2))));
+    assert.ok(base.build.services.includes(service), service);
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${id} needs the ${service} service, which this site does not link`), service);
+  }
 });
 
 // A synth or effect showing its own audio (audioTransport), a machine of any kind reading the
