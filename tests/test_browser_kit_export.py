@@ -94,6 +94,7 @@ def float_synth_folder(folder):
     definition.update(id='probediv', name='Probe Div')
     (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
     machine = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+    machine['sdk'] = '1.20'  # the layout numbers it (probesynth's SDK 1.1 needs fixed numbers)
     machine.pop('identity', None)
     (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
 
