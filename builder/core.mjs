@@ -1771,19 +1771,28 @@ export function lockedMachines(packs, machines, browsing = {}) {
 const sealedHeader = sealed => utf8.encode(canonical({format:sealed.format, title:sealed.title, machines:sealed.machines,
   unlock:sealed.unlock, cipher:sealed.cipher}));
 
-// The machine pack a sealed pack holds, read as an imported machine ZIP is (readMachinePack), for
-// importMachinePack. A wrong file, or changed bytes anywhere in the pack, fails the cipher's tag.
-export async function unlockSealedPack(sealed, file) {
+// The pack key a file makes for a sealed pack: HKDF-SHA-256 of the file's SHA-256, with the
+// listing's salt. Only these 32 bytes are ever kept (rememberSealedKey), never the file.
+export async function sealedPackKey(sealed, file) {
   check(file instanceof Uint8Array && file.length > 0 && file.length <= MACHINE_PACK_LIMIT,
     'Choose the file that unlocks this pack: it is empty or larger than 64 MiB.');
   const subtle = globalThis.crypto.subtle;
-  const ikm = await subtle.importKey('raw', await subtle.digest('SHA-256', file), 'HKDF', false, ['deriveKey']);
-  const key = await subtle.deriveKey({name:'HKDF', hash:'SHA-256', salt:decode64(sealed.unlock.salt),
-    info:utf8.encode(SEALED_PACK_FORMAT)}, ikm, {name:'AES-GCM', length:256}, false, ['decrypt']);
+  const ikm = await subtle.importKey('raw', await subtle.digest('SHA-256', file), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await subtle.deriveBits({name:'HKDF', hash:'SHA-256', salt:decode64(sealed.unlock.salt),
+    info:utf8.encode(SEALED_PACK_FORMAT)}, ikm, 256));
+}
+
+// The machine pack a sealed pack holds, opened with its key, read as an imported machine ZIP is
+// (readMachinePack), for importMachinePack. A wrong key, or changed bytes anywhere in the pack,
+// fails the cipher's tag.
+export async function openSealedPack(sealed, key) {
+  check(key instanceof Uint8Array && key.length === 32, 'This file does not unlock the pack.');
+  const subtle = globalThis.crypto.subtle;
+  const aes = await subtle.importKey('raw', key, {name:'AES-GCM'}, false, ['decrypt']);
   let plain;
   try {
     plain = new Uint8Array(await subtle.decrypt({name:'AES-GCM', iv:decode64(sealed.iv), additionalData:sealedHeader(sealed),
-      tagLength:128}, key, decode64(sealed.payload)));
+      tagLength:128}, aes, decode64(sealed.payload)));
   } catch {
     throw new Error('This file does not unlock the pack.');
   }
@@ -1793,6 +1802,56 @@ export async function unlockSealedPack(sealed, file) {
     pack.machines.every((m, i) => ['id', 'name', 'kind', 'description'].every(key => m?.[key] === sealed.machines[i][key])),
     'This sealed pack’s listing does not match its machines.');
   return pack;
+}
+
+export async function unlockSealedPack(sealed, file) {
+  return openSealedPack(sealed, await sealedPackKey(sealed, file));
+}
+
+// Unlocks kept in this browser: each sealed pack's 32-byte key (never the unlock file or the
+// unlocked pack), by its salt and label, so a pack its author seals again with the same salt
+// and label (for a new release) opens without the file. `storage` is localStorage or null; any
+// storage failure (an incognito window, blocked storage) only means the file is asked for again.
+export const SEALED_KEYS_STORAGE = 'open-xy-sealed-pack-keys';
+const sealedKeyId = sealed => sealed.unlock.salt + ' ' + sealed.unlock.label;
+function storedKeys(storage) {
+  try {
+    const keys = JSON.parse(storage?.getItem(SEALED_KEYS_STORAGE) ?? '{}');
+    return keys && typeof keys === 'object' && !Array.isArray(keys) ? keys : {};
+  } catch { return {}; }
+}
+function storeKeys(storage, keys) {
+  try {
+    if (!storage) return false;
+    if (Object.keys(keys).length) storage.setItem(SEALED_KEYS_STORAGE, JSON.stringify(keys));
+    else storage.removeItem(SEALED_KEYS_STORAGE);
+    return true;
+  } catch { return false; }
+}
+export function rememberSealedKey(storage, sealed, key) {
+  return storeKeys(storage, {...storedKeys(storage), [sealedKeyId(sealed)]:btoa(String.fromCharCode(...key))});
+}
+export function hasSealedKey(storage, sealed) {
+  return Object.hasOwn(storedKeys(storage), sealedKeyId(sealed));
+}
+export function forgetSealedKey(storage, sealed) {
+  const keys = storedKeys(storage);
+  delete keys[sealedKeyId(sealed)];
+  return storeKeys(storage, keys);
+}
+// The pack a kept key opens, or null: with no key kept, or one that no longer opens it, which
+// is then forgotten so the pack shows locked.
+export async function reopenSealedPack(storage, sealed) {
+  const kept = storedKeys(storage)[sealedKeyId(sealed)];
+  if (typeof kept !== 'string') return null;
+  try {
+    const key = /^[A-Za-z0-9+/]{43}=$/.test(kept) ? decode64(kept) : null;
+    check(key, 'This file does not unlock the pack.');
+    return await openSealedPack(sealed, key);
+  } catch {
+    forgetSealedKey(storage, sealed);
+    return null;
+  }
 }
 
 // The keys tooling.browser_kit.machine_entry writes for a custom machine of any kind;

@@ -132,6 +132,24 @@ class SealTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'does not unlock'):
                 sealed_pack.unseal(rezip(dict(document, **change)), UNLOCK)
 
+    def test_an_earlier_salt_seals_a_pack_the_same_key_opens(self):
+        plain = plain_pack()
+        earlier = sealed_document(sealed_pack.seal(plain, UNLOCK, 'label'))
+        salt = sealed_pack.read_salt(earlier['unlock']['salt'])
+        again = sealed_pack.seal(plain, UNLOCK, 'label', salt=salt)
+        document = sealed_document(again)
+        self.assertEqual(document['unlock'], earlier['unlock'])
+        self.assertNotEqual(document['iv'], earlier['iv'])
+        # The key a browser kept from the earlier pack opens this one.
+        self.assertEqual(sealed_pack.gcm_open(sealed_pack.key(UNLOCK, salt), base64.b64decode(document['iv']),
+                                              base64.b64decode(document['payload']),
+                                              sealed_pack.additional_data({k: document[k] for k in
+                                                                           ('format', 'title', 'machines', 'unlock', 'cipher')})),
+                         plain)
+        for bad in ('', 'not base64!', base64.b64encode(bytes(8)).decode(), base64.b64encode(bytes(65)).decode()):
+            with self.assertRaisesRegex(ValueError, 'seal salt'):
+                sealed_pack.read_salt(bad)
+
     def test_listing_text_is_bounded_and_printable(self):
         plain = plain_pack()
         for label, title, author in (('', None, ''), ('a\nb', None, ''), ('x' * 161, None, ''), ('ok', '', ''),
@@ -223,7 +241,7 @@ class CommandTests(unittest.TestCase):
         base = ['--stock-os', 'os.ldr', '--out', 'out']
         for extra in (['--seal', 'f'], ['--personal', '--seal', 'f', '--seal-label', 'x'],
                       ['--personal', '--machine-pack', '--seal', 'f'], ['--personal', '--machine-pack', '--seal-label', 'x'],
-                      ['--personal', '--seal-title', 't']):
+                      ['--personal', '--seal-title', 't'], ['--personal', '--seal-salt', 'AAAA']):
             with self.assertRaises(SystemExit, msg=extra), contextlib.redirect_stderr(io.StringIO()):
                 browser_kit.main(base + extra)
 

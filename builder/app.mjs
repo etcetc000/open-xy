@@ -80,7 +80,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   let baseKit, baseSource, packTicket = 0;
   // Sealed packs, listed by the site (kit.packs) or imported as a file: {sealed, digest}. Their
   // machines show locked, never selectable, until the file that unlocks them is dropped (unlockSealed).
-  let sealedPacks = [];
+  let sealedPacks = [], importedSealed = null;
+  // Where unlocks are kept (core.rememberSealedKey): none when the browser refuses storage.
+  const unlockStorage = () => { try { return localStorage; } catch { return null; } };
   // The settings chosen for the selected extensions' capabilities: the link (a unit capability
   // chooses objects) and the OS edits both take them.
   const capabilitySettings = extensions => Object.fromEntries(Object.entries(extensionSettings).filter(([c]) =>
@@ -991,7 +993,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       wizard.setFirmwareState('empty'); $('firmware-result').textContent = 'OS not loaded';
       $('firmware').value = '';
     }
-    kit = value;
+    kit = value; importedSealed = null;
     expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
     selected = selected.filter(id => kit.machines.some(m => m.id === id));
     invalidate();
@@ -999,11 +1001,52 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); recalculate();
     inspect(kit.machines.some(m => m.id === inspected) ? inspected : kit.machines[0].id);
     $('remove-machine-pack').hidden = kit === baseKit;
+    renderSealedPacks();
   }
-  // A sealed pack, listed once per file: its machines show locked until unlocked.
-  function addSealedPack(sealed, digest) {
-    if (!sealedPacks.some(p => p.digest === digest)) sealedPacks = [...sealedPacks, {sealed, digest}];
-    renderMachines();
+  // The sealed packs unlocked in this browser, each with Forget unlock: forgetting drops its kept
+  // key and, when it is the imported pack, locks its machines again.
+  function renderSealedPacks() {
+    const storage = unlockStorage(), kept = sealedPacks.filter(p => core.hasSealedKey(storage, p.sealed));
+    $('sealed-packs').hidden = kept.length === 0;
+    $('sealed-packs').replaceChildren(...kept.map(pack => {
+      const row = node('p', pack.sealed.title + ' is unlocked in this browser. ', 'sealed-pack');
+      const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
+      forget.onclick = () => {
+        core.forgetSealedKey(unlockStorage(), pack.sealed);
+        if (importedSealed === pack) { ++packTicket; useMachineCollection(baseKit); }
+        renderSealedPacks(); renderMachines();
+        $('machine-pack-result').textContent = pack.sealed.title + ' is locked again in this browser.';
+      };
+      row.append(forget);
+      return row;
+    }));
+  }
+  // A sealed pack, listed once per file: its machines show locked until unlocked, or open at once
+  // with the key this browser kept from an earlier unlock (core.reopenSealedPack).
+  async function addSealedPack(sealed, digest) {
+    if (sealedPacks.some(p => p.digest === digest)) return;
+    const pack = {sealed, digest};
+    sealedPacks = [...sealedPacks, pack];
+    renderMachines(); renderSealedPacks();
+    if (kit !== baseKit || builderPreview) return;
+    const current = ++packTicket, base = baseKit;
+    try {
+      const unlocked = await core.reopenSealedPack(unlockStorage(), sealed);
+      const candidate = unlocked && await core.importMachinePack(baseSource, unlocked);
+      if (!candidate || current !== packTicket || base !== baseKit || kit !== baseKit) return;
+      useMachineCollection(candidate);
+      importedSealed = pack;
+      // The selection this browser saved with the pack's machines, which loading the site's own
+      // collection could not keep.
+      try {
+        const saved = core.readSelection(kit, JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null'));
+        selected = [...new Set([...selected, ...saved.selected])];
+        invalidate(); renderMachines(); recalculate();
+      } catch { /* No saved selection. */ }
+      $('machine-pack-result').textContent = sealed.title + ' is unlocked in this browser.';
+    } catch (error) {
+      console.warn('open-xy: ' + sealed.title + ' did not open: ' + (error.message || error));
+    } finally { renderSealedPacks(); renderMachines(); }
   }
   // The site's listed sealed packs, fetched beside it; one that is missing or changed is left out.
   async function listSealedPacks(listing, collection) {
@@ -1016,7 +1059,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const {sealed} = core.readPackFile(bytes);
         core.requireThat(sealed, 'not a sealed pack');
         if (collection !== baseKit) return;
-        addSealedPack(sealed, entry.sha256);
+        await addSealedPack(sealed, entry.sha256);
       } catch (error) {
         console.warn('open-xy: sealed pack ' + entry.url + ' is not listed: ' + (error.message || error));
       }
@@ -1029,12 +1072,18 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const current = ++packTicket, base = baseKit;
     $('machine-pack-result').textContent = 'Unlocking ' + pack.sealed.title + '…';
     try {
-      const unlocked = await core.unlockSealedPack(pack.sealed, await readBounded(file, core.MACHINE_PACK_LIMIT));
-      const candidate = await core.importMachinePack(baseSource, unlocked);
+      const key = await core.sealedPackKey(pack.sealed, await readBounded(file, core.MACHINE_PACK_LIMIT));
+      const candidate = await core.importMachinePack(baseSource, await core.openSealedPack(pack.sealed, key));
       if (current !== packTicket || base !== baseKit || builderPreview || !acknowledged) return;
       useMachineCollection(candidate);
+      importedSealed = pack;
+      // Its key, not the file, so this browser opens the pack again after a reload.
+      const kept = core.rememberSealedKey(unlockStorage(), pack.sealed, key);
+      renderSealedPacks();
       const count = candidate.machines.length - baseKit.machines.length;
-      $('machine-pack-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the catalog. Unlock again after reloading.` + (stock ? ' Choose your OS file again if it was built with other machines, so its selection is recognized.' : '');
+      $('machine-pack-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the catalog. ` +
+        (kept ? 'This browser keeps the unlock; Forget unlock removes it.' : 'This browser cannot keep the unlock: drop the file again after reloading.') +
+        (stock ? ' Choose your OS file again if it was built with other machines, so its selection is recognized.' : '');
     } catch (error) {
       if (current === packTicket) $('machine-pack-result').textContent = error.message || String(error);
     }
@@ -1049,7 +1098,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (sealed) {
         const digest = await core.sha256(bytes);
         if (current !== packTicket || base !== baseKit) return;
-        addSealedPack(sealed, digest);
+        await addSealedPack(sealed, digest);
+        if (importedSealed?.digest === digest) return;
         $('machine-pack-result').textContent = `${sealed.machines.length} sealed ${sealed.machines.length === 1 ? 'machine' : 'machines'} listed, locked. Drop ${sealed.unlock.label} on one to unlock them.`;
         return;
       }
@@ -1266,7 +1316,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const hadOs = stock != null || checkingOs;
     invalidate(); stock = null; kit = baseKit = next; baseSource = data;
     // A new collection drops an imported pack, which extended the previous one, and its sealed packs.
-    ++packTicket; sealedPacks = [];
+    ++packTicket; sealedPacks = []; importedSealed = null; renderSealedPacks();
     $('remove-machine-pack').hidden = true;
     $('machine-pack-result').textContent = '';
     selectionRemembered = false; selectedExtensions = []; extensionSettings = {}; editedExtensionSettings.clear();

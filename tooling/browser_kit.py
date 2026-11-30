@@ -347,7 +347,8 @@ def write_builder(kit, output):
                'patchFirmware recoverFirmware extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
-               'MACHINE_PACK_LIMIT readMachinePack importMachinePack readPackFile unlockSealedPack lockedMachines').split()
+               'MACHINE_PACK_LIMIT readMachinePack importMachinePack readPackFile unlockSealedPack lockedMachines sealedPackKey openSealedPack '
+               'rememberSealedKey hasSealedKey forgetSealedKey reopenSealedPack').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
@@ -441,11 +442,14 @@ def main(argv=None):
     parser.add_argument('--seal-label', metavar='TEXT', help='what the unlock file is, as the builder asks for it')
     parser.add_argument('--seal-title', metavar='TEXT', help="the sealed pack's title (default: its machines' names)")
     parser.add_argument('--seal-author', metavar='TEXT', default='', help='the author its listing shows (default: none)')
+    parser.add_argument('--seal-salt', metavar='BASE64',
+                        help="an earlier sealed pack's unlock salt, so browsers that unlocked it open this one too "
+                             '(default: a new random salt)')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
     if args.machine_pack and not args.personal:
         parser.error('--machine-pack requires --personal')
-    if (args.seal or args.seal_label or args.seal_title or args.seal_author) and not args.machine_pack:
+    if not args.machine_pack and any((args.seal, args.seal_label, args.seal_title, args.seal_author, args.seal_salt)):
         parser.error('--seal and its options require --machine-pack')
     if bool(args.seal) != bool(args.seal_label):
         parser.error('--seal and --seal-label go together')
@@ -470,7 +474,8 @@ def main(argv=None):
                     sealed_pack.text(value, sealed_pack.TEXT_LIMITS[what], what)
             sealed_pack.text(args.seal_author, sealed_pack.TEXT_LIMITS['author'], 'author', empty=True)
             seal = dict(unlock=sealed_pack.read_unlock(args.seal), label=args.seal_label, title=args.seal_title,
-                        author=args.seal_author)
+                        author=args.seal_author,
+                        salt=None if args.seal_salt is None else sealed_pack.read_salt(args.seal_salt))
     except (ValueError, OSError) as error:
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     out = fresh_output(args.out, args.overwrite, [args.stock_os, args.stock_content, args.toolchain, args.compiler,

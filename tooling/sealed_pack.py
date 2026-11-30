@@ -193,6 +193,16 @@ def hkdf(ikm, salt, info, length=32):
     return out[:length]
 
 
+def read_salt(text):
+    """A salt given as base64 (an earlier pack's unlock.salt), 16 to 64 bytes as the browser reads it."""
+    try:
+        salt = base64.b64decode(text, validate=True)
+    except ValueError:
+        salt = b''
+    require(16 <= len(salt) <= 64, 'The seal salt must be base64 of 16 to 64 bytes, as an earlier pack\'s unlock.salt')
+    return salt
+
+
 def read_unlock(path):
     """The unlock file's bytes, for key() only."""
     path = Path(path)

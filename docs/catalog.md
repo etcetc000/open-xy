@@ -233,6 +233,11 @@ that file: the rest of the output directory, the kit included, holds your
 machines unsealed. Sealing runs in Python without packages, at about half a
 megabyte a second.
 
+`--seal-salt` takes an earlier sealed pack's `unlock.salt` (base64). Sealing the
+next release's pack with the same salt and label lets every browser that
+unlocked the earlier one open it without the file (see below). Without it, each
+export draws a new random salt, and people drop the file again.
+
 The format is a single stored `sealed.json` entry in ZIP, identified as
 `opxy-sealed-pack/1`:
 
@@ -266,8 +271,19 @@ kit carries only its own packs, at most 16. The site publishes each file at its
 `url` beside itself (`sdk.py release --packs <folder>`), and the builder fetches
 it from there, checks its SHA-256 and lists its machines locked. A pack that is
 missing or changed is left out. The list in this repository is empty. A site or
-kit whose list has no packs for its release is built exactly as before. After a
-reload, a listed pack is locked again: drop the unlock file again.
+kit whose list has no packs for its release is built exactly as before.
+
+**An unlock is kept in this browser.** After a successful unlock, the builder
+stores the pack's 32-byte key (never the unlock file, its digest or the
+unlocked machines) in this browser's local storage, under the pack's salt and
+label. On the next visit it opens the pack with that key, without asking for the
+file, as it does a later pack sealed with the same salt and label. A kept key
+that no longer opens its pack is dropped, and the pack shows locked again.
+**Forget unlock**, listed for each kept pack under **Import machines ZIP**,
+removes the key and locks the pack's machines again. While a key is kept,
+anyone using this browser profile can build with the pack, without the unlock
+file. In an incognito window, or where the browser blocks storage, nothing is
+kept: drop the file again after each reload.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is

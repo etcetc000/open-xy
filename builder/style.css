@@ -227,6 +227,8 @@ details input { max-width:100%; }
 .machine.locked input { cursor:not-allowed; }
 .machine-locked-info { display:grid; gap:4px; min-width:0; }
 .machine-unlock-prompt { font-size:12px; color:var(--muted); }
+.sealed-pack { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:4px 0; font-size:13px; }
+.sealed-pack button { min-height:32px; padding:0 10px; }
 .machine .machine-unlock { width:auto; min-height:32px; padding:0 10px; border:1px solid var(--line); border-radius:6px; text-align:center; }
 .machine-name { display:block; font-size:17px; }
 .machine-desc { display:none; }
