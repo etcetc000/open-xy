@@ -2130,7 +2130,9 @@ export async function importMachinePack(base, pack) {
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.
-  const named = new Set([...candidate.objects.filter(o => o.owner === null)
+  // The arithmetic runtime members a link takes only when called (selectRuntime) aside, as a native
+  // build's runtime.select takes them.
+  const named = new Set([...candidate.objects.filter(o => o.owner === null && !o.runtime)
     .flatMap(o => o.symbols.filter(s => s.binding && !s.section && s.name).map(s => s.name)),
     ...Object.values(candidate.serviceFallbacks ?? {}).flatMap(f => Object.keys(f))]);
   // What every other machine defines: a native build refuses a collection in which two

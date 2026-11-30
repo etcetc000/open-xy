@@ -435,6 +435,9 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
     Units are compiled only where their preprocessed text differs from the site's, and each
     such unit is rebuilt for the site too, which must give the native build's object back."""
     carried = carried_variants(profile, machines)
+    # Each define and header set is built with every carried service at once, which holds for any subset
+    # only while no carried service changes a shared unit's source (sdk_unit_source: startup's services).
+    require(not set(carried['services']) & STARTUP_SERVICES, 'A carried service changes the startup unit')
     directory, gcc = Path(directory), compiler_paths(compiler)
     members = carried_runtime(gcc, objects)
     if not any(carried.values()) and not members:
@@ -1105,6 +1108,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         report['heap_voices'] = heap
     save_json(directory / 'compile-report.json', report)
     return bytes(module), report, patch_profile
+
+
+# The services whose presence changes the generated startup unit (sdk_unit_source).
+STARTUP_SERVICES = frozenset({'control', 'aux', 'drum_locks', 'drumline'})
 
 
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None):
