@@ -2688,6 +2688,20 @@
         "block_percent": 1.979095,
         "peak_percent": 3.778134
       }
+    },
+    {
+      "id": "bass_juggler",
+      "kind": "player",
+      "maintainer": "yfukami",
+      "status": "published",
+      "repository": "https://github.com/yfukami/op-xy-bass-juggler",
+      "tag": "v1.0.0",
+      "commit": "f2399668e7f37948a43545dcec20b60c89b2cf45",
+      "path": "machines/bass_juggler",
+      "keywords": [
+        "bass",
+        "experimental"
+      ]
     }
   ]
 }
