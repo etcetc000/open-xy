@@ -337,7 +337,8 @@ const EXTENDED = ['affine', 'fullCanvas', 'rgba', 'cubic', 'openPaths', 'segment
 // palette entries bound by ID, as on the device.
 export class SvgDisplay {
   constructor(asset, bindings) {
-    if (typeof asset !== 'string' || asset.length > 65536 || /<!DOCTYPE|<!ENTITY/i.test(asset)) {
+    // tooling.svg_safety.ARTWORK_LIMIT, with room for the paged player header the kit adds.
+    if (typeof asset !== 'string' || asset.length > 131072 || /<!DOCTYPE|<!ENTITY/i.test(asset)) {
       throw new Error('Invalid drawing asset');
     }
     const { nodes, texts, palette, paths, points, glyphSources = [] } = bindings;

@@ -57,7 +57,7 @@ CXX_FLAGS = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-excep
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables',
              '-fno-unwind-tables', '-fno-common', '-fno-tree-loop-distribute-patterns',
              '-fomit-frame-pointer', '-nostdinc++', '-Wall', '-Werror', '-Wno-unused-variable']
-from .svg_safety import SVG_ELEMENTS, SVG_NUMERIC, SVG_INHERITED, NUMBER, validate_nodes, validate_xml
+from .svg_safety import ARTWORK_LIMIT, SVG_ELEMENTS, SVG_NUMERIC, SVG_INHERITED, NUMBER, validate_nodes, validate_xml
 
 
 class Collection(list):
@@ -1694,6 +1694,7 @@ def validate_panel(m, fragment=None):
     """The authored SVG subset plus the display contract's required node bindings."""
     check_variant = fragment is None and getattr(m, 'grayscale', None)
     fragment = read(m.root / 'panel.svg.fragment') if fragment is None else fragment
+    require(len(fragment) <= ARTWORK_LIMIT, f'Artwork over {ARTWORK_LIMIT // 1024} KiB: ' + m.source('panel.svg.fragment'))
     nodes = list(panel_root(fragment, m.source('panel.svg.fragment')).iter())
     ids = [node.get('id') for node in nodes if node.get('id')]
     require(len(ids) == len(set(ids)), 'Duplicate authored SVG ID')
@@ -1738,7 +1739,10 @@ def page_artwork(m):
     root = re.match(rb'\s*<g\b[^<>]*(?<!/)>', fragment)
     require(root, "A paged player's artwork needs a <g> root: " + m.source('panel.svg.fragment'))
     header = screen.page_header(m.prefix + '_header', 0).rstrip().encode('utf-8')
-    return fragment[:root.end()] + b'\n' + header + fragment[root.end():]
+    artwork = fragment[:root.end()] + b'\n' + header + fragment[root.end():]
+    require(len(artwork) <= ARTWORK_LIMIT, f"A paged player's artwork with its page header is over "
+            f'{ARTWORK_LIMIT // 1024} KiB: ' + m.source('panel.svg.fragment'))
+    return artwork
 
 
 def extend_catalog(catalog, profile, machines):

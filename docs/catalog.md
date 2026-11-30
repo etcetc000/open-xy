@@ -125,7 +125,7 @@ on that machine alone, so a pack machine's link as its author's export built
 them. A site's collection decides the rest, so a pack machine extends only a
 site whose catalog already uses them, or whose kit carries them built in
 (below); otherwise the importer names what is missing. A pack machine's artwork
-may hold up to 128 KiB, and its grayscale variant 64 KiB.
+and its grayscale variant may each hold up to 128 KiB, as in any build.
 
 A site's kit also carries what a pack machine may add: the track instrument's
 units (for a player declaring `trackInstrument`), on a site linking the players

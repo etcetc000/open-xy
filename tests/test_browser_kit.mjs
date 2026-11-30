@@ -853,7 +853,7 @@ test('a site whose variants leave a feature service out refuses a pack machine n
   await assert.rejects(openKit(base), /Invalid kit variants/);
 });
 
-test('pack artwork may hold up to 128 KiB, a grayscale variant 64 KiB', async () => {
+test('pack artwork and its grayscale variant may each hold up to 128 KiB, as in any build', async () => {
   const art = size => '<g id="panel"><!--' + 'x'.repeat(size - 25) + '--></g>';
   assert.equal(art(131072).length, 131072);
   const {base, pack} = await packFixture();
@@ -862,9 +862,9 @@ test('pack artwork may hold up to 128 KiB, a grayscale variant 64 KiB', async ()
   pack.machines[0].artwork = art(131073);
   await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
   pack.machines[0].artwork = art(131072);
-  pack.machines[0].grayscaleArtwork = art(65537);
+  pack.machines[0].grayscaleArtwork = art(131073);
   await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
-  pack.machines[0].grayscaleArtwork = art(65536);
+  pack.machines[0].grayscaleArtwork = art(131072);
   await importMachinePack(base, pack);
 });
 

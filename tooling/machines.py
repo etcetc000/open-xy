@@ -792,7 +792,8 @@ def machine_at(root, identity=None):
                 'none loads ' + ', '.join(unused))
     if grayscale:
         path = root / grayscale
-        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= 65536,
+        from .svg_safety import ARTWORK_LIMIT
+        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, redirected or oversized grayscale artwork: ' + grayscale)
     result = Machine(id=identity, kind=kind, name=definition['name'], description=value['description'],
                    display=display, sources=sources, includes=includes,

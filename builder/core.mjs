@@ -1718,12 +1718,10 @@ const codePoint = n => n <= 0x10ffff ? String.fromCodePoint(n) : '\\';
 const xmlValue = value => value.replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
   .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
   .replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({lt:'<', gt:'>', quot:'"', apos:"'", amp:'&'})[n]);
-// Imported artwork's size: twice the 64 KiB a previewed machine's artwork and any grayscale variant
-// keep (tooling.preview.preview_bundle, tooling.machines), which the builder's preview renderer reads
-// (sdk/browser/display.mjs); a native build bounds neither a machine's artwork nor its display file.
-const PACK_ARTWORK_LIMIT = 128 * 1024;
-function safeArtwork(text, limit = PACK_ARTWORK_LIMIT) {
-  if (typeof text !== 'string' || text.length > limit) return false;
+// A machine's artwork and grayscale variant, as every path bounds them (tooling.svg_safety.ARTWORK_LIMIT).
+const ARTWORK_LIMIT = 128 * 1024;
+function safeArtwork(text) {
+  if (typeof text !== 'string' || text.length > ARTWORK_LIMIT) return false;
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>|[^<]+/y;
   const attributes = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g;
   let at = 0, token;
@@ -1849,7 +1847,7 @@ function checkPackMachine(m, fixed = {}) {
   // Checked whatever its kind, though only an instrument's init preset reads it.
   checkPresetDefaults(m.presetDefaults);
   check(m.artwork === undefined || safeArtwork(m.artwork) && m.asset === m.id + '.svg' &&
-    (m.grayscaleArtwork === undefined || safeArtwork(m.grayscaleArtwork, 65536)), 'Invalid machine artwork');
+    (m.grayscaleArtwork === undefined || safeArtwork(m.grayscaleArtwork)), 'Invalid machine artwork');
   check(m.kind !== 'synth' || typeof m.artwork === 'string', 'Missing synth artwork');
   // A synth's, a drum kit's or a drawing note player's preview (tooling.browser_kit.machine_entry,
   // tooling.preview.previewed): a kit's with its models, a player's marked as one (its page, silent,
