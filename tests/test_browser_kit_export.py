@@ -57,6 +57,46 @@ for (let mask = 1; mask < 2 ** ids.length; mask++) {
 console.log(JSON.stringify({compared, build:imported.build}));
 '''
 
+# Imports a machine pack into a site kit whose variants leave out what `strip` names ('runtime': its
+# arithmetic runtime members; otherwise a service, its units and the fallbacks it brings) and prints
+# the importer's message.
+REFUSE = '''
+import {readFileSync} from 'node:fs';
+import {readMachinePack, importMachinePack} from './builder/core.mjs';
+const [siteFile, packFile, strip] = process.argv.slice(1);
+const site = JSON.parse(readFileSync(siteFile, 'utf8')), v = site.variants;
+if (strip === 'runtime') v.objects = v.objects.filter(o => !o.runtime);
+else {
+  v.build.services = v.build.services.filter(s => s !== strip);
+  v.objects = v.objects.filter(o => o.service !== strip);
+  delete v.serviceFallbacks[strip];
+}
+try { await importMachinePack(site, readMachinePack(readFileSync(packFile))); console.log('imported'); }
+catch (error) { console.log(error.message); }
+'''
+
+
+def float_synth_folder(folder):
+    """The probesynth fixture as a synth dividing floats at note start, which links soft-float
+    arithmetic runtime members (tooling/runtime.py) that no other fixture machine needs."""
+    shutil.copytree(FIXTURES / 'probesynth', folder)
+    for f in folder.iterdir():
+        f.write_text(f.read_text(encoding='utf-8').replace('probesynth', 'probediv'), encoding='utf-8', newline='\n')
+    engine = folder / 'engine.cpp'
+    source = engine.read_text(encoding='utf-8')
+    start = 'inline void start(Voice& voice, Shared&, opxy::u32) { voice.phase = 0; }'
+    if start not in source:
+        raise AssertionError('probesynth start() changed')
+    engine.write_text(source.replace(start, 'inline void start(Voice& voice, Shared&, opxy::u32 owner) {\n'
+                                            '    voice.phase = static_cast<opxy::u32>(static_cast<float>(owner) / 3.0f);\n}'),
+                      encoding='utf-8', newline='\n')
+    definition = json.loads((folder / 'definition.json').read_text(encoding='utf-8'))
+    definition.update(id='probediv', name='Probe Div')
+    (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+    machine = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+    machine.pop('identity', None)
+    (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
+
 
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
@@ -169,8 +209,9 @@ class BrowserKitExport(unittest.TestCase):
         pack = (FIXTURES / 'probepads', FIXTURES / 'probekit23', FIXTURES / 'probekit25', work / 'probeci')
         site_dir = self.export(*site)
         kit = json.loads((site_dir / 'kit.json').read_text(encoding='utf-8'))
-        self.assertEqual(kit['variants']['build'], dict(services=['amp_envelope', 'kit_controls', 'played_pad',
-                                                                  'track_instrument'],
+        from test_machine_pack import FEATURE_SERVICES
+        self.assertEqual(kit['variants']['build'], dict(services=sorted(['amp_envelope', 'kit_controls', 'played_pad',
+                                                                         'track_instrument', *FEATURE_SERVICES]),
                                                         defines=[d for d in native.DEFINE_ORDER if d in native.VARIANT_DEFINES], headers=['control_interaction']))
         built = {o['name'] for o in kit['variants']['objects']}
         self.assertTrue({'sdk/synth_controls.o', 'sdk/drum_kit_controls.o', 'sdk/drum_amp_envelope.o',
@@ -196,6 +237,60 @@ class BrowserKitExport(unittest.TestCase):
         outcome = json.loads(result.stdout)
         self.assertEqual(outcome['compared'], 2 ** 7 - 1)
         self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
+
+    def test_a_site_kit_takes_a_pack_using_services_its_own_machines_do_not(self):
+        # A site of a synth and an effect links no audio snapshots, track stage, device identity or
+        # arithmetic runtime. Its kit carries them, so a pack of synths and an effect showing their own
+        # audio, a synth with a track stage, one reading the device identity and one dividing floats
+        # imports: every selection then links as a kit exported with all of them does. Without the
+        # pack, the site's own build is unchanged; a kit carrying less refuses what it lacks.
+        from test_machine_pack import FEATURE_SERVICES
+        from tooling import machine_pack
+        work = self.work()
+        float_synth_folder(work / 'probediv')
+        site = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        pack = (FIXTURES / 'probescope', FIXTURES / 'probemeter', FIXTURES / 'probestage', FIXTURES / 'probeident',
+                work / 'probediv')
+        site_dir = self.export(*site)
+        kit = json.loads((site_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertEqual(kit['variants']['build'], dict(services=FEATURE_SERVICES, defines=[], headers=['control_interaction']))
+        self.assertFalse(any(o.get('runtime') for o in kit['objects']))
+        carried = kit['variants']['objects']
+        self.assertTrue(all(o['owner'] is None for o in carried))
+        self.assertEqual({o['name'] for o in carried if o.get('service') in FEATURE_SERVICES},
+                         {'sdk/telemetry_protocol.o', 'sdk/telemetry_native.o', 'sdk/telemetry_hooks.o',
+                          'sdk/telemetry_registry.o', 'sdk/track_call.o', 'sdk/track_stage.o', 'sdk/device_identity.o',
+                          'sdk/device_identity_hooks.o'})
+        self.assertIn('sdk/runtime/_div_sf.o', {o['name'] for o in carried if o.get('runtime')})
+        self.assertEqual(kit['variants']['serviceFallbacks'],
+                         {'track_stage': {'mixer': {'sdk_mixer_begin': 'kit_absent'}},
+                          'device_identity': {'master_bus': {'sdk_master_receive': 'kit_absent'}}})
+        # Without a pack, the site's build: its kit links the same image as sdk.py build of its machines.
+        plain = self.build(*site)
+        module, firmware = self.link(site_dir, plain, [], {})
+        self.assertEqual(module, (plain / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
+        # The pack, as its author exports it from the site's collection with the pack's machines.
+        native_dir = self.export(*site, *pack)
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertTrue(any(o['name'] == 'sdk/runtime/_div_sf.o' for o in whole['objects']))
+        for m in whole['machines']:
+            if m['id'] in ('probesynth', 'probefx'):
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT, str(site_dir / 'kit.json'), str(pack_file),
+                                 str(native_dir / 'kit.json'), str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome['compared'], 2 ** 7 - 1)
+        self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
+        # A site kit without the runtime members or a service refuses the machine needing it.
+        for strip, refusal in (('runtime', r'probediv needs ___\w+, which this site.s SDK objects do not provide'),
+                               ('telemetry', 'probescope needs the telemetry service, which this site does not link')):
+            result = subprocess.run(['node', '--input-type=module', '-e', REFUSE, str(site_dir / 'kit.json'), str(pack_file),
+                                     strip], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+            self.assertRegex(result.stdout, refusal)
 
     def test_audio_snapshot_machines_export_and_link_in_any_selection(self):
         # A synth and an effect showing their own audio, beside a machine without: the export's

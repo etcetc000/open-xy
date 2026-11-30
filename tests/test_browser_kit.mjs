@@ -5,9 +5,11 @@ import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kit
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
-// `symbol` (a name or a list), all at the start of the same four code bytes.
-function elf(symbol = 'entry') {
-  const list = [symbol].flat(), symtab = 56, strtab = symtab + 16 * (list.length + 1);
+// `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
+// global per name in `imports`.
+function elf(symbol = 'entry', imports = []) {
+  const defined = [symbol].flat().length, list = [...[symbol].flat(), ...imports];
+  const symtab = 56, strtab = symtab + 16 * (list.length + 1);
   const strings = Buffer.from('\0' + list.join('\0') + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
   // The names' last byte may share the null section header's first, which is 0 too.
   const at = strtab + 1 + strings.length, table = Math.max(128, (at + names.length - 1 + 3) & ~3);
@@ -19,7 +21,8 @@ function elf(symbol = 'entry') {
   let name = 1;
   list.forEach((s, i) => {
     const entry = symtab + 16 * (i + 1);
-    w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1);
+    if (i < defined) { w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1); }
+    else { w32(entry, name); bytes[entry + 12] = 0x10; }
     name += Buffer.byteLength(s) + 1;
   });
   bytes.set(strings,strtab); bytes.set(names,at);
@@ -39,8 +42,8 @@ function fixture() {
 }
 
 const SDK = 'c'.repeat(64);
-async function capsuleOf(name, owner, symbol) {
-  const bytes = elf(symbol);
+async function capsuleOf(name, owner, symbol, imports = []) {
+  const bytes = elf(symbol, imports);
   return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
 }
 // A site kit as exported and a pack of two custom machines made with the same SDK: each defines
@@ -601,7 +604,7 @@ async function variantFixture() {
     order:['sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/kit_controls.o', 'sdk/played_pad.o',
       'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o'],
     shapes:{[CI]:['sdk/startup.o']},
-    serviceFallbacks:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}},
+    serviceFallbacks:{kit_controls:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}}},
     objects:[
       await variantOf('sdk/memory.o', null, 'share_me', [{defines:[ME]}]),
       await variantOf('sdk/memory.o', null, 'share_kit', [{defines:[KIT]}, {defines:[KIT, ME]}]),
@@ -644,7 +647,7 @@ test("a pack machine needing what the site's variants carry swaps them in for ev
   assert.deepEqual(symbolsOf(candidate, 'sdk/memory.o'), ['share_kit']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start']);
   assert.deepEqual(symbolsOf(candidate, 'sitep/player_object.o'), ['sitep_entry']);
-  assert.deepEqual(candidate.serviceFallbacks, base.variants.serviceFallbacks);
+  assert.deepEqual(candidate.serviceFallbacks, base.variants.serviceFallbacks.kit_controls);
   assert.equal(candidate.variants, undefined);
   // Every selection links them, the pack's kit or not; only a selection with that kit links its service.
   assert.ok(linkKit(candidate, ['a', 'custom']).globals.has('svc_kit_controls'));
@@ -698,12 +701,21 @@ test("a pack player declaring its track instrument links the carried unit alone,
 });
 
 test('a pack the site has everything for, or not enough, links its kit as it is', async () => {
-  // Adding nothing: the site's objects, whatever variants it carries.
+  // Adding nothing: the site's objects, whatever variants it carries, with the runtime members they
+  // carry, which a link takes only for an object that needs one.
   const {base, pack} = await variantFixture();
   const candidate = await importMachinePack(base, pack);
   assert.deepEqual(candidate.build, base.build);
   assert.deepEqual(candidate.objects.map(o => [o.name, o.sha256]).filter(([name]) => !name.match(/^(custom|another|third)\//)),
-    base.objects.map(o => [o.name, o.sha256]));
+    [...base.objects.map(o => [o.name, o.sha256]), ['sdk/runtime/_divsi3.o', base.variants.objects[6].sha256]]);
+  assert.equal(candidate.serviceFallbacks, undefined);
+  // The site's own selections link as they did before the import: no runtime member is taken.
+  const before = await openKit({...base, variants:undefined});
+  for (const selection of [['a'], ['sitep'], ['a', 'sitep']]) {
+    const linked = linkKit(candidate, selection);
+    assert.deepEqual(linked.module, linkKit(before, selection).module);
+    assert.ok(!linked.globals.has('___divsi3'));
+  }
   // A site without a pack: its variants change none of its images.
   const site = await openKit(base), plain = await openKit({...base, variants:undefined});
   for (const selection of [['a'], ['sitep'], ['a', 'sitep']])
@@ -734,6 +746,8 @@ test('a kit with malformed variants is refused', async () => {
     v => { v.build.headers.push('other'); }, v => { v.order.reverse(); }, v => { v.order.pop(); },
     v => { v.shapes.other = ['sdk/startup.o']; }, v => { v.shapes[CI] = ['sdk/elsewhere.o']; },
     v => { v.serviceFallbacks.drums = {x:'kit_absent'}; }, v => { v.serviceFallbacks.kit_controls.x = 1; },
+    v => { v.serviceFallbacks.kit_controls.kit_controls.x = 1; }, v => { v.serviceFallbacks.kit_controls.unknown = {x:'kit_absent'}; },
+    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:'kit_absent'}; },
     v => { v.objects[0].sha256 = '0'.repeat(64); }, v => { v.objects[0].bytes = v.objects[1].bytes; },
     v => { v.objects[0].builds = []; }, v => { v.objects[0].builds[0].defines = ['-DOTHER=1']; },
     v => { v.objects[0].builds[0].extra = 1; }, v => { v.objects[0].owner = 'a'; },
@@ -760,6 +774,98 @@ test('a kit with malformed variants is refused', async () => {
   const {base} = await variantFixture();
   delete base.build;
   await assert.rejects(openKit(base), /Invalid kit variants/);
+});
+
+// A site that links none of the services a machine of any kind may switch on by a feature alone,
+// whose variants carry them (tooling.native.VARIANT_SERVICES: null): the audio snapshots', the
+// track stage's and the device identity's units, each defining its marker and the handlers its
+// services' hooks enter, the two services with hooks only (the track call, the global parameter
+// receiver), the fallbacks the track stage and the device identity bring, and a soft-float runtime
+// member no site object needs.
+const FEATURE_SERVICES = ['device_identity', 'parameter_receive', 'telemetry', 'track_call', 'track_stage'];
+async function featureFixture() {
+  const {base, pack} = await packFixture();
+  base.objects.push(await capsuleOf('sdk/absent.o', null, 'kit_absent'));
+  const handlers = service => [...new Set(base.profile.patches.filter(e => e.kind === 'hook')
+    .flatMap(e => [...(e.service === service && !e.symbols ? [e.symbol] : []), ...(e.symbols?.[service] ? [e.symbols[service]] : [])]))];
+  const unit = async service => ({...await variantOf('sdk/' + service + '.o', null, ['svc_' + service, ...handlers(service)],
+    [{defines:[]}]), service});
+  base.variants = {
+    build:{services:[...FEATURE_SERVICES], defines:[], headers:[]},
+    order:['sdk/memory.o', 'sdk/startup.o', 'sdk/telemetry.o', 'sdk/track_stage.o', 'sdk/device_identity.o', 'sdk/absent.o'],
+    shapes:{},
+    serviceFallbacks:{track_stage:{mixer:{sdk_mixer_begin:'kit_absent'}}, device_identity:{master_bus:{sdk_master_receive:'kit_absent'}}},
+    objects:[await unit('telemetry'), await unit('track_stage'), await unit('device_identity'),
+      {...await capsuleOf('sdk/runtime/_div_sf.o', null, '___divsf3'), runtime:true}]};
+  return {base, pack};
+}
+
+test("a pack machine's audio snapshots, track stage, device identity and float maths link what the site's variants carry", async () => {
+  const {base, pack} = await featureFixture();
+  pack.machines[0].features = ['audioTransport'];
+  pack.machines[1].features = ['trackStage', 'deviceIdentity'];
+  // The second machine divides floats: the runtime member no site object needs.
+  pack.objects[1] = await capsuleOf('another/voice.o', 'another', 'another_record', ['___divsf3']);
+  const candidate = await importMachinePack(base, pack);
+  assert.deepEqual(candidate.build, {services:FEATURE_SERVICES, defines:[], headers:[]});
+  assert.deepEqual(candidate.objects.map(o => o.name), ['a/voice.o', 'custom/voice.o', 'another/voice.o', 'sdk/memory.o',
+    'sdk/startup.o', 'sdk/telemetry.o', 'sdk/track_stage.o', 'sdk/device_identity.o', 'sdk/absent.o', 'sdk/runtime/_div_sf.o']);
+  assert.deepEqual(candidate.serviceFallbacks, {mixer:{sdk_mixer_begin:'kit_absent'}, master_bus:{sdk_master_receive:'kit_absent'}});
+  // Each service's units and the runtime member link only with the machine that needs them.
+  const site = linkKit(candidate, ['a']);
+  assert.ok(!['svc_telemetry', 'svc_track_stage', 'svc_device_identity', '___divsf3'].some(s => site.globals.has(s)));
+  assert.deepEqual(site.module, linkKit(await openKit({...base, variants:undefined}), ['a']).module);
+  const snapshots = linkKit(candidate, ['a', 'custom']);
+  assert.ok(snapshots.globals.has('svc_telemetry') && !snapshots.globals.has('svc_track_stage') && !snapshots.globals.has('___divsf3'));
+  const stage = linkKit(candidate, ['another']);
+  assert.ok(stage.globals.has('svc_track_stage') && stage.globals.has('svc_device_identity') && stage.globals.has('___divsf3'));
+  assert.ok(!stage.globals.has('svc_telemetry'));
+  // The track call's hook enters the track stage's handler, the parameter receiver's the identity's.
+  for (const service of ['track_call', 'parameter_receive']) {
+    const edit = base.profile.patches.find(e => e.service === service && e.kind === 'hook');
+    assert.ok(stage.globals.has(hookSymbol(edit, stage.services)), service);
+  }
+  // Without the mixer or a master bus, their entry points fall back.
+  assert.equal(stage.aliases.get('sdk_mixer_begin'), stage.globals.get('kit_absent'));
+  assert.equal(stage.aliases.get('sdk_master_receive'), stage.globals.get('kit_absent'));
+});
+
+test('a site whose variants leave a feature service out refuses a pack machine needing it', async () => {
+  const partners = {track_stage:'track_call', device_identity:'parameter_receive'};
+  for (const [service, feature] of [['telemetry', 'audioTransport'], ['track_stage', 'trackStage'],
+    ['device_identity', 'deviceIdentity']]) {
+    const {base, pack} = await featureFixture();
+    const v = base.variants;
+    v.build.services = v.build.services.filter(s => s !== service && s !== partners[service]);
+    v.objects = v.objects.filter(o => o.service !== service);
+    v.order = v.order.filter(name => name !== 'sdk/' + service + '.o');
+    delete v.serviceFallbacks[service];
+    await importMachinePack(base, pack);
+    pack.machines[0].features = [feature];
+    await assert.rejects(importMachinePack(base, pack), /custom needs the \w+ service, which this site does not link/, service);
+  }
+  // A service with hooks only is never carried without the one whose handlers they enter.
+  const {base} = await featureFixture();
+  base.variants.build.services = base.variants.build.services.filter(s => s !== 'track_stage');
+  base.variants.objects = base.variants.objects.filter(o => o.service !== 'track_stage');
+  base.variants.order = base.variants.order.filter(name => name !== 'sdk/track_stage.o');
+  delete base.variants.serviceFallbacks.track_stage;
+  await assert.rejects(openKit(base), /Invalid kit variants/);
+});
+
+test('pack artwork may hold up to 128 KiB, a grayscale variant 64 KiB', async () => {
+  const art = size => '<g id="panel"><!--' + 'x'.repeat(size - 25) + '--></g>';
+  assert.equal(art(131072).length, 131072);
+  const {base, pack} = await packFixture();
+  pack.machines[0].artwork = art(131072);
+  await importMachinePack(base, pack);
+  pack.machines[0].artwork = art(131073);
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
+  pack.machines[0].artwork = art(131072);
+  pack.machines[0].grayscaleArtwork = art(65537);
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
+  pack.machines[0].grayscaleArtwork = art(65536);
+  await importMachinePack(base, pack);
 });
 
 test("a pack import never renumbers the site's machines, nor gives a pack engine an effect number", async () => {

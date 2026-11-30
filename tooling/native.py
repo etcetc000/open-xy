@@ -372,9 +372,13 @@ def machine_build(profile, m):
 # (builder/core.mjs importMachinePack), as a native build of the site's collection with that
 # machine compiles them. Each define and service a pack machine may add, with the service any
 # machine needing it also uses: a site without that one refuses such a machine anyway, so its
-# kit carries nothing for it.
+# kit carries nothing for it. None: a service any machine of its kind may switch on by a feature
+# alone (a synth's or effect's audio snapshots, a synth's track stage, the device identity), which
+# every site kit lacking it carries.
 VARIANT_DEFINES = {KIT_CONTROLS_DEFINE: 'drums', MODEL_EDIT_DEFINE: 'drums'}
-VARIANT_SERVICES = {'played_pad': 'drums', 'kit_controls': 'drums', 'amp_envelope': 'drums', 'track_instrument': 'players'}
+VARIANT_SERVICES = {'played_pad': 'drums', 'kit_controls': 'drums', 'amp_envelope': 'drums', 'track_instrument': 'players',
+                    'telemetry': None, 'track_stage': None, 'track_call': None, 'device_identity': None,
+                    'parameter_receive': None}
 # The define a build linking a service compiles its SDK units with (sdk_unit_defines: an
 # ampEnvelope kit is a kitControls one).
 SERVICE_DEFINES = {'kit_controls': KIT_CONTROLS_DEFINE, 'amp_envelope': KIT_CONTROLS_DEFINE}
@@ -388,11 +392,11 @@ DEFINE_ORDER = (KIT_CONTROLS_DEFINE, MODEL_EDIT_DEFINE, MASTER_SHARED_DEFINE)
 
 def carried_variants(profile, machines):
     """What a site kit of `machines` carries variants for: the VARIANT_SERVICES and
-    VARIANT_DEFINES its build lacks while linking the service each goes with, and the
+    VARIANT_DEFINES its build lacks while linking the service each goes with (if any), and the
     HEADER_SHAPES headers its machines do not include (shared_build)."""
     build = shared_build(profile, machines)
-    carried = dict(services=[s for s in sorted(VARIANT_SERVICES)
-                             if s not in build['services'] and VARIANT_SERVICES[s] in build['services']],
+    carried = dict(services=[s for s in sorted(VARIANT_SERVICES) if s not in build['services'] and
+                             (VARIANT_SERVICES[s] is None or VARIANT_SERVICES[s] in build['services'])],
                    defines=[d for d in DEFINE_ORDER if d in VARIANT_DEFINES and d not in build['defines'] and
                             VARIANT_DEFINES[d] in build['services']],
                    headers=[h for h in sorted(HEADER_SHAPES) if h not in build['headers']])
@@ -424,15 +428,17 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
     (the native build's, by name), compiled as compile_collection would compile it there, and
     the SDK units those services add. Machines' own objects never differ (own_unit_defines).
     Each is listed once with every build it belongs to: its SDK unit defines and the headers
-    that reshape it (HEADER_SHAPES). Also: the
-    arithmetic runtime members they need beyond the kit's, the fallbacks of the services they
-    add (service_fallbacks) and the link order of every SDK object such a build may link.
+    that reshape it (HEADER_SHAPES). Also: every reviewed arithmetic runtime member beyond the
+    kit's (runtime.MEMBERS), which a pack machine's own objects or these may need and a link takes
+    only when they do (runtime.select); the fallbacks each service they add brings
+    (carried_fallbacks) and the link order of every SDK object such a build may link.
     Units are compiled only where their preprocessed text differs from the site's, and each
     such unit is rebuilt for the site too, which must give the native build's object back."""
     carried = carried_variants(profile, machines)
-    if not any(carried.values()):
-        return None
     directory, gcc = Path(directory), compiler_paths(compiler)
+    members = carried_runtime(gcc, objects)
+    if not any(carried.values()) and not members:
+        return None
     site = shared_build(profile, machines)
     site_services, linked = set(site['services']), linked_extensions(machines)
     chosen_sources = unit_sources(machines, profile)
@@ -517,27 +523,53 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
                          for extra in _subsets(carried['defines'])}
                 require(len(texts) == 1, f'{path} differs between the kit variants, which do not carry its objects')
     entries = list(found.values())
-    # The arithmetic runtime members their objects need beyond the kit's.
+    # The arithmetic runtime members, which a link selects lazily as a native build does.
+    entries += [dict(name=name, owner=None, runtime=True, data=data) for name, data in members.items()]
     inputs = list(objects.values()) + [e['data'] for e in entries]
-    if entries and runtime.needs_runtime(inputs, definitions):
-        require(gcc['runtime'] is not None, 'This compiler profile has no authenticated arithmetic runtime')
-        archive = runtime.archive_members(read(gcc['runtime']))
-        candidates = {name: runtime.normalize_member(data) for name, data in archive.items()
-                      if name.endswith('.o') and name[:-2] in runtime.MEMBERS}
-        for member in runtime.select(inputs, candidates, definitions):
-            if runtime.object_name(member) not in objects:
-                entries.append(dict(name=runtime.object_name(member), owner=None, runtime=True, data=candidates[member]))
+    require(not runtime.needs_runtime(inputs, definitions) or gcc['runtime'] is not None,
+            'This compiler profile has no authenticated arithmetic runtime')
     every = site_services | set(carried['services'])
     order = [name for name, _m, _step in sdk_plan(every, unit_headers(site['headers']), linked, master_shared(machines))]
     # The SDK's objects ('sdk' is a reserved machine prefix), its arithmetic runtime aside.
     shared = [name for name in objects if name.startswith('sdk/') and not name.startswith(runtime.PREFIX)]
     require([name for name in order if name in objects] == [name for name in shared if name in order] and
             set(shared) <= set(order), "The kit variants' link order differs from the native build's")
-    base_fallbacks = service_fallbacks(site_services, master_shared(machines))
-    fallbacks = {k: v for k, v in service_fallbacks(every, master_shared(machines)).items() if k not in base_fallbacks}
-    require(set(fallbacks) <= set(carried['services']), 'Unexpected kit variant fallbacks')
+    fallbacks = carried_fallbacks(site_services, carried['services'], master_shared(machines))
     return dict(build=carried, order=order, shapes={h: [f'sdk/{u}.o' for u in units] for h, units in HEADER_SHAPES.items()},
                 serviceFallbacks=fallbacks, objects=entries)
+
+
+def carried_runtime(gcc, objects):
+    """Object name -> bytes of every reviewed arithmetic runtime member (runtime.MEMBERS) of the
+    authenticated archive that `objects` (a kit's, by name) lack; none for a compiler profile
+    without that archive. A site kit carries them so a pack machine's own floating-point or
+    64-bit arithmetic links as a native build of the site's collection with it links it: the
+    link takes a member only when an object needs it (runtime.select, builder/core.mjs
+    selectRuntime), so a selection that needs none links none of them."""
+    if gcc['runtime'] is None:
+        return {}
+    archive = runtime.archive_members(read(gcc['runtime']))
+    return {runtime.object_name(name): runtime.normalize_member(data) for name, data in sorted(archive.items())
+            if name.endswith('.o') and name[:-2] in runtime.MEMBERS and runtime.object_name(name) not in objects}
+
+
+def carried_fallbacks(site, carried, shared=False):
+    """What each carried service adds to service_fallbacks of a site linking `site`: {carried service:
+    {service: {entry point: fallback}}}, which the builder adds for each it links (builder/core.mjs
+    variantKit). Their union for any set of carried services is service_fallbacks of the site with them."""
+    base = service_fallbacks(set(site), shared)
+    added = {}
+    for service in carried:
+        whole = service_fallbacks(set(site) | {service}, shared)
+        added[service] = {k: {s: f for s, f in v.items() if s not in base.get(k, {})} for k, v in whole.items()}
+        added[service] = {k: v for k, v in added[service].items() if v}
+    for chosen in _subsets(list(carried)):
+        merged = {k: dict(v) for k, v in base.items()}
+        for service in chosen:
+            for k, v in added[service].items():
+                merged.setdefault(k, {}).update(v)
+        require(merged == service_fallbacks(set(site) | set(chosen), shared), 'Unexpected kit variant fallbacks')
+    return {s: v for s, v in added.items() if v}
 
 
 def host_units(m):
