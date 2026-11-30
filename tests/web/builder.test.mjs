@@ -6,7 +6,8 @@ import {createServer, build} from 'vite';
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {outsideCheckout} from '../../vite.config.mjs';
+import {createHash} from 'node:crypto';
+import {listedPacks, outsideCheckout} from '../../vite.config.mjs';
 
 // CI never consumes a developer's local collection or private inputs.
 process.env.OPEN_XY_KIT = '';
@@ -51,6 +52,20 @@ test('dev server serves browser sources and rejects private paths and writes', a
     }
     assert.equal((await fetch(url+'/style.css',{method:'POST',body:'x'})).status,405);
   } finally { await server.close(); }
+});
+test('a site publishes the sealed packs its kit lists, exactly as listed, and nothing for a kit without them', async () => {
+  assert.deepEqual(listedPacks(null), []);
+  assert.deepEqual(listedPacks(JSON.stringify({version:'0.0.7'})), []);
+  const directory = await mkdtemp(join(tmpdir(),'open-xy-packs-'));
+  try {
+    const bytes = Buffer.from('sealed pack');
+    await writeFile(join(directory,'example.zip'), bytes);
+    const kit = JSON.stringify({packs:[{url:'packs/example.zip', sha256:createHash('sha256').update(bytes).digest('hex'), release:'0.0.7'}]});
+    assert.throws(() => listedPacks(kit), /OPEN_XY_PACKS/);
+    assert.deepEqual(listedPacks(kit, directory), [{fileName:'packs/example.zip', source:bytes}]);
+    await writeFile(join(directory,'example.zip'), 'changed');
+    assert.throws(() => listedPacks(kit, directory), /differs from the kit's listing/);
+  } finally { await rm(directory,{recursive:true,force:true}); }
 });
 test('public UI build works without a collection; release build requires one', async () => {
   const directory = await mkdtemp(join(tmpdir(),'open-xy-web-'));

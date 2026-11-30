@@ -367,6 +367,7 @@ Domains & Routes → Add → Custom Domain**; see the
 To distribute custom machines for import into the site's catalog, see
 [machine packs](catalog.md#import-custom-machines). They are exported with
 `--personal --machine-pack` and pass the same native and browser checks as a personal kit.
+With `--seal`, the pack is written only [sealed](catalog.md#sealed-machine-packs).
 
 With the [pinned native tools](build.md) and Clang++ for wasm32:
 

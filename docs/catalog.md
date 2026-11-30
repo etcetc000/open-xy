@@ -204,6 +204,71 @@ device recovery. The format is a single stored `machines.json` entry in ZIP,
 identified as `opxy-machine-pack/2`; use the exporter rather than assembling it
 by hand.
 
+### Sealed machine packs
+
+SDK 1.33. A sealed machine pack is a machine pack whose contents are encrypted
+and unlocked in the browser by a file the person already owns. The builder
+lists the pack's machines in the normal machine list, greyed out and not selectable,
+with the unlock file's label. Once someone drops that file on one of them, the
+pack imports exactly as an ordinary machine pack does (same release rule, same
+checks), and its machines can be selected.
+
+**This is an ownership check, not DRM.** Anyone holding the unlock file can
+unlock the pack. Once unlocked, the machines exist in that browser's memory, as
+any imported pack's do, and someone determined can copy them out. Use it to ask
+for the file, not to protect secrets.
+
+Export one as a machine pack, adding the unlock file and a label that tells
+people which file to drop:
+
+```sh
+python sdk.py kit --personal --machine-pack --seal <unlock-file> --seal-label "your license file" --collection local/catalog/collection.json --extension extensions/cpu --machine ../mymachine --stock-os <stock-1.2.1>/os.ldr --out <external-builds>/sealed-pack-001
+```
+
+`--seal-title` names the pack (by default, its machines' names) and
+`--seal-author` adds an author to its listing. The exporter reads the unlock
+file once to take its SHA-256, and never copies the file or its digest into
+the output. It writes only `sealed-machines.zip`, not `machines.zip`. Share only
+that file: the rest of the output directory, the kit included, holds your
+machines unsealed. Sealing runs in Python without packages, at about half a
+megabyte a second.
+
+The format is a single stored `sealed.json` entry in ZIP, identified as
+`opxy-sealed-pack/1`:
+
+| Key | Meaning |
+|---|---|
+| `title` | The pack's name, up to 80 characters |
+| `machines` | Its machines' `id`, `name`, `author`, `kind` and `description`, which the builder lists before unlocking; they must match the pack's machines |
+| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters) and the key `salt` (base64) |
+| `cipher` | `"AES-256-GCM"` |
+| `iv` | The 12-byte AES-GCM IV (base64) |
+| `payload` | The pack's `machines.zip` bytes, encrypted, followed by the 16-byte tag (base64) |
+
+The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
+the salt, and `opxy-sealed-pack/1` as info. Every key except `iv` and
+`payload`, as canonical JSON (sorted keys, no spaces), is the cipher's
+additional data. The browser derives the key and decrypts with WebCrypto only. A
+wrong file, a changed payload and a changed listing all fail the tag, and the
+builder says "This file does not unlock the pack." Text in the listing is
+printable: no control characters.
+
+A sealed ZIP can be imported with **Import machines ZIP**, which lists its
+machines locked. The site can also list sealed packs itself, in
+`catalog/packs.json`:
+
+```json
+{"schema": 1, "packs": [{"url": "packs/example.zip", "sha256": "<64 hex digits>", "release": "0.0.7"}]}
+```
+
+Each pack is listed for the one site release it was exported for. A release's
+kit carries only its own packs, at most 16. The site publishes each file at its
+`url` beside itself (`sdk.py release --packs <folder>`), and the builder fetches
+it from there, checks its SHA-256 and lists its machines locked. A pack that is
+missing or changed is left out. The list in this repository is empty. A site or
+kit whose list has no packs for its release is built exactly as before. After a
+reload, a listed pack is locked again: drop the unlock file again.
+
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
 `extension`, `path` is the extension's folder, and there is no `cpu` record

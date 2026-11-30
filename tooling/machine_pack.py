@@ -2,16 +2,17 @@
 import base64
 import json
 from pathlib import Path
-import zipfile
 
+from . import sealed_pack
 from .formats import require, sha
+from .sealed_pack import archive
 
 
 MAX_PACK_BYTES = 64 * 1024 * 1024
 FORMAT = 'opxy-machine-pack/2'
 
 
-def write(kit, output, notices=None):
+def write(kit, output, notices=None, seal=None):
     """Called only after the kit's native/browser verification completes.
 
     A pack carries only its custom machines (the kit's personal ones, of any kind) and
@@ -21,7 +22,8 @@ def write(kit, output, notices=None):
     built with every service, define and header-tied unit the pack's machines use, or its
     kit carries them built so (builder/core.mjs importMachinePack, variant_build).
     `notices` are the custom machines' own (the site's kit already holds the rest);
-    by default the kit's.
+    by default the kit's. With `seal` (tooling.sealed_pack.seal's keywords: unlock, label, title,
+    author), the pack is written only sealed, as sealed-machines.zip.
     """
     machines = [m for m in kit['machines'] if m['origin'] == 'personal']
     require(machines, 'A machine pack needs at least one custom machine')
@@ -39,11 +41,13 @@ def write(kit, output, notices=None):
                 notices=kit['notices'] if notices is None else notices)
     data = json.dumps(pack, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     require(len(data) + 124 <= MAX_PACK_BYTES, 'Machine pack exceeds 64 MiB')
-    path = Path(output) / 'machines.zip'
     # One stored entry: bounded parsing in the browser, no archive extraction.
-    with zipfile.ZipFile(path, 'x', compression=zipfile.ZIP_STORED) as archive:
-        info = zipfile.ZipInfo('machines.json', date_time=(1980, 1, 1, 0, 0, 0))
-        archive.writestr(info, data)
+    data = archive('machines.json', data)
+    if seal is not None:
+        data = sealed_pack.seal(data, **seal)
+    path = Path(output) / (sealed_pack.FILE_NAME if seal is not None else 'machines.zip')
+    with open(path, 'xb') as out:
+        out.write(data)
     return path
 
 

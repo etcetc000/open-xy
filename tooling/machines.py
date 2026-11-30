@@ -104,7 +104,10 @@ PLAYER_DRAWING_SDK = (1, 26)
 # opxy/device_identity.hpp; DEVICE_IDENTITY_SDK in definitions.py).
 # 1.31 makes a note player's track instrument opt-in: Controls.instrument exists only for a
 # player declaring resources.trackInstrument (TRACK_INSTRUMENT_SDK in definitions.py).
-SDK_VERSION = (1, 31)
+# 1.33 adds sealed machine packs (tooling/sealed_pack.py): a machine pack exported sealed, which the
+# builder lists locked and unlocks with a file its user owns. No machine API changes. A renumber
+# changes this line, SDK_VERSION and the "1.33" text of docs/catalog.md.
+SDK_VERSION = (1, 33)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}

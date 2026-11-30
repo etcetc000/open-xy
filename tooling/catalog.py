@@ -31,6 +31,11 @@ from .pipeline import NO_WINDOW, ROOT
 
 CATALOG = ROOT / 'catalog/machines.json'
 EXTENSION_CATALOG = ROOT / 'catalog/extensions.json'
+# Sealed machine packs the site lists (tooling/sealed_pack.py), each for one site release.
+PACK_CATALOG = ROOT / 'catalog/packs.json'
+PACK_URL = re.compile(r'^packs/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.zip$')
+PACK_RELEASE = re.compile(r'^\d+\.\d+\.\d+$')
+MAX_LISTED_PACKS = 16
 # Each catalog file's list and the kinds its entries may have.
 KINDS = {'machines': ('synth', 'drum', 'sample', 'effect', 'player'), 'extensions': ('extension',)}
 # Fetched machine sources: third-party code, never firmware, so it may live in local/.
@@ -267,6 +272,34 @@ def load_extensions(path=EXTENSION_CATALOG):
     return validate(json.loads(path.read_text(encoding='utf-8')), 'extensions') if path.exists() else []
 
 
+def load_packs(path=PACK_CATALOG):
+    """The sealed packs the site lists: each a file published beside the site (`url`, under packs/), its
+    SHA-256 and the site release it was exported for. None before the list exists."""
+    path = Path(path)
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and set(value) == {'schema', 'packs'} and value['schema'] == 1 and
+            isinstance(value['packs'], list), 'catalog/packs.json must be {"schema": 1, "packs": [...]}')
+    packs = value['packs']
+    for entry in packs:
+        require(isinstance(entry, dict) and set(entry) == {'url', 'sha256', 'release'} and
+                isinstance(entry['url'], str) and PACK_URL.match(entry['url']) and
+                isinstance(entry['sha256'], str) and re.fullmatch('[a-f0-9]{64}', entry['sha256']) and
+                isinstance(entry['release'], str) and PACK_RELEASE.match(entry['release']),
+                'A listed sealed pack is {"url": "packs/<name>.zip", "sha256": <64 hex>, "release": "<x.y.z>"}')
+    for release in {e['release'] for e in packs}:
+        listed = [e for e in packs if e['release'] == release]
+        require(len(listed) <= MAX_LISTED_PACKS, f'At most {MAX_LISTED_PACKS} sealed packs per release')
+        require(len({e['url'] for e in listed}) == len(listed), f'Release {release} lists a sealed pack twice')
+    return packs
+
+
+def release_packs(version, path=PACK_CATALOG):
+    """The listed sealed packs exported for this site release, as its kit lists them (core.mjs openKit)."""
+    return [dict(e) for e in load_packs(path) if e['release'] == version]
+
+
 # Remote machine repositories are public: never ask for credentials, which would
 # wait invisibly for input, and check files out exactly as committed on every host.
 GIT_ENVIRONMENT = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
@@ -429,6 +462,7 @@ def main(argv=None):
                         print(f"NOTE: {entry['id']}: {labelled}")
                 print(f'PASS: {len(entries)} {listed[:-1]} entr{"y" if len(entries) == 1 else "ies"}; '
                       'IDs are unique.')
+            print(f'PASS: {len(load_packs())} listed sealed pack(s).')
             return 0
         found, tested = {}, {}
         for listed, path, entries in catalogs:

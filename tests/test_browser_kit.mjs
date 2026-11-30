@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, readPackFile, readSealedPack, unlockSealedPack, lockedMachines, SEALED_PACK_FORMAT, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes.
@@ -102,6 +102,124 @@ test('machine ZIP adds several selectable machines without changing the base kit
   // Its objects follow the site's machines' and come before the SDK's, as a native build links them.
   assert.deepEqual(candidate.objects.map(o => o.name),
     ['a/voice.o', 'custom/voice.o', 'another/voice.o', 'sdk/memory.o', 'sdk/startup.o']);
+});
+
+// A sealed pack as tooling/sealed_pack.py seals one, here with WebCrypto (tests/test_sealed_pack.py
+// checks that both write the same payload). `machines` replaces the listing; `edit` changes the
+// written sealed.json after sealing.
+const b64 = bytes => Buffer.from(bytes).toString('base64');
+const sortedJson = value => JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
+async function sealPack(packZip, unlock, {title = 'Pack', label = 'your unlock file', author = '', machines, version,
+  salt = new Uint8Array(32).fill(7), iv = new Uint8Array(12).fill(9), edit = s => s} = {}) {
+  const pack = readMachinePack(packZip);
+  const listing = machines ?? pack.machines.map(m => ({id:m.id, name:m.name, author, kind:m.kind, description:m.description}));
+  const header = {format:version ?? SEALED_PACK_FORMAT, title, machines:listing, unlock:{kind:'file-sha256', label, salt:b64(salt)},
+    cipher:'AES-256-GCM'};
+  const subtle = crypto.subtle;
+  const ikm = await subtle.importKey('raw', await subtle.digest('SHA-256', unlock), 'HKDF', false, ['deriveKey']);
+  const key = await subtle.deriveKey({name:'HKDF', hash:'SHA-256', salt, info:new TextEncoder().encode(SEALED_PACK_FORMAT)},
+    ikm, {name:'AES-GCM', length:256}, false, ['encrypt']);
+  const payload = new Uint8Array(await subtle.encrypt({name:'AES-GCM', iv, additionalData:new TextEncoder().encode(sortedJson(header))},
+    key, packZip));
+  const sealed = edit({...header, iv:b64(iv), payload:b64(payload)});
+  return zipFiles({'sealed.json':new TextEncoder().encode(JSON.stringify(sealed))});
+}
+const packZip = pack => zipFiles({'machines.json':new TextEncoder().encode(JSON.stringify(pack))});
+const UNLOCK = new TextEncoder().encode('a file its user owns');
+
+test('a sealed pack unlocks into exactly the pack it sealed, which links as the plain pack does', async () => {
+  const {base, pack} = await packFixture(), plain = packZip(pack);
+  const file = readPackFile(await sealPack(plain, UNLOCK));
+  assert.equal(file.pack, undefined);
+  assert.deepEqual(file.sealed.machines.map(m => m.id), ['custom', 'another']);
+  assert.equal(readPackFile(plain).sealed, undefined);
+  const unlocked = await unlockSealedPack(file.sealed, UNLOCK);
+  assert.deepEqual(unlocked, readMachinePack(plain));
+  const viaPlain = await importMachinePack(base, readMachinePack(plain)), viaSealed = await importMachinePack(base, unlocked);
+  const layout = {a:{engine:34, page:82}, custom:{engine:75, page:105}, another:{engine:76, page:106}};
+  // The same image either way.
+  assert.deepEqual(linkKit(viaSealed, ['a', 'custom', 'another'], layout), linkKit(viaPlain, ['a', 'custom', 'another'], layout));
+});
+
+test('a wrong file, a changed payload or a changed listing does not unlock a sealed pack', async () => {
+  const {pack} = await packFixture(), plain = packZip(pack);
+  const sealed = readSealedPack(await sealPack(plain, UNLOCK));
+  await assert.rejects(unlockSealedPack(sealed, new TextEncoder().encode('another file')), /^Error: This file does not unlock the pack\.$/);
+  await assert.rejects(unlockSealedPack(sealed, new Uint8Array(0)), /Choose the file that unlocks this pack/);
+  const flip = (text, at) => { const bytes = Buffer.from(text, 'base64'); bytes[at] ^= 1; return bytes.toString('base64'); };
+  for (const edit of [s => ({...s, payload:flip(s.payload, 0)}), s => ({...s, payload:flip(s.payload, Buffer.from(s.payload, 'base64').length - 1)}),
+    s => ({...s, iv:flip(s.iv, 3)}), s => ({...s, title:'Other'}), s => ({...s, unlock:{...s.unlock, label:'another file'}}),
+    s => ({...s, unlock:{...s.unlock, salt:flip(s.unlock.salt, 5)}}),
+    s => ({...s, machines:s.machines.map((m, i) => i ? m : {...m, name:'Renamed'})}),
+    s => ({...s, machines:s.machines.map(m => ({...m, author:'Someone'}))}),
+    s => ({...s, machines:[...s.machines].reverse()})]) {
+    const changed = readPackFile(await sealPack(plain, UNLOCK, {edit})).sealed;
+    await assert.rejects(unlockSealedPack(changed, UNLOCK), /^Error: This file does not unlock the pack\.$/, edit.toString());
+  }
+});
+
+test('a sealed listing must be its machines\', and a sealed pack from another release does not import', async () => {
+  const {base, pack} = await packFixture();
+  const listing = pack.machines.map(m => ({id:m.id, name:m.name, author:'', kind:m.kind, description:m.description}));
+  for (const machines of [listing.slice(1), listing.map((m, i) => i ? m : {...m, name:'Other'}),
+    [...listing].reverse(), listing.map(m => ({...m, kind:'effect'}))]) {
+    const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK, {machines}));
+    await assert.rejects(unlockSealedPack(sealed, UNLOCK), /listing does not match its machines/);
+  }
+  // The importer's release rule, as for any machine pack.
+  const earlier = readSealedPack(await sealPack(packZip({...pack, version:'0.0.1'}), UNLOCK));
+  const unlocked = await unlockSealedPack(earlier, UNLOCK);
+  await assert.rejects(importMachinePack(base, unlocked), /different Open-XY release or SDK revision/);
+  await assert.rejects(async () => readSealedPack(await sealPack(packZip(pack), UNLOCK, {version:'opxy-sealed-pack/2'})),
+    /different Open-XY release/);
+});
+
+test('sealed listings are bounded, printable and complete', async () => {
+  const {pack} = await packFixture(), plain = packZip(pack);
+  // Characters beyond the BMP are one each, as the exporter counts them.
+  readSealedPack(await sealPack(plain, UNLOCK, {title:'\u{1F3B9}'.repeat(80)}));
+  for (const edit of [s => ({...s, extra:1}), s => ({...s, cipher:'AES-128-GCM'}), s => ({...s, title:''}),
+    s => ({...s, title:'a\nb'}), s => ({...s, title:'x'.repeat(81)}), s => ({...s, title:'\ud800'}),
+    s => ({...s, unlock:{...s.unlock, kind:'password'}}), s => ({...s, unlock:{...s.unlock, extra:1}}),
+    s => ({...s, unlock:{...s.unlock, label:''}}), s => ({...s, unlock:{...s.unlock, salt:b64(new Uint8Array(8))}}),
+    s => ({...s, iv:b64(new Uint8Array(16))}), s => ({...s, iv:'not base64'}), s => ({...s, payload:b64(new Uint8Array(16))}),
+    s => ({...s, machines:[]}), s => ({...s, machines:[s.machines[0], s.machines[0]]}),
+    s => ({...s, machines:s.machines.map(m => ({...m, id:'Bad'}))}), s => ({...s, machines:s.machines.map(m => ({...m, kind:'aux'}))}),
+    s => ({...s, machines:s.machines.map(m => ({...m, name:''}))}), s => ({...s, machines:s.machines.map(m => ({...m, extra:1}))}),
+    s => ({...s, machines:s.machines.map(m => ({...m, description:'\u0007'}))})]) {
+    await assert.rejects(async () => readSealedPack(await sealPack(plain, UNLOCK, {edit})),
+      /Unsupported sealed machine pack|Invalid sealed machine listing/, edit.toString());
+  }
+});
+
+test('locked machines are listed but not selectable until their pack is unlocked', async () => {
+  const {base, pack} = await packFixture();
+  const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK, {author:'Maker'}));
+  const site = await openKit(base), packs = [{sealed}];
+  assert.deepEqual(lockedMachines(packs, site.machines).map(({m}) => m.id), ['another', 'custom']);
+  assert.deepEqual(lockedMachines(packs, site.machines, {kind:'effect'}), []);
+  assert.deepEqual(lockedMachines(packs, site.machines, {favoritesOnly:true}), []);
+  assert.deepEqual(lockedMachines(packs, site.machines, {query:'another'}).map(({m}) => m.id), ['another']);
+  // The site's own collection holds neither: no selection, saved or linked, can include them.
+  assert.throws(() => linkKit(site, ['a', 'custom']), /Choose each machine once/);
+  assert.deepEqual(readSelection(site, {format:'opxy-selection/1', profile:site.profile.id, selected:['a', 'custom'],
+    extensions:[]}).selected, ['a']);
+  const unlocked = await importMachinePack(base, await unlockSealedPack(sealed, UNLOCK));
+  assert.deepEqual(lockedMachines(packs, unlocked.machines), []);
+  assert.ok(linkKit(unlocked, ['a', 'custom']).globals.has('custom_record'));
+});
+
+test('a kit lists sealed packs only for its own release, and a kit without them is unchanged', async () => {
+  const {base} = await packFixture();
+  const entry = {url:'packs/example.zip', sha256:'a'.repeat(64), release:base.version};
+  assert.equal((await openKit(base)).packs, undefined);
+  assert.deepEqual((await openKit({...base, packs:[entry]})).packs, [entry]);
+  for (const packs of [[], [{...entry, release:'0.0.1'}], [{...entry, url:'https://example.com/packs/example.zip'}],
+    [{...entry, url:'packs/../kit.json'}], [{...entry, sha256:'A'.repeat(64)}], [{...entry, extra:1}], [entry, entry],
+    Array.from({length:17}, (_, i) => ({...entry, url:`packs/p${i}.zip`}))]) {
+    await assert.rejects(openKit({...base, packs}), /Invalid sealed pack listing/, JSON.stringify(packs).slice(0, 80));
+  }
 });
 
 test('machine packs reject catalog replacement, runtime changes and malformed imported machines atomically', async () => {

@@ -66,6 +66,8 @@ def main(argv=None):
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
+    parser.add_argument('--packs', type=Path,
+                        help='the folder holding the sealed packs catalog/packs.json lists for this release')
     args = parser.parse_args(argv)
     try:
         require(args.deploy or not args.dry_run, '--dry-run checks a deployment: name it with --deploy')
@@ -93,6 +95,9 @@ def main(argv=None):
             # The builder's own tests, then the release site built around this kit.
             run(['npm', 'run', 'test:web'], shell=os.name == 'nt')
             environment = dict(os.environ, OPEN_XY_KIT=str(kit / 'kit.json'), OPEN_XY_OUT_DIR=str(out / 'site'))
+            # Listed sealed packs are published beside the site (vite.config.mjs listedPacks).
+            if args.packs:
+                environment['OPEN_XY_PACKS'] = str(args.packs.resolve())
             run(['node', 'tools/deploy_cloudflare.mjs', *options, *(['--dry-run'] if args.dry_run else [])],
                 env=environment)
             print(('Checked, not published: ' if args.dry_run else 'Published: ') +

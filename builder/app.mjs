@@ -78,6 +78,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   let kit, stock, catalog, selected = [], selectedExtensions = [], extensionSettings = {}, inspected, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // The site's own collection, opened and as exported, which an imported machine pack extends.
   let baseKit, baseSource, packTicket = 0;
+  // Sealed packs, listed by the site (kit.packs) or imported as a file: {sealed, digest}. Their
+  // machines show locked, never selectable, until the file that unlocks them is dropped (unlockSealed).
+  let sealedPacks = [];
   // The settings chosen for the selected extensions' capabilities: the link (a unit capability
   // chooses objects) and the OS edits both take them.
   const capabilitySettings = extensions => Object.fromEntries(Object.entries(extensionSettings).filter(([c]) =>
@@ -792,6 +795,37 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
       row.append(label, glyph, button, star); $('machines').append(row);
     });
+    // Sealed packs' machines, locked: listed as the filters find them, never selectable or
+    // inspected. Once unlocked they are the collection's own (useMachineCollection), so not here.
+    for (const {pack, m} of core.lockedMachines(sealedPacks, kit.machines, browsing)) {
+      const row = node('article', undefined, 'machine locked');
+      row.dataset.origin = 'sealed';
+      const label = node('label'), input = node('input'); input.type = 'checkbox'; input.disabled = true;
+      input.setAttribute('aria-label', m.name + ' is locked'); label.append(input);
+      const info = node('div', undefined, 'machine-locked-info');
+      const name = node('span', m.name, 'machine-name');
+      if (m.author) name.append(' ', node('span', '(' + m.author + ')', 'machine-author'));
+      info.append(name, node('span', m.description, 'machine-desc'));
+      const meta = node('span', undefined, 'machine-meta');
+      meta.append(node('span', {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'}[m.kind]),
+        node('span', 'Locked', 'machine-origin'));
+      info.append(meta, node('span', 'Drop ' + pack.sealed.unlock.label + ' here to unlock ' + pack.sealed.title + '.',
+        'machine-unlock-prompt'));
+      const file = node('input'); file.type = 'file'; file.hidden = true;
+      file.onchange = e => { const chosen = e.target.files[0]; e.target.value = ''; if (chosen) unlockSealed(pack, chosen); };
+      const unlock = node('button', 'Unlock', 'machine-unlock'); unlock.type = 'button';
+      unlock.setAttribute('aria-label', 'Choose ' + pack.sealed.unlock.label + ' to unlock ' + m.name);
+      unlock.onclick = () => file.click();
+      row.ondragover = e => e.preventDefault();
+      row.ondrop = e => {
+        e.preventDefault();
+        const dropped = e.dataTransfer?.files?.[0];
+        if (dropped) unlockSealed(pack, dropped);
+      };
+      const glyph = node('span', undefined, 'machine-icon');
+      glyph.append(visuals.icon(m.kind));
+      row.append(label, glyph, info, unlock, file); $('machines').append(row);
+    }
   }
   function selectionNames() {
     return [...kit.machines.filter(m => selected.includes(m.id)),
@@ -966,13 +1000,59 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     inspect(kit.machines.some(m => m.id === inspected) ? inspected : kit.machines[0].id);
     $('remove-machine-pack').hidden = kit === baseKit;
   }
+  // A sealed pack, listed once per file: its machines show locked until unlocked.
+  function addSealedPack(sealed, digest) {
+    if (!sealedPacks.some(p => p.digest === digest)) sealedPacks = [...sealedPacks, {sealed, digest}];
+    renderMachines();
+  }
+  // The site's listed sealed packs, fetched beside it; one that is missing or changed is left out.
+  async function listSealedPacks(listing, collection) {
+    for (const entry of listing ?? []) {
+      try {
+        const response = await fetch(new URL(entry.url, document.baseURI), {cache:'no-cache'});
+        core.requireThat(response.ok, 'unavailable');
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        core.requireThat(bytes.length <= core.MACHINE_PACK_LIMIT && await core.sha256(bytes) === entry.sha256, 'changed');
+        const {sealed} = core.readPackFile(bytes);
+        core.requireThat(sealed, 'not a sealed pack');
+        if (collection !== baseKit) return;
+        addSealedPack(sealed, entry.sha256);
+      } catch (error) {
+        console.warn('open-xy: sealed pack ' + entry.url + ' is not listed: ' + (error.message || error));
+      }
+    }
+  }
+  // The file a person drops is read here only: its digest makes the key (core.unlockSealedPack).
+  // The unlocked pack imports as any machine pack does, replacing an imported one.
+  async function unlockSealed(pack, file) {
+    if (!baseKit || builderPreview || !acknowledged) return;
+    const current = ++packTicket, base = baseKit;
+    $('machine-pack-result').textContent = 'Unlocking ' + pack.sealed.title + '…';
+    try {
+      const unlocked = await core.unlockSealedPack(pack.sealed, await readBounded(file, core.MACHINE_PACK_LIMIT));
+      const candidate = await core.importMachinePack(baseSource, unlocked);
+      if (current !== packTicket || base !== baseKit || builderPreview || !acknowledged) return;
+      useMachineCollection(candidate);
+      const count = candidate.machines.length - baseKit.machines.length;
+      $('machine-pack-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the catalog. Unlock again after reloading.` + (stock ? ' Choose your OS file again if it was built with other machines, so its selection is recognized.' : '');
+    } catch (error) {
+      if (current === packTicket) $('machine-pack-result').textContent = error.message || String(error);
+    }
+  }
   $('machine-pack').onchange = async e => {
     const file = e.target.files[0]; e.target.value = '';
     if (!file || !baseKit || builderPreview || !acknowledged) return;
     const current = ++packTicket, base = baseKit;
     $('machine-pack-result').textContent = 'Checking ' + file.name + '…';
     try {
-      const pack = core.readMachinePack(await readBounded(file, core.MACHINE_PACK_LIMIT));
+      const bytes = await readBounded(file, core.MACHINE_PACK_LIMIT), {sealed, pack} = core.readPackFile(bytes);
+      if (sealed) {
+        const digest = await core.sha256(bytes);
+        if (current !== packTicket || base !== baseKit) return;
+        addSealedPack(sealed, digest);
+        $('machine-pack-result').textContent = `${sealed.machines.length} sealed ${sealed.machines.length === 1 ? 'machine' : 'machines'} listed, locked. Drop ${sealed.unlock.label} on one to unlock them.`;
+        return;
+      }
       const candidate = await core.importMachinePack(baseSource, pack);
       if (current !== packTicket || base !== baseKit || builderPreview || !acknowledged) return;
       useMachineCollection(candidate);
@@ -1185,8 +1265,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
     invalidate(); stock = null; kit = baseKit = next; baseSource = data;
-    // A new collection drops an imported pack, which extended the previous one.
-    ++packTicket;
+    // A new collection drops an imported pack, which extended the previous one, and its sealed packs.
+    ++packTicket; sealedPacks = [];
     $('remove-machine-pack').hidden = true;
     $('machine-pack-result').textContent = '';
     selectionRemembered = false; selectedExtensions = []; extensionSettings = {}; editedExtensionSettings.clear();
@@ -1220,6 +1300,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('notices').textContent = kit.notices;
     $('notices').closest('details').hidden = false;
     sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(kit.machines[0].id); recalculate();
+    listSealedPacks(kit.packs, kit);
   }
   document.querySelector('.memory-bar').onclick = e => e.currentTarget.classList.toggle('open');
   try {

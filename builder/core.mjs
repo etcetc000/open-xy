@@ -750,6 +750,12 @@ export async function openKit(kit) {
   check(kit.linked === undefined || (Array.isArray(kit.linked) && kit.linked.length > 0 &&
     new Set(kit.linked).size === kit.linked.length && kit.linked.every(id => kit.machines.some(m => m.id === id))),
     'Invalid linked machines');
+  // The sealed packs its catalog lists for this release (tooling.catalog.release_packs), fetched
+  // beside the site; a kit that lists none has no key.
+  check(kit.packs === undefined || Array.isArray(kit.packs) && kit.packs.length > 0 && kit.packs.length <= 16 &&
+    kit.packs.every(p => p && Object.keys(p).sort().join() === 'release,sha256,url' && LISTED_PACK_URL.test(p.url) &&
+      /^[a-f0-9]{64}$/.test(p.sha256) && p.release === kit.version) &&
+    new Set(kit.packs.map(p => p.url)).size === kit.packs.length, 'Invalid sealed pack listing');
   // The bundled stock menu is authenticated where it is used (buildAssets).
   check(typeof kit.stockCatalog === 'string' && kit.stockCatalog.length <= 2 * 1024 ** 2, 'Missing bundled stock menu');
   check(await screenTemplateOk(kit), 'Platform screen template differs from the supported ABI');
@@ -1673,7 +1679,8 @@ function crc32(bytes) {
 
 // SDK packs contain exactly one stored JSON entry. Reject compressed, encrypted,
 // multi-disk, ZIP64, duplicate/traversal entries and trailing data before parsing.
-export function readMachinePack(bytes) {
+export function readMachinePack(bytes) { return readStoredJson(bytes, packFile); }
+function readStoredJson(bytes, packFile) {
   check(bytes instanceof Uint8Array && bytes.length >= 124 && bytes.length <= MACHINE_PACK_LIMIT,
     'Choose an SDK machine ZIP: this file is empty, too small or larger than 64 MiB.');
   const d = view(bytes), u16 = at => d.getUint16(at, true), u32 = at => d.getUint32(at, true);
@@ -1699,6 +1706,93 @@ export function readMachinePack(bytes) {
     check(!['__proto__', 'prototype', 'constructor'].includes(key), 'Invalid machine manifest key');
     return value;
   });
+}
+
+// Sealed machine packs (tooling/sealed_pack.py): one stored sealed.json entry holding a public
+// listing and a machine pack's machines.zip bytes encrypted with AES-256-GCM. The key is
+// HKDF-SHA-256 of the unlock file's SHA-256, with the listing's salt and the format as info; the
+// listing is the cipher's additional data, so a changed listing fails as a wrong file does. The
+// unlock file is read here and never leaves the browser. An ownership check, not DRM: whoever
+// holds the unlock file can unlock, and the unlocked machines are in this browser's memory.
+export const SEALED_PACK_FORMAT = 'opxy-sealed-pack/1';
+const sealedFile = 'sealed.json';
+// A listed pack's file, published beside the site (tooling.catalog.PACK_URL).
+const LISTED_PACK_URL = /^packs\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.zip$/;
+const SEALED_KEYS = ['cipher', 'format', 'iv', 'machines', 'payload', 'title', 'unlock'];
+const LISTED_KEYS = ['author', 'description', 'id', 'kind', 'name'];
+// Listing text as tooling.sealed_pack.text allows it, in code points: printable, with no lone
+// surrogate, so both sides' canonical JSON agree.
+const listingText = (s, limit, empty = false) => typeof s === 'string' && (empty || s.length > 0) &&
+  [...s].length <= limit && !/[\u0000-\u001f\u007f\ud800-\udfff]/u.test(s);
+const base64Bytes = (s, fewest, most) => {
+  if (typeof s !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) return null;
+  const bytes = decode64(s);
+  return bytes.length >= fewest && bytes.length <= most ? bytes : null;
+};
+
+// A machine ZIP as the importer reads it: a sealed pack ({sealed}) or a machine pack ({pack}).
+export function readPackFile(bytes) {
+  check(bytes instanceof Uint8Array && bytes.length >= 22, 'Choose an SDK machine ZIP: this file is empty, too small or larger than 64 MiB.');
+  const end = bytes.length - 22, d = view(bytes);
+  const central = d.getUint32(end, true) === 0x06054b50 ? d.getUint32(end + 16, true) : -1;
+  const sealed = central >= 0 && central + 46 + sealedFile.length <= end && d.getUint16(central + 28, true) === sealedFile.length &&
+    decoder.decode(bytes.subarray(central + 46, central + 46 + sealedFile.length)) === sealedFile;
+  return sealed ? {sealed:readSealedPack(bytes)} : {pack:readMachinePack(bytes)};
+}
+
+export function readSealedPack(bytes) {
+  const sealed = readStoredJson(bytes, sealedFile);
+  check(sealed && typeof sealed === 'object' && !Array.isArray(sealed) && sealed.format === SEALED_PACK_FORMAT,
+    'This sealed pack comes from a different Open-XY release. Ask its author for one exported with this release.');
+  check(Object.keys(sealed).sort().join() === SEALED_KEYS.join() && sealed.cipher === 'AES-256-GCM' &&
+    listingText(sealed.title, 80) && sealed.unlock && typeof sealed.unlock === 'object' &&
+    Object.keys(sealed.unlock).sort().join() === 'kind,label,salt' && sealed.unlock.kind === 'file-sha256' &&
+    listingText(sealed.unlock.label, 160) && base64Bytes(sealed.unlock.salt, 16, 64) &&
+    base64Bytes(sealed.iv, 12, 12) && base64Bytes(sealed.payload, 17, MACHINE_PACK_LIMIT), 'Unsupported sealed machine pack');
+  check(Array.isArray(sealed.machines) && sealed.machines.length > 0 && sealed.machines.length <= 64 &&
+    sealed.machines.every(m => m && typeof m === 'object' && Object.keys(m).sort().join() === LISTED_KEYS.join() &&
+      MACHINE_ID.test(m.id) && Object.hasOwn(PACK_CONTROLS, m.kind) && listingText(m.name, 80) &&
+      listingText(m.author, 80, true) && listingText(m.description, 160, true)) &&
+    new Set(sealed.machines.map(m => m.id)).size === sealed.machines.length, 'Invalid sealed machine listing');
+  return sealed;
+}
+
+// The machines of sealed packs ({sealed}, as readPackFile reads them) the collection does not
+// hold yet, as the machine list shows them, filtered as it is (browseMachines): locked, so never
+// selectable. Once a pack is unlocked and imported, its machines are the collection's own.
+export function lockedMachines(packs, machines, browsing = {}) {
+  if (browsing.favoritesOnly) return [];
+  const own = new Set(machines.map(m => m.id));
+  return packs.flatMap(pack => browseMachines(pack.sealed.machines.filter(m => !own.has(m.id)),
+    {...browsing, favorites:null}).map(({m}) => ({pack, m})));
+}
+
+// What the cipher authenticates: the listing's canonical JSON (tooling.sealed_pack.additional_data).
+const sealedHeader = sealed => utf8.encode(canonical({format:sealed.format, title:sealed.title, machines:sealed.machines,
+  unlock:sealed.unlock, cipher:sealed.cipher}));
+
+// The machine pack a sealed pack holds, read as an imported machine ZIP is (readMachinePack), for
+// importMachinePack. A wrong file, or changed bytes anywhere in the pack, fails the cipher's tag.
+export async function unlockSealedPack(sealed, file) {
+  check(file instanceof Uint8Array && file.length > 0 && file.length <= MACHINE_PACK_LIMIT,
+    'Choose the file that unlocks this pack: it is empty or larger than 64 MiB.');
+  const subtle = globalThis.crypto.subtle;
+  const ikm = await subtle.importKey('raw', await subtle.digest('SHA-256', file), 'HKDF', false, ['deriveKey']);
+  const key = await subtle.deriveKey({name:'HKDF', hash:'SHA-256', salt:decode64(sealed.unlock.salt),
+    info:utf8.encode(SEALED_PACK_FORMAT)}, ikm, {name:'AES-GCM', length:256}, false, ['decrypt']);
+  let plain;
+  try {
+    plain = new Uint8Array(await subtle.decrypt({name:'AES-GCM', iv:decode64(sealed.iv), additionalData:sealedHeader(sealed),
+      tagLength:128}, key, decode64(sealed.payload)));
+  } catch {
+    throw new Error('This file does not unlock the pack.');
+  }
+  const pack = readMachinePack(plain);
+  // The listing its author's exporter wrote from these machines.
+  check(Array.isArray(pack.machines) && pack.machines.length === sealed.machines.length &&
+    pack.machines.every((m, i) => ['id', 'name', 'kind', 'description'].every(key => m?.[key] === sealed.machines[i][key])),
+    'This sealed pack’s listing does not match its machines.');
+  return pack;
 }
 
 // The keys tooling.browser_kit.machine_entry writes for a custom machine of any kind;

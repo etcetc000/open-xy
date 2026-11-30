@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from .adapters import aux_preset_files, catalog_entry
-from .catalog import official
+from .catalog import official, release_packs
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request
@@ -304,6 +304,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                             document(package / 'analysis/compile-report.json').get('benchmark_sweep', False))
     if variants:
         kit['variants'] = variants
+    list_packs(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
     # Reference validation exercises every subset against GNU ld. Failure leaves
@@ -346,7 +347,7 @@ def write_builder(kit, output):
                'patchFirmware recoverFirmware extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
-               'MACHINE_PACK_LIMIT readMachinePack importMachinePack').split()
+               'MACHINE_PACK_LIMIT readMachinePack importMachinePack readPackFile unlockSealedPack lockedMachines').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
@@ -409,6 +410,16 @@ def write_builder(kit, output):
     (output / 'builder.pending.html').write_text(html.replace('\r\n', '\n'), encoding='utf-8', newline='\n')
 
 
+def list_packs(kit, personal, catalog=None):
+    """The sealed machine packs the site's catalog lists for this release (catalog/packs.json) in its
+    kit; a kit whose catalog lists none is unchanged. A personal kit lists none: packs extend a
+    released site."""
+    listed = [] if personal else release_packs(kit['version'], *([catalog] if catalog else []))
+    if listed:
+        kit['packs'] = listed
+    return kit
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('stock-os', 'out'):
@@ -424,10 +435,20 @@ def main(argv=None):
                         help='a kit for your own collection on any pinned host, without release verification')
     parser.add_argument('--machine-pack', action='store_true',
                         help='also export machines.zip for catalog import (requires --personal)')
+    parser.add_argument('--seal', metavar='FILE',
+                        help='write the machine pack only sealed, as sealed-machines.zip, unlocked by this file, '
+                             'which is read and never copied (requires --machine-pack; docs/catalog.md#sealed-machine-packs)')
+    parser.add_argument('--seal-label', metavar='TEXT', help='what the unlock file is, as the builder asks for it')
+    parser.add_argument('--seal-title', metavar='TEXT', help="the sealed pack's title (default: its machines' names)")
+    parser.add_argument('--seal-author', metavar='TEXT', default='', help='the author its listing shows (default: none)')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
     if args.machine_pack and not args.personal:
         parser.error('--machine-pack requires --personal')
+    if (args.seal or args.seal_label or args.seal_title or args.seal_author) and not args.machine_pack:
+        parser.error('--seal and its options require --machine-pack')
+    if bool(args.seal) != bool(args.seal_label):
+        parser.error('--seal and --seal-label go together')
     try:
         if not args.personal:
             require_release_host()
@@ -440,10 +461,20 @@ def main(argv=None):
         refuse_adapter_capabilities(native.extensions_of(machines))
         catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)
-    except ValueError as error:
+        # The unlock file and listing text, before the long build: only the file's digest is kept.
+        seal = None
+        if args.seal:
+            from . import sealed_pack
+            for value, what in ((args.seal_label, 'label'), (args.seal_title, 'title')):
+                if value is not None:
+                    sealed_pack.text(value, sealed_pack.TEXT_LIMITS[what], what)
+            sealed_pack.text(args.seal_author, sealed_pack.TEXT_LIMITS['author'], 'author', empty=True)
+            seal = dict(unlock=sealed_pack.read_unlock(args.seal), label=args.seal_label, title=args.seal_title,
+                        author=args.seal_author)
+    except (ValueError, OSError) as error:
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     out = fresh_output(args.out, args.overwrite, [args.stock_os, args.stock_content, args.toolchain, args.compiler,
-                                                  *(m.root for m in machines)])
+                                                  *(m.root for m in machines), *([args.seal] if args.seal else [])])
     try:
         package = out / 'source'
         native.build(package, Path(args.toolchain), Path(args.compiler),
@@ -462,13 +493,16 @@ def main(argv=None):
         if args.machine_pack:
             from .machine_pack import write
             custom = {m['id'] for m in kit['machines'] if m['origin'] == 'personal'}
-            write(kit, out, notices([m for m in machines if m.id in custom]))
+            write(kit, out, notices([m for m in machines if m.id in custom]), seal=seal)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
     (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
     print('Browser builder: ' + str(out / 'opxy-builder.html'))
-    if args.machine_pack:
+    if args.seal:
+        print('Sealed machine pack: ' + str(out / 'sealed-machines.zip') + ' (share only this file: the rest of the '
+              'output holds its machines unsealed)')
+    elif args.machine_pack:
         print('Machine pack: ' + str(out / 'machines.zip'))
     if args.personal:
         print('Personal kit: for your own collection and device; published kits come from release verification.')

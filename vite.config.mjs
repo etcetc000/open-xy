@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {existsSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
 import {basename, dirname, posix, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -17,7 +18,7 @@ const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphi
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build']);
+const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build','packs']);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.
@@ -55,10 +56,25 @@ export async function readCollection(path) {
   return JSON.stringify(kit);
 }
 
+// The sealed packs a kit lists (kit.packs, tooling.catalog.release_packs), read from OPEN_XY_PACKS
+// and published beside the site at their url (packs/<name>.zip) exactly as listed. A kit that
+// lists none needs no folder and publishes nothing more.
+export function listedPacks(kit, folder) {
+  const packs = kit ? JSON.parse(kit).packs ?? [] : [];
+  if (!packs.length) return [];
+  if (!folder) throw new Error('This kit lists sealed packs: set OPEN_XY_PACKS to the folder holding them.');
+  return packs.map(({url, sha256}) => {
+    const source = readFileSync(resolve(folder, basename(url)));
+    if (createHash('sha256').update(source).digest('hex') !== sha256) throw new Error(`${url} differs from the kit's listing.`);
+    return {fileName:url, source};
+  });
+}
+
 export default defineConfig(async ({command, mode}) => {
   const env = loadEnv(mode, root, 'OPEN_XY_');
   const configured = process.env.OPEN_XY_KIT ?? env.OPEN_XY_KIT;
   const output = process.env.OPEN_XY_OUT_DIR ?? env.OPEN_XY_OUT_DIR;
+  const packFolder = process.env.OPEN_XY_PACKS ?? env.OPEN_XY_PACKS;
   const kitPath = configured ? resolve(root, configured) : null;
   if (mode === 'release' && !kitPath) throw new Error('OPEN_XY_KIT must identify a verified collection for a release build.');
   let kit = kitPath ? await readCollection(kitPath) : null;
@@ -116,6 +132,16 @@ export default defineConfig(async ({command, mode}) => {
           try { path = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); }
           catch { res.writeHead(400); res.end(); return; }
           if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405); res.end(); return; }
+          let pack = null;
+          // A listed sealed pack, read from OPEN_XY_PACKS as a release build publishes it.
+          if (path.startsWith('/packs/') && kit) {
+            try { pack = listedPacks(kit, packFolder).find(p => '/' + p.fileName === path); }
+            catch (error) { server.config.logger.error(error.message); }
+          }
+          if (pack) {
+            res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
+            res.setHeader('Content-Type','application/zip'); res.end(req.method === 'HEAD' ? undefined : pack.source); return;
+          }
           if (!paths.has(path)) { res.writeHead(404); res.end(); return; }
           // Reject junctions/symlinks for authored files as well.
           const file = browserFiles.includes(path.slice(1)) ? resolve(browserRoot,path.slice(1))
@@ -162,6 +188,7 @@ export default defineConfig(async ({command, mode}) => {
         // entry.mjs decodes the gzip file explicitly; no Content-Encoding override is needed.
         if (!kit) return;
         this.emitFile({type:'asset',fileName:'kit.json.gz',source:gzipSync(kit)});
+        for (const pack of listedPacks(kit, packFolder)) this.emitFile({type:'asset', ...pack});
         const {version} = JSON.parse(kit);
         for (const file of kitModules) this.emitFile({type:'asset',fileName:`sdk/${version}/${file}`,source:readFileSync(resolve(root, file))});
       },
