@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (KIT_CONTROLS_SDK, smoothing_shares, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -85,6 +85,30 @@ def stock_identity(m):
     return dict(native_name=m.native_name, symbol_prefix=m.prefix)
 
 
+def smoothing_values(definition, sdk):
+    """A synth's built-in control smoothing (SDK 1.32, definitions.smoothing_shares): the
+    include, and the loop that smooths `controls` in place with each voice's Words (@SMOOTH@),
+    or an empty dict when no control is smoothed."""
+    shares = smoothing_shares(definition, sdk)
+    if not shares:
+        return {}
+    count = max(i for i, share in enumerate(shares) if share) + 1
+    table = ', '.join(f'{share:#x}' for share in shares[:count])
+    return dict(COUNT=count, INCLUDE='\n#include <opxy/smooth.hpp>', LOOP=(
+        f'        static const opxy::i32 smooth_shares[{count}] = {{{table}}};\n'
+        f'        for (unsigned i = 0; i < {count}; ++i)\n'
+        '            if (smooth_shares[i]) controls[i] = @SMOOTH@[i].glide(controls[i], smooth_shares[i]);\n'))
+
+
+def smoothing_slots(smoothing):
+    """The device voice pool's pieces of the smoothing: each slot's Words, restarted with each note."""
+    if not smoothing:
+        return dict(SMOOTH_INCLUDE='', SMOOTH_SLOT='', SMOOTH_BEGIN='', SMOOTH_RESTART='')
+    restart = 'for (opxy::smooth::Word& word : {}smooth) word.restart();'
+    return dict(SMOOTH_INCLUDE=smoothing['INCLUDE'], SMOOTH_SLOT=f' opxy::smooth::Word smooth[{smoothing["COUNT"]}];',
+                SMOOTH_BEGIN='\n    ' + restart.format('slot.'), SMOOTH_RESTART='\n            ' + restart.format('slot->'))
+
+
 def voice_values(definition):
     resources = definition['resources']
     return dict(NAMESPACE=definition['id'], VOICE_BYTES=resources['voiceBytes'],
@@ -138,8 +162,18 @@ def generate_voice(directory, m, sweep=False, idle=False):
                     '        for (unsigned i = 0; i < opxy::parameter_slots; ++i) controls[i] = stock_controls[i];\n'
                     '        static opxy::i32 shift_kept[kVoices][2];\n'
                     '        shift_words(parameters, controls + opxy::parameter_slots, shift_kept[slot - voices]);\n')
+    from .machines import SDK_VERSION
+    smoothing = smoothing_values(m.definition, getattr(m, 'sdk', SDK_VERSION))
+    if smoothing:
+        # From SDK 1.32 the controls a voice renders with follow the host's words through
+        # opxy::smooth, as stock's synth engines follow theirs: the first eight, in place.
+        if not synth_shift(m.definition):
+            controls = (controls.replace('const opxy::i32* controls', 'const opxy::i32* host_controls', 1) +
+                        '        opxy::i32 controls[opxy::parameter_slots];\n'
+                        '        for (unsigned i = 0; i < opxy::parameter_slots; ++i) controls[i] = host_controls[i];\n')
+        controls += smoothing.pop('LOOP').replace('@SMOOTH@', 'slot->smooth')
     values = dict(voice_values(m.definition), SWEEP_DECLARATIONS=declarations, SWEEP_CONTROLS=controls,
-                  SHIFT_ROW=shift_row,
+                  SHIFT_ROW=shift_row, **smoothing_slots(smoothing),
                   PREFIX=m.prefix, NAME=m.native_name, LABELS=stock_labels(m),
                   CAPACITY=m.definition['resources']['voiceCapacity'])
     values.pop('PEAK')
@@ -610,8 +644,9 @@ void opxy_player_step() {{ drain(); }}
     return destination
 
 
-def generate_voice_preview(directory, definition, *, kind='synth'):
-    """Browser preview voices for a synth or drum definition (curated or local)."""
+def generate_voice_preview(directory, definition, *, kind='synth', sdk=None):
+    """Browser preview voices for a synth or drum definition (curated or local). With the
+    machine's declared SDK, a synth's controls are smoothed as on the device."""
     require(kind in ('synth', 'drum'), 'Browser previews audition synths and drums')
     values = voice_values(validate_definition(definition, kind))
     # A synth with a Shift row renders sixteen words: its eight controls, then the row.
@@ -621,6 +656,17 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
                              if kind == 'drum' else '')
     values['DRUM_KEYS'] = DRUM_KEYS.replace('@NAMESPACE@', values['NAMESPACE']) if kind == 'drum' else ''
     values.update(audio_preview_values(definition, kind))
+    smoothing = smoothing_values(definition, sdk) if kind == 'synth' and sdk else {}
+    if smoothing:
+        values.update(SMOOTH_INCLUDE=smoothing['INCLUDE'],
+                      SMOOTH_STORAGE=f'\nstatic opxy::smooth::Word smooth[8][{smoothing["COUNT"]}];',
+                      SMOOTH_RESTART=' for (opxy::smooth::Word& word : smooth[voice - voices]) word.restart();',
+                      SMOOTH_CONTROLS=(f'    opxy::i32 controls[{values["PARAMETER_COUNT"]}];\n'
+                                       f'    for (unsigned i = 0; i < {values["PARAMETER_COUNT"]}; ++i) controls[i] = parameters[i];\n' +
+                                       smoothing['LOOP'].replace('        ', '    ').replace('@SMOOTH@', 'smooth[voice - voices]') +
+                                       '    parameters = controls;\n'))
+    else:
+        values.update(SMOOTH_INCLUDE='', SMOOTH_STORAGE='', SMOOTH_RESTART='', SMOOTH_CONTROLS='')
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')
 
 

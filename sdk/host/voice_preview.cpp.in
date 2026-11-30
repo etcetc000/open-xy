@@ -1,13 +1,13 @@
 // SDK preview voices and storage for any synth. Never linked into firmware.
 #include "core.h"
-#include "engine.cpp"
+#include "engine.cpp"@SMOOTH_INCLUDE@
 using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
 static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
               "Declared shared size differs from the compiled type");
-static Voice voices[8];
+static Voice voices[8];@SMOOTH_STORAGE@
 static Shared shared;
 @AUDIO_STORAGE@static opxy::u32 owner(Voice* voice) { return static_cast<opxy::u32>(voice - voices) + 1; }
 // A drum kit's previewed model (the harness's Shift / Model control); unused by synths.
@@ -24,11 +24,11 @@ opxy::u32 opxy_output_peak_q31() { return @PEAK@; }
 opxy::u32 opxy_voice_capacity() { return 8; }
 Voice* opxy_voice_state(opxy::u32 index) { return index < 8 ? &voices[index] : nullptr; }
 void opxy_initialize(Voice* voice) { @NAMESPACE@::initialize(*voice, shared, owner(voice)); }
-void opxy_start(Voice* voice) { @NAMESPACE@::start(*voice, shared, owner(voice)); }
+void opxy_start(Voice* voice) { @NAMESPACE@::start(*voice, shared, owner(voice));@SMOOTH_RESTART@ }
 void opxy_release(Voice* voice) { @RELEASE_CALLBACK@ }
 void opxy_destroy(Voice* voice) { @NAMESPACE@::destroy(*voice, shared, owner(voice)); }
 void opxy_preview_model(opxy::u32 model) { drum_model = model; }
 void opxy_render(Voice* voice, opxy::i32* output, const opxy::i32* parameters, const opxy::u32* pitch) {
-    @DRUM_SELECT@@AUDIO_CONTEXT@@NAMESPACE@::render(*voice, shared, owner(voice), output, parameters, pitch@AUDIO_ARGUMENT@);
+@SMOOTH_CONTROLS@    @DRUM_SELECT@@AUDIO_CONTEXT@@NAMESPACE@::render(*voice, shared, owner(voice), output, parameters, pitch@AUDIO_ARGUMENT@);
 }
 @DRUM_KEYS@@AUDIO_EXPORTS@}

@@ -318,7 +318,7 @@ Every machine kind keeps its controls in `definition.json` (for example
 | `schema` | 1 |
 | `id` | The machine's name; also its C++ namespace |
 | `name` | Display name |
-| `parameters` | Ordered controls, each with `id`, `label`, `default`, `mapping`, `display`: four to eight for a synth (see [alternate controls](#alternate-controls)), exactly eight for a drum kit, one to eight for a sample engine or effect, four for a note player or five to eight for one whose press switches the page (SDK 1.16); an effect's after the fourth are alternates on its send page, a paged player's its second page. Labels are at most eight letters, digits or spaces |
+| `parameters` | Ordered controls, each with `id`, `label`, `default`, `mapping`, `display`, and for a synth's continuous control optionally `smoothing` ([SDK 1.32](#modulation-and-smoothing)): four to eight for a synth (see [alternate controls](#alternate-controls)), exactly eight for a drum kit, one to eight for a sample engine or effect, four for a note player or five to eight for one whose press switches the page (SDK 1.16); an effect's after the fourth are alternates on its send page, a paged player's its second page. Labels are at most eight letters, digits or spaces |
 | `shift` | Optional: an effect's [shift row](#effect-pages-and-shift-rows) (SDK 1.7), a synth's [Shift row](#a-synths-shift-row) (SDK 1.13) or a player's [Shift layer](#a-players-shift-layer-sdk-116) (SDK 1.16) |
 | `presets` | Named maps containing exactly the declared controls (a Shift row's aside); may be empty |
 | `resources` | What the kind declares about its storage (below) |
@@ -536,7 +536,7 @@ const opxy::u32 octave = ((static_cast<opxy::u32>(parameters[9]) >> 16) * 5) >> 
 | --- | --- |
 | Voice state | SDK-owned, correctly aligned storage; the engine initializes all sound fields |
 | `Output` | Writable signed Q1.31 buffer: 64 mono words, or 128 interleaved words with `stereoOutput: 1`; write every sample |
-| `Parameters` | Read-only normalized Q31 words, eight; the declared controls in order, then zero. Sixteen for a synth with a [Shift row](#a-synths-shift-row): then the row's eight |
+| `Parameters` | Read-only normalized Q31 words, eight; the declared controls in order, then zero. Sixteen for a synth with a [Shift row](#a-synths-shift-row): then the row's eight. They change once a block, LFOs included ([modulation and smoothing](#modulation-and-smoothing)) |
 | `Pitch` | Read-only 64-word unsigned phase-increment buffer, modulo 2^32 cycles |
 
 Pointers are non-null, aligned and non-overlapping. Do not retain borrowed
@@ -548,6 +548,54 @@ phase arithmetic wraps instead of saturating like audio.
 Callbacks perform bounded work without allocation, blocking, file access,
 logging or graphics. Device amplitude envelopes, filters and mixing follow the
 oscillator callback; the browser supplies a simpler audition gate and mixer.
+
+### Modulation and smoothing
+
+SDK 1.32. The OP-XY changes a synth's `Parameters` words once a block, every
+1.45 ms: turns, parameter locks and the track's LFOs. An LFO aimed at an
+engine control adds its value times its depth to the word each block, held
+within range and never below zero. Nothing scales or smooths it, for a
+machine or for stock's engines: at full depth an LFO covers a control's whole
+range, and a word steps every block. On a control that changes the sound a
+lot per step (a resonant filter's frequency, an FM index, feedback), the steps
+are heard as a zipper or a fizz, most at fast LFO rates.
+
+Stock's synth engines smooth their continuous controls themselves, a one-pole
+per block, and read stepped controls, such as Wavetable's table choice, as
+they are. The SDK does the same for a synth declaring SDK 1.32 or later:
+before `render`, each continuous control's word moves a share of the way to
+the host's word each block.
+
+| Rate (`"smoothing"`) | Share per block | Time constant | LFO level at 4 Hz | At 10 Hz | Stock's use |
+| --- | --- | --- | --- | --- | --- |
+| `"fast"` (the default) | 0.2 | 6.5 ms | -0.1 dB | -0.7 dB | Wavetable's position, warp and drift |
+| `"medium"` | 0.1 | 13.8 ms | -0.5 dB | -2.4 dB | Hardsync's main control |
+| `"slow"` | 0.06 | 23.5 ms | -1.3 dB | -5 dB | Prism's main control |
+| `"off"` | 1 | | | | Wavetable's table |
+
+- **Which controls.** The eight main controls of a synth. Enum, division
+  and absent controls always stay raw. A control may name its rate in
+  `definition.json`, for example `"smoothing": "medium"` on a control that
+  changes the sound most per step, or `"off"` for one the engine already
+  smooths or treats as steps. A Shift row's words and drum kits, sample engines
+  and effects are not smoothed.
+- **A note starts on the host's words.** A note's first block reads them as
+  they are, so the start of a note is unchanged.
+- **A held control is the host's word exactly.** Within 1/1024 of the range
+  the word is the host's itself, so a held control sounds the same as without
+  smoothing, and a test such as `if (cutoff != last_cutoff)` comes to rest.
+- **Moving costs more.** After a jump across the whole range, a word keeps
+  changing for 33 blocks (48 ms) at `"fast"`, 67 (97 ms) at `"medium"` and
+  114 (166 ms) at `"slow"`. Work done only when a control changes, such as
+  recalculating filter coefficients, runs on each of those blocks. Measure the
+  machine's [CPU](#cpu) with controls moving, not only held. The smoothing
+  itself is about fifteen instructions a control a block.
+- **The device and the browser preview smooth alike;** `sdk.py test`'s sound
+  tests call `render` directly, with the words they give it.
+
+A machine can smooth other values the same way with
+[`smooth.hpp`](../sdk/include/opxy/smooth.hpp)'s `smooth::Word`: call
+`glide(target, smooth::fast)` once a block, and `restart()` from `start`.
 
 ## Lifecycle
 
@@ -1863,7 +1911,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.31 and builds 1.0 to 1.31 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.32 and builds 1.0 to 1.32 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
