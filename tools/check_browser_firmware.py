@@ -108,6 +108,7 @@ def assembled(stock, module, symbols, reviewed, services, profiling, values=None
         elif 'setting' in patch and patch['setting'] in values:
             patch['after'] = patch['choices'][str(values[patch['setting']])]
         elif patch['kind'] == 'hook':
+            # The handler the selection's services enter (firmware.hook_symbol).
             patch['after'] = hook_instruction(patch, symbols[hook_symbol(patch, services)]['value']).hex()
         elif patch['kind'] == 'startup':
             patch['after'] = startup_label.jump(symbols[patch['symbol']]['value']).hex()
