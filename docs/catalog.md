@@ -102,20 +102,47 @@ On the builder's **Choose machines** page, choose **Import machines ZIP** beside
 **Choose extensions**. An SDK-built pack adds one or more machines marked
 **Yours**, initially unselected. The file stays in the browser; importing does
 not publish a catalog entry. Import code only from authors you trust: native
-machine code is not isolated or reviewed by Open-XY. While a pack is imported,
-every build links its startup code and generated machine tables, even when none
-of its machines is selected, and its browser previews run in the page when
-inspected.
+machine code is not isolated or reviewed by Open-XY. A pack's code enters a
+build only with its machines selected; its browser previews run in the page
+when inspected.
 
-A pack extends the site's exact machine collection. It cannot replace existing
-machines, change the SDK runtime or add extensions, and it adds synths, effects
-and sample engines only: drum kits, players and aux machines cannot be imported
-yet. A machine published to the catalog after the site's release is exported as
-a catalog machine, not a custom one, and cannot be imported. Its compiled
-registration, control and callback tables accompany the added machines, so
-independent packs cannot be combined: export the desired custom machines
-together. A pack that imports replaces the previous one; a refused one leaves
-it. **Remove imported machines** restores the site's collection. Both operations
+A pack carries only its own machines, matched to the site's by ID, so it
+extends the site's collection whatever the site's catalog holds: machines the
+catalog has added, removed or reordered since the pack was exported do not
+matter. It must come from the site's release and SDK revision. It cannot
+replace existing machines (a machine whose ID the site already has is refused),
+change the SDK runtime or add extensions. It may hold machines of every kind
+the SDK builds: synths, drum kits, sample engines, effects, note players and
+machines that take over an aux track. Each must use only what the site's own
+SDK objects were built with: the profile services its kind and features switch
+on (drum kits the samples, drums and octaves services, players the players and
+octaves services, an aux machine the control and aux services, a synth or effect
+showing its own audio the `telemetry` service, a machine reading the device
+identity the `device_identity` and `parameter_receive` services), the SDK defines
+a kit with the drum-kit controls or a `modelEdit` kit adds, and header-tied
+units such as `opxy/control_interaction.hpp`. A machine's own objects depend
+on that machine alone, so a pack machine's link as its author's export built
+them. A site's collection decides the rest, so a pack machine extends only a
+site whose catalog already uses them, or whose kit carries them built in
+(below); otherwise the importer names what is missing.
+
+A site's kit also carries what a pack machine may add: the track instrument's
+units (for a player declaring `trackInstrument`), on a site linking the players
+service; its SDK objects as built with the `modelEdit` define, and with the
+drum-kit controls and their units, the amp envelope's and a 1.21 kit screen's
+played pad, on a site linking the drums service; and its synth controls as
+built for the last control touched (`opxy/control_interaction.hpp`), with any
+arithmetic runtime members those objects need. When an imported machine needs
+any of them, the builder links them for every build while the pack is imported,
+as a native build of the site's collection with the pack's machines would: a
+service's units are added, and objects built with a define or a header replace
+the site's. Builds without such a pack link the site's objects, unchanged. The
+carried objects add to the site's download: about 107 KB (53 KB compressed)
+for a catalog of a hundred machines, as measured on the public catalog.
+A machine published to the catalog after the site's release is exported as
+a catalog machine, not a custom one, and cannot be imported. A pack that imports
+replaces the previous one, so export the desired custom machines together; a
+refused one leaves it. **Remove imported machines** restores the site's collection. Both operations
 keep saved machine numbers reserved. Reloading clears the imported pack and
 drops its machines from the remembered selection; keep its ZIP and your saved
 layout to use it again. Import the pack before loading a layout that selects its
@@ -127,15 +154,20 @@ with those machines.
 
 ### Export a machine pack
 
-Build against exactly what the destination site was released from: check out the
+Build with the SDK the destination site was released from: check out the
 SDK revision it was built from, normally the release tag of the version the
-builder shows beside its name (`v0.0.7`; a catalog update published since then
-needs its later revision, and the beta site is built from the current
-`staging`), with the pinned native tools and your own stock OS. Fetch that
-revision's catalog, then export the site's collection with the SDK's own
+builder shows beside its name (`v0.0.7`; the beta site is built from the current
+`staging`), with the pinned native tools and your own stock OS, and keep its
+`sdk/`, `tooling/` and `profiles/` unchanged: the pack records a digest of the
+tracked files under `sdk/include`, `sdk/platform` and `tooling` (Markdown aside),
+the firmware profile, the linker script and the extensions profile
+(`tooling.native.sdk_sources`), which the site's must match. Catalog updates published since do not matter. Fetch
+that revision's catalog, then export the site's collection with the SDK's own
 extensions (one `--extension` per folder under `extensions/` at that revision,
 in name order, as `sdk.py release` adds them) and your custom machine folders
-appended (repeat `--machine` for more). The export rebuilds every machine's
+appended (repeat `--machine` for more): the pack keeps only your machines and
+records what the collection built them with (its services and SDK defines),
+which the site's must match where your machines depend on it. The export rebuilds every machine's
 browser preview, so it also needs Clang++ for wasm32 (`--preview-cxx`, as for
 any [kit](builder.md#export-a-kit)):
 
@@ -153,17 +185,24 @@ outside every checkout. The pack limit is 64 MiB. A source repository ZIP or
 firmware installation ZIP is not a machine pack, and neither is a pack that was
 unzipped and zipped again: share `machines.zip` exactly as the exporter wrote it.
 
-The importer rejects changed catalog machines, mismatched releases/runtime,
-duplicate identities, IDs holding Open-XY's fixed numbers, damaged objects and
-machines that cannot link or fit individually. A custom machine that needs SDK
-objects none of the site's machines link (another profile service, an arithmetic
-runtime member or an SDK header unit such as `opxy/sample_kernel.hpp` or
-`opxy/control_interaction.hpp`) cannot extend that site: the importer names the
-first such object. The normal memory meter checks the combined selection. After
-a site release or catalog update, its author may need to export a matching pack.
-Checks do not certify an author's native code, measure CPU or establish device
-recovery. The format is a single stored `machines.json` entry in ZIP, identified
-as `opxy-machine-pack/1`; use the exporter rather than assembling it by hand.
+The importer rejects packs from another release or SDK revision (including
+earlier pack formats), machines whose ID or prefix the site already has,
+duplicate identities, IDs holding Open-XY's fixed numbers, objects that are not
+the pack's own machines', machine objects without their record or defining a
+symbol the site's SDK objects use, damaged objects, more machines taking over
+the aux track than its chooser lists (31), aux presets beyond what the device
+lists (64 in 16 folders), heap voices beyond the stock heap a collection may
+hold (1 MiB) and machines that cannot link or fit individually. Sample
+engines' combined analysis budget is not checked at import. A custom machine that needs SDK objects the site neither links nor
+carries built its way (a profile service its kind or features switch on, an SDK define,
+an arithmetic runtime member or an SDK header unit such as
+`opxy/sample_kernel.hpp`) cannot extend that
+site: the importer names the service, define, unit or first missing symbol. The normal memory meter checks the
+combined selection. After a site release, its author needs to export a matching
+pack. Checks do not certify an author's native code, measure CPU or establish
+device recovery. The format is a single stored `machines.json` entry in ZIP,
+identified as `opxy-machine-pack/2`; use the exporter rather than assembling it
+by hand.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is

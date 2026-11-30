@@ -246,7 +246,13 @@ in your firmware for good ([layouts](api.md#identity)). The builder remembers
 your layout in this browser and writes it to `layout.json` in every download;
 load that file under the machine list to build from another browser or
 computer. A layout from a build for OS 1.2.0 still loads. Numbers given to a machine you drop stay held, so its projects never
-open another machine. Adding a machine to the collection means adding it to
+open another machine. Earlier releases gave some synths, drum machines and sample engines effect numbers,
+which effects need: the first build from a layout that holds one gives that
+machine a new engine number once, keeping its screen. Projects saved on Open-XY
+firmware that writes [project companions](projects.md) reopen with the same
+machines. A project without its companion (saved on the first Open-XY release,
+or saved again on stock firmware since) may open such a track with another
+machine or none. Adding a machine to the collection means adding it to
 the native build; the builder is not a plugin loader and does not raise the
 voice limit.
 
@@ -419,11 +425,15 @@ stack and one-definition checks run on the value the kit's own build chose.
 The browser links the normalized ELF32 Blackfin objects itself, supporting the
 LUIMM16, HUIMM16, PCREL24, PCREL24_JUMP_L and BYTE4 relocations. Unsupported
 sections, COMMON or weak symbols, unresolved imports, overlapping relocations,
-range overflow, constructors and memory overflow are errors. A deselected
-machine's startup and catalog callbacks resolve to `kit_absent`, which declines:
-startup skips it and its menu name is left to stock. Its audio code and state
-are omitted. Extensions use the same omission mechanism: a generated accessor
-returns their callback descriptor, or resolves to `kit_absent` when deselected.
+range overflow, constructors and memory overflow are errors. No shared object
+names a machine: each machine's objects define its record (its registration
+entry points and its rows in the SDK's shared tables), and the one object a
+selection adds, which the browser writes itself exactly as the pinned assembler
+does, lists the selected machines' records by kind, then ID, and reserves the
+space startup builds the shared tables in. A deselected machine's code, state
+and record are omitted, so its menu name is left to stock. Extensions omit
+themselves differently: a generated accessor returns their callback descriptor,
+or resolves to `kit_absent` when deselected.
 The registry skips absent descriptors and retains collection order. Deselected
 extensions contribute no code or state; shared controller hooks still forward
 stock behavior with an empty extension registry. Export a fresh kit after this

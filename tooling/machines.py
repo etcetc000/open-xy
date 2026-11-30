@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -84,6 +84,7 @@ IDLE_SDK = (1, 22)
 # instrument track, processed in place on the track's voice sum once per block.
 # 1.25 gives a note player its track's kind of instrument (Controls.instrument) and lets a
 # drum kit's value editor move the key to another model (resources.modelEdit; SDK_1_25 in definitions.py).
+# From 1.31 the instrument is only a declaring player's (below).
 # 1.26 lets a note player draw its own page (resources.display): a draw::Frame from its
 # State and Controls each GUI frame, as a synth draws its screen. PLAYER_DRAWING_SDK is
 # the one place to renumber it, with the "SDK 1.26" text of docs/api.md and docs/display.md.
@@ -101,11 +102,13 @@ PLAYER_DRAWING_SDK = (1, 26)
 # those headers, docs/api.md (its CPU notes and the sdk row) and tests/test_fixed_point_helpers.py.
 # 1.30 lets a machine of any kind read the device identity (resources.deviceIdentity,
 # opxy/device_identity.hpp; DEVICE_IDENTITY_SDK in definitions.py).
-# 1.31 adds a machine's builder title (machine.json `title`): the name the builder shows,
+# 1.31 makes a note player's track instrument opt-in: Controls.instrument exists only for a
+# player declaring resources.trackInstrument (TRACK_INSTRUMENT_SDK in definitions.py).
+# 1.32 adds a machine's builder title (machine.json `title`): the name the builder shows,
 # where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
-# renumber it, with the "SDK 1.31" text of docs/api.md and tests/test_machine_title.py.
-MACHINE_TITLE_SDK = (1, 31)
-SDK_VERSION = (1, 31)
+# renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
+MACHINE_TITLE_SDK = (1, 32)
+SDK_VERSION = (1, 32)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -113,9 +116,11 @@ SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
 ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # A machine's own presets (machine.json `presets`): <name>.json files the builder
 # installs beside its init preset; default.json replaces the generated one.
-# builder/core.mjs checks them again.
+# builder/core.mjs checks them again. Stock's preset browser lists a folder of any length
+# (its scan adds each preset to a growing list, with no count; stock's own factory folders
+# hold up to 28): PRESET_COUNT only bounds a kit's and a machine pack's size (64 x 16 KiB).
 PRESET_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,23}')
-PRESET_COUNT = 16
+PRESET_COUNT = 64
 PRESET_BYTES = 16 * 1024
 # A sample engine's own samples (machine.json `samples`): <name>.wav files, 16-bit PCM at
 # 44.1 kHz, mono or stereo, that sdk.py build installs as content/samples/<id>/<name>.wav.
@@ -172,7 +177,7 @@ class Machine:
     grayscale: str | None = None
     native: tuple = ()  # its NativeUnits (native/<name>.s), in name order
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
-    title: str = None  # the builder's name, machine.json `title` (SDK 1.31); `name` where absent
+    title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
 
     @property
     def sample_page(self):
@@ -571,6 +576,20 @@ def reads_sample_overview(root, header='sample_overview'):
                if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
 
 
+# The kinds of Controls.instrument (opxy/player.hpp), outside comments. Reading the member
+# itself without the declaration does not compile: the member exists only with it.
+TRACK_INSTRUMENT = re.compile(r'\b(?:Other|Drum)Instrument\b')
+COMMENTS = re.compile(r'//[^\n]*|/\*.*?\*/', re.S)
+
+
+def reads_track_instrument(root):
+    """Whether a machine's own C++, its tests and tools aside, names the kinds of
+    Controls.instrument, which only a player declaring resources.trackInstrument has."""
+    return any(TRACK_INSTRUMENT.search(COMMENTS.sub(' ', path.read_text(encoding='utf-8', errors='replace')))
+               for path in tree(root)
+               if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
+
+
 # The device identity's reader by name: code that declares it itself, without the header.
 DEVICE_IDENTITY_READER = re.compile(r'\bopxy_device_identity\b')
 
@@ -617,6 +636,9 @@ def machine_at(root, identity=None):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):
         require_sdk(version, SDK_1_25, 'Drum value editing across models (modelEdit)')
+    # The declaration itself, even as 0, needs 1.31.
+    if 'trackInstrument' in definition['resources']:
+        require_sdk(version, TRACK_INSTRUMENT_SDK, "A note player's track instrument (trackInstrument)")
     # Only a set flag needs 1.12: an explicit 0 is the mono, callback-free default.
     if kind == 'synth' and any(definition['resources'].get(k) for k in ('stereoOutput', 'releaseCallback')):
         require_sdk(version, (1, 12), 'Stereo synth output and voice release callbacks (stereoOutput, releaseCallback)')
@@ -719,6 +741,12 @@ def machine_at(root, identity=None):
     if reads_sample_overview(root, 'control_interaction'):
         require_sdk(version, EXTENDED_SDK, 'The last control touched (opxy/control_interaction.hpp)')
         require(kind == 'synth', "Only a synth's own screen reads opxy/control_interaction.hpp")
+    # From SDK 1.31 Controls.instrument exists only for a player declaring it (opxy/player.hpp); a
+    # player declaring SDK 1.25 to 1.30 has it as before (adapters.player_instrument).
+    require(kind != 'player' or version < TRACK_INSTRUMENT_SDK or definition['resources'].get('trackInstrument', 0) == 1 or
+            not reads_track_instrument(root),
+            "A note player reading its track's instrument (Controls.instrument) declares resources.trackInstrument "
+            '(SDK %d.%d)' % TRACK_INSTRUMENT_SDK)
     if reads_sample_overview(root, 'sample_kernel'):
         require_sdk(version, (1, 17), 'The sample kernel (opxy/sample_kernel.hpp)')
     # Only a firmware with a machine declaring it links the identity's device code.
@@ -798,7 +826,9 @@ def machine_at(root, identity=None):
 # each number still missing from its own place in the pool: preferred(), so a build
 # without a layout gives a machine the same numbers whatever else it holds, unless
 # two machines' places collide. Machines are numbered in ID order, never collection order.
-# builder/core.mjs assignNumbers applies the same rules (tests/fixtures/numbers.json).
+# Engines never take an effect number (number_layout reserved), and a layout's engine number
+# among them, which earlier SDKs gave, is let go once: the machine keeps its page.
+# builder/core.mjs numberLayout applies the same rules (tests/fixtures/numbers.json).
 LAYOUT_FORMAT = 'opxy-layout/1'
 FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26, 'page': 83},
                  'ringmod': {'effect': 1, 'page': 21}, 'timestretch': {'engine': 35, 'page': 7}}
@@ -904,8 +934,26 @@ def number_layout(rules, fixed, layout, machines):
                     f'{name} and {holders[key]} both hold {key[0]} {key[1]} in this layout')
         numbers[name] = dict(identity)
 
+    # An effect number is also held as an engine number (occupied).
+    keys = lambda slot, n: [(slot, n)] + ([('engine', n)] if slot == 'effect' else [])
+    # The last page is reserved for an SDK overlay screen: in the pool, so every
+    # other machine keeps its own place, never given out, and still valid in a
+    # layout that already gave it (check_identity), as earlier SDKs did. Likewise
+    # an engine is never given an effect number: stock reads a send's effect number
+    # as an engine number (occupied), so effects have their pool to themselves and
+    # only the fixed machines (FIXED_NUMBERS) hold engine numbers in it.
+    reserved = lambda slot, n: (slot == 'page' and n == rules['pages'] - 1) or (slot == 'engine' and n in rules['effects'])
+    free = lambda slot, n: not reserved(slot, n) and not any(k in holders for k in keys(slot, n))
+
+    def take(name, identity, slot, n):
+        identity[slot] = n
+        for key in keys(slot, n):
+            holders[key] = name
+
     for name, _kind, identity in fixed:
         hold(name, identity)
+    fixed_engines = {identity['engine'] for _name, _kind, identity in fixed if 'engine' in identity}
+    moved, released = [], {}
     for name, identity in (layout or {}).items():
         if name in numbers:
             require(numbers[name] == identity, f'{name} has fixed numbers; the layout gives it others')
@@ -913,8 +961,25 @@ def number_layout(rules, fixed, layout, machines):
             # An effect number later found unusable on stock (its controls never
             # moved) is let go: the machine is numbered again like a new one.
             continue
+        elif ('engine' in identity and identity['engine'] in pools['engine'] and identity['engine'] in rules['effects'] and
+              identity['engine'] not in fixed_engines):
+            # An engine number among the effect numbers, which earlier SDKs gave out
+            # (from the engine pool alone), is let go too (below); a fixed machine's is
+            # never another's, and a stock engine's is refused as before.
+            n = identity['engine']
+            require(released.setdefault(n, name) == name, f'{name} and {released[n]} both hold engine {n} in this layout')
+            moved.append(name)
         else:
             hold(name, identity)
+    # Such a machine, in this build or not, keeps its page and is given an engine number
+    # from its own place, in ID order, before any machine new to the layout. A project
+    # saved with its old number reopens through the project's companion (tooling/projects.py).
+    for n, name in released.items():
+        require(('engine', n) not in holders, f'{name} and {holders.get(("engine", n))} both hold engine {n} in this layout')
+    for name in sorted(moved):
+        n = next((n for n in preferred(pools['engine'], name) if free('engine', n)), None)
+        require(n is not None, f'No free engine number for {name}: every one is held in this layout')
+        hold(name, dict(layout[name], engine=n))
     new = []
     for name, kind, requested in sorted(machines, key=lambda machine: machine[0]):
         own_page = owns_page(rules, kind, requested['page'])
@@ -938,18 +1003,6 @@ def number_layout(rules, fixed, layout, machines):
             slot = 'player' if kind == 'player' else 'effect' if kind == 'effect' else 'engine'
             slots = (slot, 'page') if kind in ('synth', 'drum', 'player') or own_page else (slot,)
             new.append((name, kind, dict(requested), slots))
-    # An effect number is also held as an engine number (occupied).
-    keys = lambda slot, n: [(slot, n)] + ([('engine', n)] if slot == 'effect' else [])
-    # The last page is reserved for an SDK overlay screen: in the pool, so every
-    # other machine keeps its own place, never given out, and still valid in a
-    # layout that already gave it (check_identity), as earlier SDKs did.
-    free = lambda slot, n: not (slot == 'page' and n == rules['pages'] - 1) and not any(k in holders for k in keys(slot, n))
-
-    def take(name, identity, slot, n):
-        identity[slot] = n
-        for key in keys(slot, n):
-            holders[key] = name
-
     # Requested numbers first, so no machine's preferred place takes one another asks for.
     for name, _kind, identity, slots in new:
         for slot in slots:
@@ -1025,3 +1078,14 @@ def collection(entries=None, layout=None):
 
 def by_kind(machines, *kinds):
     return [m for m in machines if m.kind in kinds]
+
+
+# The kinds in the order a build lists its machines' records (machine_record.hpp machine_kind).
+RECORD_KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
+
+
+def record_order(machines):
+    """Machines as a build lists their records (sdk_machine_records, tooling/records.py): by kind,
+    then ID. Startup registers them, and the shared tables hold their rows, in this order,
+    whichever order a collection lists them in."""
+    return sorted(machines, key=lambda m: (RECORD_KINDS.index(m.kind), m.id))

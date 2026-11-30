@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '496b3c2b9564f7e89b190e5b53cca08167bda9b056defb46bad84c49343f4172';
+export const PROFILE_SHA256 = '2335350523fa162bb0bbe15efe0ec8c87ff68ce8395d127931acc6d30c33e299';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -257,13 +257,47 @@ export function numberLayout(rules, fixed, layout, machines) {
     }
     numbers[name] = {...identity};
   };
+  // An effect number is also held as an engine number (occupied).
+  const keys = (slot, n) => [slot + ' ' + n, ...(slot === 'effect' ? ['engine ' + n] : [])];
+  // The last page is reserved for an SDK overlay screen: in the pool, so every other
+  // machine keeps its own place, never given out, and still valid in a layout that
+  // already gave it (validIdentity), as earlier SDKs did (tooling.machines.number_layout).
+  // Likewise an engine is never given an effect number: stock reads a send's effect number
+  // as an engine number (occupied), so only the fixed machines hold engine numbers there.
+  const reserved = (slot, n) => slot === 'page' && n === rules.pages - 1 || slot === 'engine' && rules.effects.includes(n);
+  const free = (slot, n) => !reserved(slot, n) && !keys(slot, n).some(key => holders.has(key));
+  const take = (name, identity, slot, n) => {
+    identity[slot] = n;
+    for (const key of keys(slot, n)) holders.set(key, name);
+  };
   for (const [name, , identity] of fixed) hold(name, identity);
+  const fixedEngines = new Set(fixed.filter(([, , identity]) => Object.hasOwn(identity, 'engine')).map(([, , identity]) => identity.engine));
+  const moved = [], released = new Map();
   for (const [name, identity] of Object.entries(layout ?? {})) {
     if (Object.hasOwn(numbers, name))
       check(sameNumbers(numbers[name], identity), `${name} has fixed numbers; the layout gives it others`);
     // An effect number later found unusable on stock is let go and numbered again.
     else if (Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
+    // An engine number among the effect numbers, which earlier SDKs gave out (from the engine
+    // pool alone), is let go too; a fixed machine's is never another's, and a stock engine's is
+    // refused as before.
+    else if (Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
+      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) {
+      if (!released.has(identity.engine)) released.set(identity.engine, name);
+      check(released.get(identity.engine) === name, `${name} and ${released.get(identity.engine)} both hold engine ${identity.engine} in this layout`);
+      moved.push(name);
+    }
     else hold(name, identity);
+  }
+  // Such a machine, in this build or not, keeps its page and is given an engine number from
+  // its own place, in ID order, before any machine new to the layout; a project saved with
+  // its old number reopens through the project's companion.
+  for (const [n, name] of released)
+    check(!holders.has('engine ' + n), `${name} and ${holders.get('engine ' + n)} both hold engine ${n} in this layout`);
+  for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+    const n = preferred(pools.engine, name).find(n => free('engine', n));
+    check(n !== undefined, `No free engine number for ${name}: every one is held in this layout`);
+    hold(name, {...layout[name], engine: n});
   }
   const fresh = [];
   for (const [name, kind, requested] of [...machines].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
@@ -286,16 +320,6 @@ export function numberLayout(rules, fixed, layout, machines) {
       fresh.push([name, kind, {...requested}, ['synth', 'drum', 'player'].includes(kind) || ownPage ? [slot, 'page'] : [slot]]);
     }
   }
-  // An effect number is also held as an engine number (occupied).
-  const keys = (slot, n) => [slot + ' ' + n, ...(slot === 'effect' ? ['engine ' + n] : [])];
-  // The last page is reserved for an SDK overlay screen: in the pool, so every other
-  // machine keeps its own place, never given out, and still valid in a layout that
-  // already gave it (validIdentity), as earlier SDKs did (tooling.machines.number_layout).
-  const free = (slot, n) => !(slot === 'page' && n === rules.pages - 1) && !keys(slot, n).some(key => holders.has(key));
-  const take = (name, identity, slot, n) => {
-    identity[slot] = n;
-    for (const key of keys(slot, n)) holders.set(key, name);
-  };
   // Requested numbers first, so no machine's preferred place takes one another asks for.
   for (const [name, , identity, slots] of fresh) {
     for (const slot of slots) {
@@ -458,7 +482,7 @@ export function keywordsByUse(machines) {
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
 const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
-// By the name the builder shows: a machine's title (SDK 1.31) or else its name.
+// By the name the builder shows: a machine's title (SDK 1.32) or else its name.
 const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
   // Open-XY's own machines first, then the rest, each group by name.
@@ -646,6 +670,8 @@ export async function openKit(kit) {
   check(kit.format === 'opxy-browser-kit/1', 'Unsupported curated kit');
   // The release version, which every build's boot label shows (tooling.startup_label).
   check(typeof kit.version === 'string' && /^\d+\.\d+\.\d+$/.test(kit.version), 'Unsupported curated kit version');
+  // The SDK revision's own sources (tooling/native.py sdk_digest), which a machine pack must share.
+  check(typeof kit.sdk === 'string' && /^[a-f0-9]{64}$/.test(kit.sdk), 'Unsupported curated kit: export it again with this release');
   const profileBytes = decode64(kit.profileSource);
   check(await sha256(profileBytes) === PROFILE_SHA256 &&
     JSON.stringify(JSON.parse(decoder.decode(profileBytes))) === JSON.stringify(kit.profile),
@@ -718,6 +744,10 @@ export async function openKit(kit) {
     }
     extensionIds.add(e.id);
   }
+  // What shaped its objects (tooling.native.shared_build), which a machine pack's must fit.
+  check(kit.build === undefined || validBuild(kit.build), 'Invalid kit build');
+  // Its objects as pack machines may need them built (tooling.browser_kit.kit_variants).
+  await checkVariants(kit);
   check(kit.linked === undefined || (Array.isArray(kit.linked) && kit.linked.length > 0 &&
     new Set(kit.linked).size === kit.linked.length && kit.linked.every(id => kit.machines.some(m => m.id === id))),
     'Invalid linked machines');
@@ -727,7 +757,7 @@ export async function openKit(kit) {
   const ids = new Set(kit.machines.map(m => m.id)), names = new Set();
   const objects = [];
   for (const o of kit.objects) {
-    check(!names.has(o.name) && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
+    check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
@@ -852,6 +882,83 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
+// Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp, tooling/records.py). Each
+// machine's own objects define its record; a selection's one object of its own lists the
+// selected machines' records by kind, then ID, and reserves the space startup builds the
+// shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp
+// kRecordTableBytes). No other object depends on which machines a selection holds.
+export const RECORD_TABLE_BYTES = 208;
+export const RECORDS_OBJECT = 'sdk/machine_records.o';
+const RECORDS_SYMBOLS = new Set(['sdk_machine_records', 'sdk_machine_record_count', 'sdk_machine_record_space',
+  'sdk_machine_record_space_bytes']);
+const RECORD_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+export const recordOrder = machines => [...machines].sort((a, b) =>
+  RECORD_KINDS.indexOf(a.kind) - RECORD_KINDS.indexOf(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+// An ELF string table as the GNU assembler writes it (BFD's elf_strtab finalize): names in
+// order, except that a name ending another is not written but points into it. Sorted by
+// their reversed text, each name is merged into the next one it ends. `at` is each name's offset.
+function stringTable(names) {
+  const reversed = s => [...s].reverse().join('');
+  const sorted = [...new Set(names)].sort((x, y) => {
+    const a = reversed(x), b = reversed(y);
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a.charCodeAt(i) - b.charCodeAt(i);
+    return a.length - b.length;
+  });
+  const parent = new Map();
+  let kept = sorted.at(-1);
+  for (let i = sorted.length - 2; i >= 0; i--) {
+    const name = sorted[i];
+    if (kept.endsWith(name)) parent.set(name, kept); else kept = name;
+  }
+  const offsets = new Map();
+  let size = 1;
+  for (const name of names) if (!parent.has(name) && !offsets.has(name)) { offsets.set(name, size); size += name.length + 1; }
+  for (const [name, into] of parent) offsets.set(name, offsets.get(into) + into.length - name.length);
+  const strings = new Uint8Array(size);
+  for (const name of names) if (!parent.has(name)) strings.set(utf8.encode(name), offsets.get(name));
+  return {strings, at:names.map(name => offsets.get(name))};
+}
+// The records object for these machines, byte for byte as the pinned assembler writes
+// tooling/records.py's assembly of them (tests/test_machine_records.py compares the two).
+export function recordsObject(machines) {
+  const ordered = recordOrder(machines), count = ordered.length, space = (count + 1) * RECORD_TABLE_BYTES;
+  check(count > 0 && count <= 256 && ordered.every(m => MACHINE_ID.test(m.prefix)) &&
+    new Set(ordered.map(m => m.prefix)).size === count, 'Invalid machine records');
+  const names = ['sdk_machine_record_count', 'sdk_machine_record_space_bytes', 'sdk_machine_records',
+    ...ordered.map(m => m.prefix + '_record'), 'sdk_machine_record_space'];
+  const {strings, at} = stringTable(names);
+  const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
+  const rodata = 8 + 4 * count, symbols = 5 + names.length;
+  const symtab = align(52 + rodata, 4), strtab = symtab + 16 * symbols, rela = align(strtab + strings.length, 4);
+  const shstrtab = rela + 12 * count, headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 9 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 9); w16(50, 8);
+  w32(52, count); w32(56, space);
+  const symbol = (i, name, value, info, section) => {
+    w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
+  };
+  for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);  // the section symbols
+  symbol(5, at[0], 0, 0x10, 4); symbol(6, at[1], 4, 0x10, 4); symbol(7, at[2], 8, 0x10, 4);
+  for (let i = 0; i < count; i++) {
+    symbol(8 + i, at[3 + i], 0, 0x10, 0);
+    w32(rela + 12 * i, 8 + 4 * i); w32(rela + 12 * i + 4, (8 + i) << 8 | 18);
+  }
+  symbol(symbols - 1, at[names.length - 1], 0, 0x10, 3);
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 6, 0, 52, 0, 0, 0, 4, 0]);
+  section(2, [0x21, 1, 3, 0, 52, 0, 0, 0, 4, 0]);
+  section(3, [0x27, 8, 3, 0, 52, space, 0, 0, 4, 0]);
+  section(4, [0x31, 1, 2, 0, 52, rodata, 0, 0, 4, 0]);
+  section(5, [0x2c, 4, 0x40, 0, rela, 12 * count, 6, 4, 4, 12]);
+  section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
+  section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return bytes;
+}
+
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
@@ -885,6 +992,12 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const replaced = new Map(Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])));
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
+  // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
+  // the same place): the SDK's machine tables and startup read it, so every SDK kit links it.
+  if (objects.some(o => o.symbols.some(s => s.binding && !s.section && RECORDS_SYMBOLS.has(s.name)))) {
+    const records = recordsObject(kit.machines.filter(m => selected.has(m.id)));
+    objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
+  }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
@@ -923,8 +1036,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     check(!globals.has(s.name), 'Duplicate global symbol: ' + s.name);
     globals.set(s.name, definedValue(o, s));
   }
-  // SDK objects may import the declared callbacks of unselected machines;
-  // those resolve to the declared fallbacks. Machine objects never do.
+  // Shared objects never name a machine's symbols (the records object names the selected
+  // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
     for(const suffix of ['hooks', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
@@ -932,12 +1045,6 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
       aliases.set(symbol, globals.get('kit_absent'));
-    }
-  }
-  for (const m of kit.machines) if (!selected.has(m.id)) {
-    for (const [symbol, fallback] of Object.entries(m.absent)) {
-      check(!globals.has(symbol) && globals.has(fallback), 'Invalid absent-machine callback');
-      aliases.set(symbol, globals.get(fallback));
     }
   }
   // Shared objects may import a service's entry points, which resolve to their
@@ -1007,15 +1114,20 @@ const words = (...values) => {
 // edit's `symbols` maps each to the handler a selection with it enters, the first
 // one the selection uses winning; otherwise its `symbol` (tooling.firmware.hook_symbol).
 // Whether an edit's `symbols` map is absent or valid (tooling.pipeline.check_patch_boundaries):
-// a service hook's, naming declared services with a handler each, its own symbol among them,
-// and together used by exactly the users of the record's service. `services` is the profile's.
+// naming declared services with a handler each. A service hook's holds its own symbol and is
+// together used by exactly the users of the record's service; a hook every build applies (no
+// service) names handlers that replace its own symbol, which is none of them. `services` is the
+// profile's.
 export function validSharedHook(edit, services) {
   const shared = edit.symbols;
   if (shared === undefined) return true;
-  if (edit.kind !== 'hook' || edit.service === undefined || typeof shared !== 'object' || shared === null ||
-      Array.isArray(shared) || !Object.keys(shared).length || !Object.values(shared).includes(edit.symbol) ||
+  if (edit.kind !== 'hook' || typeof shared !== 'object' || shared === null ||
+      Array.isArray(shared) || !Object.keys(shared).length ||
       !Object.entries(shared).every(([service, symbol]) => Object.hasOwn(services, service) &&
-        typeof symbol === 'string' && symbol) || !Object.hasOwn(services, edit.service)) return false;
+        typeof symbol === 'string' && symbol)) return false;
+  if (edit.service === undefined)
+    return edit.profiling === undefined && !Object.values(shared).includes(edit.symbol);
+  if (!Object.values(shared).includes(edit.symbol) || !Object.hasOwn(services, edit.service)) return false;
   const users = new Set(Object.keys(shared).flatMap(s => services[s]));
   const own = new Set(services[edit.service]);
   return users.size === own.size && [...users].every(u => own.has(u));
@@ -1332,6 +1444,9 @@ function drumPresetRegions(regions) {
 // each a version 4 preset of this machine, pointing at no samples: a kit empties the
 // regions of those loading a sample engine's own samples, which the builder doesn't
 // install (tooling.browser_kit.kit_presets). Its own default replaces the generated init preset.
+// The most presets a machine ships (tooling.machines.PRESET_COUNT): stock's preset browser
+// lists a folder of any length, so this only bounds a kit's and a pack's size.
+const MACHINE_PRESETS = 64;
 export function presetFiles(machine) {
   // An aux machine's presets: the files the kit generated (tooling.adapters.aux_preset_files).
   if (machine.catalog === '') {
@@ -1349,7 +1464,7 @@ export function presetFiles(machine) {
   if (!path) return {};
   const presets = machine.presets ?? {};
   const files = Object.hasOwn(presets, 'default') ? {} : {[path]: defaultPreset(machine)};
-  check(presets && typeof presets === 'object' && !Array.isArray(presets) && Object.keys(presets).length <= 16,
+  check(presets && typeof presets === 'object' && !Array.isArray(presets) && Object.keys(presets).length <= MACHINE_PRESETS,
     'Invalid machine presets');
   for (const [name, preset] of Object.entries(presets)) {
     const params = preset?.engine?.params;
@@ -1373,15 +1488,8 @@ function defaultPreset(machine) {
   check(/^[a-z][a-z0-9_]{0,14}$/.test(entry.type) && Array.isArray(entry.default_params) &&
     entry.default_params.length === 8 && entry.default_params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767),
     'Invalid preset engine or defaults');
-  const defaults = machine.presetDefaults ?? {};
-  check(defaults && typeof defaults === 'object' && !Array.isArray(defaults) &&
-    Object.keys(defaults).every(key => key === 'amp' || key === 'volume'), 'Invalid preset defaults');
-  check(defaults.volume === undefined || (Number.isInteger(defaults.volume) && defaults.volume >= 0 && defaults.volume <= 32767),
-    'Invalid preset volume default');
+  const defaults = checkPresetDefaults(machine.presetDefaults);
   const amp = defaults.amp ?? {};
-  check(amp && typeof amp === 'object' && !Array.isArray(amp) &&
-    Object.entries(amp).every(([key, value]) => ['attack', 'decay', 'release', 'sustain'].includes(key) &&
-      Number.isInteger(value) && value >= 0 && value <= 32767), 'Invalid preset amp defaults');
   const template = structuredClone(DEFAULT_PRESET_TEMPLATE);
   return {
     ...template,
@@ -1390,6 +1498,20 @@ function defaultPreset(machine) {
     envelope: {...template.envelope, amp: {...template.envelope.amp, ...amp}},
     type: entry.type,
   };
+}
+// A machine's init preset defaults (machine.json presetDefaults, tooling.machines): a volume and
+// amp envelope values, each 0..32767.
+function checkPresetDefaults(value) {
+  const defaults = value ?? {};
+  check(defaults && typeof defaults === 'object' && !Array.isArray(defaults) &&
+    Object.keys(defaults).every(key => key === 'amp' || key === 'volume'), 'Invalid preset defaults');
+  check(defaults.volume === undefined || (Number.isInteger(defaults.volume) && defaults.volume >= 0 && defaults.volume <= 32767),
+    'Invalid preset volume default');
+  const amp = defaults.amp ?? {};
+  check(amp && typeof amp === 'object' && !Array.isArray(amp) &&
+    Object.entries(amp).every(([key, value]) => ['attack', 'decay', 'release', 'sustain'].includes(key) &&
+      Number.isInteger(value) && value >= 0 && value <= 32767), 'Invalid preset amp defaults');
+  return defaults;
 }
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
@@ -1533,29 +1655,11 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
 }
 
 export const MACHINE_PACK_LIMIT = 64 * 1024 ** 2;
+export const MACHINE_PACK_FORMAT = 'opxy-machine-pack/2';
 const packFile = 'machines.json';
-// The SDK objects generated from the machines of a collection (tooling.native.build_unit);
-// every other SDK object is the same whichever machines a collection holds.
-const collectionObjects = new Set(['sdk/startup.o', 'sdk/benchmark.o', 'sdk/sample_callbacks.o',
-  'sdk/synth_control_table.o', 'sdk/project_companion_table.o', 'sdk/drum_callbacks.o', 'sdk/player_table.o',
-  'sdk/track_control_table.o', 'sdk/track_stage_table.o']);
 const canonical = value => JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
 const sameValue = (a, b) => canonical(a) === canonical(b);
-// Preview compilers can differ between hosts. Existing previews and provenance
-// always come from the site; only its native machine contract must match.
-function machineContract(m) {
-  const contract = Object.fromEntries(Object.entries(m ?? {})
-    .filter(([key]) => !['preview', 'origin', 'source', 'cpu', 'keywords'].includes(key)));
-  // An aux machine has no menu entry ('').
-  if (typeof contract.catalog === 'string' && contract.catalog !== '') {
-    contract.catalog = JSON.parse(contract.catalog.trim().replace(/^,/, ''));
-    // This is the author's collection-assigned number, not the machine's
-    // requested identity. The receiver uses its own saved per-selection layout.
-    if (contract.kind === 'effect') delete contract.catalog.id;
-  }
-  return contract;
-}
 const objectRecord = o => Object.fromEntries(['name', 'owner', 'bytes', 'sha256', 'service', 'extension', 'runtime']
   .filter(key => o[key] !== undefined).map(key => [key, o[key]]));
 const CRC_TABLE = Uint32Array.from({length:256}, (_, n) => {
@@ -1598,8 +1702,8 @@ export function readMachinePack(bytes) {
   });
 }
 
-// The keys tooling.browser_kit.machine_entry writes for a custom synth, effect or sample
-// engine; anything else (a catalog source, keywords, aux presets) is refused.
+// The keys tooling.browser_kit.machine_entry writes for a custom machine of any kind;
+// anything else (a catalog source, keywords) is refused.
 // Names a machine may not take (tooling.definitions.STOCK_TYPES and RESERVED_PREFIXES).
 const STOCK_TYPES = ['sampler', 'drum', 'drumline', 'organ', 'epiano', 'prism', 'hardsync', 'dissolve', 'axis',
   'wavetable', 'simple', 'midi', 'multisampler', 'delay', 'reverb', 'chorus', 'phaser', 'dist', 'lofi', 'arpeggio',
@@ -1635,8 +1739,57 @@ function safeArtwork(text) {
   return true;
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
-  'pages', 'catalog', 'origin', 'features', 'presetDefaults', 'presets', 'icon', 'absent', 'artwork', 'grayscaleArtwork',
-  'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
+  'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
+// Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
+// be absent, at no position (a synth's or a note player's).
+const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
+// The defines a machine may add to its build's SDK units, by kind (tooling.native.machine_build:
+// sdk_unit_defines), and the header-tied units any machine's own C++ may include (SHARED_HEADERS).
+const PACK_DEFINES = {drum:['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1']};
+const PACK_HEADERS = ['control_interaction', 'sample_kernel'];
+// The stock roles an aux machine may take over, by their preset folders (tooling.adapters.AUX_ROLES):
+// only track 12's, so the importer counts aux takeovers and presets over every aux machine.
+const AUX_ROLES = ['cv'];
+// The features each kind may declare (tooling.native.service_users less its kind): never a
+// capability, an extension's or another kind's.
+const PACK_FEATURES = {synth:['trackControl', 'auxTrack', 'hidePages', 'synthShift', 'trackStage', 'audioTransport',
+  'deviceIdentity'], drum:['hidePages', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'deviceIdentity'],
+  sample:['deviceIdentity'], effect:['audioTransport', 'deviceIdentity'], player:['trackInstrument', 'deviceIdentity']};
+// A drum kit's preview (tooling.browser_kit.kit_preview): its models (2..64, tooling.definitions)
+// and their groups, as the builder's audition and snapshots read them.
+function packKitPreview(kit, features) {
+  const flag = key => kit[key] === undefined || kit[key] === true;
+  return Boolean(kit) && typeof kit === 'object' && !Array.isArray(kit) &&
+    Object.keys(kit).every(key => ['models', 'padMix', 'padVolume', 'padRandom', 'selectedKey', 'groups'].includes(key)) &&
+    Number.isInteger(kit.models) && kit.models >= 2 && kit.models <= 64 &&
+    kit.padMix === features.includes('padMix') && ['padVolume', 'padRandom', 'selectedKey'].every(flag) &&
+    (!(kit.padVolume || kit.padRandom) || features.includes('kitControls')) &&
+    (kit.groups === undefined || Array.isArray(kit.groups) && kit.groups.length >= 2 && kit.groups.length <= 16 &&
+      kit.groups.every(g => g && typeof g === 'object' && Object.keys(g).sort().join() === 'count,label' &&
+        typeof g.label === 'string' && /^[A-Za-z0-9][A-Za-z0-9 -]{0,7}$/.test(g.label) &&
+        Number.isInteger(g.count) && g.count >= 1) &&
+      kit.groups.reduce((n, g) => n + g.count, 0) === kit.models);
+}
+// An aux machine's presets (tooling.adapters.aux_preset_files): its own, each with its eight
+// controls, and the init of the stock role it takes over (AUX_ROLES: cv), without controls.
+function packAuxPresets(m) {
+  const files = m.auxPresets;
+  if (!(files && typeof files === 'object' && !Array.isArray(files) && Object.keys(files).length <= 64)) return false;
+  return Object.hasOwn(files, 'content/aux_presets/cv/init.json') && Object.entries(files).every(([path, text]) => {
+    if (typeof text !== 'string' || text.length >= 2048) return false;  // aux_tracks.cpp kPresetBytes
+    let preset = null;
+    try { preset = JSON.parse(text); } catch { return false; }
+    if (!(preset && typeof preset === 'object' && !Array.isArray(preset))) return false;
+    const role = preset.type === 'cv';
+    return Object.keys(preset).sort().join() === (role ? 'platform,type,version' : 'params,platform,type,version') &&
+      preset.platform === 'OP-XY' && preset.version === 1 && (role ? path === 'content/aux_presets/cv/init.json' :
+        preset.type === m.id && path.startsWith(`content/aux_presets/${m.id}/`) &&
+        /^[a-z0-9][a-z0-9 _-]{0,14}\.json$/.test(path.slice(`content/aux_presets/${m.id}/`.length)) &&
+        Array.isArray(preset.params) && preset.params.length === 8 &&
+        preset.params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767));
+  });
+}
 function checkPackMachine(m, fixed = {}) {
   check(m && typeof m === 'object' && Object.keys(m).every(key => PACK_MACHINE_KEYS.has(key)),
     'Invalid custom machine metadata');
@@ -1646,150 +1799,377 @@ function checkPackMachine(m, fixed = {}) {
     // Fixed numbers belong to Open-XY's own machines, even one this site does not carry.
     !Object.hasOwn(fixed, m.id) &&
     !STOCK_TYPES.includes(m.id) && !RESERVED_PREFIXES.some(p => m.id === p || m.id.startsWith(p + '_')) &&
-    m.prefix === m.id && ['synth', 'effect', 'sample'].includes(m.kind) &&
+    m.prefix === m.id && typeof m.kind === 'string' && Object.hasOwn(PACK_CONTROLS, m.kind) &&
     m.origin === 'personal' && m.source === undefined && m.cpu === undefined &&
     typeof m.name === 'string' && m.name.length > 0 && m.name.length <= 80 &&
     (m.title === undefined || typeof m.title === 'string' && m.title.length > 0 && [...m.title].length <= 40) &&
     typeof m.description === 'string' && [...m.description].length <= 160,
     'Invalid custom machine metadata');
-  check(Array.isArray(m.controls) && m.controls.length >= (m.kind === 'synth' ? 4 : 1) && m.controls.length <= 8 &&
+  const [fewest, absent] = PACK_CONTROLS[m.kind];
+  check(Array.isArray(m.controls) && m.controls.length >= fewest && m.controls.length <= 8 &&
     m.controls.every(c => typeof c === 'string' && c.length <= 80) &&
     Array.isArray(m.positions) && m.positions.length === m.controls.length &&
-    m.positions.every(p => m.kind === 'synth' && p === null || Number.isInteger(p) && p >= 0 && p <= 3) &&
+    m.positions.every(p => absent && p === null || Number.isInteger(p) && p >= 0 && p <= 3) &&
     typeof m.pages === 'boolean',
     'Invalid custom machine controls');
-  check(m.absent && typeof m.absent === 'object' && !Array.isArray(m.absent) &&
-    Object.entries(m.absent).every(([symbol, fallback]) => symbol.startsWith(m.prefix + '_') &&
-      /^[a-z][a-z0-9_]*$/.test(symbol) && fallback === 'kit_absent'), 'Invalid machine callbacks');
   check(m.icon === undefined || typeof m.icon === 'string' && m.icon.length <= 4096 &&
     /^[MmZzLlHhVvCcSsQqTtAa0-9eE+.,\s-]*$/.test(m.icon), 'Invalid machine icon');
-  check(typeof m.catalog === 'string' && m.catalog.length < 4096 && m.catalog.trim().startsWith(','),
+  // The services it uses beyond its kind's (activeServices): only the features its kind
+  // declares (tooling.native.service_users), an aux track only with track control and an amp
+  // envelope only with the kit controls it is one of.
+  check(m.features === undefined || Array.isArray(m.features) && m.features.length > 0 &&
+    new Set(m.features).size === m.features.length && m.features.every(f => PACK_FEATURES[m.kind].includes(f)) &&
+    (!m.features.includes('auxTrack') || m.features.includes('trackControl')) &&
+    (!m.features.includes('ampEnvelope') || m.features.includes('kitControls')),
+    'Invalid machine features');
+  const features = m.features ?? [];
+  // An aux machine (tooling.adapters.catalog_entry) has no menu entry: it is chosen on its aux
+  // track, and its presets are that track's (packAuxPresets), never an instrument's.
+  const aux = features.includes('auxTrack');
+  check(aux ? m.catalog === '' && m.presets === undefined && !AUX_ROLES.includes(m.id) && packAuxPresets(m) :
+    m.auxPresets === undefined, 'Invalid aux machine');
+  check(typeof m.catalog === 'string' && m.catalog.length < 4096 && (aux || m.catalog.trim().startsWith(',')),
     'Invalid machine menu');
-  let entry = null;
-  try { entry = JSON.parse(m.catalog.trim().slice(1)); } catch { /* refused below */ }
-  check(entry && typeof entry === 'object' && !Array.isArray(entry) &&
-    entry.type === m.id && Array.isArray(entry.default_params) && entry.default_params.length === 8 &&
-    entry.default_params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767) &&
-    Object.keys(entry).every(key => ['type', 'id', 'default_params'].includes(key)) &&
-    // An effect's entry carries its number (catalogEntry); an instrument's has none.
-    (m.kind === 'effect' ? Number.isInteger(entry.id) : !Object.hasOwn(entry, 'id')), 'Invalid machine menu');
+  if (!aux) {
+    let entry = null;
+    try { entry = JSON.parse(m.catalog.trim().slice(1)); } catch { /* refused below */ }
+    check(entry && typeof entry === 'object' && !Array.isArray(entry) &&
+      entry.type === m.id && Array.isArray(entry.default_params) && entry.default_params.length === 8 &&
+      entry.default_params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767) &&
+      Object.keys(entry).every(key => ['type', 'id', 'default_params'].includes(key)) &&
+      // An effect's or a player's entry carries its number (catalogEntry); an instrument's has none.
+      (['effect', 'player'].includes(m.kind) ? Number.isInteger(entry.id) : !Object.hasOwn(entry, 'id')),
+      'Invalid machine menu');
+  }
+  // Presets are an instrument's (presetPath): an effect or a note player has none.
+  check(m.presets === undefined || ['synth', 'drum', 'sample'].includes(m.kind), 'Invalid machine presets');
   presetFiles(m);
+  // Checked whatever its kind, though only an instrument's init preset reads it.
+  checkPresetDefaults(m.presetDefaults);
   check(m.artwork === undefined || safeArtwork(m.artwork) && m.asset === m.id + '.svg' &&
     (m.grayscaleArtwork === undefined || safeArtwork(m.grayscaleArtwork)), 'Invalid machine artwork');
   check(m.kind !== 'synth' || typeof m.artwork === 'string', 'Missing synth artwork');
-  // A synth's preview (tooling.browser_kit.machine_entry): no drum kit's, and a Shift row's
-  // eight words only with that row.
+  // A synth's, a drum kit's or a drawing note player's preview (tooling.browser_kit.machine_entry,
+  // tooling.preview.previewed): a kit's with its models, a player's marked as one (its page, silent,
+  // with its own artwork), a synth's Shift row's eight words only with that row.
   const word = n => Number.isInteger(n) && n >= 0 && n <= 0x7fffffff;
-  check(m.preview === undefined || m.preview && typeof m.preview === 'object' && m.kind === 'synth' &&
-    Object.keys(m.preview).every(key => ['wasm', 'sha256', 'graphics', 'defaults', 'shift'].includes(key)) &&
+  check(m.preview === undefined || m.preview && typeof m.preview === 'object' && ['synth', 'drum', 'player'].includes(m.kind) &&
+    Object.keys(m.preview).every(key => ['wasm', 'sha256', 'graphics', 'defaults', 'shift', 'kit', 'player'].includes(key)) &&
+    (m.kind === 'player' ? m.preview.player === true && typeof m.artwork === 'string' : m.preview.player === undefined) &&
     typeof m.preview.wasm === 'string' &&
     m.preview.wasm.length <= 16 * 1024 ** 2 && /^[a-f0-9]{64}$/.test(m.preview.sha256) &&
     Array.isArray(m.preview.defaults) && m.preview.defaults.length === m.controls.length && m.preview.defaults.every(word) &&
     (m.preview.shift === undefined || m.shiftRow === true && Array.isArray(m.preview.shift) &&
-      m.preview.shift.length === 8 && m.preview.shift.every(word)), 'Invalid machine preview');
-  // The services it uses beyond its kind's (activeServices): only the features an imported
-  // kind can declare (tooling.native.service_users), never a capability or another kind's.
-  check(m.features === undefined || Array.isArray(m.features) && m.features.length <= 4 &&
-    m.features.every(f => ['trackControl', 'hidePages', 'trackStage'].includes(f) || f === 'synthShift' && m.kind === 'synth'),
-    'Invalid machine features');
+      m.preview.shift.length === 8 && m.preview.shift.every(word)) &&
+    (m.kind === 'drum' ? packKitPreview(m.preview.kit, features) : m.preview.kit === undefined), 'Invalid machine preview');
   // A Shift row is declared both ways (machine_entry): its feature and its presets' row.
   check((m.shiftRow === undefined || m.shiftRow === true && m.kind === 'synth') &&
-    (m.features ?? []).includes('synthShift') === (m.shiftRow === true), 'Invalid machine Shift row');
+    features.includes('synthShift') === (m.shiftRow === true), 'Invalid machine Shift row');
   check(m.fullCanvas === undefined || m.fullCanvas === 1, 'Invalid full canvas flag');
   check(m.grayscaleArtwork === undefined || typeof m.artwork === 'string', 'Invalid machine artwork');
   check(m.heapVoices === undefined || m.kind === 'synth' && Number.isInteger(m.heapVoices) && m.heapVoices > 0,
     'Invalid machine heap voices');
+  // What it adds to its build's SDK objects beyond its services (tooling.native.machine_build):
+  // only its kind's defines, the kit controls' exactly with that feature, and shared headers.
+  const build = m.build ?? {defines:[], headers:[]};
+  check(Boolean(build) && typeof build === 'object' && !Array.isArray(build) &&
+    Object.keys(build).sort().join() === 'defines,headers' && Array.isArray(build.defines) && Array.isArray(build.headers) &&
+    new Set(build.defines).size === build.defines.length && new Set(build.headers).size === build.headers.length &&
+    build.defines.every(d => (PACK_DEFINES[m.kind] ?? []).includes(d)) && build.headers.every(h => PACK_HEADERS.includes(h)) &&
+    build.defines.includes('-DOPXY_KIT_CONTROLS=1') === features.includes('kitControls') &&
+    (m.build === undefined || build.defines.length + build.headers.length > 0), 'Invalid machine build');
+}
+// What shaped a kit's or a pack's objects (tooling.native.shared_build).
+function validBuild(build) {
+  const names = list => Array.isArray(list) && list.length <= 64 && list.every(v => typeof v === 'string');
+  return Boolean(build) && typeof build === 'object' && !Array.isArray(build) &&
+    Object.keys(build).sort().join() === 'defines,headers,services' &&
+    names(build.services) && names(build.defines) && names(build.headers);
+}
+// The SDK unit defines in the order a build gives them (tooling.native.DEFINE_ORDER).
+const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1'];
+// The defines a kit's variants may carry (tooling.native.VARIANT_DEFINES); the master bus's comes
+// from the site's extensions alone.
+const VARIANT_DEFINES = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1'];
+const NO_VARIANTS = {services:[], defines:[], headers:[]};
+// What a site kit's variants may add besides those defines (tooling.native.VARIANT_SERVICES and
+// HEADER_SHAPES): services whose units they carry, and headers that reshape their units.
+const VARIANT_SERVICES = ['amp_envelope', 'kit_controls', 'played_pad', 'track_instrument'], VARIANT_HEADERS = ['control_interaction'];
+// What a site's SDK objects must have been built with for pack machines (tooling.machine_pack.variant_build):
+// a native build of the site's collection with them links exactly what the site then links.
+// `site` is its kit's build record (tooling.native.shared_build), `carried` what the site's variants
+// can add (kit.variants.build, tooling.native.carried_variants) and `machines` each pack machine's
+// services, defines and header-tied units. A machine may add only what the site has or carries; its
+// own objects are the same in any build (tooling.native.own_unit_defines). {target}: the site's
+// build with everything the machines add (the site's own when they add nothing), or
+// {refused: [machine index, 'service' | 'define' | 'header', what]}.
+export function variantBuild(site, carried, machines) {
+  const services = new Set(site.services), defines = new Set(site.defines), headers = new Set(site.headers);
+  for (const [index, m] of machines.entries()) {
+    for (const [what, list, built, extra] of [['service', m.services, site.services, carried.services],
+      ['define', m.defines, site.defines, carried.defines], ['header', m.headers, site.headers, carried.headers]]) {
+      const missing = list.find(x => !built.includes(x) && !extra.includes(x));
+      if (missing !== undefined) return {refused:[index, what, missing]};
+    }
+    m.services.forEach(x => services.add(x)); m.defines.forEach(x => defines.add(x)); m.headers.forEach(x => headers.add(x));
+  }
+  const added = services.size > new Set(site.services).size || defines.size > new Set(site.defines).size ||
+    headers.size > new Set(site.headers).size;
+  return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
+    headers:PACK_HEADERS.filter(h => headers.has(h))}};
+}
+// A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
+// and each something a pack machine may add (checkPackMachine); the link order of every SDK object
+// a build may link, the site's own in their order; the units each header-tied unit reshapes; the
+// fallbacks of the services they add; and their objects, each a kit SDK object's or a unit of a
+// service they add, rebuilt for each build listed, or an arithmetic runtime member.
+function validVariants(kit) {
+  const v = kit.variants, site = kit.build;
+  const names = list => Array.isArray(list) && list.length <= 256 && new Set(list).size === list.length &&
+    list.every(x => typeof x === 'string');
+  const plain = x => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
+  if (!(plain(v) && Object.keys(v).sort().join() === 'build,objects,order,serviceFallbacks,shapes' && site !== undefined &&
+    plain(v.build) && Object.keys(v.build).sort().join() === 'defines,headers,services' &&
+    ['services', 'defines', 'headers'].every(key => names(v.build[key]) && v.build[key].every(x => !site[key].includes(x))) &&
+    v.build.services.every(x => VARIANT_SERVICES.includes(x) && Object.hasOwn(kit.profile.services ?? {}, x)) &&
+    v.build.defines.every(x => VARIANT_DEFINES.includes(x)) && v.build.headers.every(x => VARIANT_HEADERS.includes(x)) &&
+    // Each service they add comes with a unit of its own.
+    v.build.services.every(x => v.objects?.some?.(o => o?.service === x)) &&
+    names(v.order) && plain(v.shapes) && Object.entries(v.shapes).every(([h, units]) => VARIANT_HEADERS.includes(h) &&
+      names(units) && units.every(name => v.order.includes(name))) &&
+    plain(v.serviceFallbacks) && Object.entries(v.serviceFallbacks).every(([service, fallbacks]) =>
+      v.build.services.includes(service) && plain(fallbacks) &&
+      Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0))) &&
+    Array.isArray(v.objects) && v.objects.length <= 4096)) return false;
+  const shared = kit.objects.filter(o => o.owner === null && !o.runtime).map(o => o.name);
+  if (!sameValue(v.order.filter(name => shared.includes(name)), shared)) return false;
+  const keys = new Set();
+  const unitSources = new Set(Object.values(kit.unitSources ?? {}).flatMap(values => Object.values(values).flat().map(o => o.name)));
+  const within = (list, built, extra) => names(list) && built.every(x => list.includes(x)) &&
+    list.every(x => built.includes(x) || extra.includes(x));
+  return v.objects.every(o => {
+    if (!(plain(o) && typeof o.name === 'string' && typeof o.bytes === 'string' && /^[a-f0-9]{64}$/.test(o.sha256) &&
+      !unitSources.has(o.name))) return false;
+    const base = kit.objects.find(b => b.name === o.name);
+    if (o.runtime !== undefined)
+      return Object.keys(o).sort().join() === 'bytes,name,owner,runtime,sha256' && o.runtime === true && o.owner === null &&
+        /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name) && base === undefined;
+    if (!(Object.keys(o).every(key => ['name', 'owner', 'service', 'builds', 'bytes', 'sha256'].includes(key)) &&
+      o.owner === null && Array.isArray(o.builds) && o.builds.length > 0 && o.builds.every(plain))) return false;
+    const fits = v.order.includes(o.name) && (base ? base.owner === null && !base.runtime && base.extension === undefined &&
+        o.service === base.service : v.build.services.includes(o.service)) &&
+      o.builds.every(b => Object.keys(b).every(key => key === 'defines' || key === 'headers') &&
+        within(b.defines, site.defines, v.build.defines) &&
+        // A site object's variant is never built as the site's own object was.
+        !(base && within(b.defines, site.defines, []) && within(b.headers ?? [],
+          (site.headers ?? []).filter(h => (v.shapes[h] ?? []).includes(o.name)), [])) &&
+        (b.headers === undefined || b.headers.length > 0 && within(b.headers, [], PACK_HEADERS) &&
+          b.headers.every(h => (v.shapes[h] ?? []).includes(o.name))));
+    // No two objects of one name for one build.
+    return fits && o.builds.every(b => {
+      const key = canonical([o.name, b.defines.toSorted(), (b.headers ?? []).toSorted()]);
+      if (keys.has(key)) return false;
+      keys.add(key);
+      return true;
+    });
+  });
+}
+async function checkVariants(kit) {
+  check(kit.variants === undefined || validVariants(kit), 'Invalid kit variants');
+  for (const o of kit.variants?.objects ?? [])
+    check(await sha256(decode64(o.bytes)) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+}
+// The site's kit as a native build of its collection with pack machines needing `target` (variantBuild)
+// would have exported it: the variants built for it in place of the objects they rebuild, the units
+// of the services it adds in link order, the arithmetic runtime members its variants need, those
+// services' fallbacks and `target` as its build. `base` is the site's kit as exported (validVariants).
+function variantKit(base, target) {
+  const v = base.variants;
+  const same = (a, b) => sameValue(a.toSorted(), b.toSorted());
+  const built = o => o.builds?.some(b => same(b.defines, target.defines) &&
+    same(b.headers ?? [], target.headers.filter(h => (v.shapes[h] ?? []).includes(o.name))));
+  const chosen = new Map(v.objects.filter(built).map(o => [o.name, o]));
+  // Every unit a header it adds reshapes is built for it: a unit missing one is never the site's.
+  check(target.headers.every(h => (base.build.headers ?? []).includes(h) ||
+    (v.shapes[h] ?? []).every(name => chosen.has(name))), 'Invalid kit variants');
+  const objects = base.objects.map(o => chosen.has(o.name) ? {...o, bytes:chosen.get(o.name).bytes, sha256:chosen.get(o.name).sha256} : o);
+  const names = new Set(base.objects.map(o => o.name));
+  const added = [...chosen.values()].filter(o => !names.has(o.name) && target.services.includes(o.service))
+    .map(o => ({name:o.name, owner:null, bytes:o.bytes, sha256:o.sha256, service:o.service}));
+  // Every service it adds links all its units built for it (tooling.native.kit_variants builds
+  // each for every define set it links with).
+  check(target.services.every(service => base.build.services.includes(service) ||
+    v.order.every(name => !v.objects.some(o => o.name === name && o.service === service) ||
+      added.some(o => o.name === name))), 'Invalid kit variants');
+  const shared = [...objects.filter(o => o.owner === null && !o.runtime), ...added]
+    .sort((a, b) => v.order.indexOf(a.name) - v.order.indexOf(b.name));
+  const runtime = [...objects.filter(o => o.runtime),
+    ...v.objects.filter(o => o.runtime).map(o => ({name:o.name, owner:null, bytes:o.bytes, sha256:o.sha256, runtime:true}))];
+  const fallbacks = {...base.serviceFallbacks ?? {},
+    ...Object.fromEntries(Object.entries(v.serviceFallbacks).filter(([service]) => target.services.includes(service)))};
+  const {variants, ...kit} = base;
+  return {...kit, objects:[...objects.filter(o => o.owner !== null), ...shared, ...runtime], build:target,
+    ...(Object.keys(fallbacks).length ? {serviceFallbacks:fallbacks} : {})};
 }
 
-// Import a complete compiled extension of the site's collection. Never replace
-// its firmware profile, stock content, fixed numbers, runtime or existing machines.
-// The collection-specific objects (collectionObjects) must accompany the added
-// machines: they carry their registration, controls, callbacks and project identities.
-// `base` is the site's kit as exported, before openKit: the candidate is opened from
-// it, keeping its unit sources and service fallbacks, which a pack cannot change.
+// Import custom machines into the site's collection, matched by ID: a pack carries only
+// its own machines and their objects, their records included, and no shared object
+// depends on which machines a selection holds (machine records), so it extends the site
+// whatever its catalog holds, as long as both come from one release and SDK revision and the
+// site's SDK objects were built with everything the pack's machines use, or the site carries
+// them built so (variantBuild): then those variants replace them for every selection, as a
+// native build of the site's collection with the pack's machines compiles them (variantKit).
+// Never replace the site's firmware profile, stock content, fixed numbers or machines. `base`
+// is the site's kit as exported, before openKit: the candidate is opened from it, keeping its
+// unit sources and service fallbacks.
 export async function importMachinePack(base, pack) {
-  const keys = ['format', 'version', 'profileSha256', 'definitions', 'fixed', 'machines', 'objects', 'extensions', 'notices'];
-  check(pack && typeof pack === 'object' && Object.keys(pack).sort().join() === keys.sort().join() &&
-    pack.format === 'opxy-machine-pack/1', 'Unsupported machine pack');
-  check(pack.version === base.version && pack.profileSha256 === await sha256(decode64(base.profileSource)) &&
-    sameValue(pack.definitions, base.definitions) && sameValue(pack.fixed, base.fixed) &&
-    // Whether an extension is the SDK's own depends on the exporting checkout, not its contents.
-    Array.isArray(pack.extensions) && sameValue(pack.extensions.map(e => ({...e, origin:undefined})),
-      (base.extensions ?? []).map(e => ({...e, origin:undefined}))),
-    'This pack targets a different Open-XY release or extension collection. Ask its author for a matching pack.');
-  check(Array.isArray(pack.machines) && pack.machines.length > base.machines.length &&
-    pack.machines.length <= base.profile.identities.engines &&
-    base.machines.every((m, i) => sameValue(machineContract(m), machineContract(pack.machines[i]))),
-    'This pack must extend the current catalog without replacing its machines. Ask its author for a matching pack.');
+  const keys = ['format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed', 'build', 'machines', 'objects',
+    'notices'];
+  check(pack && typeof pack === 'object' && !Array.isArray(pack) && typeof pack.format === 'string' &&
+    pack.format.startsWith('opxy-machine-pack/'), 'Unsupported machine pack');
+  check(pack.format === MACHINE_PACK_FORMAT, 'This pack comes from a different Open-XY release. Ask its author for one ' +
+    'exported with this release.');
+  // A format 2 pack without its build record predates packs of every kind.
+  check(Object.hasOwn(pack, 'build'), 'This pack comes from an earlier Open-XY release. Ask its author for one ' +
+    'exported with this release.');
+  check(Object.keys(pack).sort().join() === keys.sort().join(), 'Unsupported machine pack');
+  check(pack.version === base.version && typeof base.sdk === 'string' && pack.sdk === base.sdk &&
+    pack.profileSha256 === await sha256(decode64(base.profileSource)) &&
+    sameValue(pack.definitions, base.definitions) && sameValue(pack.fixed, base.fixed),
+    'This pack targets a different Open-XY release or SDK revision. Ask its author for a matching pack.');
+  check(validBuild(pack.build), 'Unsupported machine pack');
+  check(validBuild(base.build), 'This site predates machine packs of every kind. Export its kit again.');
+  await checkVariants(base);
+  check(Array.isArray(pack.machines) && pack.machines.length > 0 &&
+    base.machines.length + pack.machines.length <= base.profile.identities.engines, 'Invalid custom machines');
   // The menu entry is rebuilt from its checked values in tooling.adapters.catalog_entry's
-  // layout, so the stock menu gets exactly those (an effect's number is the layout's).
+  // layout, so the stock menu gets exactly those (an effect's or a player's number is the
+  // layout's); an aux machine has none.
   const users = new Set(Object.values(base.profile.services ?? {}).flat());
-  const added = pack.machines.slice(base.machines.length).map(m => {
+  const existing = new Set(base.machines.flatMap(m => [m.id, m.prefix]));
+  const added = pack.machines.map(m => {
     checkPackMachine(m, base.fixed);
+    check(!existing.has(m.id), `${m.id} is already one of this site's machines. Ask its author for a pack ` +
+      'that names it differently, or use the site\'s.');
     check((m.features ?? []).every(f => users.has(f)), 'Invalid machine features');
+    // What the machine says it adds is part of what its author's build was shaped by.
+    const own = m.build ?? {defines:[], headers:[]};
+    check([...activeServices(base.profile, [m])].every(s => pack.build.services.includes(s)) &&
+      own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
+      'Invalid machine build');
+    if (m.catalog === '') return m;
     const entry = JSON.parse(m.catalog.trim().slice(1)), indent = '\n            ';
-    // An effect's menu number is one stock offers (catalogEntry replaces it with the layout's).
-    check(m.kind !== 'effect' || base.profile.identities.effects.includes(entry.id), 'Invalid machine menu');
+    const numbered = ['effect', 'player'].includes(m.kind);
+    // A menu number stock offers (catalogEntry replaces it with the layout's): an effect's, or a
+    // player's type after stock's four (tooling.adapters.PLAYER_CATALOG_OFFSET).
+    check(m.kind === 'effect' ? base.profile.identities.effects.includes(entry.id) :
+      m.kind !== 'player' || base.profile.identities.players.includes(entry.id - 4), 'Invalid machine menu');
     return {...m, catalog: ',\n        {' + indent + '"type": ' + JSON.stringify(entry.type) +
-      (m.kind === 'effect' ? ',' + indent + '"id": ' + entry.id : '') +
-      ',' + indent + '"default_params": [' + entry.default_params.join(', ') + ']\n        }' + (m.kind === 'effect' ? '' : '\n')};
+      (numbered ? ',' + indent + '"id": ' + entry.id : '') +
+      ',' + indent + '"default_params": [' + entry.default_params.join(', ') + ']\n        }' + (numbered ? '' : '\n')};
   });
-  check(new Set(pack.machines.map(m => m.id)).size === pack.machines.length &&
-    new Set(pack.machines.map(m => m.prefix)).size === pack.machines.length, 'Duplicate machine identity');
+  // What the site's SDK objects must have been built with for these machines: its own, or variants it carries.
+  const chosen = variantBuild(base.build, base.variants?.build ?? NO_VARIANTS, pack.machines.map(m =>
+    ({kind:m.kind, services:[...activeServices(base.profile, [m])], defines:m.build?.defines ?? [], headers:m.build?.headers ?? []})));
+  if (chosen.refused) {
+    const [index, what, name] = chosen.refused, id = pack.machines[index].id;
+    throw new Error(`${id} needs ` + {service:`the ${name} service, which this site does not link`,
+      define:`SDK objects built with ${name}, which this site's are not`,
+      header:`SDK objects built for opxy/${name}.hpp, which this site's are not`}[what] +
+      '. It can extend only a site whose collection already uses that' +
+      // A kit exported before kits carried variants: exported again, it carries a header's, and a
+      // service's or define's when the site links the service it goes with (tooling.native
+      // carried_variants: players for the track instrument, drums for the drum-kit items).
+      (base.variants === undefined && (VARIANT_HEADERS.includes(name) ||
+        (VARIANT_SERVICES.includes(name) || VARIANT_DEFINES.includes(name)) &&
+        base.build.services.includes(name === 'track_instrument' ? 'players' : 'drums'))
+        ? ", or whose kit carries it built in: export the site's kit again." : '.'));
+  }
+  // The site's kit as a native build of its collection with these machines exports it.
+  const site = chosen.target === base.build ? base : variantKit(base, chosen.target);
+  // A native build refuses a collection with more machines taking over an aux track than its
+  // chooser lists (tooling.adapters.AUX_CHOICES, the stock role first).
+  const auxMachines = [...base.machines, ...added].filter(m => (m.features ?? []).includes('auxTrack')).length;
+  check(auxMachines <= 31, `With this pack, ${auxMachines} machines would take over the aux track; the OP-XY lists 31.`);
+  // Nor one whose heap voices outgrow the stock heap a collection's synths may hold (voice_heap.VOICE_HEAP_LIMIT).
+  const heap = [...base.machines, ...added].reduce((n, m) => n + (m.heapVoices ?? 0), 0);
+  check(heap <= 1024 * 1024, `With this pack, heap voices would hold ${heap} bytes of stock heap; the OP-XY allows 1048576.`);
+  // Nor one whose aux machines' presets the device cannot list whole (tooling.adapters.check_aux_presets).
+  const auxPaths = new Set([...base.machines, ...added].flatMap(m => Object.keys(m.auxPresets ?? {})));
+  const auxFolders = new Set([...auxPaths].map(path => path.split('/')[2])).size;
+  check(auxPaths.size <= 64 && auxFolders <= 16, `With this pack, the aux machines would have ${auxPaths.size} presets in ` +
+    `${auxFolders} folders; the OP-XY lists 64 in 16.`);
+  check(new Set(pack.machines.map(m => m.id)).size === pack.machines.length, 'Duplicate machine identity');
+  const addedIds = new Set(added.map(m => m.id));
   check(Array.isArray(pack.objects) && pack.objects.length <= 4096 &&
     pack.objects.every(o => o && sameValue(o, objectRecord(o)) && typeof o.name === 'string' &&
       typeof o.bytes === 'string' && /^[a-f0-9]{64}$/.test(o.sha256)) &&
     new Set(pack.objects.map(o => o.name)).size === pack.objects.length, 'Invalid machine objects');
-  const existingIds = new Set(base.machines.map(m => m.id));
-  const existingObjects = base.objects.map(objectRecord);
-  const preserved = pack.objects.filter(o => o.owner === null || existingIds.has(o.owner));
-  const changed = [...Array(Math.max(preserved.length, existingObjects.length)).keys()].find(i => {
-    const o = preserved[i], old = existingObjects[i];
-    return !o || !old || !(o.owner === null && collectionObjects.has(o.name)
-      ? sameValue({...o, bytes:'', sha256:''}, {...old, bytes:'', sha256:''}) : sameValue(o, old));
-  });
-  // A custom machine that needs SDK objects the site's machines do not (another service,
-  // arithmetic runtime member or SDK header unit) cannot extend this collection.
-  check(changed === undefined, 'This pack changes the existing machines or SDK runtime (' +
-    (preserved[changed]?.name ?? existingObjects[changed]?.name) + '). Rebuild it with the matching SDK and catalog.');
-  const addedIds = new Set(added.map(m => m.id));
-  check(pack.objects.every(o => o.owner === null || existingIds.has(o.owner) || addedIds.has(o.owner) &&
-    o.name.startsWith(o.owner + '/') && /^[A-Za-z0-9_./-]+\.o$/.test(o.name) && !o.name.split('/').includes('..') &&
+  check(pack.objects.every(o => addedIds.has(o.owner) && o.name.startsWith(o.owner + '/') &&
+    /^[A-Za-z0-9_./-]+\.o$/.test(o.name) && !o.name.split('/').includes('..') &&
     o.service === undefined && o.extension === undefined && o.runtime === undefined) &&
     added.every(m => pack.objects.some(o => o.owner === m.id)), 'Missing or unowned machine objects');
   check(typeof pack.notices === 'string' && pack.notices.length <= 1024 ** 2, 'Invalid machine notices');
-  const candidate = await openKit({...base, linked:undefined, machines:[...base.machines, ...added], objects:pack.objects,
+  // Machine objects before the SDK's, as a native build of the site's collection with these
+  // machines after its own links them (tooling/native.py plan).
+  const first = site.objects.findIndex(o => o.owner === null), shared = first < 0 ? site.objects.length : first;
+  const objects = [...site.objects.slice(0, shared), ...pack.objects, ...site.objects.slice(shared)];
+  const candidate = await openKit({...site, linked:undefined, variants:undefined, machines:[...base.machines, ...added], objects,
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
+  // What the SDK's objects name, and the entry points services fall back from: no machine
+  // object may define one, so a selection links the same shared code with or without it.
+  const named = new Set([...candidate.objects.filter(o => o.owner === null)
+    .flatMap(o => o.symbols.filter(s => s.binding && !s.section && s.name).map(s => s.name)),
+    ...Object.values(candidate.serviceFallbacks ?? {}).flatMap(f => Object.keys(f))]);
+  // What every other machine defines: a native build refuses a collection in which two
+  // machines define the same symbol, so the site's and the pack's must never share one.
+  const definedBy = new Map();
+  for (const o of candidate.objects) if (o.owner !== null)
+    for (const s of o.symbols) if (s.binding === 1 && s.section && s.name) {
+      const owners = definedBy.get(s.name) ?? new Set();
+      owners.add(o.owner); definedBy.set(s.name, owners);
+    }
+  // What the SDK's objects define: the handlers a pack machine's hooks may enter.
+  const sdkDefined = new Set(candidate.objects.filter(o => o.owner === null)
+    .flatMap(o => o.symbols.filter(s => s.binding === 1 && s.section && s.name).map(s => s.name)));
   for (const m of added) {
+    const own = candidate.objects.filter(o => o.owner === m.id);
+    const defined = own.flatMap(o => o.symbols.filter(s => s.binding === 1 && s.section && s.name).map(s => s.name));
+    check(defined.includes(m.prefix + '_record'), `${m.id} has no machine record: export it with this release's SDK`);
+    const taken = defined.find(name => named.has(name));
+    check(taken === undefined, `${m.id} defines ${taken}, which the SDK's objects use`);
+    const shared = defined.find(name => definedBy.get(name).size > 1);
+    if (shared !== undefined)
+      throw new Error(`${m.id} defines ${shared}, which ${[...definedBy.get(shared)].find(id => id !== m.id)} also defines`);
     if (m.preview) check(await sha256(decode64(m.preview.wasm)) === m.preview.sha256, 'Machine preview hash mismatch');
-    // Catch missing imports, duplicate exports and machines that cannot fit even
+    // A service it switches on with hooks must have the handlers those hooks enter, with the site's
+    // machines (hookSymbol), among this kit's SDK objects as well as in its build record: a pack
+    // never adds them, and a build would hook into nothing.
+    const services = activeServices(base.profile, [...base.machines, m]);
+    for (const service of activeServices(base.profile, [m]))
+      check(base.profile.patches.every(edit => edit.service !== service || edit.kind !== 'hook' ||
+        sdkDefined.has(hookSymbol(edit, services))), `${m.id} needs the ${service} service, which this site does not link`);
+    // Catch missing imports (an SDK header unit, arithmetic runtime member or service
+    // object the site does not link), duplicate exports and machines that cannot fit even
     // alone, in the larger memory a site offers. The user's combined selection is
     // checked by the normal memory meter.
-    try { linkKit(candidate, [m.id]); }
-    catch (error) {
-      if (error.capacity !== true || !offersExpandedMemory(candidate.profile)) throw error;
-      linkKit(memoryKit(candidate, true), [m.id]);
+    try {
+      try { linkKit(candidate, [m.id]); }
+      catch (error) {
+        if (error.capacity !== true || !offersExpandedMemory(candidate.profile)) throw error;
+        linkKit(memoryKit(candidate, true), [m.id]);
+      }
+    } catch (error) {
+      const missing = /^Unresolved import: (.+)$/.exec(error.message ?? '');
+      if (!missing) throw error;
+      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. Rebuild it with ` +
+        'the matching SDK and catalog.');
     }
   }
-  for (const m of added) {
-    // A service it switches on with hooks must have its objects in this kit (carriedCapability):
-    // a pack never adds them, and a build would hook into nothing.
-    for (const service of activeServices(base.profile, [m]))
-      check(!base.profile.patches.some(edit => edit.service === service && edit.kind === 'hook') ||
-        candidate.objects.some(o => o.service === service), `${m.id} needs the ${service} service, which this site does not link`);
-    // Its absent fallbacks name its own callbacks, not another machine's or the SDK's.
-    for (const symbol of Object.keys(m.absent))
-      check(!candidate.objects.some(o => o.owner !== m.id && o.symbols.some(s => s.binding && s.section && s.name === symbol)),
-        `${m.id} lists another object's ${symbol} as its own callback`);
-  }
-  // The pack's shared objects name added machines' callbacks: each one they import must be
-  // in its machine's `absent` list, so every selection without that machine still links.
-  const imported = new Set(candidate.objects.filter(o => o.owner === null)
-    .flatMap(o => o.symbols.filter(s => s.binding && !s.section && s.name).map(s => s.name)));
-  for (const m of added)
-    for (const o of candidate.objects.filter(o => o.owner === m.id))
-      for (const s of o.symbols.filter(s => s.binding && s.section && imported.has(s.name)))
-        check(Object.hasOwn(m.absent, s.name), `${m.id} has no absent fallback for ${s.name}`);
+  // A native build numbers its whole collection: one with more players or effects than stock
+  // offers numbers for is refused there, so it is here.
+  try { assignNumbers(candidate, candidate.machines.map(m => m.id)); }
+  catch (error) { throw new Error("With this pack, the site's machines and the pack's cannot all be numbered: " + error.message); }
   linkKit(candidate, [base.machines[0].id]);
   return candidate;
 }

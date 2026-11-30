@@ -381,7 +381,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function describeMachine(target, m) {
     const field = name => target.querySelector('.' + name);
-    // A builder title (SDK 1.31) names the machine here; the OP–XY shows its name.
+    // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
     field('detail-kind').textContent = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'}[m.kind] +
       (m.title ? ' · “' + m.name + '” on the OP–XY' : '');
     field('detail-name').textContent = m.title ?? m.name; field('detail-description').textContent = m.description;

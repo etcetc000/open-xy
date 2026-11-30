@@ -315,10 +315,10 @@ class Generation(unittest.TestCase):
         volume.prefix, amp.prefix = 'vol', 'amp'
         with tempfile.TemporaryDirectory() as directory:
             text = Path(generate_drum_callbacks(directory, [plain])).read_text(encoding='utf-8')
-            self.assertNotIn('sdk_drum_kits', text)
+            self.assertIn('opxy::u32 sdk_drum_kit_count = 0;', text)
             text = Path(generate_drum_callbacks(directory, [plain, volume, amp])).read_text(encoding='utf-8')
         self.assertIn('    {vol_engine_id, 1, nullptr},\n    {amp_engine_id, 6, amp_amp},\n', text)
-        self.assertIn('const opxy::u32 sdk_drum_kit_count = 2;', text)
+        self.assertIn('opxy::u32 sdk_drum_kit_count = 2;', text)
         self.assertIn('static const opxy::i32 amp_amp[] = {0x800000, 0x20000000, 0x7fff0000, 0x7fff0000};', text)
 
     def test_a_kit_screen_reads_its_cells_and_selected_key_only_when_it_has_them(self):
@@ -423,7 +423,12 @@ class Services(unittest.TestCase):
     def test_only_a_build_with_such_a_kit_compiles_the_shared_units_with_the_define(self):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
         self.assertIn("defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(", source)
-        self.assertIn("defines if m is None else ()", source)
+        self.assertIn("defines if m is None else own_unit_defines(m)", source)
+        # A machine's own units never see it: they take their own machine's defines alone.
+        from tooling import native
+        from machine_fixtures import fixture
+        for name in ('probesynth', 'probekit23', 'probekit25', 'probesample', 'probefx', 'probepads'):
+            self.assertNotIn(native.KIT_CONTROLS_DEFINE, native.own_unit_defines(fixture(name)))
         for name in ('drum_values.hpp', 'drum_synthesis_stock.cpp', 'sample_cache.cpp'):
             text = (PLATFORM / name).read_text(encoding='utf-8')
             self.assertIn('#if OPXY_KIT_CONTROLS', text)

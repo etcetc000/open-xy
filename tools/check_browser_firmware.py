@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from tooling.formats import elf32, ldr, mapped_offset, require, sha
 from tooling import extensions, screen, startup_label, stock_tables
 from tooling.adapters import catalog_defaults
-from tooling.firmware import active_services, assemble, hook_instruction, patch_active
+from tooling.firmware import active_services, assemble, hook_instruction, hook_symbol, patch_active
 from tooling.machines import number_layout
 from tooling.native import configuration, number_suffixes, package_collection
 
@@ -27,16 +27,17 @@ def check_startup_label(module, symbols, base, expected):
             'Unexpected startup label')
 
 
-# Unselected machines' callbacks resolve to kit_absent (startup.cpp.in): R0 = 0; RTS.
+# An unused service's entry points and an unselected extension's accessors resolve to
+# kit_absent (startup.cpp.in): R0 = 0; RTS.
 ABSENT = bytes.fromhex('0060 1000')
 
 
 def check_fallbacks(module, symbols, base):
-    """The linked absent-machine callback declines without side effects."""
+    """The linked fallback declines without side effects."""
     absent = symbols['kit_absent']
     at = absent['value'] - base
     require(absent['size'] == len(ABSENT) and module[at:at + len(ABSENT)] == ABSENT,
-            'Absent-machine callback differs from its source')
+            'Fallback differs from its source')
 
 
 def expanded_profile(profile):
@@ -107,7 +108,8 @@ def assembled(stock, module, symbols, reviewed, services, profiling, values=None
         elif 'setting' in patch and patch['setting'] in values:
             patch['after'] = patch['choices'][str(values[patch['setting']])]
         elif patch['kind'] == 'hook':
-            patch['after'] = hook_instruction(patch, symbols[patch['symbol']]['value']).hex()
+            # The handler the selection's services enter (firmware.hook_symbol).
+            patch['after'] = hook_instruction(patch, symbols[hook_symbol(patch, services)]['value']).hex()
         elif patch['kind'] == 'startup':
             patch['after'] = startup_label.jump(symbols[patch['symbol']]['value']).hex()
     return assemble(stock, module, profile, reviewed, len(profile['patches']), services, profiling)

@@ -559,9 +559,9 @@ class OutsideMachines(unittest.TestCase):
             built = machines.collection(machines.read_collection(None, [self.folder]))[0]
             self.assertEqual((built.identity, built.requested), (own('fmcopy'), m.identity))
         # A layout keeps the numbers it gave; dropped machines' stay held.
-        layout = {'fmcopy': {'engine': 50, 'page': 100}, 'gone': dict(FREE)}
+        layout = {'fmcopy': {'engine': 80, 'page': 100}, 'gone': dict(FREE)}
         built = machines.collection(machines.read_collection(None, [self.folder]), layout)[0]
-        self.assertEqual(built.identity, {'engine': 50, 'page': 100})
+        self.assertEqual(built.identity, {'engine': 80, 'page': 100})
         built = machines.collection(machines.read_collection(None, [self.folder]), {'gone': own('fmcopy')})[0]
         self.assertEqual(built.identity, {'engine': own('fmcopy')['engine'] + 1, 'page': own('fmcopy')['page'] + 1})
         # A machine named like one with fixed numbers gets them.
@@ -958,8 +958,8 @@ class OutsideMachines(unittest.TestCase):
             'old sdk': ({'a.json': self.preset()}, 'presets', '1.2', 'needs "sdk": "1.3"'),
             'missing folder': ({'a.json': self.preset()}, 'elsewhere', '1.3', 'Missing machine path'),
             'outside': ({'a.json': self.preset()}, '..', '1.3', 'Invalid machine path|Missing machine path'),
-            'empty': ({}, 'presets', '1.3', '1 to 16 presets'),
-            'too many': ({f'p{i}.json': self.preset() for i in range(17)}, 'presets', '1.3', '1 to 16 presets'),
+            'empty': ({}, 'presets', '1.3', '1 to 64 presets'),
+            'too many': ({f'p{i}.json': self.preset() for i in range(65)}, 'presets', '1.3', '1 to 64 presets'),
             'name': ({'Warm Pad.json': self.preset()}, 'presets', '1.3', 'Invalid preset file'),
             'suffix': ({'a.txt': b'{}'}, 'presets', '1.3', 'Invalid preset file'),
             'json': ({'a.json': b'{'}, 'presets', '1.3', 'invalid JSON'),

@@ -754,9 +754,10 @@ the identity; others are unchanged. The service adds a check to each pass of
 stock's main loop (on the audio processor it returns at once) and to each of
 stock's global parameter messages the audio processor receives, and sends the
 identity 32 times, at most once a second, from when it is read ([firmware
-ABI](abi-1.2.1.md#device-identity)). A machine pack cannot add a machine
-declaring `"deviceIdentity": 1` to a site yet: the builder's list of features a
-pack machine may use does not include it.
+ABI](abi-1.2.1.md#device-identity)). A machine pack may add a machine
+declaring `"deviceIdentity": 1` only to a site whose own catalog already links
+its `device_identity` and `parameter_receive` services ([machine
+packs](catalog.md#import-custom-machines)).
 
 ## Track control
 
@@ -1446,6 +1447,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `ampEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.23 | M2's start, attack, hold and decay kept per key and shaping each note, fading on note-off ([drum-kit controls](#the-drum-kit-controls)) | |
 | `parameterEdit` | 0 or 1; drum kits, SDK 1.21 | A turn of an available control (below the model's count and named), without Shift and with no step held, asks the kit for the control's next stored value instead of moving it one unit a detent ([drum kits](#synthesis-drum-kits)) | `edit_parameter` |
 | `modelEdit` | 0 or 1; drum kits, SDK 1.25; not with `parameterEdit` | The same turns ask the kit for the key's next model and value, so one encoder can run through every model ([drum kits](#synthesis-drum-kits)) | `edit_model_parameter` |
+| `trackInstrument` | 0 or 1; note players, SDK 1.31 | `Controls.instrument`: the kind of instrument the player's track holds ([track instrument](#a-players-track-instrument-sdk-131)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -1861,10 +1863,10 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.31 and builds 1.0 to 1.31 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.32 and builds 1.0 to 1.32 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
-| `title` | Optional (SDK 1.31): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
+| `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
 | `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths only, since the native plan compiles one source for the other kinds |
 | `icon` | Optional builder glyph: SVG path data in a 46 × 48 box, drawn as a stroke. The kind's glyph is used otherwise |
@@ -1889,7 +1891,8 @@ firmware that holds it.
 
 - A name is lowercase letters, digits, `-` and `_`, at most 24. Other files in
   the folder, except `.md` and hidden files, are refused.
-- At most 16 presets, each at most 16 KiB.
+- At most 64 presets, each at most 16 KiB. Stock's preset browser lists a folder of any
+  length (its own factory folders hold up to 28); the limit only bounds a kit's size.
 - Each is a version 4 OP-XY preset whose `type` is the machine's ID, with
   eight engine `params` from 0 to 32767 and no sample `regions`, since a
   preset never points into a user's sample library. A sample engine shipping
@@ -1972,14 +1975,20 @@ build gives every machine the stock numbers projects save, an engine number
 
 | Kind | Engine or effect number | Screen |
 | --- | --- | --- |
-| `synth` | Engine 34..255 | Its own, 82..255 |
-| `sample` | Engine 34..255 | Its base's: the stock sampler's or drum sampler's. An [own screen](#own-screen): its own, 82..255 |
+| `synth` | Engine 63..255 | Its own, 82..255 |
+| `sample` | Engine 63..255 | Its base's: the stock sampler's or drum sampler's. An [own screen](#own-screen): its own, 82..255 |
 | `effect` | Effect 1, 8, 11, 21, 23..28 or 34..62 | The stock FX screen, or its own, 82..255 (SDK 1.7) |
 
 These numbers exist only in the relocated stock tables, so no machine shares
-one with stock. Four core machines, which the first Open-XY firmware shipped,
-have fixed numbers held in every firmware whether it includes them or not
-(`FIXED_NUMBERS` in [`tooling/machines.py`](../tooling/machines.py)).
+one with stock. Stock reads a send's effect number as an engine number, so an
+engine holding one would take it from every effect: engines are never given
+effect numbers (34..62 among them), which effects have to themselves apart
+from three fixed machines' numbers. Four core machines, which the
+first Open-XY firmware shipped, have fixed numbers held in every firmware
+whether it includes them or not
+(`FIXED_NUMBERS` in [`tooling/machines.py`](../tooling/machines.py)); three of
+them are the only engines on effect numbers (26, 34 and 35), apart from an
+engine an existing layout holds on an effect number below 34, outside the engine pool, which keeps it.
 Every other machine is numbered by the firmware's **layout**: its record of
 every number it has given out, including to machines since dropped, which stay
 held so an old project never opens another machine. The builder and
@@ -1987,7 +1996,13 @@ held so an old project never opens another machine. The builder and
 the next build so every machine keeps its numbers. A machine new to the layout
 gets numbers from its own place in each pool above, worked out from its ID
 (FNV-1a, 32-bit, of the ID's UTF-8 bytes, modulo the pool's size), or the next
-free number above it, wrapping around. Machines are numbered in ID order, never
+free number above it, wrapping around. A machine's own place is worked out over
+the whole engine pool, 34..255, so every place stays where it was, but an engine
+passes over the effect numbers and is given only 63..255 (the table above).
+Earlier SDKs gave engines effect numbers: a layout that holds one lets it go,
+and that machine, built now or not, keeps its screen and is given an engine
+number from its own place, in ID order, before any machine new to the layout.
+Machines are numbered in ID order, never
 collection or selection order, so even a build without a layout gives a machine
 the same numbers whatever else it includes, unless another machine's place
 collides with its own: then the first by ID keeps it. Only a layout guarantees
@@ -2000,13 +2015,14 @@ same machines.
 
 Machines targeting SDK 1.4 or earlier instead list the numbers they ask for in
 `identity`, `{"engine": n, "page": p}` or `{"effect": n, "page": 21}`, and
-name no `base`. A layout gives them when free, before any machine's own place,
-otherwise numbers as for any other machine;
+name no `base`. A layout gives them when free, after the machines it moves off
+effect numbers and before any new machine's own place, but never an engine an effect number; otherwise it numbers them as any other machine;
 a sample engine's `page` 2 forks the sampler and 7 the drum sampler. Such a
 machine keeps working unchanged. To move it to `"sdk": "1.5"`, delete
 `identity` and, for a sample engine, add its `base`; a 1.5 machine with
-`identity` is refused. Its numbers in an existing `layout.json` stay its own,
-so build with the previous layout.
+`identity` is refused. Its numbers in an existing `layout.json` stay its own
+(an engine number among the effect numbers is let go, as above), so build with
+the previous layout.
 
 Generated adapters check record/name ownership and screen readiness before
 catalog admission; the packager authenticates firmware and constrains writes.
@@ -2022,8 +2038,10 @@ passed to a build with `--machine`.
 SDK 1.8 adds `"kind": "player"`. A player transforms live and sequenced notes
 before the track's instrument receives them. Its `machine.json` declares no
 identity or base; the layout assigns an unused player type and its own page.
-Use four parameters (or five to eight, below), `"resources": {}`, `player.cpp` and `panel.svg.fragment`
-(or, drawing its [own page](#a-players-own-drawn-page-sdk-126), a display in `resources`, `display.h` and `display.cpp`).
+Use four parameters (or five to eight, below), `"resources": {}` (or the
+[track instrument](#a-players-track-instrument-sdk-131) alone), `player.cpp`
+and `panel.svg.fragment` (or, drawing its [own page](#a-players-own-drawn-page-sdk-126),
+a display in `resources`, `display.h` and `display.cpp`).
 A parameter an encoder doesn't need may be left empty, declared `"absent": true`
 as for a synth's empty slot: its title and value stay empty and its encoder turns nothing.
 A player with five to eight parameters declares `"press": "page"` (SDK 1.16):
@@ -2234,10 +2252,11 @@ that stock delivers keyboard notes to the player while Shift is held. Key
 events other than notes (the -/+ keys, Shift + key) and Shift + encoder clicks
 are not available to players; they need a new hook.
 
-### A player's track instrument (SDK 1.25)
+### A player's track instrument (SDK 1.31)
 
-A player declaring `"sdk": "1.25"` or later also receives `Controls.instrument`, the
-kind of instrument its track holds, as stock classifies it:
+A player declaring `"resources": {"trackInstrument": 1}` (SDK 1.31 or
+later) also receives `Controls.instrument`, the kind of instrument its track
+holds, as stock classifies it:
 `opxy::player::DrumInstrument` for stock's drum sampler, its drum synth or an
 SDK drum kit, `OtherInstrument` for anything else (a synth, the keyboard
 sampler, a sample engine, an empty track) and on a track outside the eight
@@ -2250,12 +2269,19 @@ forks the drum sampler reads `OtherInstrument`: stock does not classify it as
 a drum.
 
 `instrument` follows `clicks` (offset 112; `Controls` is 116 bytes). It exists
-only in a build with a player declaring SDK 1.25 or later, where every player
-of the build gets it; a build without one keeps the 112-byte `Controls` and
-compiles every player and the SDK's player code exactly as before. A player
-that reads it declares 1.25: one declaring an older version that reads it
-compiles only beside a 1.25 player, and reads the kind there. In such a
-build, building `Controls` takes about 12 instructions more on the usual path
-(a published byte per track), and each GUI frame asks stock for eight tracks'
-engines, counted from the compiler's listing, not timed on a device
-([firmware](abi-1.2.1.md#players-track-instrument)).
+only for a player declaring `trackInstrument`: the SDK compiles that player's
+own code with it and links the track instrument's unit, which publishes the
+kinds and gives the player its `Controls`. Every other player, in any build,
+keeps the 112-byte `Controls` and its code exactly as without the
+declaration, and a build without a declaring player links nothing of it: its
+firmware is the same as without the feature. `trackInstrument` is 0 or 1, for
+a note player only, and the key itself, even as 0, needs `"sdk": "1.31"` or
+later. A player declaring SDK 1.25 to 1.30 has `instrument` without declaring
+anything, as those SDKs gave it, and its build links the track instrument's unit
+the same way. From 1.31, without the declaration, a
+player's own code reading `instrument` on its `Controls` does not compile, and
+one naming `DrumInstrument` or `OtherInstrument` outside comments is refused
+(its tests and tools aside).
+In a build with a declaring player, its `Controls` go through one more call,
+which copies them and reads a published byte per track, and each GUI frame asks
+stock for eight tracks' engines; neither is timed on a device ([firmware](abi-1.2.1.md#players-track-instrument)).

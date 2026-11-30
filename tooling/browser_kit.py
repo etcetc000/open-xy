@@ -112,7 +112,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
                  identity=requested, controls=[p['label'] for p in m.definition['parameters']],
                  positions=control_positions(m.definition), pages=paged(m.definition))
-    # The builder's name for it where machine.json gives one (SDK 1.31); `name` is the OP-XY's.
+    # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title
     entry['catalog'] = catalog_entry(m)
@@ -130,18 +130,22 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     uses = sorted(set(native.service_users([m])) - {m.kind, 'extension'})
     if uses:
         entry['features'] = uses
+    # The defines and header-tied units it adds to its build's SDK objects (native.machine_build):
+    # a machine pack's must be its site's already or carried by its kit (core.mjs importMachinePack).
+    build = native.machine_build(profile, m)
+    if any(build.values()):
+        entry['build'] = build
     entry['presetDefaults'] = m.preset_defaults
     # A machine that takes over aux tracks: its preset files, which the builder installs as they are.
     aux_presets = aux_preset_files(m)
     if aux_presets:
         entry['auxPresets'] = {path: data.decode('utf-8') for path, data in aux_presets.items()}
-    presets = kit_presets(m)
+    # An aux machine is never an instrument, so it has no instrument presets (core.mjs presetPath).
+    presets = None if aux_presets else kit_presets(m)
     if presets:
         entry['presets'] = presets
     if m.icon:
         entry['icon'] = m.icon
-    # An unselected machine's startup and catalog callbacks decline.
-    entry['absent'] = native.absent_symbols(m)
     if m.display != 'stock':
         entry['artwork'] = native.page_artwork(m).decode('utf-8')
         if m.grayscale:
@@ -217,6 +221,29 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
     return sources
 
 
+def kit_variants(output, tools, compiler, profile, machines, objects, version, definitions, sweep):
+    """kit.variants: what the kit's SDK objects become in a build that pack
+    machines extend with a define, a header-tied unit or a service the site lacks
+    (native.kit_variants), which the builder swaps in when it imports such a machine
+    (builder/core.mjs importMachinePack); None for a kit that carries none, which is only a
+    site whose machines already use every carried header, define and service. Each object is
+    written as the kit's are, and also under objects/variants/<n>/ for inspection."""
+    if not any(native.carried_variants(profile, machines).values()):
+        return None
+    require(compiler is not None, 'A site kit needs the compiler to build its variants')
+    with tempfile.TemporaryDirectory(prefix='opxy-kit-variants-') as work:
+        variants = native.kit_variants(Path(work), tools, compiler, profile, machines, objects, version, definitions,
+                                       sweep)
+    entries = []
+    for index, entry in enumerate(variants.pop('objects')):
+        data = entry.pop('data')
+        destination = child(output / 'objects/variants', f'{index}/{entry["name"]}')
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        entries.append(dict(entry, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    return dict(variants, objects=entries)
+
+
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
@@ -244,14 +271,19 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         if name in extension_objects:
             entry['extension'] = extension_objects[name]
         objects.append(entry)
-    # Stock addresses only: each selection's machine numbers are the builder's. A collection
-    # with audio snapshots also carries the stock calls its transport hooks continue to.
-    stock = {key: value for key, value in definitions.items()
-             if key in native.DEFINITIONS or key in native.TELEMETRY_DEFINITIONS}
+    # Stock addresses only: each selection's machine numbers are the builder's. Every kit also
+    # carries the stock calls the audio transport's hooks continue to, whether its collection
+    # links them or not, so a machine pack's addresses equal its site's whatever either's
+    # catalog holds (builder/core.mjs importMachinePack); a selection that links no transport
+    # names none of them.
+    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS}
+    stock.update(native.TELEMETRY_DEFINITIONS)
     # The machines the native package links, whose selection reproduces it.
     linked = document(package / 'analysis/compile-report.json')['linked']
     # The release version, as the firmware's boot label shows it.
-    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package), profile=profile,
+    # The SDK revision's own sources, which a machine pack must share (tooling/machine_pack.py).
+    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package), sdk=native.sdk_digest(),
+               profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,
                machines=kit_machines, objects=objects, notices=notices(machines, bool(runtime_members)),
@@ -259,14 +291,22 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
                screenTemplate=screen.template().decode('utf-8'))
+    # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
+    # which a machine pack's machines may not add to (core.mjs importMachinePack).
+    kit['build'] = native.shared_build(profile, machines)
     fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
                                          native.master_shared(machines))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
-    chosen_units = unit_sources(output, tools, compiler, profile, machines,
-                                {o['name']: base64.b64decode(o['bytes']) for o in objects})
+    built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
+    chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
+    # Its SDK objects as pack machines may need them built (native.kit_variants).
+    variants = kit_variants(output, tools, compiler, profile, machines, built, kit['version'], definitions,
+                            document(package / 'analysis/compile-report.json').get('benchmark_sweep', False))
+    if variants:
+        kit['variants'] = variants
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
     # Reference validation exercises every subset against GNU ld. Failure leaves
