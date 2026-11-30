@@ -44,7 +44,8 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   let linked;
   try { linked = linkKit(memory.kit, selected, numbering, extensions, settings); }
   catch (error) {
-    // Heap voices with experimental memory: refused before any link, by design.
+    // Heap voices with experimental memory and no units built for it (a kit always carries them,
+    // kit.layoutObjects): refused before any link, by design.
     if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.

@@ -162,6 +162,37 @@ def unit_variants(directory, tools, compiler, profile, machines):
     return variants
 
 
+def layout_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
+    """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder's
+    experimental 4 MiB layout links in place of the native build's `objects` (by name): the
+    placement-shaped units (voice_heap.PLACED_STEPS) of each synth whose voices that layout keeps
+    in module memory rather than the stock heap (voice_heap.moves), compiled and normalized as
+    compile_collection compiles them. Each is rebuilt for the standard layout too, which must give
+    the native build's object back. Empty for a profile without the layout, or a collection with
+    no such synth."""
+    moved = [m for m in machines if voice_heap.moves(m)]
+    if 'experimental_memory' not in profile or not moved:
+        return {}
+    gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    built = {}
+    for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
+        for m in moved:
+            for step in voice_heap.PLACED_STEPS:
+                name = f'{m.id}/{step}.o'
+                require(name in objects, f'The native build has no {name}')
+                obj = child(Path(directory) / memory, name)
+                obj.parent.mkdir(parents=True, exist_ok=True)
+                source = adapter_source(obj.parent, m, step, sweep, services, memory)
+                compile_cxx(gcc['cxx'], tools['as'], str(source), obj, includes(m), own_unit_defines(m))
+                obj.write_bytes(normalize_object(read(obj)))
+                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+                if memory == voice_heap.STANDARD:
+                    require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
+                else:
+                    built[name] = read(obj)
+    return built
+
+
 def fixed_after(patch, services, profiling, chosen):
     """An edit's bytes in a build when no module symbol decides them: stock for an inactive
     edit, the chosen value's reviewed bytes for a capability setting; else None."""
@@ -967,18 +998,19 @@ def selected_services(profile, machines):
     return active_services(profile, service_users(machines))
 
 
-def adapter_source(folder, m, step, sweep, services):
+def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD):
     """Write machine `m`'s generated source for plan step `step` (voice, display, screen, fx_object, registration,
-    control, sample_voice, player_object, record) into `folder`; `services` as selected_services gives them. Host only:
+    control, sample_voice, player_object, record) into `folder`; `services` as selected_services gives them, and
+    `memory` the module memory layout, which places a synth's voices (voice_heap.py). Host only:
     a test compares these sources for a build that selects nothing against the checkout without the CPU
     capabilities (tests/test_off_unless_asked.py)."""
     def display_unit():
         generate_display(folder, machine=m)
         return folder / 'display_binding.cpp'
-    return {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services), 'display': display_unit,
+    return {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
             'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services),
-            'registration': lambda: generate_registration(folder, m),
+            'registration': lambda: generate_registration(folder, m, memory),
             'control': lambda: generate_control(folder, m),
             'sample_voice': lambda: generate_sample_voice(folder, m, benchmark=True),
             'player_object': lambda: generate_player_object(folder, m),

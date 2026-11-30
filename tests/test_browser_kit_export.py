@@ -1,6 +1,7 @@
 """The browser builder export (`sdk.py kit`) run end to end: the native package, the kit's objects and
 fallbacks, the subset check against GNU ld (tools/check_browser_kit.mjs) and the builder page: without it a
 broken export could pass every other test, since none runs it past its refusals."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -213,6 +214,34 @@ class BrowserKitExport(unittest.TestCase):
                          {'sdk/telemetry_protocol.o', 'sdk/telemetry_native.o', 'sdk/telemetry_hooks.o',
                           'sdk/telemetry_registry.o'})
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
+
+
+    def test_heap_voices_link_into_module_memory_with_the_4_mib_layout(self):
+        # A heap synth's kit carries its voice and registration units built for the experimental 4 MiB
+        # layout (tooling.native.layout_objects). The export's own check links every selection at both
+        # layouts in the browser and with GNU ld and requires the same module (tools/check_browser_kit.mjs):
+        # at 4 MiB the voices are module state, counted in the allocation; with standard memory they stay
+        # on the heap, the native build's objects unchanged.
+        from tooling import voice_heap
+        from machine_fixtures import fixture
+        kit_dir = self.export(FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        moved = kit['layoutObjects']['expanded']
+        self.assertEqual(sorted((o['name'], o['owner']) for o in moved),
+                         [('voiceheap/registration.o', 'voiceheap'), ('voiceheap/voice.o', 'voiceheap')])
+        for o in moved:
+            self.assertEqual((kit_dir / 'objects/layouts/expanded' / o['name']).read_bytes(),
+                             base64.b64decode(o['bytes']))
+            self.assertNotEqual(next(k['bytes'] for k in kit['objects'] if k['name'] == o['name']), o['bytes'])
+        pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+        reference = kit_dir / 'reference'
+        for file, at_least in (('selections-expanded.json', True), ('selections.json', False)):
+            results = [r for r in json.loads((reference / file).read_text(encoding='utf-8')) if 'voiceheap' in r['selected']]
+            self.assertTrue(results, file)
+            for r in results:
+                self.assertEqual(r['sizes']['bss'] >= pool, at_least, (file, r['name']))
+            # The heap reservation is linked only with standard memory.
+            self.assertEqual({'voiceheap_voice_heap_reserve' in r['globals'] for r in results}, {not at_least}, file)
 
 
 if __name__ == '__main__':

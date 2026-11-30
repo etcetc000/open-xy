@@ -555,8 +555,13 @@ synth's notes are silent. The arena is never freed. The profile's heap fill,
 `0x8c0d0380` to `0x8d4d0380`, holds both the application heap and the module
 cut from its tail; stock's data page table (DCPLB, `0x840af2f0`) maps all of
 DDR as identical 64 MiB pages, write-back and cached in L1, so heap and module
-voices are cached alike. A collection's heap arenas take at most 1 MiB, and the
-builder refuses them with its experimental memory.
+voices are cached alike. A collection's heap arenas take at most 1 MiB. The
+builder's experimental 4 MiB memory takes that heap's room for module memory
+instead, so there the synth keeps its voices in module memory, as the adapter
+does for any smaller pool: the browser kit carries the synth's voice and
+registration units built that way (`layoutObjects`), linked in place of the
+heap ones, and they reserve nothing. A machine pack carries no such units, so
+the builder refuses a pack's heap synth with that memory.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock

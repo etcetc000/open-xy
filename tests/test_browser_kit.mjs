@@ -1222,6 +1222,60 @@ test('heap voices link with standard memory only', async () => {
   assert.equal(kit.experimental, undefined);
 });
 
+// A heap synth's unit as the 4 MiB layout builds it (tooling.native.layout_objects): its voices are
+// module state, here `pool` bytes of BSS beside the fixture's code.
+function moduleVoices(pool) {
+  const own = readObject(elf());
+  return {...own, name:'a.o', owner:'a', path:'layouts/expanded/a.o', sections:[...own.sections,
+    {index:own.sections.length, name:'.bss', group:'bss', type:8, alignment:4, size:pool, data:new Uint8Array()}]};
+}
+
+test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
+  const {kit, stock} = await heapFixture();
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', heapVoices:pool + 3})),
+    layoutObjects:{expanded:[moduleVoices(pool)]}};
+  // Standard memory links the kit's own units, as a kit without the layout's would.
+  const {layoutObjects: _, ...without} = heavy;
+  const standard = linkKit(heavy, ['a']);
+  assert.deepEqual(standard.module, linkKit(without, ['a']).module);
+  assert.deepEqual(standard.sizes, linkKit(without, ['a']).sizes);
+  assert.deepEqual(await patchFirmware(heavy, standard, stock, {profiling:false}), await patchFirmware(without, linkKit(without, ['a']), stock, {profiling:false}));
+  assert.equal(standard.objects[0].path, undefined);
+  // The 4 MiB layout links the module-memory units in their place, and counts the voices.
+  const expanded = memoryKit(heavy, true), linked = linkKit(expanded, ['a']);
+  assert.deepEqual(linked.objects.map(o => o.name), standard.objects.map(o => o.name));
+  assert.equal(linked.objects[0].path, 'layouts/expanded/a.o');
+  assert.equal(linked.sizes.bss, pool);
+  assert.equal(linked.sizes.allocated, standard.sizes.allocated + pool);
+  assert.equal(linked.sizes.available, FOUR_MIB - standard.sizes.allocated - pool);
+  // The reviewed kit is unchanged, and the image is recovered with its memory.
+  assert.equal(heavy.objects[0].path, undefined);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  // Voices that do not fit the larger module memory either are refused, and the message says why.
+  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
+  assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
+    /need more than the 4096 KiB available: a 4096\.0 KiB, voices included: with the experimental memory, Heavy keeps its voices here rather than in the stock heap$/.test(e.message));
+  // A synth with heap voices and no units built for the layout (a machine pack's) is still refused.
+  assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
+});
+
+test('a kit\'s layout objects replace a heap synth\'s own units, by name', async () => {
+  const {base} = await packFixture();
+  base.machines[0].heapVoices = 147567;
+  const own = await capsuleOf('a/voice.o', 'a', 'entry');
+  const opened = await openKit({...base, layoutObjects:{expanded:[own]}});
+  assert.deepEqual(opened.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]), [['a/voice.o', 'a', 'layouts/expanded/a/voice.o']]);
+  assert.equal((await openKit(base)).layoutObjects, undefined);
+  for (const [why, layoutObjects, machines] of [
+    ['no objects', {expanded:[]}], ['another layout', {standard:[own]}], ['another key', {expanded:[{...own, service:'x'}]}],
+    ['an object the kit lacks', {expanded:[{...own, name:'a/other.o'}]}],
+    ['another owner', {expanded:[{...own, owner:null}]}], ['twice', {expanded:[own, own]}],
+    ['a synth without heap voices', {expanded:[own]}, base.machines.map(m => ({...m, heapVoices:undefined}))],
+    ['another digest', {expanded:[{...own, sha256:'0'.repeat(64)}]}]])
+    await assert.rejects(openKit({...base, layoutObjects, ...(machines ? {machines} : {})}), /Invalid layout objects|hash mismatch/, why);
+});
+
 test('profiling option and profile hook condition must be exact booleans', async () => {
   const {kit, linked, stock} = await profilingFixture();
   for (const profiling of [0, 1, 'false', 'true', null, [], {}])
