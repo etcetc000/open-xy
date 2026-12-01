@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, load_governor, records, release_floor, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, extensions, hot_code, load_governor, records, release_floor, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -27,7 +27,7 @@ from .contributors import validate_source_boundary
 from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
-from .machines import FIXED_NUMBERS, by_kind, collection, layout_document, read_collection, read_layout, sample_path, tree
+from .machines import COLLECTION_INPUTS, FIXED_NUMBERS, by_kind, collection, layout_document, read_collection, read_layout, sample_path, tree
 from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
@@ -61,12 +61,19 @@ from .svg_safety import SVG_ELEMENTS, SVG_NUMERIC, SVG_INHERITED, NUMBER, valida
 
 
 class Collection(list):
-    """A build's machines, in firmware order, and the extensions it links, in
-    callback order (`extensions`). A subset of its machines keeps its extensions."""
+    """A build's machines, in firmware order, the extensions it links, in callback order
+    (`extensions`), and the files it names for build capabilities (`inputs`,
+    machines.COLLECTION_INPUTS). A subset of its machines keeps both."""
 
-    def __init__(self, machines=(), extensions_=()):
+    def __init__(self, machines=(), extensions_=(), inputs=None):
         super().__init__(machines)
         self.extensions = tuple(extensions_)
+        self.inputs = dict(inputs or {})
+
+
+def collection_inputs(machines):
+    """The build-capability files a machine list carries: none for a plain list."""
+    return getattr(machines, 'inputs', {})
 
 
 def extensions_of(machines):
@@ -116,6 +123,13 @@ def unit_sources(machines, profile):
 
 # The plain source of each SDK unit a unit capability can choose another source for.
 PLAIN_SOURCES = {'divide': RUNTIME_ASM, 'memory': RUNTIME_CXX}
+
+
+def hot_code_on(machines, profile):
+    """Whether a build runs the hot_code step and places its audio code (docs/cpu-capabilities.md#hot_code):
+    an extension selects the capability with its setting at 1. At 0 (the default) nothing of it runs."""
+    return (hot_code.SERVICE in active_services(profile, service_users(machines)) and
+            build_settings(machines).get(hot_code.SERVICE, 0) == 1)
 
 
 def sdk_unit_defines(profile, machines):
@@ -176,7 +190,8 @@ def subset(machines, chosen, chosen_extensions=None):
     """Some of a collection's machines, with all of its extensions, or with those in
     chosen_extensions when it is given."""
     carried = extensions_of(machines)
-    return Collection(chosen, carried if chosen_extensions is None else [e for e in carried if e in chosen_extensions])
+    return Collection(chosen, carried if chosen_extensions is None else [e for e in carried if e in chosen_extensions],
+                      collection_inputs(machines))
 
 
 def configuration(entries=None, layout=None):
@@ -192,8 +207,13 @@ def configuration(entries=None, layout=None):
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     machines = Collection(collection(entries, layout), extensions.check_collection(
-        [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]))
+        [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
+        {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
+    # The hot-code plan rides with hot_code at 1: each only with the other.
+    require(hot_code_on(machines, profile) == (hot_code.SERVICE in machines.inputs),
+            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
+            'plan needs a settings extension that selects hot_code at 1 (docs/cpu-capabilities.md#hot_code)')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -897,7 +917,7 @@ def records_object(directory, tools, machines):
 
 
 def link(directory, tools, profile, definitions, machines, selected, name='module', runtime_members=(),
-         chosen_extensions=None):
+         chosen_extensions=None, script=None):
     """Link the selected machines' objects, their records object and the chosen extensions'
     (all of them by default), compiled in `directory` for the whole collection, as the
     builder does; None, or how they overflow the shared module memory."""
@@ -918,7 +938,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     definitions = {**definitions, **absent_numbers(absent)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
-    command = [tools['ld'], '-T', ROOT / LINKER, f'-Map={name}.map', '-o', f'{name}.elf',
+    command = [tools['ld'], '-T', script or ROOT / LINKER, f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
                *(object_name for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
@@ -960,6 +980,105 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
     overflow = link(directory, tools, profile, definitions, machines, core, runtime_members=runtime_members)
     require(overflow is None, 'The official machines and the extensions exceed the shared module memory, ' + str(overflow))
     return subset(machines, core)
+
+
+# Audio code placement (hot_code at 1, docs/cpu-capabilities.md#hot_code): the linker script's one .text
+# line, which the placed script extends; and the script's name in the build folder.
+PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n'
+PLACED_SCRIPT = 'module-placed.ld'
+
+
+def audio_entries(m, symbols, word):
+    """The functions stock calls for machine `m` every block: its method table's audio slots (render, an
+    effect's process, a player's audio calls). `symbols` as formats.elf32 gives them, `word` reads the module."""
+    table, slot = {'effect': (f'_{m.prefix}_fx_vtable', 0x10),
+                   'player': (f'_{m.prefix}_player_vtable', 0x14),
+                   'drum': (f'_{m.prefix}_vtable', 12)}.get(m.kind, (f'_{m.prefix}_vtable', 8))
+    slots = (0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,)
+    return [word(symbols[table]['value'] + offset) for offset in slots]
+
+
+def map_input_sections(text):
+    """[(object, section, start, size)] of every non-empty .text input section a GNU ld map places, in link
+    order (a long section name wraps its address, size and object onto the next line)."""
+    out, pending = [], None
+    for line in text.splitlines():
+        if pending is not None:
+            m = re.match(r'^\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o)\s*$', line)
+            if m and int(m.group(2), 16):
+                out.append((m.group(3), pending, int(m.group(1), 16), int(m.group(2), 16)))
+            pending = None
+            continue
+        m = re.match(r'^ (\.text\S*)(?:\s+0x([0-9a-f]+)\s+0x([0-9a-f]+)\s+(\S+\.o))?\s*$', line)
+        if m and m.group(2) is None:
+            pending = m.group(1)
+        elif m and int(m.group(3), 16):
+            out.append((m.group(4), m.group(1), int(m.group(2), 16), int(m.group(3), 16)))
+    return out
+
+
+def audio_sections(disassembly, sections, symbols, map_text, machines):
+    """The .text input sections (object, section) holding the code each block's audio runs for the machines:
+    every function their audio entries (audio_entries) reach by direct calls and jumps, as audio_stack_bounds
+    reads the disassembly. Calls through pointers are not followed: what an engine calls only through a
+    table stays where the link put it. In link order."""
+    starts, body, current = [], {}, None
+    for line in disassembly.splitlines():
+        if m := _FUNCTION.match(line):
+            current = int(m.group(1), 16)
+            starts.append(current)
+            body[current] = []
+        elif current is not None and (m := _INSTRUCTION.match(line)):
+            body[current].append(m.group(2).split('/*')[0].strip())
+    starts.sort()
+    owner = lambda address: max((s for s in starts if s <= address), default=None)
+
+    def word(at):
+        for s in sections.values():
+            if s['flags'] & 2 and s['type'] != 8 and s['address'] <= at < s['address'] + s['size']:
+                return int.from_bytes(s['data'][at - s['address']:at - s['address'] + 4], 'little')
+        raise ValueError('Not in the module: %#x' % at)
+    reached, work = set(), [e for m in machines for e in audio_entries(m, symbols, word)]
+    require(all(e in body for e in work), 'An audio entry is not a function start')
+    while work:
+        function = work.pop()
+        if function in reached:
+            continue
+        reached.add(function)
+        for text in body[function]:
+            if (m := _DIRECT.search(text)) and (target := owner(int(m.group(1), 16))) is not None:
+                work.append(target)
+    return [(obj, name) for obj, name, start, size in map_input_sections(map_text)
+            if any(start <= f < start + size for f in reached)]
+
+
+def placed_script(directory, sections):
+    """The reviewed linker script (LINKER) with `sections` ((object, section) pairs) linked first, in order, ahead
+    of all other code; written into the build folder. Nothing else in it changes."""
+    text = read(ROOT / LINKER).decode('utf-8')
+    require(text.count(PUBLIC_TEXT) == 1, 'Unreviewed linker sections')
+    require(all(re.fullmatch(r'[A-Za-z0-9_./+-]+\.o', obj) and re.fullmatch(r'\.text[A-Za-z0-9_.$]*', name)
+                for obj, name in sections), 'Unexpected object or section name for placement')
+    placed = ''.join(f'{obj}({name}) ' for obj, name in sections)
+    path = Path(directory) / PLACED_SCRIPT
+    path.write_text(text.replace(PUBLIC_TEXT, '  .text : { ' + placed + '*(.text .text.*) } > MODULE\n'),
+                    encoding='utf-8', newline='\n')
+    return path
+
+
+def place_audio_code(directory, tools, profile, machines, linked, definitions, runtime_members):
+    """Relink the module with the code each block's audio runs (audio_sections) first, contiguous, so it shares
+    the code cache with as little else as the link allows. Returns what was placed, for the compile report."""
+    directory = Path(directory)
+    sections, symbols = elf32(read(directory / 'module.elf'))
+    disassembly = execute([tools['objdump'], '-d', directory / 'module.elf'])
+    hot = audio_sections(disassembly, sections, symbols, (directory / 'module.map').read_text(encoding='utf-8'), linked)
+    script = placed_script(directory, hot)
+    overflow = link(directory, tools, profile, definitions, machines, list(linked), runtime_members=runtime_members,
+                    chosen_extensions=extensions_of(linked), script=script)
+    require(overflow is None, 'The placed audio code no longer fits, ' + str(overflow))
+    placed = [s for s in map_input_sections((directory / 'module.map').read_text(encoding='utf-8')) if s[:2] in set(hot)]
+    return dict(sections=len(hot), bytes=sum(size for _o, _n, _s, size in placed))
 
 
 def selected_services(profile, machines):
@@ -1018,8 +1137,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
                                active_services(profile, service_users(machines)), version, chosen_sources)
 
+    # hot_code at 1: each machine function in a section of its own, which audio code placement can move.
+    placing = hot_code_on(machines, profile)
+
     def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else own_unit_defines(m)
+        unit_defines = defines if m is None else (*own_unit_defines(m), *(('-ffunction-sections',) if placing else ()))
         compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
 
     def build_unit(obj, m, step):
@@ -1047,6 +1169,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     stack_usage(directory)
     runtime_members = runtime_objects(directory, gcc, plan(machines, profile), definitions)
     linked = linked_machines(directory, tools, profile, machines, definitions, runtime_members)
+    placement = place_audio_code(directory, tools, profile, machines, linked, definitions, runtime_members) if placing else None
     module, sizes, patch_profile, hooks, stack, usage = check_module(directory, tools, profile, linked, profiling,
                                                                    runtime_members)
     require(provenance(machines) == before, 'Sources changed during compilation')
@@ -1066,6 +1189,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     if chosen_sources:
         # No image site says it (sdk.py settings show cannot read it): the report does.
         report['unit_sources'] = chosen_sources
+    if placement is not None:
+        report['code_placement'] = placement
     # Heap voices: the stock heap each heap synth of the collection reserves at boot, outside
     # the module, over the whole collection as the 1 MiB check counts them.
     heap = {m.id: voice_heap.arena_bytes(m) for m in machines if voice_heap.on_heap(m)}
@@ -1346,11 +1471,7 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             frame += _frame_delta(text)
             handler_frame = max(handler_frame, frame)
     for m in machines:
-        table, slot = {'effect': (f'_{m.prefix}_fx_vtable', 0x10),
-                       'player': (f'_{m.prefix}_player_vtable', 0x14),
-                       'drum': (f'_{m.prefix}_vtable', 12)}.get(m.kind, (f'_{m.prefix}_vtable', 8))
-        slots = (0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,)
-        entries = [word(symbols[table]['value'] + offset) for offset in slots]
+        entries = audio_entries(m, symbols, word)
         require(all(entry in body for entry in entries), 'Audio entry of ' + m.id + ' is not a function start')
         bounds[m.id] = max(depth(entry) for entry in entries)
         if handler is not None and m.kind in ('synth', 'drum', 'sample'):
@@ -1798,6 +1919,18 @@ def numbers_after(layout, machines):
     return numbers
 
 
+def hot_code_step(directory, stock, linked, profile, patch_profile, machines):
+    """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
+    and the analysis files that record it (the image before the step, and the pinned plan, report and
+    verification). With the capability off (not selected, or at 0): the image unchanged, and no files."""
+    if not hot_code_on(machines, profile):
+        return linked, {}
+    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', collection_inputs(machines)[hot_code.SERVICE],
+                                 profile, patch_profile)
+    return image, {'analysis/linked-os.ldr': linked,
+                   'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
+
+
 def verification(stock, catalog, package, toolchain, compiler, *, require_record=True):
     manifest = document(package / 'manifest.json')
     require(manifest.get('schema') == 1 and manifest.get('target') == TARGET, 'Unexpected manifest')
@@ -1814,7 +1947,10 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                                set(report['services']), profiling)
+        expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
+                                                             patch_profile, machines)
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
+        expected.update(hot_files)
         if report.get('runtime'):
             expected['runtime.LICENSE'] = read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE')
         expected['analysis/module.bin'] = module
@@ -1865,11 +2001,15 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
+    prepared['os.ldr'], hot_files = hot_code_step(analysis, stock, prepared['os.ldr'], profile, patch_profile, machines)
     for name, data in prepared.items():
         path = child(output / 'candidate', name)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    tracked = ['candidate/' + name for name in prepared] + ['analysis/module.bin', 'analysis/module.elf'] + ANALYSIS
+    for name, data in hot_files.items():
+        child(output, name).write_bytes(data)
+    tracked = (['candidate/' + name for name in prepared] + ['analysis/module.bin', 'analysis/module.elf'] + ANALYSIS +
+               list(hot_files))
     if report.get('runtime'):
         (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
         tracked.append('runtime.LICENSE')

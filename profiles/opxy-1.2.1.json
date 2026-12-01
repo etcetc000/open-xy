@@ -246,6 +246,9 @@
     ],
     "telemetry": [
       "audioTransport"
+    ],
+    "hot_code": [
+      "hot_code"
     ]
   },
   "patches": [
@@ -3000,6 +3003,52 @@
       "uknowaxel",
       "vintage",
       "vox"
+    ]
+  },
+  "hot_code": {
+    "group": "stock Drumline synthesis (render, switch, 10 routines)",
+    "slot": [
+      "0x11a04748",
+      "0x11a07748"
+    ],
+    "method_slot": "0x8404ce48",
+    "method_entry": "0x11a06d28",
+    "jump_table": "0x8404cec0",
+    "jump_entries": [
+      "0x11a07690",
+      "0x11a076a0",
+      "0x11a076b0",
+      "0x11a076c0",
+      "0x11a076d0",
+      "0x11a076e8",
+      "0x11a07700",
+      "0x11a07710",
+      "0x11a07690",
+      "0x11a07728",
+      "0x11a07738"
+    ],
+    "near_calls": {
+      "0x11a05aa0": "0x11a077b2",
+      "0x11a05c10": "0x11a07748",
+      "0x11a060ca": "0x11a07748"
+    },
+    "near_targets": [
+      "0x11a077b2",
+      "0x11a07748"
+    ],
+    "stock_code": [
+      [
+        "0x8c03d000",
+        "0x8c0d0380"
+      ],
+      [
+        "0x8d4d0380",
+        "0x8d6036b0"
+      ],
+      [
+        "0x8fed0000",
+        "0x8fed8db0"
+      ]
     ]
   }
 }

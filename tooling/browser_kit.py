@@ -188,6 +188,12 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
+    # A step capability (hot_code) is a step of sdk.py build after the link, which the builder does not have:
+    # at 0 (off) a kit carries its extension without it; at 1 it is refused.
+    steps = sorted({c for e in extensions_ for c in e.capabilities if c in extensions.step_capabilities() and
+                    e.settings.get(c, 0) == 1})
+    require(not steps, 'These capabilities run a step of sdk.py build after the link, which the builder does not '
+                       'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):

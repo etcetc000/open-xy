@@ -82,12 +82,26 @@ def capabilities():
     chooses the source of the SDK units it names (tooling/native.py UNIT_SOURCES); no stock
     byte depends on it. A hook build capability whose service also changes the code generated
     for every machine (idle: the voice and effect adapters) says so with `"adapters": true`:
-    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities)."""
+    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities).
+    A step capability (`"step": true`, hot_code) has no edit either: its setting, 0 (off, the
+    default) or 1, runs a step of the SDK's own on the built image (step_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
         edits = [p for p in firmware['patches'] if p.get('service') == name]
         require(NAME.fullmatch(name) and firmware['services'].get(name) == [name], 'Invalid capability: ' + name)
+        if capability.get('step') is not None:
+            # A build capability whose work is a step after the link: no edit, a setting that is
+            # exactly off (0, the default) or on (1).
+            spec = capability.get('setting')
+            require(capability.get('build') is True and capability.get('step') is True and
+                    set(capability) == {'build', 'step', 'setting'} and not edits and
+                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
+                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
+                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
+                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
+                    'Invalid build capability: ' + name)
+            continue
         if capability.get('build') is not None and 'units' in capability:
             # A build capability that only chooses SDK units' sources: no edit, units by name,
             # a setting that is exactly off (0, the default) or on (1).
@@ -146,6 +160,12 @@ def adapter_capabilities():
     """The registry's build capabilities that change the code generated for every machine
     (`"adapters": true`, idle): a browser kit cannot carry them (tooling/browser_kit.py)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('adapters'))
+
+
+def step_capabilities():
+    """The registry's build capabilities whose work is a step of the SDK's own after the link (`"step":
+    true`, hot_code): set to 1, tooling/native.py runs it; a browser kit cannot (tooling/browser_kit.py)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('step'))
 
 
 def unit_capabilities():
@@ -488,12 +508,16 @@ def metadata(extensions, origins):
     claims, _actions = registry()
     rows = [dict(id=e.id, origin=origins[e.id], claims=list(e.claims), actions=list(e.actions), **e.text,
                  claim_labels={c: claims[c]['label'] for c in e.claims}) for e in extensions]
+    steps = step_capabilities()
     for e, row in zip(extensions, rows):
-        if e.capabilities:
-            row['capabilities'] = list(e.capabilities)
+        # A step capability runs only in a native build: a kit carries an extension with it at 0
+        # (off, nothing of it in the build) without it, and refuses it at 1 (tooling/browser_kit.py).
+        carried = [c for c in e.capabilities if c not in steps]
+        if carried:
+            row['capabilities'] = carried
             # The builder shows each capability setting with the extension's value as its default.
             specs = capability_settings()
-            chosen = {c: dict(specs[c], value=e.settings.get(c, specs[c]['default'])) for c in e.capabilities if c in specs}
+            chosen = {c: dict(specs[c], value=e.settings.get(c, specs[c]['default'])) for c in carried if c in specs}
             if chosen:
                 row['settings'] = chosen
         if not e.linked:
