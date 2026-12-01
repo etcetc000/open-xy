@@ -17,7 +17,7 @@
 //   (l2_loader.hpp reconcile), and posts a job again for a drain still waiting on a machine in use (kick).
 //
 // In use (read from the 1.2.1 image, not measured): stock's voice pool is 27 voice wrappers (pointers at
-// 0x84c69838); a wrapper is taken while its byte +0x50 is not 0xff (it stays taken through release and the steal
+// 84c69838, stock_voice_wrappers); a wrapper is taken while its byte +0x50 is not 0xff (it stays taken through release and the steal
 // ramp); its voice start (8d51adf8) stores the track's engine number at +0x114 and the track's effect number at
 // +0x48 (the per-voice effect object it creates from it). An engine's blob is in use while a taken wrapper's +0x114
 // is its number; an effect's while any track's requested (0x84042700) or current (0x8404cb38, the effect still
@@ -81,11 +81,14 @@ void flush(u32 first, u32 end) {
         __asm__ __volatile__("IFLUSH [%0];" : : "a"(line) : "memory");
     __asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");
 }
-const u32 kVoices = 0x84c69838, kVoiceCount = 27, kTaken = 0x50, kVoiceEngine = 0x114, kVoiceEffect = 0x48;
+// Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
+// address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.
+extern const unsigned char stock_voice_wrappers[] __asm__("stock_voice_wrappers");
+const u32 kVoiceCount = 27, kTaken = 0x50, kVoiceEngine = 0x114, kVoiceEffect = 0x48;
 const u32 kEngines = 0x11b01d48, kRequested = 0x84042700, kCurrent = 0x8404cb38, kTracks = 16;
 bool in_use(const ll::Blob& b) {
     for (u32 v = 0; v < kVoiceCount; ++v) {
-        const u32 voice = word(kVoices + 4 * v);
+        const u32 voice = word(reinterpret_cast<u32>(stock_voice_wrappers) + 4 * v);
         if (voice - 0x80000000u >= 0x10000000u || *reinterpret_cast<const volatile unsigned char*>(voice + kTaken) == 0xff) continue;
         if (word(voice + (b.cls ? kVoiceEffect : kVoiceEngine)) == b.number) return true;
     }

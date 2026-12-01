@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '3e10880ae89e090211488ddb9f96ff807a6bed5427231240c80a9f5811421c04';
+export const PROFILE_SHA256 = 'bb2d8aef0556f7ed1aac9719c788362786f27217b080e4b99f5e26353841184d';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -960,6 +960,16 @@ export function recordsObject(machines) {
   return bytes;
 }
 
+// The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
+// defines them, at stock's address, or where the data moves (data_moves) put it with their service.
+export function dataSymbols(profile, services) {
+  const moves = (profile.data_moves ?? []).filter(m => services.has(m.service));
+  return Object.fromEntries(Object.entries(profile.data_symbols ?? {}).map(([name, hex]) => {
+    const address = Number(hex), m = moves.find(m => address >= Number(m.address) && address < Number(m.address) + m.bytes);
+    return [name, m ? address - Number(m.address) + Number(m.to) : address];
+  }));
+}
+
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 // The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
@@ -1214,6 +1224,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
   check(!services.has('sample_studio') || services.has('samples'),
     'Sample Studio needs a sample engine or Drumline page 2 in the build.');
+  Object.assign(definitions, dataSymbols(kit.profile, services));
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES).
   const units = unitSettings(kit, [...extensions], settings);

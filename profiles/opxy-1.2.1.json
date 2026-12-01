@@ -3118,5 +3118,8 @@
       "vintage",
       "vox"
     ]
+  },
+  "data_symbols": {
+    "stock_voice_wrappers": "0x84c69838"
   }
 }

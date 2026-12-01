@@ -242,6 +242,35 @@ class Profile(unittest.TestCase):
         for change in ({'service': 'telemetry'}, {'build': False}, {'kind': 'text'}, {'address': '0x8c0ba0ec'}):
             self.assertFalse(pipeline.reviewed_protected_edit(dict(moves[0], **change)))
 
+    def test_stock_voice_wrappers_are_read_through_a_data_symbol(self):
+        # The loader reads stock's voice wrapper pointers (84c69838) to keep a sounding machine resident. They sit in
+        # the block of stock's engine state (84c6899c..84c69aa4) a capability may move to L1 (fast_memory), so the
+        # loader names them only through the profile's data symbol, which every link defines where they are.
+        from tooling import native
+        profile = document(ROOT / 'profiles/opxy-1.2.1.json')
+        self.assertEqual(profile['data_symbols']['stock_voice_wrappers'], '0x84c69838')
+        self.assertEqual(native.data_symbols(profile, set())['stock_voice_wrappers'], 0x84c69838)
+        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('__asm__("stock_voice_wrappers")', loader)
+        for name in ('l2_loader.cpp', 'l2_loader.hpp', 'l2_loader_hooks.s'):
+            source = (PLATFORM / name).read_text(encoding='utf-8')
+            for literal in re.findall(r'0x([0-9a-fA-F]{8})\b', source):
+                self.assertFalse(0x84c6899c <= int(literal, 16) < 0x84c69aa4, f'{name}: 0x{literal}')
+        # With the block moved, the browser builder's link (and the native one, data_moves) defines the symbol at the
+        # moved address: the loader then reads the moved words.
+        moved = dict(data_symbols=profile['data_symbols'],
+                     data_moves=[dict(service='fast_memory', address='0x84c6899c', bytes=4360, to='0x11906d9c')])
+        script = ("import {dataSymbols} from './builder/core.mjs';"
+                  "const p = JSON.parse(process.argv[1]);"
+                  "console.log(JSON.stringify([dataSymbols(p, new Set()), dataSymbols(p, new Set(['fast_memory']))]));")
+        if shutil.which('node'):
+            out = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(moved)], cwd=ROOT,
+                                 capture_output=True, text=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            off, on = json.loads(out.stdout)
+            self.assertEqual(off['stock_voice_wrappers'], 0x84c69838)
+            self.assertEqual(on['stock_voice_wrappers'], 0x11906d9c + 0x84c69838 - 0x84c6899c)
+
     def test_the_ring_owns_the_free_tail_top_when_on(self):
         top = 0x8d4cc380
         self.assertEqual(l2_loader.free_tail_top(top, {'block_trims'}), top)
@@ -472,7 +501,8 @@ def run_simulator(out=None):
         def link(blobs):
             (folder / 'records.s').write_text(l2_loader.records_text(blobs), encoding='utf-8', newline='\n')
             run([tool('as'), '-mcpu=bf707', 'records.s', '-o', 'records.o'])
-            run([tool('ld'), '--gc-sections', '-T', 'native.ld', '-o', 'native.elf',
+            run([tool('ld'), '--gc-sections', '--defsym=stock_voice_wrappers=0x84c69838', '-T', 'native.ld',
+                 '-o', 'native.elf',
                  'probe.o', 'loader.o', 'blobs.o', libgcc, 'records.o'])
             return elf32((folder / 'native.elf').read_bytes())
         # Two links, as a build does (tooling/native.py l2_loader_step): the records last, nothing else moves.

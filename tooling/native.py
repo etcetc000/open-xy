@@ -790,6 +790,13 @@ def object_services(machines, profile=None):
             if m is None and step in UNIT_SERVICES}
 
 
+def data_symbols(profile, services):
+    """The profile's data symbols (`data_symbols`): the names SDK code reads stock data through, defined in
+    every link at stock's address, so an object naming one is the same in every build. A capability that moves
+    stock data defines them where it moved it (builder/core.mjs dataSymbols)."""
+    return {name: int(address, 16) for name, address in profile.get('data_symbols', {}).items()}
+
+
 def runtime_objects(directory, gcc, units, definitions):
     """The authenticated arithmetic runtime members the compiled units need, written beside
     them in `directory`. The archive path is returned only after compiler_paths
@@ -924,7 +931,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                                                 master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
-    definitions = {**definitions, **absent_numbers(absent)}
+    # The data symbols SDK code names stock data through (data_symbols): every link defines them.
+    definitions = {**definitions, **absent_numbers(absent), **data_symbols(profile, used)}
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
