@@ -74,10 +74,11 @@ unsigned sim_probe(unsigned* out) {
     out[w++] = blob_a_word;                                              // 4: in the arena
     poison(blob_a, blob_a_table);
     out[w++] = call(blob_a_word, 3);                                     // 5: the copy, with its copied table
-    sdk_l2_request(0, 41, 0);                                            // switch track 0 to b
-    out[w++] = drive();                                                  // 6: flips (a drains: at least 2)
-    out[w++] = blob_a_word;                                              // 7: a's DDR original again
-    out[w++] = call(blob_a_word, 3);                                     // 8: the poisoned original (RTS): 3
+    // Switch track 0 to b. b fits beside a, so a stays loaded (nothing is evicted without need) and still runs.
+    sdk_l2_request(0, 41, 0);
+    out[w++] = drive();                                                  // 6: flips: none
+    out[w++] = blob_a_word;                                              // 7: still a's copy
+    out[w++] = call(blob_a_word, 3);                                     // 8: the copy: 3 + a's value
     out[w++] = blob_b_word;                                              // 9: in the arena
     poison(blob_b, blob_b_table);
     out[w++] = call(blob_b_word, 10);                                    // 10
@@ -98,28 +99,35 @@ unsigned sim_probe(unsigned* out) {
     out[w++] = posts - p0;                                               // 15: one job
     drive();
     out[w++] = blob_c_word;                                              // 16: in the arena
+    // Track 2 leaves c, track 3 selects d: d does not fit beside c, so c is evicted. Its word goes back to DDR and
+    // its space is written only after two block flips.
+    sdk_l2_request(2, 41, 0);
+    sdk_l2_request(3, 43, 0);
+    out[w++] = drive();                                                  // 17: flips: at least 2
+    out[w++] = blob_d_word;                                              // 18: in the arena
+    out[w++] = blob_c_word;                                              // 19: c's DDR original
     // The GUI board (role 1): no request but the benchmark's, no tick, no job.
     VB(kRole) = 1;
     const u32 p1 = posts;
-    sdk_l2_request(3, 40, 0);
-    V(kEngines + 16) = 40;
+    sdk_l2_request(4, 40, 0);
+    V(kEngines + 20) = 40;
     sdk_l2_tick(); sdk_l2_tick();
-    out[w++] = sdk_l2_state.wanted[3];                                   // 17: unchanged
-    out[w++] = sdk_l2_state.wanted[4];                                   // 18: unchanged
-    // The benchmark selects d on track 1: a synchronous load. d does not fit beside c, so c is evicted, and with no
+    out[w++] = sdk_l2_state.wanted[4];                                   // 20: unchanged
+    out[w++] = sdk_l2_state.wanted[5];                                   // 21: unchanged
+    // The benchmark selects c on track 1: a synchronous load. c does not fit beside d, so d is evicted, and with no
     // block flips (the probe's audio does not run) its drain completes by the forced path.
-    sdk_l2_request(1, 43, kBenchmarkCall);
-    out[w++] = posts - p1;                                               // 19: nothing posted
-    out[w++] = blob_d_word;                                              // 20: in the arena
-    out[w++] = blob_c_word;                                              // 21: c's DDR original
-    out[w++] = sdk_l2_state.count.forced;                                // 22: at least 1
-    poison(blob_d, blob_d_table);
-    out[w++] = call(blob_d_word, 7);                                     // 23
+    sdk_l2_request(1, 42, kBenchmarkCall);
+    out[w++] = posts - p1;                                               // 22: nothing posted
+    out[w++] = blob_c_word;                                              // 23: in the arena
+    out[w++] = blob_d_word;                                              // 24: d's DDR original
+    out[w++] = sdk_l2_state.count.forced;                                // 25: at least 1
+    poison(blob_c, blob_c_table);
+    out[w++] = call(blob_c_word, 7);                                     // 26
     sdk_l2_note();
-    out[w++] = record(19);                                               // 24: state 1 (from the arena), encoded
-    out[w++] = record(1);                                                // 25: role + 1 = 2, encoded
-    out[w++] = record(0);                                                // 26: the note's calls: 1, encoded
-    out[w++] = sdk_l2_state.count.loads;                                 // 27
-    out[w++] = sdk_l2_state.count.evictions;                             // 28
+    out[w++] = record(19);                                               // 27: state 1 (from the arena), encoded
+    out[w++] = record(1);                                                // 28: role + 1 = 2, encoded
+    out[w++] = record(0);                                                // 29: the note's calls: 1, encoded
+    out[w++] = sdk_l2_state.count.loads;                                 // 30
+    out[w++] = sdk_l2_state.count.evictions;                             // 31
     return w;
 }

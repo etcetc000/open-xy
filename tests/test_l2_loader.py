@@ -447,20 +447,18 @@ class Simulator(unittest.TestCase):
         words, blobs, symbols = run_simulator()
         self.assertEqual(words[0], 0xf2000001)
         v = words[1:]
-        self.assertEqual(len(v), 28)
+        self.assertEqual(len(v), 31)
         arena = lambda word: l2_loader.ARENA_START <= word < l2_loader.ARENA_END
-        a, c = symbols['blob_a']['value'], symbols['blob_c']['value']
-        # The DSP board: a request posts one job; the job loads; the word names the copy; the copy runs with its
-        # copied table after the DDR original is made wrong.
+        c, d = symbols['blob_c']['value'], symbols['blob_d']['value']
+        # The DSP board: a request posts one job; the job loads; the word names the copy, at the DDR address modulo
+        # a cache line; the copy runs with its copied table after the DDR original is made wrong.
         self.assertEqual(v[0], 3 + VALUES['blob_a'])
         self.assertEqual(v[1], 1)
         self.assertTrue(arena(v[3]), hex(v[3]))
-        self.assertEqual(v[3] % 32, a % 32)
+        self.assertEqual(v[3] % 32, symbols['blob_a']['value'] % 32)
         self.assertEqual(v[4], 3 + VALUES['blob_a'])
-        # A switch: the old machine's word goes back to DDR, two block flips pass before its space is reused.
-        self.assertGreaterEqual(v[5], 2)
-        self.assertEqual(v[6], a)
-        self.assertEqual(v[7], 3)
+        # A switch with room to spare evicts nothing: the old machine's copy stays and still runs.
+        self.assertEqual((v[5], v[6], v[7]), (0, v[3], 3 + VALUES['blob_a']))
         self.assertTrue(arena(v[8]))
         self.assertEqual(v[9], 10 + VALUES['blob_b'])
         # A send effect.
@@ -469,19 +467,23 @@ class Simulator(unittest.TestCase):
         # The tick's reconcile: a difference on two ticks in a row requests it, one job.
         self.assertEqual((v[12], v[13], v[14]), (0, 42, 1))
         self.assertTrue(arena(v[15]))
+        # A switch that needs room: c's word goes back to DDR, two block flips pass, then d takes its space.
+        self.assertGreaterEqual(v[16], 2)
+        self.assertEqual(v[17], v[15])
+        self.assertEqual(v[18], c)
         # The GUI board: other requests and the tick change nothing; the benchmark's synchronous load posts nothing,
-        # evicts what does not leave room (drain completed without flips: forced) and runs the copy.
-        self.assertEqual((v[16], v[17], v[18]), (0, 0, 0))
-        self.assertTrue(arena(v[19]))
-        self.assertEqual(v[20], c)
-        self.assertGreaterEqual(v[21], 1)
-        self.assertEqual(v[22], 7 + VALUES['blob_d'])
+        # evicts d (its drain completed without flips: forced) and runs c's copy after c's DDR original is made wrong.
+        self.assertEqual((v[19], v[20], v[21]), (0, 0, 0))
+        self.assertTrue(arena(v[22]))
+        self.assertEqual(v[23], d)
+        self.assertGreaterEqual(v[24], 1)
+        self.assertEqual(v[25], 7 + VALUES['blob_c'])
         # Its status in the benchmark report: from the arena, on the GUI board (role + 1), one note call.
-        self.assertEqual((v[23], v[24], v[25]), (encoded(1), encoded(2), encoded(1)))
-        self.assertEqual(v[26], 5)
-        self.assertEqual(v[27], 2)
-        # No two loaded copies overlap (d's arena range against b's and e's).
-        loaded = {'blob_b': v[8], 'blob_e': v[10], 'blob_d': v[19]}
+        self.assertEqual((v[26], v[27], v[28]), (encoded(1), encoded(2), encoded(1)))
+        self.assertEqual(v[29], 6)
+        self.assertGreaterEqual(v[30], 2)
+        # The two copies certainly loaded at the end (c, just loaded; e, in use, never evicted) do not overlap.
+        loaded = {'blob_e': v[10], 'blob_c': v[22]}
         spans = sorted((loaded[b['owner']] - b['entries'][0][2], b['bytes']) for b in blobs if b['owner'] in loaded)
         self.assertTrue(all(spans[k][0] + spans[k][1] <= spans[k + 1][0] for k in range(len(spans) - 1)), spans)
 
