@@ -175,8 +175,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         entry['shiftRow'] = True
     # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot with standard
     # memory. The experimental 4 MiB layout shrinks that heap and keeps the voices in module
-    # memory instead (kit.layoutObjects, core.mjs memoryKit); a pack machine has no such
-    # objects, so the builder refuses it with that layout (core.mjs linkKit).
+    # memory instead (kit.layoutObjects, core.mjs memoryKit), which its machine pack carries too
+    # (machine_pack.write); one without them is refused with that layout (core.mjs linkKit).
     if voice_heap.on_heap(m):
         entry['heapVoices'] = voice_heap.arena_bytes(m)
     return entry

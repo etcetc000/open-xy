@@ -993,8 +993,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
-  // carries the synth's units so built (memoryKit); a synth without them is refused
-  // (tooling/voice_heap.py).
+  // carries the synth's units so built (memoryKit), as kits and machine packs exported with heap
+  // synths do; a synth without them (one from an earlier pack) is refused (tooling/voice_heap.py).
   const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices && !kit.moduleVoices?.has(m.id));
   if (kit.experimental === true && heapSynths.length) {
     const error = new Error(`${heapSynths.map(m => m.name).join(', ')} keep their voices in the stock heap, which ` +
@@ -2061,7 +2061,9 @@ export async function importMachinePack(base, pack) {
   // A format 2 pack without its build record predates packs of every kind.
   check(Object.hasOwn(pack, 'build'), 'This pack comes from an earlier Open-XY release. Ask its author for one ' +
     'exported with this release.');
-  check(Object.keys(pack).sort().join() === keys.sort().join(), 'Unsupported machine pack');
+  // layoutObjects: a heap voice synth's units for the experimental 4 MiB layout (memoryKit), only in a
+  // pack that has such a synth (tooling.machine_pack.write).
+  check(Object.keys(pack).filter(key => key !== 'layoutObjects').sort().join() === keys.sort().join(), 'Unsupported machine pack');
   check(pack.version === base.version && typeof base.sdk === 'string' && pack.sdk === base.sdk &&
     pack.profileSha256 === await sha256(decode64(base.profileSource)) &&
     sameValue(pack.definitions, base.definitions) && sameValue(pack.fixed, base.fixed),
@@ -2139,11 +2141,21 @@ export async function importMachinePack(base, pack) {
     o.service === undefined && o.extension === undefined && o.runtime === undefined) &&
     added.every(m => pack.objects.some(o => o.owner === m.id)), 'Missing or unowned machine objects');
   check(typeof pack.notices === 'string' && pack.notices.length <= 1024 ** 2, 'Invalid machine notices');
+  // Each replaces one of the pack's own objects with the 4 MiB layout; openKit checks the rest (a
+  // synth with heap voices owns it, and the kit holds an object of its name).
+  const moved = pack.layoutObjects?.expanded;
+  check(pack.layoutObjects === undefined || pack.layoutObjects && typeof pack.layoutObjects === 'object' &&
+    Object.keys(pack.layoutObjects).join() === 'expanded' && Array.isArray(moved) && moved.length > 0 &&
+    moved.length <= pack.objects.length && moved.every(o => o && sameValue(o, objectRecord(o)) &&
+      Object.keys(o).sort().join() === 'bytes,name,owner,sha256' && addedIds.has(o.owner) &&
+      pack.objects.some(p => p.name === o.name && p.owner === o.owner)), 'Invalid machine objects');
   // Machine objects before the SDK's, as a native build of the site's collection with these
   // machines after its own links them (tooling/native.py plan).
   const first = site.objects.findIndex(o => o.owner === null), shared = first < 0 ? site.objects.length : first;
   const objects = [...site.objects.slice(0, shared), ...pack.objects, ...site.objects.slice(shared)];
+  const layoutObjects = [...(site.layoutObjects?.expanded ?? []), ...(moved ?? [])];
   const candidate = await openKit({...site, linked:undefined, variants:undefined, machines:[...base.machines, ...added], objects,
+    layoutObjects:layoutObjects.length ? {expanded:layoutObjects} : undefined,
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.

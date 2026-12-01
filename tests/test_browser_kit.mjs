@@ -297,6 +297,44 @@ test('packs refuse unknown kinds and malformed services or heap voices', async (
   await assert.rejects(importMachinePack(base, pack), /Shift row/);
 });
 
+test('a pack carries its heap synth\'s 4 MiB units, which the site links in module memory', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines[0].heapVoices = 147567;
+  const moved = await capsuleOf('custom/voice.o', 'custom', ['custom_record', 'custom_moved']);
+  pack.layoutObjects = {expanded:[moved]};
+  const candidate = await importMachinePack(base, pack);
+  assert.deepEqual(candidate.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]),
+    [['custom/voice.o', 'custom', 'layouts/expanded/custom/voice.o']]);
+  // Standard memory links the pack's own unit; the 4 MiB layout its unit for that layout.
+  assert.ok(!linkKit(candidate, ['custom']).globals.has('custom_moved'));
+  const expanded = linkKit(memoryKit(candidate, true), ['custom', 'another']);
+  assert.ok(expanded.globals.has('custom_moved'));
+  assert.equal(expanded.objects.find(o => o.name === 'custom/voice.o').path, 'layouts/expanded/custom/voice.o');
+  // A site that carries units of its own keeps them beside the pack's.
+  const site = (await packFixture()).base;
+  site.machines[0].heapVoices = 4096;
+  site.layoutObjects = {expanded:[await capsuleOf('a/voice.o', 'a', 'entry')]};
+  const both = await importMachinePack(site, pack);
+  assert.deepEqual(both.layoutObjects.expanded.map(o => o.owner), ['a', 'custom']);
+  // Without them (an earlier pack), the heap synth is refused with that layout only.
+  delete pack.layoutObjects;
+  const earlier = await importMachinePack(base, pack);
+  assert.ok(linkKit(earlier, ['custom']).module.length > 0);
+  assert.throws(() => linkKit(memoryKit(earlier, true), ['custom']), e => e.heapVoices === true);
+  // Malformed: another layout, units of no pack machine or object, another shape, or a synth without heap voices.
+  for (const [why, layoutObjects, heapVoices = 147567] of [
+    ['empty', {expanded:[]}], ['another layout', {standard:[moved]}],
+    ['the site\'s machine', {expanded:[{...moved, owner:'a', name:'a/voice.o'}]}],
+    ['an object the pack lacks', {expanded:[{...moved, name:'custom/other.o'}]}],
+    ['another key', {expanded:[{...moved, service:'x'}]}],
+    ['no heap voices', {expanded:[moved]}, 0]]) {
+    const {base, pack} = await packFixture();
+    if (heapVoices) pack.machines[0].heapVoices = heapVoices;
+    pack.layoutObjects = layoutObjects;
+    await assert.rejects(importMachinePack(base, pack), /Invalid machine objects|Invalid layout objects/, why);
+  }
+});
+
 test('packs accept the SDK control counts, absent synth slots and source filenames', async () => {
   for (const kind of ['effect', 'sample']) for (const count of [1, 2, 3]) {
     const {base, pack} = await packFixture(), m = pack.machines[0];

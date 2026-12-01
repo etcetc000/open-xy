@@ -69,8 +69,9 @@ The builder's experimental 4 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
 the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
-carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices));
-a heap synth imported from a machine pack has none, so the option refuses it.
+carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
+and so does a machine pack; a heap synth from a pack exported by an earlier
+release has none, so the option refuses it.
 Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a

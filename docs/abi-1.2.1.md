@@ -560,8 +560,9 @@ builder's experimental 4 MiB memory takes that heap's room for module memory
 instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
-heap ones, and they reserve nothing. A machine pack carries no such units, so
-the builder refuses a pack's heap synth with that memory.
+heap ones, and they reserve nothing. A machine pack carries its heap synths'
+units the same way, and the site imports them with the synth; a pack from an
+earlier release has none, so the builder refuses its heap synth with that memory.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
