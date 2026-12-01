@@ -3,6 +3,8 @@ import {existsSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {openKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, RECOVERABLE_MACHINES} from '../builder/core.mjs';
+// The module's loader record; a data-move capability's fill records follow it.
+const moduleRecord = (image, profile) => readLdr(image).findLast(r => !r.fill && r.target === profile.module_base);
 // The settings recovery reports for a build: the image's own, and each unit capability's value
 // (fast_helpers) when a selected extension carries it, which no image site shows.
 const recoveredSettings = (linked, firmware) => {
@@ -69,7 +71,7 @@ for (const {name, selected, extensions, layout, settings: chosen = {}} of select
   // module, reversing the edits still recovers verified stock, without a selection.
   const outside = firmware.slice(); outside[50] ^= 1;
   await assert.rejects(recoverFirmware(kit, outside, layout), /not made from OS 1.2.1/);
-  for (const offset of [Number(kit.profile.patches[2].file_offset), readLdr(firmware).at(-2).offset + 16]) {
+  for (const offset of [Number(kit.profile.patches[2].file_offset), moduleRecord(firmware, kit.profile).offset + 16]) {
     const damaged = firmware.slice(); damaged[offset] ^= 1;
     assert.deepEqual(await recoverFirmware(kit, damaged, layout), earlier);
   }
@@ -85,7 +87,7 @@ if (offersExpandedMemory(kit.profile)) {
     assert.equal(await sha256(linked.module), module_sha256);
     for (const profiling of [true, false]) {
       const firmware = await patchFirmware(expanded, linked, stock, {profiling, settings: chosen});
-      assert.equal(readLdr(firmware).at(-2).target, expanded.profile.module_base);
+      assert.equal(moduleRecord(firmware, expanded.profile).target, expanded.profile.module_base);
       for (const edit of expanded.profile.patches.filter(e => e.kind === 'heap'))
         assert.equal(Buffer.from(firmware.subarray(Number(edit.file_offset), Number(edit.file_offset) + edit.length)).toString('hex'), edit.after);
       // A collection too large to search exhaustively may recover only its stock OS;
