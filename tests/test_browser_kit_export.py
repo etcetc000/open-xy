@@ -128,7 +128,10 @@ class BrowserKitExport(unittest.TestCase):
         # A kit without audio snapshots carries the transport's stock calls too, so a machine pack's
         # addresses equal its site's whatever either's catalog holds.
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
-        self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
+        # A post-link step (hot_code) is sdk.py's own: the kit carries the rest, and refuses the step at 1.
+        from tooling.extensions import step_capabilities
+        carried = [c for c in declared if c not in step_capabilities()]
+        self.assertEqual((entry['capabilities'], entry['origin']), (carried, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
                                 ('idle', 'block_trims', 'output_slack')),
                          ['block_trims'] * 2 + ['output_slack'] * 4)
