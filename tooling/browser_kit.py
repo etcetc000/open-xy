@@ -20,7 +20,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, native, preview, screen, voice_heap
+from . import extensions, hot_code, native, preview, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -188,12 +188,6 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
-    # A step capability (hot_code) is a step of sdk.py build after the link, which the builder does not have:
-    # at 0 (off) a kit carries its extension without it; at 1 it is refused.
-    steps = sorted({c for e in extensions_ for c in e.capabilities if c in extensions.step_capabilities() and
-                    e.settings.get(c, 0) == 1})
-    require(not steps, 'These capabilities run a step of sdk.py build after the link, which the builder does not '
-                       'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):
@@ -297,6 +291,11 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
     # which a machine pack's machines may not add to (core.mjs importMachinePack).
     kit['build'] = native.shared_build(profile, machines)
+    # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
+    # with it at hot_code 1 (builder/hot_code.mjs); a kit without one refuses 1.
+    plan = native.collection_inputs(machines).get(hot_code.SERVICE)
+    if plan is not None:
+        kit['hotCode'] = hot_code.read_plan(plan, profile)
     fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
                                          native.master_shared(machines))
     if fallbacks:
@@ -335,8 +334,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
+    hot_import = "import {hotCodeStep, sha256Sync} from './hot_code.mjs';\n"
+    require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
-        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace('export ', '')
+        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
+        hot_import, 'const {hotCodeStep, sha256Sync} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -355,6 +357,8 @@ def write_builder(kit, output):
                'MACHINE_PACK_LIMIT readMachinePack importMachinePack').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
+    bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
+        'export ', '') + '\nreturn {hotCodeStep, sha256Sync};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
     bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'

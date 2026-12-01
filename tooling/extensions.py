@@ -508,11 +508,10 @@ def metadata(extensions, origins):
     claims, _actions = registry()
     rows = [dict(id=e.id, origin=origins[e.id], claims=list(e.claims), actions=list(e.actions), **e.text,
                  claim_labels={c: claims[c]['label'] for c in e.claims}) for e in extensions]
-    steps = step_capabilities()
     for e, row in zip(extensions, rows):
-        # A step capability runs only in a native build: a kit carries an extension with it at 0
-        # (off, nothing of it in the build) without it, and refuses it at 1 (tooling/browser_kit.py).
-        carried = [c for c in e.capabilities if c not in steps]
+        # Every capability, a step capability (hot_code) included: the builder runs its step as sdk.py
+        # build does (builder/hot_code.mjs).
+        carried = list(e.capabilities)
         if carried:
             row['capabilities'] = carried
             # The builder shows each capability setting with the extension's value as its default.

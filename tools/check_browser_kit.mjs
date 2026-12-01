@@ -38,6 +38,13 @@ for (const e of kit.extensions ?? []) for (const c of Object.keys(kit.unitSource
     for (const extensions of [[e.id], largest]) if (!unitChecks.some(u => u.extensions.join() === extensions.join() && u.settings[c] === value))
       unitChecks.push({extensions, settings: {[c]: value}});
 }
+// hot_code at 1 places the audio code first (core.mjs audioSections): checked the same way, against GNU ld
+// with sdk.py build's placed script (browser_link_reference.mjs).
+for (const e of kit.extensions ?? []) if ((e.capabilities ?? []).includes('hot_code') && (e.settings?.hot_code?.value ?? 0) !== 1) {
+  const largest = extensionChoices(kit).filter(choice => choice.includes(e.id)).sort((a, b) => b.length - a.length)[0];
+  for (const extensions of [[e.id], largest]) if (!unitChecks.some(u => u.extensions.join() === extensions.join() && u.settings.hot_code === 1))
+    unitChecks.push({extensions, settings: {hot_code: 1}});
+}
 // Links one selection in the browser and with GNU ld and requires identical modules.
 async function parity(memory, mask, selected, extensions, numbering, name, settings = {}) {
   const prefix = resolve(destination, name);

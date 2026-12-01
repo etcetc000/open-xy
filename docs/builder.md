@@ -413,9 +413,16 @@ by what each needs:
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
 - **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
-  runs on the built image, which the builder does not do yet. A kit carries an
-  extension that has it at 0 (the `cpu` extension) without it, so nothing of it
-  is in the site's builds; `sdk.py kit` refuses one that sets it to 1.
+  runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
+  a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
+  audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
+  build`'s byte for byte, profiling on or off, machine-pack machines included
+  (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
+  plan: a kit exported from a collection that names one carries it (`hotCode`),
+  and a kit without one refuses 1. The export's GNU ld check links each checked
+  selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
+  of it is in the build. The builder cannot recover the stock OS from an OS
+  built with it at 1: choose the stock `os.ldr` then.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with

@@ -57,6 +57,30 @@ for (let mask = 1; mask < 2 ** ids.length; mask++) {
 console.log(JSON.stringify({compared, build:imported.build}));
 '''
 
+# Imports a machine pack into a site kit and links every selection of both with the extensions and settings
+# given: modules and firmware (profiling off) must be the same. Prints the count.
+IMPORT_SETTINGS = '''
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, patchFirmware, readMachinePack, importMachinePack} from './builder/core.mjs';
+const [siteFile, packFile, nativeFile, stockFile, extensions, settings] = process.argv.slice(1);
+const imported = await importMachinePack(JSON.parse(readFileSync(siteFile, 'utf8')), readMachinePack(readFileSync(packFile)));
+const native = await openKit(JSON.parse(readFileSync(nativeFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile)), chosen = JSON.parse(settings), ids = native.machines.map(m => m.id);
+const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+let compared = 0;
+for (let mask = 1; mask < 2 ** ids.length; mask++) {
+  const selection = ids.filter((_, i) => mask & 2 ** i);
+  const a = linkKit(imported, selection, null, JSON.parse(extensions), chosen);
+  const b = linkKit(native, selection, null, JSON.parse(extensions), chosen);
+  if (!same(a.module, b.module)) throw new Error('module differs: ' + selection.join('+'));
+  if (!same(await patchFirmware(imported, a, stock, {profiling: false, settings: chosen}),
+            await patchFirmware(native, b, stock, {profiling: false, settings: chosen})))
+    throw new Error('firmware differs: ' + selection.join('+'));
+  compared++;
+}
+console.log(JSON.stringify({compared}));
+'''
+
 
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
@@ -66,11 +90,12 @@ class BrowserKitExport(unittest.TestCase):
         self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
         return folder
 
-    def export(self, *machines, extensions=()):
+    def export(self, *machines, extensions=(), collection=None):
         out = self.work() / 'kit'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'kit', '--personal', '--stock-os', str(stock_os()),
                    '--out', str(out), '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()),
                    '--host-cxx', os.environ.get('OPXY_TEST_HOST_CXX', 'g++'),
+                   *(['--collection', str(collection)] if collection else []),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
@@ -79,12 +104,13 @@ class BrowserKitExport(unittest.TestCase):
         self.assertTrue((out / 'kit.json').is_file())
         return out
 
-    def build(self, *machines, extensions=(), profiling='on'):
-        """sdk.py build of these folders, without the control sweep, as the kit's own native build."""
+    def build(self, *machines, extensions=(), profiling='on', collection=None):
+        """sdk.py build of these folders (or a collection file), without the control sweep, as the kit's own
+        native build."""
         out = self.work() / 'build'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--stock-os', str(stock_os()), '--out', str(out),
                    '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()), '--sweep', 'off',
-                   '--profiling', profiling,
+                   '--profiling', profiling, *(['--collection', str(collection)] if collection else []),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
@@ -128,10 +154,7 @@ class BrowserKitExport(unittest.TestCase):
         # A kit without audio snapshots carries the transport's stock calls too, so a machine pack's
         # addresses equal its site's whatever either's catalog holds.
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
-        # A post-link step (hot_code) is sdk.py's own: the kit carries the rest, and refuses the step at 1.
-        from tooling.extensions import step_capabilities
-        carried = [c for c in declared if c not in step_capabilities()]
-        self.assertEqual((entry['capabilities'], entry['origin']), (carried, 'official'))
+        self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
                                 ('idle', 'block_trims', 'output_slack')),
                          ['block_trims'] * 2 + ['output_slack'] * 4)
@@ -157,6 +180,62 @@ class BrowserKitExport(unittest.TestCase):
         module, firmware = self.link(kit_dir, fast, ['cpu'], {'fast_helpers': 1}, 'off')
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
+
+    def hot_collection(self, setting, *machines):
+        """A collection of these machines with a settings extension selecting load_governor and hot_code at
+        `setting`, and the one-region hot-code plan test_hot_code makes from the stock OS."""
+        from test_hot_code import smoother_plan
+        root = self.work()
+        (root / 'cpu').mkdir()
+        (root / 'cpu/extension.json').write_text(json.dumps({
+            'id': 'hot_test', 'name': 'Hot test', 'description': 'Test: hot code.', 'claims': [], 'actions': [],
+            'capabilities': ['load_governor', 'hot_code'], 'settings': {'hot_code': setting}}), encoding='utf-8')
+        (root / 'plan.json').write_text(json.dumps(smoother_plan(stock_os().read_bytes())), encoding='utf-8')
+        (root / 'collection.json').write_text(json.dumps({
+            'schema': 1, 'machines': [{'path': str(m)} for m in machines], 'extensions': [{'path': str(root / 'cpu')}],
+            'hot_code': 'plan.json'}), encoding='utf-8')
+        return root / 'collection.json'
+
+    def test_the_site_builds_hot_code_as_sdk_py_build(self):
+        # A kit exported with hot_code at 0 and the collection's plan offers 1: the builder places the audio code
+        # and runs the step as sdk.py build does, profiling on and off, and at 0 links sdk.py build's image at 0.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        kit_dir = self.export(collection=self.hot_collection(0, *machines))
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        entry = next(e for e in kit['extensions'] if e['id'] == 'hot_test')
+        self.assertEqual(entry['settings']['hot_code']['value'], 0)
+        self.assertEqual(kit['hotCode']['regions'][0]['entry'], '0x8d51c480')
+        off = self.build(collection=self.hot_collection(0, *machines))
+        module, firmware = self.link(kit_dir, off, ['hot_test'], {'hot_code': 0})
+        self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (off / 'candidate/os.ldr').read_bytes())
+        for profiling in ('on', 'off'):
+            with self.subTest(profiling=profiling):
+                on = self.build(collection=self.hot_collection(1, *machines), profiling=profiling)
+                self.assertGreater(json.loads((on / 'analysis/compile-report.json').read_text(
+                    encoding='utf-8'))['code_placement']['sections'], 0)
+                module, firmware = self.link(kit_dir, on, ['hot_test'], {'hot_code': 1}, profiling)
+                self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
+                self.assertNotEqual(firmware, (on / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_a_pack_machine_takes_hot_code_as_a_native_kit(self):
+        # A pack's machine carries what the step and the placement need in its objects (their sections and
+        # relocations): imported into a site offering hot_code, every selection at 1 links and steps as a kit
+        # exported natively with all the machines does.
+        from tooling import machine_pack
+        site_dir = self.export(collection=self.hot_collection(0, FIXTURES / 'probesynth'))
+        native_dir = self.export(collection=self.hot_collection(0, FIXTURES / 'probesynth', FIXTURES / 'probefx'))
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        for m in whole['machines']:
+            if m['id'] == 'probesynth':
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_SETTINGS, str(site_dir / 'kit.json'),
+                                 str(pack_file), str(native_dir / 'kit.json'), str(stock_os()), json.dumps(['hot_test']),
+                                 json.dumps({'hot_code': 1})], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        self.assertEqual(json.loads(result.stdout)['compared'], 3)
 
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player

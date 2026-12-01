@@ -1,25 +1,39 @@
 // GNU reference-link support for the private release checker.
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {moduleBytes} from '../builder/core.mjs';
 
+// The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
+// sections first, as tooling/native.py placed_script writes it.
+const PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n';
+
 export function referenceLink(ld, script, prefix, linked, objectDir) {
+  // A placed link names its sections by object path, as sdk.py build's does: GNU ld runs in the object
+  // folder with relative object names.
+  const placed = linked.codePlacement;
+  if (placed) {
+    const text = readFileSync(script, 'utf8');
+    assert.equal(text.split(PUBLIC_TEXT).length, 2, 'Unreviewed linker sections');
+    writeFileSync(prefix + '.ld', text.replace(PUBLIC_TEXT, '  .text : { ' +
+      placed.order.map(([o, s]) => `${o}(${s}) `).join('') + '*(.text .text.*) } > MODULE\n'));
+    script = prefix + '.ld';
+  }
   const definitions = [...Object.entries(linked.definitions), ...linked.aliases.entries()]
     .map(([key, value]) => `--defsym=${key}=0x${value.toString(16)}`);
   const args = ['-T', script, '-e', 'extensions_synth_exit', '-o', prefix + '.elf', ...definitions,
     // A unit capability's other value links its own objects (core.mjs linkKit), kept apart by path;
     // the selection's records object is the browser's own (core.mjs recordsObject), written beside.
     ...linked.objects.map(o => {
-      if (!o.elf) return resolve(objectDir, o.path ?? o.name);
+      if (!o.elf) return placed ? o.path ?? o.name : resolve(objectDir, o.path ?? o.name);
       writeFileSync(prefix + '.records.o', o.elf);
       return prefix + '.records.o';
     })];
   // The catalog can exceed Windows' command-line limit even with short output paths.
   const response = prefix + '.args';
   writeFileSync(response, args.map(arg => '"' + arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"').join('\n'));
-  execFileSync(ld, ['@' + response], {stdio:'pipe', windowsHide:true});
+  execFileSync(ld, ['@' + response], {stdio:'pipe', windowsHide:true, ...(placed ? {cwd: objectDir} : {})});
 }
 
 export function capacityInputs(linked, expanded, standard) {

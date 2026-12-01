@@ -210,10 +210,14 @@ def configuration(entries=None, layout=None):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
-    # The hot-code plan rides with hot_code at 1: each only with the other.
-    require(hot_code_on(machines, profile) == (hot_code.SERVICE in machines.inputs),
-            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
-            'plan needs a settings extension that selects hot_code at 1 (docs/cpu-capabilities.md#hot_code)')
+    # hot_code at 1 needs the collection's hot-code plan; a plan needs an extension selecting hot_code, at 0 (a
+    # site kit offers 1 with it, builder/hot_code.mjs) or 1.
+    require(not hot_code_on(machines, profile) or hot_code.SERVICE in machines.inputs,
+            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}) '
+            '(docs/cpu-capabilities.md#hot_code)')
+    require(hot_code.SERVICE not in machines.inputs or
+            hot_code.SERVICE in active_services(profile, service_users(machines)),
+            'A hot-code plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -988,14 +992,51 @@ PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n'
 PLACED_SCRIPT = 'module-placed.ld'
 
 
-def audio_entries(m, symbols, word):
-    """The functions stock calls for machine `m` every block: its method table's audio slots (render, an
-    effect's process, a player's audio calls). `symbols` as formats.elf32 gives them, `word` reads the module."""
+def audio_slots(m):
+    """Machine `m`'s method table symbol and the offsets of its audio slots: the functions stock calls for it
+    every block (render, an effect's process, a player's audio calls)."""
     table, slot = {'effect': (f'_{m.prefix}_fx_vtable', 0x10),
                    'player': (f'_{m.prefix}_player_vtable', 0x14),
                    'drum': (f'_{m.prefix}_vtable', 12)}.get(m.kind, (f'_{m.prefix}_vtable', 8))
-    slots = (0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,)
+    return table, ((0x14, 0x18, 0x1c, 0x28, 0x34) if m.kind == 'player' else (slot,))
+
+
+def audio_entries(m, symbols, word):
+    """The functions stock calls for machine `m` every block (audio_slots). `symbols` as formats.elf32 gives
+    them, `word` reads the module."""
+    table, slots = audio_slots(m)
     return [word(symbols[table]['value'] + offset) for offset in slots]
+
+
+# The flag every machine unit compiles with (compile_collection).
+MACHINE_SECTIONS = ('-ffunction-sections',)
+
+
+# Relocation types: a direct call or jump (pcrel24: CALL, JUMP.L), and a data word (a method table's slot).
+CALL_RELOCATIONS, WORD_RELOCATION = (10, 13), 18
+
+
+def object_tables(data):
+    """(sections, symbols, relocations) of a Blackfin relocatable object, as the browser builder reads them
+    (builder/core.mjs readObject): sections [(name, flags, size)], symbols [(name, binding, section)] and
+    relocations [(section, offset, type, symbol)]."""
+    headers = [h for _at, h in elf_sections(data)]
+    text = lambda table, at: data[table[4] + at:data.index(b'\0', table[4] + at)].decode('utf-8')
+    names = headers[struct.unpack_from('<H', data, 50)[0]]
+    sections = [(text(names, h[0]), h[2], h[5]) for h in headers]
+    tables = [h for h in headers if h[1] == 2]
+    require(len(tables) == 1, 'Expected one symbol table')
+    table, strings = tables[0], headers[tables[0][6]]
+    symbols = []
+    for at in range(table[4], table[4] + table[5], 16):
+        name, value, _size, info, _other, section = struct.unpack_from('<IIIBBH', data, at)
+        symbols.append((text(strings, name), value, info >> 4, section))
+    relocations = []
+    for h in headers:
+        for at in range(h[4], h[4] + h[5], 12) if h[1] == 4 else ():
+            offset, info = struct.unpack_from('<II', data, at)
+            relocations.append((h[7], offset, info & 255, info >> 8))
+    return sections, symbols, relocations
 
 
 def map_input_sections(text):
@@ -1017,39 +1058,51 @@ def map_input_sections(text):
     return out
 
 
-def audio_sections(disassembly, sections, symbols, map_text, machines):
-    """The .text input sections (object, section) holding the code each block's audio runs for the machines:
-    every function their audio entries (audio_entries) reach by direct calls and jumps, as audio_stack_bounds
-    reads the disassembly. Calls through pointers are not followed: what an engine calls only through a
-    table stays where the link put it. In link order."""
-    starts, body, current = [], {}, None
-    for line in disassembly.splitlines():
-        if m := _FUNCTION.match(line):
-            current = int(m.group(1), 16)
-            starts.append(current)
-            body[current] = []
-        elif current is not None and (m := _INSTRUCTION.match(line)):
-            body[current].append(m.group(2).split('/*')[0].strip())
-    starts.sort()
-    owner = lambda address: max((s for s in starts if s <= address), default=None)
+def audio_sections(objects, machines):
+    """The .text input sections (object, section name) holding the code each block's audio runs for `machines`:
+    each section a machine's audio slot (audio_slots) names, and each section a direct call or jump (a pcrel24
+    relocation) of a reached section names, through the objects' own symbols. `objects`: [(name, bytes)] in
+    link order. Calls through pointers are not followed. In link order. The browser builder computes the same
+    from a kit's objects (builder/core.mjs audioSections)."""
+    tables = [object_tables(data) for _name, data in objects]
+    defined = {}
+    for index, (_sections, symbols, _relocations) in enumerate(tables):
+        for name, value, binding, section in symbols:
+            if binding == 1 and 0 < section < 0xff00 and name:
+                defined[name] = (index, section, value)
 
-    def word(at):
-        for s in sections.values():
-            if s['flags'] & 2 and s['type'] != 8 and s['address'] <= at < s['address'] + s['size']:
-                return int.from_bytes(s['data'][at - s['address']:at - s['address'] + 4], 'little')
-        raise ValueError('Not in the module: %#x' % at)
-    reached, work = set(), [e for m in machines for e in audio_entries(m, symbols, word)]
-    require(all(e in body for e in work), 'An audio entry is not a function start')
+    def target(index, symbol):
+        name, _value, _binding, section = tables[index][1][symbol]
+        return (index, section) if 0 < section < 0xff00 else defined.get(name, (None, None, None))[:2]
+
+    work = []
+    for m in machines:
+        table, slots = audio_slots(m)
+        require(table in defined, 'No method table for ' + m.id)
+        index, section, value = defined[table]
+        for offset in slots:
+            slot = [r for r in tables[index][2] if r[0] == section and r[1] == value + offset and r[2] == WORD_RELOCATION]
+            require(len(slot) == 1, f'{m.id}: audio slot {offset:#x} is not a relocated word')
+            work.append(target(index, slot[0][3]))
+    reached = set()
     while work:
-        function = work.pop()
-        if function in reached:
+        at = work.pop()
+        if at[0] is None or at in reached:
             continue
-        reached.add(function)
-        for text in body[function]:
-            if (m := _DIRECT.search(text)) and (target := owner(int(m.group(1), 16))) is not None:
-                work.append(target)
-    return [(obj, name) for obj, name, start, size in map_input_sections(map_text)
-            if any(start <= f < start + size for f in reached)]
+        index, section = at
+        name, flags, _size = tables[index][0][section]
+        if not (flags & 4 and re.fullmatch(r'\.text(\..*)?', name)):
+            continue
+        reached.add(at)
+        work.extend(target(index, r[3]) for r in tables[index][2] if r[0] == section and r[2] in CALL_RELOCATIONS)
+    out = []
+    for index, (name, _data) in enumerate(objects):
+        sections = tables[index][0]
+        for section, (section_name, _flags, size) in enumerate(sections):
+            if (index, section) in reached and size:
+                require(sum(1 for s in sections if s[0] == section_name) == 1, f'{name}: two sections named {section_name}')
+                out.append((name, section_name))
+    return out
 
 
 def placed_script(directory, sections):
@@ -1066,13 +1119,19 @@ def placed_script(directory, sections):
     return path
 
 
+def link_objects(machines, selected, profile, runtime_members, chosen_extensions=None):
+    """The object names link() passes GNU ld, in its order."""
+    chosen = subset(machines, selected, chosen_extensions)
+    return ([object_name for object_name, _m, _step in plan(chosen, profile)] + [records.OBJECT] +
+            [runtime.object_name(member) for member in runtime_members])
+
+
 def place_audio_code(directory, tools, profile, machines, linked, definitions, runtime_members):
     """Relink the module with the code each block's audio runs (audio_sections) first, contiguous, so it shares
     the code cache with as little else as the link allows. Returns what was placed, for the compile report."""
     directory = Path(directory)
-    sections, symbols = elf32(read(directory / 'module.elf'))
-    disassembly = execute([tools['objdump'], '-d', directory / 'module.elf'])
-    hot = audio_sections(disassembly, sections, symbols, (directory / 'module.map').read_text(encoding='utf-8'), linked)
+    names = link_objects(machines, list(linked), profile, runtime_members, extensions_of(linked))
+    hot = audio_sections([(name, read(directory / name)) for name in names], linked)
     script = placed_script(directory, hot)
     overflow = link(directory, tools, profile, definitions, machines, list(linked), runtime_members=runtime_members,
                     chosen_extensions=extensions_of(linked), script=script)
@@ -1137,9 +1196,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
                                active_services(profile, service_users(machines)), version, chosen_sources)
 
-    # hot_code at 1: each machine function in a section of its own, which audio code placement can move.
+    # Each machine function in a section of its own, in every build, so a machine's objects are the same whatever
+    # its build selects (a site kit's and a machine pack's included) and hot_code's audio code placement can move
+    # them. The link places them where one section per unit put them: the image is the same.
     placing = hot_code_on(machines, profile)
-    sections = ('-ffunction-sections',) if placing else ()
+    sections = MACHINE_SECTIONS
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)

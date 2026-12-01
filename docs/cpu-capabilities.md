@@ -517,7 +517,9 @@ figures: `python tests/sim_cycles.py`.
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
 (`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
 extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
-collection file. At 1 without a plan, or with a plan at 0, the build stops.
+collection file. At 1 without a plan the build stops; a plan with it at 0 is carried (a site kit exported so offers
+1) and nothing of it runs. The browser builder runs the same step (`builder/hot_code.mjs`) and the same placement,
+so its OS file at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
 - moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
@@ -527,11 +529,14 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   whatever the project. The DDR original stays as it is but for an 8-byte jump to the copy at its entry, so every
   caller, hook return and table works unchanged. In a copy, a PC-relative call or jump that leaves the region goes
   through an 8-byte absolute bridge (or straight to another copy);
-- links each machine's audio code first: every machine C++ unit compiles with `-ffunction-sections`, and the module
-  is linked again with the code its audio entries reach by direct calls (each machine's render, an effect's
-  process, a player's audio calls, and what they call directly, SDK and arithmetic helpers included) ahead of all
-  other code, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a
-  machine or a function: the order comes from the first link. Calls through pointers are not followed.
+- links each machine's audio code first: the module is linked again with the code sections its audio slots reach
+  by direct calls (each machine's render, an effect's process, a player's audio calls, and the sections their
+  pcrel24 call and jump relocations name, SDK and arithmetic helpers included) ahead of all other code, in link
+  order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
+  a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
+  builder computes the same order. Calls through pointers are not followed. Every machine C++ unit compiles with
+  `-ffunction-sections` in every build, so a machine's code is one section per function whatever the build
+  selects; linked in the reviewed script's order, the image is the one a section per unit gave.
 
 The plan (format `opxy-hot-code/1`): the firmware (`opxy-1.2.1`), then each region's `entry`, `end`, optional
 `subs` (more entries inside it) and the sha256 of **stock's** bytes there, so one plan serves every build of a
@@ -565,7 +570,7 @@ from an image (as `fast_helpers`).
 
 Off (setting 0, or not selected): no step runs, every unit compiles as without it, the module links with the
 reviewed script, and the image is byte for byte the one without the capability (`tests/test_hot_code.py` builds
-both).
+both; the site's link at 0 is `sdk.py build`'s, `tests/test_browser_kit_export.py`).
 
 What it saves: code-cache misses of the copied stock code, which then runs from L1 code memory, and of the audio
 code linked first. **Not measured**: the simulator has no cache, so it shows only the cost, a few cycles a block for
@@ -593,4 +598,5 @@ Tests: `tests/test_hot_code.py` (registry, off unless set to 1, the plan, placem
 checks, and with the Blackfin tools and a stock OS a fixture build off and on: off byte-identical to without it, on
 placing a one-region plan made from the stock OS, with `load_governor`'s edits inside it, through `sdk.py build`'s own
 verification), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan),
-`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`.
+`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, and `tests/test_browser_kit_export.py` (the site at 0
+and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).

@@ -1,4 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
+import {hotCodeStep, sha256Sync} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -960,6 +961,55 @@ export function recordsObject(machines) {
 
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
+// extension selects the capability with its setting at 1.
+function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
+
+// The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
+function audioSlots(m) {
+  const [table, slot] = {effect: ['_' + m.prefix + '_fx_vtable', 0x10], player: ['_' + m.prefix + '_player_vtable', 0x14],
+    drum: ['_' + m.prefix + '_vtable', 12]}[m.kind] ?? ['_' + m.prefix + '_vtable', 8];
+  return [table, m.kind === 'player' ? [0x14, 0x18, 0x1c, 0x28, 0x34] : [slot]];
+}
+
+// The .text sections holding the code each block's audio runs for `machines` (tooling/native.py audio_sections):
+// each section a machine's audio slot names, and each section a direct call or jump (a pcrel24 relocation) of a
+// reached section names, through the objects' own symbols. Calls through pointers are not followed.
+export function audioSections(objects, machines) {
+  const defined = new Map();
+  for (const o of objects) for (const s of o.symbols)
+    if (s.binding === 1 && s.section && s.section < 0xff00 && s.name) defined.set(s.name, [o, s.section, s.value]);
+  const target = (o, index) => {
+    const s = o.symbols[index];
+    if (s.section && s.section < 0xff00) return [o, s.section];
+    const found = defined.get(s.name);
+    return found ? [found[0], found[1]] : null;
+  };
+  const work = [];
+  for (const m of machines) {
+    const [table, slots] = audioSlots(m);
+    check(defined.has(table), 'No method table for ' + m.id);
+    const [o, section, value] = defined.get(table);
+    for (const offset of slots) {
+      const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
+      check(slot.length === 1, m.id + ': an audio slot is not a relocated word');
+      work.push(target(o, slot[0].symbol));
+    }
+  }
+  const reached = new Set();
+  while (work.length) {
+    const at = work.pop();
+    if (!at) continue;
+    const [o, index] = at, s = o.sections[index];
+    if (reached.has(s) || s.group !== 'text') continue;
+    reached.add(s);
+    for (const r of o.relocations) if (r.section === index && (r.type === 10 || r.type === 13)) work.push(target(o, r.symbol));
+  }
+  for (const o of objects) for (const s of o.sections) if (reached.has(s))
+    check(o.sections.filter(x => x.name === s.name).length === 1, o.name + ': two sections named ' + s.name);
+  return new Set([...reached].filter(s => s.size));
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
@@ -998,10 +1048,14 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
+  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+    ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
-    const all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    let all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    if (group === 'text' && hot) all = [...all.filter(x => hot.has(x.s)), ...all.filter(x => !hot.has(x.s))];
     cursor = align(cursor, Math.max(group === 'text' ? 1 : 4, ...all.map(({s}) => s.alignment)));
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
@@ -1081,6 +1135,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
+    ...(hot ? {codePlacement: {sections: hot.size, order: objects.flatMap(o => o.sections.filter(s => hot.has(s)).map(s => [o.path ?? o.name, s.name]))}} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
 
@@ -1100,7 +1155,7 @@ export function readLdr(bytes) {
   }
   throw new Error('Missing FINAL record');
 }
-function header(flags, target, count, argument) {
+export function header(flags, target, count, argument) {
   const bytes = new Uint8Array(16), d = view(bytes);
   [0xad000000 | flags, target, count, argument].forEach((v, i) => d.setUint32(i * 4, v, true));
   bytes[2] = bytes.reduce((a, b) => a ^ b, 0); return bytes;
@@ -1185,7 +1240,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
     overlaps[0].target <= low && overlaps[0].target + overlaps[0].count >= high,
     'Reservation is not covered by the unchanged stock zero-fill');
   check(linked.module.length > 0 && linked.sizes.allocated <= moduleBytes(p), 'Module exceeds its profile');
-  const patched = stock.slice(), touched = new Set();
+  const patched = stock.slice(), touched = new Set(), applied = [];
   for (const edit of p.patches) {
     const site = Number(edit.address), offset = Number(edit.file_offset), before = unhex(edit.before);
     const covering = blocks.filter(b => b.target < site + before.length && site < b.target + b.count);
@@ -1218,6 +1273,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
       check(!touched.has(offset + i), 'Overlapping patch intervals'); touched.add(offset + i);
     }
     patched.set(after, offset);
+    applied.push({...edit, before: hex(before), after: hex(after)});
   }
   const at = final.offset;
   const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, patched.subarray(at)]);
@@ -1228,7 +1284,13 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
-  return candidate;
+  if (!hotCodeOn(linked.services, values)) return candidate;
+  // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
+  // kit's collection supplied.
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
+    ['__extensions_reserved_end', low + moduleBytes(p)]]);
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from

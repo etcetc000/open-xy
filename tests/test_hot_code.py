@@ -123,8 +123,11 @@ class OffUnlessSetToOne(unittest.TestCase):
         self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
         with self.assertRaisesRegex(ValueError, "needs the collection's hot-code plan"):
             self.configure(['hot_code'], {'hot_code': 1})
-        for capabilities, settings in ((['hot_code'], {'hot_code': 0}), (['load_governor'], None), ([], None)):
-            with self.subTest(capabilities=capabilities), self.assertRaisesRegex(ValueError, 'a plan needs'):
+        # At 0 a plan may ride along (a site kit offers 1 with it); off, the build has none of the step.
+        profile, machines, _defs = self.configure(['hot_code'], {'hot_code': 0}, PLAN)
+        self.assertFalse(native.hot_code_on(machines, profile))
+        for capabilities, settings in ((['load_governor'], None), ([], None)):
+            with self.subTest(capabilities=capabilities), self.assertRaisesRegex(ValueError, 'plan needs'):
                 self.configure(capabilities, settings, PLAN)
 
     def test_the_cpu_extension_ships_it_off(self):
@@ -141,16 +144,17 @@ class OffUnlessSetToOne(unittest.TestCase):
 
 
 class BrowserKit(unittest.TestCase):
-    def test_a_kit_carries_the_extension_without_it_at_0_and_refuses_it_at_1(self):
+    def test_a_kit_carries_it_with_its_setting(self):
+        # The builder runs the step as sdk.py build does (builder/hot_code.mjs; tests/test_browser_kit_export.py
+        # compares the images), so a kit carries the capability and its setting, at 0 or 1.
         cpu = extension_at(ROOT / 'extensions/cpu')
         browser_kit.refuse_adapter_capabilities([cpu])
         row = extensions.metadata([cpu], {'cpu': 'official'})[0]
-        self.assertNotIn('hot_code', row['capabilities'])
-        self.assertNotIn('hot_code', row['settings'])
-        self.assertIn('fast_helpers', row['settings'])
+        self.assertIn('hot_code', row['capabilities'])
+        self.assertEqual(row['settings']['hot_code']['value'], 0)
         on = extension_at(settings_extension(self, ['hot_code', 'block_trims'], {'hot_code': 1}))
-        with self.assertRaisesRegex(ValueError, 'the builder does not have yet.*hot_code'):
-            browser_kit.refuse_adapter_capabilities([on])
+        browser_kit.refuse_adapter_capabilities([on])
+        self.assertEqual(extensions.metadata([on], {on.id: 'personal'})[0]['settings']['hot_code']['value'], 1)
 
 
 class Placement(unittest.TestCase):
@@ -175,20 +179,43 @@ class Placement(unittest.TestCase):
             ('probesynth/engine.o', '.text.helper', 0x8d2d03f0, 0x10),
             ('runtime/_mulsf3.o', '.text', 0x8d2d0400, 0x30)])
 
-    def test_the_audio_entries_reach_by_direct_calls_only(self):
-        disassembly = '\n'.join([
-            '8d2d03c0 <render>:', '8d2d03c0:\te3 00 18 00 \tCALL 0x8d2d03f0;', '8d2d03c4:\t62 00 \tCALL (P2);',
-            '8d2d03c6:\te2 00 1d 00 \tJUMP.L 0x8d2d0400;',
-            '8d2d03e0 <cold>:', '8d2d03e0:\t10 00 \tRTS;',
-            '8d2d03f0 <helper>:', '8d2d03f0:\t10 00 \tRTS;',
-            '8d2d0400 <___mulsf3>:', '8d2d0400:\t10 00 \tRTS;'])
-        vtable = 0x8d2d1000
-        sections = {'.rodata': dict(address=vtable, size=16, data=struct.pack('<4I', 0, 0, 0x8d2d03c0, 0), flags=2, type=1)}
-        symbols = {'_probe_vtable': dict(value=vtable, size=16)}
-        m = mock.Mock(prefix='probe', kind='synth')
-        self.assertEqual(native.audio_sections(disassembly, sections, symbols, self.MAP, [m]), [
-            ('probesynth/engine.o', '.text._ZN5probe6renderEv'), ('probesynth/engine.o', '.text.helper'),
-            ('runtime/_mulsf3.o', '.text')])
+    # Three objects as object_tables reads them: (sections [(name, flags, size)], symbols [(name, value,
+    # binding, section)], relocations [(section, offset, type, symbol)]). The synth's method table names render;
+    # render calls helper (pcrel24 call) and jumps to ___mulsf3 (JUMP.L); cold calls _sdk_fn but nothing reaches it.
+    OBJECTS = [
+        ('probesynth/engine.o', (
+            [('', 0, 0), ('.text._ZN5probe6renderEv', 6, 0x20), ('.text._ZN5probe4coldEv', 6, 0x10),
+             ('.text.helper', 6, 0x10), ('.rodata', 2, 16)],
+            [('', 0, 0, 0), ('_probe_vtable', 0, 1, 4), ('render', 0, 0, 1), ('___mulsf3', 0, 1, 0),
+             ('.text.helper', 0, 0, 3), ('_sdk_fn', 0, 1, 0)],
+            [(4, 8, 18, 2), (1, 0, 10, 4), (1, 6, 13, 3), (2, 0, 10, 5)])),
+        ('sdk/startup.o', ([('', 0, 0), ('.text', 6, 0x40)], [('', 0, 0, 0), ('_sdk_fn', 0, 1, 1)], [])),
+        ('runtime/_mulsf3.o', ([('', 0, 0), ('.text', 6, 0x30)], [('', 0, 0, 0), ('___mulsf3', 0, 1, 1)], [])),
+    ]
+    HOT = [('probesynth/engine.o', '.text._ZN5probe6renderEv'), ('probesynth/engine.o', '.text.helper'),
+           ('runtime/_mulsf3.o', '.text')]
+
+    def test_the_audio_slots_reach_by_direct_calls_only(self):
+        tables = dict(self.OBJECTS)
+        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
+            self.assertEqual(native.audio_sections([(name, name) for name, _t in self.OBJECTS], [m]), self.HOT)
+
+    def test_the_builder_reaches_the_same_sections(self):
+        # builder/core.mjs audioSections on the same objects, as readObject gives them.
+        objects = [dict(name=name, sections=[dict(name=n, size=size, group='text' if n.startswith('.text') else
+                                                  'rodata' if flags else None) for n, flags, size in sections],
+                        symbols=[dict(name=n, value=v, binding=b, section=x) for n, v, b, x in symbols],
+                        relocations=[dict(section=x, offset=o, type=t, symbol=y) for x, o, t, y in relocations])
+                   for name, (sections, symbols, relocations) in self.OBJECTS]
+        script = ("import {audioSections} from './builder/core.mjs';\n"
+                  "const objects = JSON.parse(process.argv[1]);\n"
+                  "const hot = audioSections(objects, [{id: 'probe', prefix: 'probe', kind: 'synth'}]);\n"
+                  "console.log(JSON.stringify(objects.flatMap(o => o.sections.filter(s => hot.has(s)).map(s => [o.name, s.name]))));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(objects)], cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual([tuple(x) for x in json.loads(result.stdout)], self.HOT)
 
     def test_the_placed_script_is_the_reviewed_one_with_the_audio_code_first(self):
         directory = Path(tempfile.mkdtemp())
