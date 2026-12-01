@@ -1210,7 +1210,7 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
 });
 
-test('heap voices link with standard memory only', async () => {
+test('heap voices without units built for the 4 MiB layout link with standard memory only', async () => {
   const {kit} = await heapFixture();
   const heavy = {...kit, machines:kit.machines.map(m => m.id === 'a' ? {...m, heapVoices:147567} : m)};
   assert.ok(linkKit(heavy, ['a']).sizes.allocated > 0);
