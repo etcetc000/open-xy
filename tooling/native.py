@@ -1142,7 +1142,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     sections = ('-ffunction-sections',) if placing else ()
 
     def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else own_unit_defines(m) + sections
+        unit_defines = defines if m is None else own_unit_defines(m)
+        if m is not None: unit_defines += sections
         compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
 
     def build_unit(obj, m, step):
