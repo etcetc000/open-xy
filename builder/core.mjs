@@ -718,7 +718,8 @@ export async function openKit(kit) {
       v.minimum <= v.value && v.value <= v.maximum && typeof v.label === 'string' && typeof v.unit === 'string' &&
       (kit.profile.patches.some(edit => edit.setting === c && Object.hasOwn(edit.choices ?? {}, String(v.value))) ||
         // A unit capability is off (0) or on (1), each value with the kit's objects.
-        v.minimum === 0 && v.maximum === 1 && ['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)))),
+        v.minimum === 0 && v.maximum === 1 && (['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)) ||
+          STEP_CAPABILITIES.includes(c)))),
       'Invalid extension settings');
     if(processorOf(e)) {
       check(!(e.master_processor && e.master_filter), 'Repeated master processor capability');
@@ -815,10 +816,13 @@ export async function openKit(kit) {
 // objects, which the kit holds (block_trims, output_slack); or one with no edit that chooses its
 // SDK units' sources (fast_helpers: kit.unitSources). A capability that changes every machine's
 // generated code (idle) has none of its objects in a kit, whose export refuses it: never carried.
+// The capabilities whose work is a step after the link (tooling/extensions.py step_capabilities): 0 off or 1 on.
+const STEP_CAPABILITIES = ['hot_code'];
 function carriedCapability(kit, c) {
   if (kit.profile.services?.[c]?.join() !== c) return false;
   const edits = kit.profile.patches.filter(edit => edit.service === c);
-  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c);
+  // A step capability (hot_code) has no edits: the builder runs its step (builder/hot_code.mjs).
+  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c) || STEP_CAPABILITIES.includes(c) && kit.profile[c] !== undefined;
   if (!edits.every(edit => ['limit', 'hook'].includes(edit.kind))) return false;
   return edits.some(edit => edit.kind === 'hook') ? kit.objects.some(o => o.service === c)
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
@@ -1290,7 +1294,10 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
     ['__extensions_reserved_end', low + moduleBytes(p)]]);
-  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}).image;
+  // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from

@@ -690,7 +690,22 @@ function layout(regs, windows, facts) {
   return [slot, clone, fixups, pool, cursor - loSlot];
 }
 
-function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sha) {
+// Where the moved group goes (tooling/hot_code.py home_address): the highest 32-byte-aligned `size` bytes below
+// `reservedEnd` overlapping none of the `claims` ([[lo, hi]]: what other capabilities keep in the free tail at run
+// time, kit.tailClaims), at or above `moduleEnd`.
+export function homeAddress(reservedEnd, moduleEnd, size, claims = []) {
+  let top = reservedEnd, home;
+  for (;;) {
+    home = Math.floor((top - size) / 32) * 32;
+    const hit = claims.filter(([lo, hi]) => lo < home + size && home < hi).map(([lo]) => lo);
+    if (!hit.length) break;
+    top = Math.min(...hit);
+  }
+  require(home >= moduleEnd, 'no room for Drumline after the module (' + hex(moduleEnd) + ' > ' + hex(home) + ')');
+  return home;
+}
+
+function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sha, claims) {
   const [loSlot, hiSlot] = facts.slot;
   const view = new View(raw, readLdr), stock = new View(stockRaw, readLdr), vread = view.read.bind(view);
   const regs = plan.regions.map(r => ({entry: h(r.entry), end: h(r.end), subs: (r.subs ?? []).map(h), sha256: r.sha256,
@@ -727,8 +742,7 @@ function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sh
   // 2. The home for Drumline: a new loader record in the module reservation's free tail.
   const moduleEnd = symbols.get('__extensions_module_end'), reservedEnd = symbols.get('__extensions_reserved_end');
   require(reservedEnd === facts.module[1], 'module reservation differs from the linker script');
-  const home = Math.floor((reservedEnd - facts.home_bytes) / 32) * 32;
-  require(home >= moduleEnd, 'no room for Drumline after the module (' + hex(moduleEnd) + ' > ' + hex(home) + ')');
+  const home = homeAddress(reservedEnd, moduleEnd, facts.home_bytes, claims);
   require(!view.blocks.some(b => b.target < home + facts.home_bytes && home < b.target + b.count && !b.fill),
     'the home range is already loaded by a stored record');
   for (const b of view.blocks)
@@ -929,15 +943,16 @@ function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
 
 // The step on the assembled image (tooling/hot_code.py run): `patches` are the build's edits with the bytes it
 // applied (`after`, hex); `symbols` the link's global symbols (a Map) with the two reservation symbols; `sha`
-// a synchronous SHA-256 to lowercase hex. Returns {image, record}.
-export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, sha, ldr) {
+// a synchronous SHA-256 to lowercase hex; `claims` the free-tail ranges other active capabilities keep
+// (homeAddress). Returns {image, record}.
+export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, sha, ldr, claims = []) {
   const facts = new Facts(profile);
   plan = readPlan(plan, profile);
   const view = new View(linked, ldr.readLdr), stock = new View(stockRaw, ldr.readLdr);
   const [pinned, pins] = pin(plan, view, stock, facts, patches, symbols, sha);
   const edits = patches.filter(p => EDIT_KINDS.includes(p.kind) && p.after !== p.before &&
     toHex(view.read(h(p.address), p.length)) === p.after).map(p => h(p.address)).sort((a, b) => a - b);
-  const [image, report] = place(linked, stockRaw, symbols, pinned, facts, edits, ldr, sha);
+  const [image, report] = place(linked, stockRaw, symbols, pinned, facts, edits, ldr, sha, claims);
   const checked = verify(linked, image, stockRaw, report, facts, pinned, ldr.readLdr);
   return {image, record: {format: 'opxy-hot-code-record/1', pinned, pins, report, verification: checked}};
 }

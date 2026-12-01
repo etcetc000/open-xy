@@ -181,15 +181,17 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
 
-    def hot_collection(self, setting, *machines):
+    def hot_collection(self, setting, *machines, also=None):
         """A collection of these machines with a settings extension selecting load_governor and hot_code at
-        `setting`, and the one-region hot-code plan test_hot_code makes from the stock OS."""
+        `setting` (and the capabilities `also` names, at its settings), and the one-region hot-code plan
+        test_hot_code makes from the stock OS."""
         from test_hot_code import smoother_plan
         root = self.work()
         (root / 'cpu').mkdir()
         (root / 'cpu/extension.json').write_text(json.dumps({
             'id': 'hot_test', 'name': 'Hot test', 'description': 'Test: hot code.', 'claims': [], 'actions': [],
-            'capabilities': ['load_governor', 'hot_code'], 'settings': {'hot_code': setting}}), encoding='utf-8')
+            'capabilities': ['load_governor', 'hot_code', *(also or {})],
+            'settings': {'hot_code': setting, **(also or {})}}), encoding='utf-8')
         (root / 'plan.json').write_text(json.dumps(smoother_plan(stock_os().read_bytes())), encoding='utf-8')
         (root / 'collection.json').write_text(json.dumps({
             'schema': 1, 'machines': [{'path': str(m)} for m in machines], 'extensions': [{'path': str(root / 'cpu')}],
@@ -218,6 +220,26 @@ class BrowserKitExport(unittest.TestCase):
                 self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
                 self.assertNotEqual(firmware, (on / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_hot_code_beside_every_capability_that_claims_the_free_tail(self):
+        # Each capability that keeps something in the module reservation's free tail at run time (native.TAIL_CLAIMS)
+        # at 1 beside hot_code at 1: the step's home stays clear of its range, and the site's OS is sdk.py build's.
+        from tooling import native
+        if not native.TAIL_CLAIMS:
+            self.skipTest('no capability claims the free tail')
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        for service in native.TAIL_CLAIMS:
+            with self.subTest(service=service):
+                kit_dir = self.export(collection=self.hot_collection(0, *machines, also={service: 0}))
+                kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+                claimed = kit['tailClaims'][service]
+                built = self.build(collection=self.hot_collection(1, *machines, also={service: 1}), profiling='off')
+                record = json.loads((built / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+                home, size = int(record['report']['drumline']['moved_to'], 16), record['report']['drumline']['bytes']
+                self.assertFalse(any(lo < home + size and home < hi for lo, hi in claimed), (hex(home), claimed))
+                module, firmware = self.link(kit_dir, built, ['hot_test'], {'hot_code': 1, service: 1}, 'off')
+                self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
 
     def test_a_pack_machine_takes_hot_code_as_a_native_kit(self):
         # A pack's machine carries what the step and the placement need in its objects (their sections and

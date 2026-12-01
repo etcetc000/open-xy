@@ -518,10 +518,25 @@ def layout(regs, windows, facts):
     return bytes(slot), clone, fixups, pool, used
 
 
-def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=()):
+def home_address(reserved_end, module_end, size, claims=()):
+    """Where the moved group goes: the highest 32-byte-aligned `size` bytes below `reserved_end` that overlap none of
+    the `claims` ([(lo, hi)]: what other capabilities keep in the free tail at run time, native.tail_claims), and
+    start at or above `module_end`. The builder computes the same (builder/hot_code.mjs homeAddress)."""
+    top = reserved_end
+    while True:
+        home = (top - size) & ~0x1f
+        hit = [lo for lo, hi in claims if lo < home + size and home < hi]
+        if not hit:
+            break
+        top = min(hit)
+    require(home >= module_end, 'no room for Drumline after the module (%#x > %#x)' % (module_end, home))
+    return home
+
+
+def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(), claims=()):
     """The overlaid image and its report, from the build's linked image and a pinned plan (`objects`: the link
     map's input sections, map_objects, which refusals name; `edits`: the stock addresses of the SDK edits the build
-    applied, applied_edits)."""
+    applied, applied_edits; `claims`: the free-tail ranges other capabilities keep, home_address)."""
     lo_slot, hi_slot = facts.slot
     view, stock = hc.View(raw, ldr), hc.View(stock_raw, ldr)
     regs = [dict(entry=int(r['entry'], 16), end=int(r['end'], 16), subs=[int(s, 16) for s in r.get('subs', [])],
@@ -571,8 +586,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=())
     # 2. The home for Drumline: a new loader record in the module reservation's free tail.
     module_end, reserved_end = symbols['__extensions_module_end'], symbols['__extensions_reserved_end']
     require(reserved_end == facts.module[1], 'module reservation differs from the linker script')
-    home = (reserved_end - facts.home_bytes) & ~0x1f
-    require(home >= module_end, 'no room for Drumline after the module (%#x > %#x)' % (module_end, home))
+    home = home_address(reserved_end, module_end, facts.home_bytes, claims)
     require(not any(b['target'] < home + facts.home_bytes and home < b['target'] + b['count'] and not b['fill']
                     for b in view.blocks), 'the home range is already loaded by a stored record')
     # Fill records may cover it only if they are the stock heap fill the module record itself sits in (it comes
@@ -804,7 +818,7 @@ def applied_edits(view, patch_profile):
                   p['after'] != p['before'] and view.read(int(p['address'], 16), p['length']).hex() == p['after'])
 
 
-def run(linked, stock_raw, elf, plan_path, profile, patch_profile):
+def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
     """The step: pin the collection's plan to this build, place, verify. Returns (image, record): the record
     holds the pinned plan, the report and the verification, as the package keeps them."""
     facts = Facts(profile)
@@ -813,7 +827,7 @@ def run(linked, stock_raw, elf, plan_path, profile, patch_profile):
     view, stock = hc.View(linked, ldr), hc.View(stock_raw, ldr)
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
     image, report = place(linked, stock_raw, symbols, functions, pinned, facts, map_objects(Path(elf).with_suffix('.map')),
-                          applied_edits(view, patch_profile))
+                          applied_edits(view, patch_profile), claims)
     checked = verify(linked, image, stock_raw, report, facts, pinned)
     record = dict(format='opxy-hot-code-record/1', plan_sha256=hashlib.sha256(Path(plan_path).read_bytes()).hexdigest(),
                   pinned=pinned, pins=pins, report=report, verification=checked)

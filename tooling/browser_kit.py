@@ -297,6 +297,10 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     plan = native.collection_inputs(machines).get(hot_code.SERVICE)
     if plan is not None:
         kit['hotCode'] = hot_code.read_plan(plan, profile)
+        # What each capability keeps in the free tail at run time, which the step's home avoids while it is active.
+        claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
+        if claims:
+            kit['tailClaims'] = claims
     else:
         for row in kit['extensions']:
             row.get('settings', {}).pop(hot_code.SERVICE, None)

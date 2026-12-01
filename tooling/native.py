@@ -1008,10 +1008,6 @@ def audio_entries(m, symbols, word):
     return [word(symbols[table]['value'] + offset) for offset in slots]
 
 
-# The flag every machine unit compiles with (compile_collection).
-MACHINE_SECTIONS = ('-ffunction-sections',)
-
-
 # Relocation types: a direct call or jump (pcrel24: CALL, JUMP.L), and a data word (a method table's slot).
 CALL_RELOCATIONS, WORD_RELOCATION = (10, 13), 18
 
@@ -1196,15 +1192,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
                                active_services(profile, service_users(machines)), version, chosen_sources)
 
-    # Each machine function in a section of its own, in every build, so a machine's objects are the same whatever
-    # its build selects (a site kit's and a machine pack's included) and hot_code's audio code placement can move
-    # them. The link places them where one section per unit put them: the image is the same.
+    # hot_code at 1: the audio code placed first (place_audio_code), from the objects as every build compiles them.
     placing = hot_code_on(machines, profile)
-    sections = MACHINE_SECTIONS
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
-        if m is not None: unit_defines += sections
         compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
 
     def build_unit(obj, m, step):
@@ -1982,6 +1974,17 @@ def numbers_after(layout, machines):
     return numbers
 
 
+# What a capability keeps in the module reservation's free tail at run time, which no loader record shows: service ->
+# function(profile) -> [(lo, hi)]. hot_code's moved code never overlaps an active service's ranges
+# (hot_code.home_address); a kit carries them for the builder (kit.tailClaims).
+TAIL_CLAIMS = {}
+
+
+def tail_claims(profile, services):
+    """The free-tail ranges the active `services` claim (TAIL_CLAIMS), sorted."""
+    return sorted(r for s, claimed in TAIL_CLAIMS.items() if s in services for r in claimed(profile))
+
+
 def hot_code_step(directory, stock, linked, profile, patch_profile, machines):
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
     and the analysis files that record it (the image before the step, and the pinned plan, report and
@@ -1989,7 +1992,8 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines):
     if not hot_code_on(machines, profile):
         return linked, {}
     image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', collection_inputs(machines)[hot_code.SERVICE],
-                                 profile, patch_profile)
+                                 profile, patch_profile,
+                                 tail_claims(profile, active_services(profile, service_users(machines))))
     return image, {'analysis/linked-os.ldr': linked,
                    'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
 

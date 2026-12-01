@@ -534,9 +534,11 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   pcrel24 call and jump relocations name, SDK and arithmetic helpers included) ahead of all other code, in link
   order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
   a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
-  builder computes the same order. Calls through pointers are not followed. Every machine C++ unit compiles with
-  `-ffunction-sections` in every build, so a machine's code is one section per function whatever the build
-  selects; linked in the reviewed script's order, the image is the one a section per unit gave.
+  builder computes the same order. Calls through pointers are not followed. Units compile as in every build (one
+  code section per unit), so a reached unit moves whole: compiling machine units with `-ffunction-sections` would
+  change the image at 0 (the compiler orders an object's inline functions differently), so it is not used.
+- puts the moved group at the top of the free tail, below any range another active capability keeps there at run
+  time (`native.TAIL_CLAIMS`, which a kit carries as `tailClaims`), and above the module.
 
 The plan (format `opxy-hot-code/1`): the firmware (`opxy-1.2.1`), then each region's `entry`, `end`, optional
 `subs` (more entries inside it) and the sha256 of **stock's** bytes there, so one plan serves every build of a

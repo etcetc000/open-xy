@@ -157,6 +157,37 @@ class BrowserKit(unittest.TestCase):
         self.assertEqual(extensions.metadata([on], {on.id: 'personal'})[0]['settings']['hot_code']['value'], 1)
 
 
+class Home(unittest.TestCase):
+    # (reserved_end, module_end, size, claims): the top of the tail; under one claimed range at the top; under two
+    # stacked ranges; under a range in the middle that the first try overlaps; and no room.
+    CASES = [(0x8d6c0000, 0x8d300000, 12304, []),
+             (0x8d6c0000, 0x8d300000, 12304, [(0x8d6b0000, 0x8d6c0000)]),
+             (0x8d6c0000, 0x8d300000, 12304, [(0x8d6b0000, 0x8d6c0000), (0x8d6a8000, 0x8d6b0000)]),
+             (0x8d6c0000, 0x8d300000, 12304, [(0x8d6bf000, 0x8d6bf004)]),
+             (0x8d6c0000, 0x8d6bc000, 12304, [(0x8d6be000, 0x8d6c0000)])]
+
+    def expected(self):
+        out = []
+        for reserved, module, size, claims in self.CASES:
+            try:
+                out.append(hot_code.home_address(reserved, module, size, claims))
+            except ValueError:
+                out.append(None)
+        return out
+
+    def test_the_home_avoids_every_claimed_range(self):
+        self.assertEqual(self.expected(), [0x8d6bcfe0, 0x8d6acfe0, 0x8d6a4fe0, 0x8d6bbfe0, None])
+
+    def test_the_builder_puts_it_in_the_same_place(self):
+        script = ("import {homeAddress} from './builder/hot_code.mjs';\n"
+                  "console.log(JSON.stringify(JSON.parse(process.argv[1]).map(([r, m, s, c]) => {"
+                  " try { return homeAddress(r, m, s, c); } catch { return null; } })));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(self.CASES)], cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(json.loads(result.stdout), self.expected())
+
+
 class Placement(unittest.TestCase):
     MAP = '\n'.join([
         '.text           0x8d2d0380     0x2000',
