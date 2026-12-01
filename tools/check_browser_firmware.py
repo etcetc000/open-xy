@@ -75,11 +75,15 @@ def selection_services(kit, result):
     and declared features, its extensions, and their processor or Drumline page."""
     selected = [m for m in kit['machines'] if m['id'] in result['selected']]
     chosen = [e for e in kit.get('extensions', []) if e['id'] in result['extensions']]
+    # A switch (l2_loader) adds its service only at its setting 1 (tooling/extensions.py active_capabilities).
+    values = selection_settings(kit, result)
+    switches = kit.get('switches', [])
     # Settings extensions link no runtime; every chosen extension adds its capabilities.
     return active_services(kit['profile'], [m['kind'] for m in selected] +
                            [f for m in selected for f in m.get('features', [])] +
                            (['extension'] if any(e.get('linked', True) for e in chosen) else []) +
-                           [c for e in chosen for c in e.get('capabilities', [])] +
+                           [c for e in chosen for c in e.get('capabilities', [])
+                            if c not in switches or values.get(c) == 1] +
                            # kit.json names it master_processor; older kits, master_filter (core.mjs processorOf).
                            (['master_filter'] if any(e.get('master_processor') or e.get('master_filter')
                                                      for e in chosen) else []) +
