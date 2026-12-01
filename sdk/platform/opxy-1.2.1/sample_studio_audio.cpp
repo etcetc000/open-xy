@@ -36,7 +36,7 @@ namespace {
 // 128..137 and the device identity's 138..145); every other ID goes to stock's receiver.
 const u32 kFirstId = 146, kChannels = 15;
 // The send effects' input buses this block (FX I's C, FX II's I), interleaved stereo Q31.
-i32* const kFxBuses[2] = {reinterpret_cast<i32*>(0x84caa140), reinterpret_cast<i32*>(0x84caa340)};
+i32* const kFxBuses[2] = {stock_fx1_bus, stock_fx2_bus};  // 84caa140, 84caa340 (stock.hpp)
 // The sample pool stock loads samples into (mutex, then the dlmalloc mspace).
 const u32 kSamplePool = 0x08039edc;
 // Stock's sample cache on this board: the manager (its lock at +4), the map and a node's fields.

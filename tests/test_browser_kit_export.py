@@ -130,8 +130,12 @@ class BrowserKitExport(unittest.TestCase):
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
         self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
-                                ('idle', 'block_trims', 'output_slack')),
-                         ['block_trims'] * 2 + ['output_slack'] * 4)
+                                ('idle', 'block_trims', 'output_slack', 'fast_memory')),
+                         ['block_trims'] * 2 + ['fast_memory'] + ['output_slack'] * 4)
+        # fast_memory's data moves: the browser writes them, adds the fills and places the data symbols
+        # (core.mjs dataSymbols), so the profile carries them and the kit defines none of them itself.
+        self.assertEqual(len(kit['profile']['data_moves']), 2)
+        self.assertFalse(set(kit['profile']['data_symbols']) & set(kit['definitions']))
         self.assertEqual({c: sorted(o['name'] for o in v['1']) for c, v in kit['unitSources'].items()},
                          {'fast_helpers': ['sdk/divide.o', 'sdk/memory.o']})
 
@@ -143,7 +147,8 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
 
         # With it and fast_helpers at 1, profiling off as the site's downloads: the same OS as sdk.py build
-        # with a settings extension naming cpu's capabilities at that setting.
+        # with a settings extension naming cpu's capabilities at that setting (fast_memory's moves, fills
+        # and moved data symbols included).
         settings = self.work() / 'cpu-fast'
         settings.mkdir()
         (settings / 'extension.json').write_text(json.dumps({
@@ -154,6 +159,8 @@ class BrowserKitExport(unittest.TestCase):
         module, firmware = self.link(kit_dir, fast, ['cpu'], {'fast_helpers': 1}, 'off')
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
+        from tooling.formats import ldr
+        self.assertEqual(len(ldr(firmware)), len(ldr((plain / 'candidate/os.ldr').read_bytes())) + 2)  # the fills
 
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player

@@ -6,6 +6,19 @@
 using namespace opxy;
 using namespace opxy::platform;
 
+// fast_memory (tooling/data_moves.py) moves the engine object stock's benchmark takes. A build
+// with it also links benchmark_moved.cpp, this file compiled again for the moved engine, and the
+// benchmark hook enters that copy's sdk_benchmark_run_moved instead (the profile hook's symbols).
+#ifdef OPXY_BENCHMARK_MOVED
+#define OPXY_BENCHMARK_ENGINE static_cast<void*>(stock_audio_engine)
+#define sdk_benchmark_run sdk_benchmark_run_moved
+extern "C" {
+void sdk_benchmark_run() __asm__("sdk_benchmark_run_moved");
+extern const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters");
+extern const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine");
+}
+#else
+#define OPXY_BENCHMARK_ENGINE at<void>(0x84c696fc)
 extern "C" {
 void sdk_benchmark_run() __asm__("sdk_benchmark_run");
 // While set, the synth whose engine ID is sdk_benchmark_engine renders with these
@@ -14,6 +27,7 @@ void sdk_benchmark_run() __asm__("sdk_benchmark_run");
 const i32* volatile sdk_benchmark_parameters __asm__("sdk_benchmark_parameters") = nullptr;
 const char* volatile sdk_benchmark_engine __asm__("sdk_benchmark_engine") = nullptr;
 }
+#endif
 
 namespace {
 struct Test { u32 engine; const char* name; u32 setup; u32 parameter; };
@@ -41,10 +55,11 @@ u32 whole_voice_average() {
 // It sets knobs 0..3 to midpoint, holds note 60/velocity 127 for 1000
 // 64-sample blocks, releases for 500, and emits one 120-byte report.
 void run(const Test* test, u32 index, u32 total) {
-    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(at<void>(0x84c696fc), test, index, total);
+    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(OPXY_BENCHMARK_ENGINE, test, index, total);
 }
 }
 
+#ifndef OPXY_BENCHMARK_MOVED
 namespace opxy { namespace benchmark {
 void* allocate(u32 bytes) {
     if (!bytes || bytes > 4u * 1024u * 1024u) return nullptr;
@@ -56,6 +71,7 @@ void* allocate(u32 bytes) {
 }
 void release(void* block) { stock<void(void*)>(0x8d4d2910)(block); }
 }}
+#endif
 
 // Existing diagnostics own these local timing records during command 0xc8.
 // Publish the isolated callback at its declared metric; never label it as a

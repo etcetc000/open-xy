@@ -75,7 +75,8 @@ def capabilities():
 
     A build capability (docs/cpu-capabilities.md) is chosen when the firmware is built
     (`sdk.py build` or the builder), never written into an existing image: its edits may be
-    hooks into SDK code its service links. Each of its fixed-byte (limit) edits is marked
+    hooks into SDK code its service links, or data moves (fast_memory: tooling/data_moves.py,
+    whose edits only a build capability has). Each of its fixed-byte (limit) edits is marked
     `"build": true` in the firmware profile, so the profile itself tells it apart from an image
     capability's (load_governor has only such edits). A build capability has no setting, except one with
     `units` (fast_helpers), which has no edit at all: its setting, 0 (off, the default) or 1,
@@ -102,10 +103,10 @@ def capabilities():
                     'Invalid build capability: ' + name)
             continue
         if capability.get('build') is not None:
-            # Hooks, and fixed bytes each marked as the build's (the profile's own record
-            # that the edit is a build capability's); no setting.
+            # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own
+            # record that the edit is a build capability's); no setting.
             require(capability in ({'build': True}, {'build': True, 'adapters': True}) and edits and
-                    all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
+                    all((p['kind'] in ('hook', 'move') or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
                     'Invalid build capability: ' + name)
             continue

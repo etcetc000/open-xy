@@ -29,9 +29,9 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects six:
-`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants` and
-`fast_helpers`, the last at its setting 0, off. It does not select `idle`, which is
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects seven:
+`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
+`fast_helpers`, at its setting 0, off, and `fast_memory`. It does not select `idle`, which is
 [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
 same fast helpers setting and profiling. A collection that wants only some of the
@@ -53,6 +53,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
+| `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records, and its handler `sdk_benchmark_run_moved` on the benchmark hook every build applies (`8d5aec5a`) | `benchmark_moved` |
 
 ## Budgets
 
@@ -75,6 +76,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
+| `fast_memory` | nothing of its own: stock's audio loop reads and writes its buses and engine state in L1 instead of through the data cache | none measured: the Functional-Sim has no cache, so it cannot show the saving; on a device it is not measured either ([fast_memory](#fast_memory)) | 956 (the benchmark's copy for the moved engine, run only by the benchmark command); RAM none in the module, 8,868 bytes of L1 data bank B |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 
 ## Off means off
@@ -449,6 +451,62 @@ operands, `memset` and `memcpy` against byte loops at every alignment and overla
 in a window, and a register check that refuses a helper which changes a
 callee-saved register. A link test shows a build at 0 links the plain objects and
 one at 1 the fast ones, with the sizes above.
+
+## fast_memory
+
+What it changes in stock ([Data moves](abi-1.2.1.md#data-moves)): two blocks of stock audio
+data move from cached DDR into L1 data bank B, which stock leaves unused above its own tables:
+the mix, send and master buses (`mix_buses`, 4,508 bytes) and the engine, tape and track state
+(`engine_state`, 4,360 bytes), 8,868 bytes in all. 193 audited stock instructions change only
+their address immediate (`tooling/data_moves.py`); the loader gains one zero-fill record per
+block after the module, so the new ranges are zero before any code runs, as stock's BSS fill
+left the old ones.
+
+SDK code names an address in either block through link-time data symbols
+(`sdk/platform/opxy-1.2.1/stock.hpp`; the firmware profile's `data_symbols`): every
+link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
+the same objects serve both, and the builder places them per selection as `sdk.py build`
+does. Two SDK places keep stock's literal address instead, because a symbol would change
+their code in a build without the capability: the benchmark, whose `benchmark_moved` copy
+(the same source, compiled for the moved engine) the benchmark hook enters in a build with
+it, and the deprecated `idle` send hook, so a build refuses `idle` together with
+`fast_memory`.
+
+Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
+symbols hold stock's addresses and `benchmark_moved` is not linked. The module is byte for
+byte what a build without the capability links: the symbols compile to the same
+instructions as the literal addresses did, checked on whole builds against the SDK before
+the symbols existed.
+
+The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
+1.2.1: no loader record writes it and no stock instruction or data word forms an address in
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 92
+bytes between them and 348 above stay free. That is a static reading of the image: an address
+stock computes at run time could still reach it, and nothing in this repository has watched
+that range on a device.
+
+What it saves: the audio loop's bus and state accesses no longer miss the 16 KB data cache,
+and the lines they held are free for other data. **Not measured**: the Functional-Sim has no
+cache, so the saving is device-only, and no device benchmark from this repository has run
+with it.
+
+What it costs: no cycles of its own; 956 module bytes for the benchmark's copy; 8,868 bytes
+of bank B, which nothing else in the SDK uses. A project whose audio data already stays in
+the cache gains nothing and pays only that memory.
+
+What it risks, bluntly: any reference to a moved address the audit missed reads or writes
+the old, unused range (the scan found none in stock; SDK source is checked for literal
+addresses in the blocks, a heuristic for the forms its docstring lists); a later stock patch
+site inside a moved instruction conflicts (the profile check refuses overlaps); and the
+static proof of free memory above. A mistake shows only on a device: a wrong mix or a halt.
+
+Tests: `test_data_moves.py`: each edit against its audited form and block, the blocks' layout
+and place, the data symbols with and without the capability, altered edits, records and
+symbols refused, and, with a stock OS image, every constant into the blocks being an audited
+site and nothing addressing the free range. `test_cpu_capabilities.py`: the fills follow the
+service, the link's data symbols follow the selection, idle is refused beside it.
+`test_browser_kit.mjs`: the builder places the symbols, adds the fills and recovers the
+selection from such an image.
 
 ## pitch_constants
 

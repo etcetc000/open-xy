@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, load_governor, records, release_floor, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, load_governor, records, release_floor, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -188,12 +188,17 @@ def configuration(entries=None, layout=None):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    data_moves.check_profile(profile)
     extensions.check_profile(profile)
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]))
     extensions.check_coverage(profile, machines.extensions)
+    # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
+    require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
+            'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
+            'fast_memory moves where stock keeps it')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -594,7 +599,7 @@ def sdk_plan(services, headers, linked, shared=False):
 
 # The SDK's shared objects, after every machine's. Sources are TEMPLATES/<unit>.cpp
 # or .s, except the generated units and the Blackfin runtime.
-SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_clock', 'voice_clock',
+SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_moved', 'benchmark_clock', 'voice_clock',
              'hook', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
@@ -688,6 +693,8 @@ SAMPLE_STUDIO_ASSET = 'content/display/sample_studio.svg'
 # registry, and the send hook with the record its effects' inits write (send_bus.hpp:
 # their adapters write it only in builds with idle).
 UNIT_SERVICES['send_fx'] = 'idle'
+# The benchmark for the engine object fast_memory moves, entered in place of the plain one's.
+UNIT_SERVICES['benchmark_moved'] = 'fast_memory'
 UNIT_SERVICES['idle_cut'] = 'idle'
 # Track mixing, the LFO pass check and the idle tape.
 UNIT_SERVICES.update(dict.fromkeys(('track_hooks', 'floor_hooks'), 'block_trims'))
@@ -915,7 +922,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                                                 master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
-    definitions = {**definitions, **absent_numbers(absent)}
+    # The data symbols (tooling/data_moves.py): stock's addresses, or the moved ones with fast_memory.
+    definitions = {**definitions, **absent_numbers(absent), **data_moves.symbols(profile, used)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', ROOT / LINKER, f'-Map={name}.map', '-o', f'{name}.elf',

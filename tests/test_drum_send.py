@@ -197,8 +197,8 @@ class DrumSend(unittest.TestCase):
         source = (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8')
         for stock, host in (('reinterpret_cast<i32*>(0x11903600)', 'host_sum'),
                             ('reinterpret_cast<const i32*>(0x11b01548)', 'host_voice'),
-                            ('reinterpret_cast<i32*>(0x84caa140)', 'host_fx1'),
-                            ('reinterpret_cast<i32*>(0x84caa340)', 'host_fx2'),
+                            # The send buses and dry words through their data symbols (stock.hpp).
+                            ('{stock_fx1_bus, stock_fx2_bus}', '{host_fx1, host_fx2}'),
                             # A stock dbox voice (drumline.hpp): its method table and object index.
                             ('reinterpret_cast<__UINTPTR_TYPE__>(table) == kDboxMethods', 'table == host_dbox_table'),
                             ('dbox_index(static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(object)))',
@@ -206,7 +206,7 @@ class DrumSend(unittest.TestCase):
                             # The dry: the send slots' effects, the track records and the dry words.
                             ('reinterpret_cast<void* const*>(0x11b01dc0)', 'host_effects'),
                             ('reinterpret_cast<const unsigned char*>(0x84eab39c)', 'host_records'),
-                            ('reinterpret_cast<const i32*>(0x84c69700)', 'host_dry_words')):
+                            ('kDryWords = stock_dry_words;', 'kDryWords = host_dry_words;')):
             self.assertEqual(source.count(stock), 1, stock)
             source = source.replace(stock, host)
         with tempfile.TemporaryDirectory(prefix='drum-send-') as folder:
@@ -329,8 +329,11 @@ class DrumSend(unittest.TestCase):
             words = [int.from_bytes(bytes.fromhex(before)[i:i + 2], 'little') for i in range(0, 8, 2)]
             buses.append(words[1] << 16 | words[2])
         self.assertEqual(buses, [0x84caa140, 0x84caa340])
-        for bus in buses:
-            self.assertIn('reinterpret_cast<i32*>(0x%08x)' % bus, source)
+        # The C++ side names them through the data symbols, which every build defines at these addresses
+        # (or where fast_memory moves them: tooling/data_moves.py).
+        from tooling.data_moves import SYMBOLS
+        self.assertEqual([SYMBOLS['stock_fx1_bus'], SYMBOLS['stock_fx2_bus']], buses)
+        self.assertEqual(source.count('kSendBuses[kDrumSends] = {stock_fx1_bus, stock_fx2_bus};'), 1)
         # The own-amount hook replays the load it replaces (8d511116: 30e5 1200).
         body = stubs[stubs.index('sdk_drum_send_own:\n'):]
         self.assertIn('    HOOK_RESTORE\n    P0 = [SP + 0x48];\n    RTS;', body[:body.index('.size')])
@@ -358,9 +361,11 @@ class DrumSend(unittest.TestCase):
         source = (PLATFORM / 'drum_send.cpp').read_text(encoding='utf-8')
         for text in ('kFrameFx1 = -0x8', 'kFrameDrySmoother = -0x34', 'kFrameMainOut = -0xe4 + 0x58',
                      'kRecordBytes = 0xe8, kFx2Knob = 0x5c, kDryMethod = 7', 'kRecords + (14 + s) * kRecordBytes',
-                     'reinterpret_cast<void* const*>(0x11b01dc0)', 'reinterpret_cast<const i32*>(0x84c69700)',
+                     'reinterpret_cast<void* const*>(0x11b01dc0)', 'kDryWords = stock_dry_words;',
                      'in.shift = frame_word<short>(smoother, 8);', 'in.reset = smoother[0xa] != 0;'):
             self.assertEqual(source.count(text), 1, text)
+        from tooling.data_moves import SYMBOLS
+        self.assertEqual(SYMBOLS['stock_dry_words'], 0x84c69700)  # the engine (84c696fc) + 4
         # Only a track with an own-amount key asks the effects or writes the main out.
         mix = source[source.index('void sdk_drum_send_own_mix(u32 track, i32 level, const unsigned char* frame) {'):]
         self.assertLess(mix.index('drum_send_dry_idle'), mix.index('dry_query'))

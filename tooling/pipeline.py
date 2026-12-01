@@ -38,7 +38,7 @@ PROTECTED = (
 )
 
 
-PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup')
+PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup', 'move')
 
 
 def check_patch_boundaries(profile, count):
@@ -58,13 +58,13 @@ def check_patch_boundaries(profile, count):
                 'Invalid profiling hook')
         if 'after' in patch:
             after = bytes.fromhex(patch['after'])
-            # Optional hooks, and a service's text and limit edits, stay stock in builds that leave them out.
+            # Optional hooks, and a service's text, limit and move edits, stay stock in builds that leave them out.
             require(len(after) == len(before) and (after != before or
                     (kind == 'hook' and ('service' in patch or 'profiling' in patch)) or
-                    (kind in ('text', 'limit') and 'service' in patch)),
+                    (kind in ('text', 'limit', 'move') and 'service' in patch)),
                     'Invalid instruction edit')
         else:
-            require(kind in ('hook', 'startup'), 'Heap, table, limit and text edits carry their reviewed bytes')
+            require(kind in ('hook', 'startup'), 'Heap, table, limit, text and move edits carry their reviewed bytes')
         if kind == 'text':
             # A stock string rewritten in place: printable text, then at least one NUL.
             for data in (before, bytes.fromhex(patch['after'])):
@@ -89,7 +89,11 @@ def check_patch_boundaries(profile, count):
         # Protected code is only ever redirected into the module by a hook whose
         # destination the build verifies, or by the separately reviewed startup label.
         require(kind != 'startup' or startup_label_allowed(profile, patch), 'Unexpected startup label edit')
-        require(kind in ('hook', 'startup') or not any(start < hi and lo < end for lo, hi in PROTECTED),
+        # A data move may change the immediate of exactly the audited sites listed in data_moves.PROTECTED_SITES
+        # (data_moves.check_profile verifies that only the immediate changes, by the block's delta).
+        from .data_moves import PROTECTED_SITES
+        require(kind in ('hook', 'startup') or (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
+                not any(start < hi and lo < end for lo, hi in PROTECTED),
                 'Protected code/data edit')
         positions = set(range(start, end))
         require(not occupied.intersection(positions), 'Overlapping instruction edits')
