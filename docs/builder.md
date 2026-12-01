@@ -418,8 +418,8 @@ by what each needs:
   audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
   build`'s byte for byte, profiling on or off, machine-pack machines included
   (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
-  plan: a kit exported from a collection that names one carries it (`hotCode`),
-  and a kit without one refuses 1. The export's GNU ld check links each checked
+  plan: a kit exported from a collection that names one carries it (`hotCode`);
+  a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
   selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
   of it is in the build. The builder cannot recover the stock OS from an OS
   built with it at 1: choose the stock `os.ldr` then.

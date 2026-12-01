@@ -292,10 +292,16 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # which a machine pack's machines may not add to (core.mjs importMachinePack).
     kit['build'] = native.shared_build(profile, machines)
     # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
-    # with it at hot_code 1 (builder/hot_code.mjs); a kit without one refuses 1.
+    # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
+    # and the builder refuses 1).
     plan = native.collection_inputs(machines).get(hot_code.SERVICE)
     if plan is not None:
         kit['hotCode'] = hot_code.read_plan(plan, profile)
+    else:
+        for row in kit['extensions']:
+            row.get('settings', {}).pop(hot_code.SERVICE, None)
+            if row.get('settings') == {}:
+                del row['settings']
     fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
                                          native.master_shared(machines))
     if fallbacks:
