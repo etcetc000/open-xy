@@ -20,12 +20,13 @@ def stock_os():
 
 
 # Links the kit's whole collection as the builder does, numbered with a native package's layout, with the
-# extensions and settings given, and writes the module and the firmware (profiling on or off).
+# extensions and settings given, and writes the module and the firmware (profiling on or off), with standard
+# memory or the builder's experimental larger memory (memoryKit).
 LINK = '''
 import {readFileSync, writeFileSync} from 'node:fs';
-import {openKit, linkKit, patchFirmware, readLayout} from './builder/core.mjs';
-const [kitFile, stockFile, layoutFile, extensions, settings, profiling, out] = process.argv.slice(1);
-const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+import {openKit, linkKit, patchFirmware, readLayout, memoryKit} from './builder/core.mjs';
+const [kitFile, stockFile, layoutFile, extensions, settings, profiling, memory, out] = process.argv.slice(1);
+const kit = memoryKit(await openKit(JSON.parse(readFileSync(kitFile, 'utf8'))), memory === 'expanded');
 const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
 const linked = linkKit(kit, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), JSON.parse(settings));
 writeFileSync(out + '.bin', linked.module);
@@ -79,23 +80,24 @@ class BrowserKitExport(unittest.TestCase):
         self.assertTrue((out / 'kit.json').is_file())
         return out
 
-    def build(self, *machines, extensions=(), profiling='on'):
+    def build(self, *machines, extensions=(), profiling='on', memory=None):
         """sdk.py build of these folders, without the control sweep, as the kit's own native build."""
         out = self.work() / 'build'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--stock-os', str(stock_os()), '--out', str(out),
                    '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()), '--sweep', 'off',
-                   '--profiling', profiling,
+                   '--profiling', profiling, *(('--memory', memory) if memory else ()),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
 
-    def link(self, kit, package, extensions, settings, profiling='on'):
+    def link(self, kit, package, extensions, settings, profiling='on', memory='standard'):
         """The builder's module and OS for the kit's collection, numbered as `package` numbers it."""
         out = self.work() / 'site'
         result = subprocess.run(['node', '--input-type=module', '-e', LINK, str(kit / 'kit.json'), str(stock_os()),
-                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling, str(out)],
+                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling,
+                                 memory, str(out)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         return out.with_suffix('.bin').read_bytes(), out.with_suffix('.ldr').read_bytes()
@@ -154,6 +156,46 @@ class BrowserKitExport(unittest.TestCase):
         module, firmware = self.link(kit_dir, fast, ['cpu'], {'fast_helpers': 1}, 'off')
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
+
+    def test_sdk_py_build_with_expanded_memory_is_the_builders_4_mib_build(self):
+        # sdk.py build --memory expanded, profiling on and off, gives the same module and OS as the builder's
+        # experimental 4 MiB option for the same selection; standard stays the default and records nothing.
+        from tooling.profile_report import package_data
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        kit_dir = self.export(*machines)
+        standard = self.build(*machines)
+        manifest = json.loads((standard / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertFalse({'memory', 'reserved_bytes'} & set(manifest))
+        self.assertNotIn('memory', json.loads((standard / 'layout.json').read_text(encoding='utf-8')))
+        self.assertNotIn('module_memory', json.loads((standard / 'analysis/compile-report.json').read_text(encoding='utf-8')))
+        for profiling in ('on', 'off'):
+            with self.subTest(profiling=profiling):
+                package = self.build(*machines, profiling=profiling, memory='expanded')
+                manifest = json.loads((package / 'manifest.json').read_text(encoding='utf-8'))
+                self.assertEqual((manifest['memory'], manifest['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                layout = json.loads((package / 'layout.json').read_text(encoding='utf-8'))
+                self.assertEqual((layout['memory'], layout['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                verification = json.loads((package / 'verification.json').read_text(encoding='utf-8'))
+                self.assertIn('experimental', verification['memory'])
+                self.assertEqual(verification['single_shared_reservation_bytes'], 4 * 1024 * 1024)
+                module, firmware = self.link(kit_dir, package, [], {}, profiling, 'expanded')
+                self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())
+                self.assertNotEqual(firmware, (standard / 'candidate/os.ldr').read_bytes())
+                if profiling == 'on':
+                    # sdk.py profile benchmark takes the 4 MiB profiling package as it takes a standard one.
+                    _manifest, report, _identity = package_data(package)
+                    self.assertEqual((report['module_memory'], report['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                    # The next build restores the layout's memory without --memory.
+                    again = self.work() / 'again'
+                    result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(again),
+                                             '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()),
+                                             '--sweep', 'off', '--layout', str(package / 'layout.json'),
+                                             *(a for m in machines for a in ('--machine', str(m)))],
+                                            cwd=ROOT, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+                    self.assertIn('Experimental: 4 MiB experimental memory', result.stdout)
+                    self.assertEqual((again / 'module.bin').read_bytes(), module)
 
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player

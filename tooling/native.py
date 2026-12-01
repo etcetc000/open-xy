@@ -27,7 +27,10 @@ from .contributors import validate_source_boundary
 from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
-from .machines import FIXED_NUMBERS, by_kind, collection, layout_document, read_collection, read_layout, sample_path, tree
+from .machines import (FIXED_NUMBERS, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
+                       sample_path, tree)
+from .memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
+from .memory import summary as memory_label
 from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
@@ -179,10 +182,10 @@ def subset(machines, chosen, chosen_extensions=None):
     return Collection(chosen, carried if chosen_extensions is None else [e for e in carried if e in chosen_extensions])
 
 
-def configuration(entries=None, layout=None):
-    """The profile, the collection's machines numbered by the layout (a Collection,
-    carrying its extensions), and their link-time IDs. Entries are
-    machines.read_collection's."""
+def configuration(entries=None, layout=None, memory=STANDARD):
+    """The profile for the chosen memory (memory.memory_profile), the collection's machines
+    numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
+    Entries are machines.read_collection's."""
     profile = config()
     stock_tables.check_profile(profile)
     stock_limits.check_profile(profile)
@@ -194,6 +197,15 @@ def configuration(entries=None, layout=None):
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]))
     extensions.check_coverage(profile, machines.extensions)
+    # The reviewed profile passes every check above; the larger layout moves only the module
+    # base and the heap edits' immediates.
+    profile = memory_profile(profile, memory)
+    if memory == EXPANDED:
+        # As the builder refuses them (builder/core.mjs linkKit): heap voices hold stock heap
+        # from boot, and this layout makes that heap smaller.
+        heap = [m.name for m in machines if voice_heap.on_heap(m)]
+        require(not heap, f"{', '.join(heap)} keep their voices in the stock heap, which the experimental memory "
+                          'makes smaller: build with standard memory.')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -896,6 +908,17 @@ def records_object(directory, tools, machines):
     obj.write_bytes(normalize_object(read(obj)))
 
 
+def linker_script(directory, profile):
+    """The reviewed linker script for standard memory; for the experimental larger memory, the
+    same script with only its module region moved and grown, written beside the objects."""
+    reviewed = config()
+    if memory_of(profile, reviewed) == STANDARD:
+        return ROOT / LINKER
+    script = Path(directory) / EXPANDED_SCRIPT
+    script.write_text(linker_text(read(ROOT / LINKER).decode('utf-8'), reviewed, profile), encoding='utf-8', newline='\n')
+    return script
+
+
 def link(directory, tools, profile, definitions, machines, selected, name='module', runtime_members=(),
          chosen_extensions=None):
     """Link the selected machines' objects, their records object and the chosen extensions'
@@ -918,7 +941,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     definitions = {**definitions, **absent_numbers(absent)}
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
-    command = [tools['ld'], '-T', ROOT / LINKER, f'-Map={name}.map', '-o', f'{name}.elf',
+    command = [tools['ld'], '-T', linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
                *(object_name for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
@@ -1061,6 +1084,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   linked=[m.id for m in linked],
                   services=sorted(active_services(profile, service_users(linked))), device_operations=False,
                   hardware_tested=False, cpu_timing_measured=False)
+    if memory_of(profile, config()) == EXPANDED:
+        report['module_memory'] = EXPANDED  # reserved_bytes names its size; 'memory' is each owner's share
     if runtime_members:
         report['runtime'] = runtime_members
     if chosen_sources:
@@ -1782,6 +1807,17 @@ def package_version(package):
     return startup_label.checked(document(Path(package) / 'manifest.json').get('version', startup_label.UNVERSIONED))
 
 
+def package_memory(package):
+    """The memory a package was built for, as its manifest records it: standard unless it names
+    the experimental larger memory."""
+    manifest = document(Path(package) / 'manifest.json')
+    if 'memory' not in manifest:
+        return STANDARD
+    require(manifest['memory'] == EXPANDED and manifest.get('reserved_bytes') ==
+            config().get('experimental_memory', {}).get('reserved_bytes'), 'Invalid package memory')
+    return EXPANDED
+
+
 def package_layout(package):
     """The layout a package's machines were numbered from, as its manifest records it."""
     layout = document(Path(package) / 'manifest.json').get('layout')
@@ -1805,7 +1841,8 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     require(type(profiling) is bool, 'Manifest profiling must be a boolean')
     sweep = manifest.get('benchmark_sweep', False)
     require(sweep is True or 'benchmark_sweep' not in manifest, 'Manifest benchmark_sweep must be true when present')
-    profile, machines, definitions = configuration(package_collection(package), package_layout(package))
+    memory = package_memory(package)
+    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory)
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
@@ -1836,21 +1873,25 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                   single_shared_reservation_bytes=profile['reserved_bytes'],
                   sizes=report['sizes'], device_operations=False, hardware_tested=False, cpu_timing_measured=False,
                   brick_risk_eliminated=False)
+    if memory == EXPANDED:
+        result['memory'] = memory_label(profile)
     if require_record:
         require(document(package / 'verification.json') == result, 'Verification record differs from recomputed result')
     return result
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False):
+          overwrite=False, memory=STANDARD):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
-    the package's layout.json is that layout after this build, for the next one. Only a
+    the package's layout.json is that layout after this build, for the next one. `memory`
+    is standard, or the builder's experimental larger memory, which the manifest and
+    layout.json then record as the builder records it. Only a
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
     never check the sweep override."""
     require(type(profiling) is bool, 'Profiling must be a boolean')
     entries = [] if entries is None else entries
-    profile, machines, definitions = configuration(entries, layout)
+    profile, machines, definitions = configuration(entries, layout, memory)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
     require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
@@ -1876,8 +1917,11 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **({'benchmark_sweep': True} if sweep else {}),
                                              **({'layout': layout} if layout else {}),
+                                             **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
+                                                if memory == EXPANDED else {}),
                                              files={name: sha(read(output / name)) for name in tracked}))
-    save_json(output / 'layout.json', layout_document(numbers_after(layout, machines)))
+    save_json(output / 'layout.json', layout_document(numbers_after(layout, machines),
+                                                      profile['reserved_bytes'] if memory == EXPANDED else None))
     result = verification(stock, catalog, output, toolchain, compiler, require_record=False)
     save_json(output / 'verification.json', result)
     return output, result
@@ -1927,6 +1971,10 @@ def main(argv=None, command=None):
         add_collection_arguments(parser)
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
+        parser.add_argument('--memory', choices=MEMORY_CHOICES,
+                            help='module memory: standard (2 MiB), or expanded, the experimental 4 MiB the browser '
+                                 'builder offers, which shrinks the stock application heap and may be unstable under '
+                                 'heavy use (default: what --layout records, else standard)')
     args = parser.parse_args(argv)
     # A failed command removes only the --out folder it created itself.
     created = command != 'verify' and not args.out.exists()
@@ -1942,8 +1990,13 @@ def main(argv=None, command=None):
                     f'(a copy of the device\'s /content): {args.stock_content}')
         # A package records the collection it was built from.
         entries = package_collection(args.package) if command == 'verify' else selected_collection(args)
-        layout = read_layout(args.layout, build=command == 'build') if command != 'verify' and args.layout else None
-        profile, machines, definitions = configuration(entries, layout)
+        layout = read_layout(args.layout) if command != 'verify' and args.layout else None
+        # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
+        memory = (package_memory(args.package) if command == 'verify' else
+                  args.memory or (layout_memory(args.layout) if args.layout else STANDARD))
+        profile, machines, definitions = configuration(entries, layout, memory)
+        if memory == EXPANDED:
+            print('Experimental: ' + memory_label(profile))
         tools = resolve_toolchain(args.toolchain, args.compiler)
         tool_paths(tools[0])
         compiler_paths(tools[1])
@@ -1969,7 +2022,7 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite)
+                                   args.profiling == 'on', sweep, args.overwrite, memory)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

@@ -38,7 +38,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
 firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers)). There
+with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+`sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
@@ -60,8 +61,8 @@ Heap voices are held from boot until the OP-XY is switched off, unlike sample
 analysis memory, which comes and goes with samples. How much of the stock heap
 stays free under a heavy project has not been measured, so a collection's heap
 voices may take at most 1 MiB, apart from the analysis budgets, and the
-builder's experimental 4 MiB option, which shrinks the heap, refuses a
-selection with heap voices. `sdk.py compile` lists each heap synth's arena;
+experimental 4 MiB option, which shrinks the heap, refuses a selection with heap
+voices, in the builder and in `sdk.py build`. `sdk.py compile` lists each heap synth's arena;
 the builder's memory meter shows only module memory. The 1 MiB is checked over
 the whole collection a build or browser kit is made from, not each selection.
 Should the heap refuse at boot, that synth plays silence.
