@@ -1239,7 +1239,14 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
     const plan = kit.l2.plans[m.id];
-    if (!plan) { if (kit.l2.left?.[m.id]) left.push({owner: m.id, reason: kit.l2.left[m.id]}); continue; }
+    if (!plan) {
+      // A machine the kit's export planned has a plan or a reason; one imported from a machine pack has neither,
+      // and sdk.py build would serve it: refused, so the builder never makes an image sdk.py build would not.
+      check(Object.hasOwn(kit.l2.left ?? {}, m.id) || !['synth', 'drum', 'sample', 'effect'].includes(m.kind),
+        `On-chip L2 cannot place ${m.name ?? m.id}, added from a machine pack: turn On-chip L2 off, or build with sdk.py.`);
+      if (kit.l2.left?.[m.id]) left.push({owner: m.id, reason: kit.l2.left[m.id]});
+      continue;
+    }
     const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
     if (record) blobs.push(record); else left.push({owner: m.id, reason});
   }
@@ -2194,7 +2201,8 @@ function validVariants(kit) {
       v.build.services.includes(service) && plain(fallbacks) &&
       Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0))) &&
     Array.isArray(v.objects) && v.objects.length <= 4096)) return false;
-  const shared = kit.objects.filter(o => o.owner === null && !o.runtime).map(o => o.name);
+  // The on-chip loader's units (a switch's, linked only at its setting 1) are not in the variants' order.
+  const shared = kit.objects.filter(o => o.owner === null && !o.runtime && o.service !== 'l2_loader').map(o => o.name);
   if (!sameValue(v.order.filter(name => shared.includes(name)), shared)) return false;
   const keys = new Set();
   const unitSources = new Set(Object.values(kit.unitSources ?? {}).flatMap(values => Object.values(values).flat().map(o => o.name)));
