@@ -2,7 +2,7 @@
 with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
-(CPU_CAPABILITIES: the ones extensions/cpu names, the deprecated idle and the native-only l2_loader) add: their registry entries (profiles/extensions.json), their firmware profile services and
+(CPU_CAPABILITIES: the ones extensions/cpu names and the deprecated idle) add: their registry entries (profiles/extensions.json), their firmware profile services and
 edits (profiles/opxy-1.2.1.json), the SDK units of their services and the sources a unit capability chooses, the
 template placeholders their code generation fills (@IDLE_*@), the places tooling/native.py names them
 (UNIT_SOURCES, the load governor's and the on-chip loader's profile checks) and the on-chip loader's entry in the
@@ -50,12 +50,11 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 
 
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
-# (docs/cpu-capabilities.md#idle) but its code is still the SDK's; l2_loader, which only `sdk.py build` makes
-# (docs/cpu-capabilities.md#l2_loader), is not in it yet.
+# (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
 CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
                     'fast_helpers', 'l2_loader')
 # The capabilities a collection selects with a settings extension of its own: not in extensions/cpu.
-OUTSIDE_CPU_EXTENSION = ('idle', 'l2_loader')
+OUTSIDE_CPU_EXTENSION = ('idle',)
 
 
 def cpu_capabilities(root):

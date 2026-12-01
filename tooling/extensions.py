@@ -82,9 +82,9 @@ def capabilities():
     chooses the source of the SDK units it names (tooling/native.py UNIT_SOURCES); no stock
     byte depends on it. A hook build capability whose service also changes the code generated
     for every machine (idle: the voice and effect adapters) says so with `"adapters": true`:
-    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities). A hook build capability
-    whose build plans code after the link (l2_loader: its records come from the linked module, tooling/l2_loader.py)
-    says so with `"native": true`: a browser kit refuses it too (native_capabilities)."""
+    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities). A switch (`"switch":
+    true`, l2_loader) is a hook build capability with a setting, 0 (off, the default) or 1: its edits and units are
+    the build's only at 1, so an extension may carry it switched off (switch_capabilities, active_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
@@ -103,10 +103,23 @@ def capabilities():
                     all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
                     'Invalid build capability: ' + name)
             continue
+        if capability.get('switch') is not None:
+            # A switch: hooks and build-marked fixed bytes, as below, applied only at its setting 1.
+            spec = capability.get('setting')
+            require(capability.get('build') is True and capability.get('switch') is True and
+                    set(capability) == {'build', 'switch', 'setting'} and edits and
+                    all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
+                        'choices' not in p and 'setting' not in p for p in edits) and
+                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
+                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
+                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
+                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
+                    'Invalid build capability: ' + name)
+            continue
         if capability.get('build') is not None:
             # Hooks, and fixed bytes each marked as the build's (the profile's own record
             # that the edit is a build capability's); no setting.
-            require(capability in ({'build': True}, {'build': True, 'adapters': True}, {'build': True, 'native': True})
+            require(capability in ({'build': True}, {'build': True, 'adapters': True})
                     and edits and
                     all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
@@ -151,10 +164,15 @@ def adapter_capabilities():
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('adapters'))
 
 
-def native_capabilities():
-    """The registry's build capabilities whose build plans code after the link (`"native": true`, l2_loader):
-    only `sdk.py build` makes them; a browser kit cannot carry them (tooling/browser_kit.py)."""
-    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('native'))
+def switch_capabilities():
+    """The registry's switches (`"switch": true`, l2_loader): hook build capabilities on only at setting 1."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('switch'))
+
+
+def active_capabilities(extension):
+    """The capabilities an extension turns on: those it declares, a switch only at its setting 1."""
+    switches = switch_capabilities()
+    return tuple(c for c in extension.capabilities if c not in switches or extension.settings.get(c, 0) == 1)
 
 
 def unit_capabilities():

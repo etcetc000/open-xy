@@ -29,13 +29,12 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects six:
-`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants` and
-`fast_helpers`, the last at its setting 0, off. It does not select `idle`, which is
-[deprecated](#idle), `release_floor`, or `l2_loader`, which only `sdk.py build` makes
-([below](#l2_loader)). The builder offers it: a build of a kit's whole
-collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
-same fast helpers setting and profiling. A collection that wants only some of the
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects seven:
+`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
+`fast_helpers` and `l2_loader`, the last two at their setting 0, off. It does not select
+`idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of
+a kit's whole collection there is byte for byte `sdk.py build` of that collection with
+`cpu` at the same fast helpers and on-chip L2 settings and profiling. A collection that wants only some of the
 capabilities selects them with a settings extension of its own that names just those,
 in place of `cpu` (`sdk.py build` takes a settings extension from any folder the
 collection names).
@@ -54,7 +53,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
-| `l2_loader` (`sdk.py build` only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
+| `l2_loader` (setting 1 only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
 
 ## Budgets
 
@@ -513,11 +512,21 @@ figures: `python tests/sim_cycles.py`.
 
 ## l2_loader
 
-**Not in the `cpu` extension; `sdk.py build` only.** A collection selects it with a
-settings extension of its own (for example one naming `cpu`'s six capabilities and
-`l2_loader`, in place of `cpu`). The builder refuses it: its records are planned from the
-linked module, which the browser's linker does not do yet (`"native": true` in the
-registry; `tooling/browser_kit.py` refuses to export a kit carrying it, naming it).
+**In the `cpu` extension at setting 0, off.** It is a switch (`"switch": true` in the
+registry): its edits, units and records are the build's only at setting 1
+(`tooling/extensions.py` `active_capabilities`); at 0 the image is byte for byte the one
+without it. The builder offers it with the same image as `sdk.py build`: a kit carries its
+two units, every served machine's plan and the verdicts on its table addresses
+(`kit.l2`, from the export's own link), and the builder's linker finalizes each selected
+machine's blob from them and its own link exactly as `tooling/l2_loader.py` `finalize`
+does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with the
+records last.
+
+The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
+(`8d4bc354`..`8d4cc364`), and the module must end below it. Any other capability that
+places something in the reservation's free tail takes that tail's top from
+`tooling/l2_loader.py` `free_tail_top` (the ring's home when `l2_loader` is on), whichever
+was added first.
 
 What it does: copies the audio code (and small constant tables) of the machines the
 current project uses from DDR into a 63 KiB arena of on-chip L2 while the project plays,
@@ -543,7 +552,7 @@ What it changes in stock:
   handler, when that is in the build) and then `sdk_l2_tick`, which compares each slot's
   selection with stock's own engine and effect words and requests a difference it sees on
   two ticks in a row: a change the hook did not see.
-- With profiling, benchmark-one's note-on call (`8d57c9ea`) goes through
+- Benchmark-one's note-on call (`8d57c9ea`) goes through
   `sdk_l2_note_hook`, which writes the loader's state for that case into seven timing
   records a synth case leaves unused (`l2_loader.cpp` `sdk_l2_note`), then continues to
   stock's note-on.

@@ -56,10 +56,12 @@ sdk_l2_note_hook:
     .size sdk_l2_note_hook, .-sdk_l2_note_hook
 
 /* The DSP board's background service tick (stock's call at 8c0ba4f4, the one the audio transport's hook takes too):
- * stock's service first, through sdk_l2_tick_next (the link defines it: the audio transport's handler,
- * sdk_telemetry_tick, in a build with that service, which calls stock itself; stock's own routine otherwise), then
- * sdk_l2_tick with every caller-scratch register preserved, as telemetry_hooks.s does. */
-    .extern sdk_l2_tick_next
+ * stock's service first, then sdk_l2_tick with every caller-scratch register preserved, as telemetry_hooks.s does.
+ * Stock's service is the audio transport's handler, sdk_telemetry_tick, which calls stock itself, in a build that
+ * links it; in any other the link resolves sdk_telemetry_tick to kit_absent (tooling/native.py service_fallbacks)
+ * and the stub calls stock's routine, 8d4d6a10, directly. */
+    .extern sdk_telemetry_tick
+    .extern kit_absent
     .extern sdk_l2_tick
     .align 2
     .global sdk_l2_tick_hook
@@ -67,7 +69,16 @@ sdk_l2_note_hook:
 sdk_l2_tick_hook:
     LINK 0;
     SP += -12;
-    CALL sdk_l2_tick_next;
+    P1.L = sdk_telemetry_tick;
+    P1.H = sdk_telemetry_tick;
+    P2.L = kit_absent;
+    P2.H = kit_absent;
+    CC = P1 == P2;
+    IF !CC JUMP .Lservice;
+    P1.L = 0x6a10;
+    P1.H = 0x8d4d;
+.Lservice:
+    CALL (P1);
     SP += 12;
     HOOK_SAVE;
     CALL sdk_l2_tick;

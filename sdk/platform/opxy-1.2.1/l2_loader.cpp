@@ -28,8 +28,7 @@
 // synchronous run (on a thread above bg_worker, which therefore cannot run until it ends) marks itself, then
 // checks for a busy job and gives up if there is one (the case then measures the machine from DDR).
 //
-// Status (profiling builds: the link defines sdk_l2_report as 1): each benchmark case's report carries the loader's
-// state for that case (case_status). Stock's own log (8c042efc) stays on the processor that writes it.
+// Status: each benchmark case's report carries the loader's state for that case (case_status). Stock's own log (8c042efc) stays on the processor that writes it.
 #include "l2_loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
@@ -43,7 +42,6 @@ u32 sdk_l2_step() __asm__("sdk_l2_step");
 void sdk_l2_note() __asm__("sdk_l2_note");
 void sdk_l2_tick() __asm__("sdk_l2_tick");
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
-extern const char sdk_l2_report __asm__("sdk_l2_report");             // absolute: 1 in profiling builds
 ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
 // Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
 u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
@@ -107,7 +105,7 @@ struct Masked {
 };
 void post_job() { reinterpret_cast<void (*)(void*, u32, void (*)(void*), u32)>(sdk_l2_post)(nullptr, 0, sdk_l2_job, 0); }
 
-// Profiling builds: the benchmark case's loader status in its own report. Benchmark-one resets every timing record
+// The benchmark case's loader status in its own report. Benchmark-one resets every timing record
 // (8c0c7908) after its change call, so the hook only keeps the status (case_status) and sdk_l2_note, called by
 // benchmark-one's note-on call after that reset and before the case's blocks (l2_loader_hooks.s), writes it into
 // records a synth case leaves at zero (0, 1, 11, 14, 16, 18 and 19, as read on one OP-XY outside this repository).
@@ -125,7 +123,7 @@ void put(u32 metric, u32 value) {
     r[4] = cycles; r[5] = 0; r[6] = cycles; r[7] = 0; r[8] = cycles; r[9] = 0; r[10] = 1;
 }
 void case_status(u32 slot, u32 number, bool skipped) {
-    if (reinterpret_cast<u32>(&sdk_l2_report) != 1 || slot == ll::kNone) return;
+    if (slot == ll::kNone) return;
     const ll::State& s = sdk_l2_state;
     const u32 i = ll::find(sdk_l2_table, number, ll::class_of(slot));
     kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
@@ -164,7 +162,6 @@ void sdk_l2_job(void*) {
 }
 
 void sdk_l2_note() {
-    if (reinterpret_cast<u32>(&sdk_l2_report) != 1) return;
     put(0, ++kept.calls & 0xffff);
     put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u);
     if (!kept.set) return;

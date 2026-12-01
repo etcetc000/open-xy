@@ -717,7 +717,9 @@ export async function openKit(kit) {
       v.minimum <= v.value && v.value <= v.maximum && typeof v.label === 'string' && typeof v.unit === 'string' &&
       (kit.profile.patches.some(edit => edit.setting === c && Object.hasOwn(edit.choices ?? {}, String(v.value))) ||
         // A unit capability is off (0) or on (1), each value with the kit's objects.
-        v.minimum === 0 && v.maximum === 1 && ['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)))),
+        v.minimum === 0 && v.maximum === 1 && ['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)) ||
+        // A switch (l2_loader) is off (0) or on (1); on, the kit's machine plans place it (kit.l2).
+        v.minimum === 0 && v.maximum === 1 && (kit.switches ?? []).includes(c) && Boolean(kit.l2))),
       'Invalid extension settings');
     if(processorOf(e)) {
       check(!(e.master_processor && e.master_filter), 'Repeated master processor capability');
@@ -960,12 +962,238 @@ export function recordsObject(machines) {
 
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
+// The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
+// tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
+// the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
+const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
+  veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table'};
+const ceilTo = (n, a) => Math.ceil(n / a) * a;
+const tupleCompare = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+};
+function l2Layout(segments) {
+  const merged = [];
+  for (const [address, size] of segments) {
+    if (merged.length && address - merged.at(-1)[1] <= L2.mergeGap) merged.at(-1)[1] = Math.max(merged.at(-1)[1], address + size);
+    else merged.push([address, address + size]);
+  }
+  const runs = []; let offset = 0;
+  for (const [start, end] of merged) {
+    offset = ceilTo(offset, L2.align) + start % L2.align;
+    runs.push([start, end, offset]);
+    offset += end - start;
+  }
+  return [runs, offset];
+}
+const l2BlobOffset = (runs, address) => {
+  for (const [start, end, offset] of runs) if (start <= address && address < end) return offset + address - start;
+  return null;
+};
+const l2Pcrel24 = (half0, displacement) => {
+  const span = (displacement >> 1) & 0xffffff;
+  return [(half0 & 0xff00) | span >>> 16, span & 0xffff];
+};
+function l2PlaceTables(tables, candidates, offset, capacity) {
+  const lay = order => {
+    let at = offset; const out = [], left = new Set();
+    for (const k of order) {
+      const [start, size] = tables[k];
+      const here = ceilTo(at, L2.align) + start % L2.align;
+      if (capacity !== null && ceilTo(here + size, L2.align) > capacity) { left.add(k); continue; }
+      out.push([k, here]); at = here + size;
+    }
+    return [out, left];
+  };
+  const [placed, left] = lay([...candidates]);
+  if (!left.size) return [placed, left];
+  return lay([...candidates].sort((a, b) => tupleCompare([tables[a][1], a], [tables[b][1], b])));
+}
+// One link as finalize reads it (tooling/l2_loader.py Link).
+function l2Link(kit, objects, placements, module, globals, aliases) {
+  const base = kit.profile.module_base, byName = new Map(objects.map(o => [o.name, o]));
+  const sectionOf = (obj, name) => {
+    const o = byName.get(obj), found = o ? o.sections.filter(s => s.name === name) : [];
+    return found.length === 1 ? found[0] : null;
+  };
+  const value = (o, sym) => {
+    if (sym.section === 0xfff1) return sym.value;
+    const at = placements.get(o.name + ':' + sym.section);
+    return at === undefined ? null : at + sym.value;
+  };
+  return {
+    section(obj, name) {
+      const s = sectionOf(obj, name), at = s && placements.get(obj + ':' + s.index);
+      return s && s.size && at !== undefined ? [at, s.size] : null;
+    },
+    placed() {
+      const out = [];
+      for (const o of objects) for (const s of o.sections)
+        if (s.group && s.size && placements.has(o.name + ':' + s.index)) out.push([o.name, s.name, placements.get(o.name + ':' + s.index), s.size]);
+      return out;
+    },
+    relocations(obj, name) {
+      const s = sectionOf(obj, name);
+      if (!s) return null;
+      const o = byName.get(obj);
+      return o.relocations.filter(r => r.section === s.index).map(r => {
+        const sym = o.symbols[r.symbol];
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ??
+          (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+        return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
+      });
+    },
+    half: address => { check(address >= base && address + 2 <= base + module.length, 'No linked bytes'); return view(module).getUint16(address - base, true); },
+    word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
+    symbol: name => globals.has(name) ? globals.get(name) : null,
+  };
+}
+const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
+export function l2Finalize(plan, proven, link, capacity) {
+  const segments = [];
+  for (const [obj, name] of plan.code) {
+    const at = link.section(obj, name);
+    if (!at) return [null, `${obj} ${name}: not in the link`];
+    segments.push([at[0], at[1], obj, name]);
+  }
+  segments.sort(tupleCompare);
+  const [runs, codeBytes] = l2Layout(segments);
+  const covered = new Map(segments.map(s => [s.join('\u0000'), s]));
+  for (const [obj, name, address, size] of link.placed()) {
+    if (!runs.some(([start, end]) => start < address + size && address < end)) continue;
+    if (!runs.some(([start, end]) => start <= address && address + size <= end)) return [null, `${obj} ${name}: straddles a segment edge`];
+    const s = [address, size, obj, name];
+    covered.set(s.join('\u0000'), s);
+  }
+  const tables = plan.tables.map(([obj, name, value, size, label]) => {
+    const at = link.section(obj, name);
+    return at ? [at[0] + value, size, obj, label] : null;
+  });
+  const tableOf = target => { const k = tables.findIndex(t => t && target !== null && t[0] <= target && target < t[0] + t[1]); return k < 0 ? null : k; };
+  const own = new Set(plan.code.map(([o, n]) => o + '\u0000' + n));
+  const refs = tables.map(() => []), kept = new Set(), patches = [], veneers = new Set();
+  for (const [address, size, obj, name] of [...covered.values()].sort(tupleCompare)) {
+    const relocs = link.relocations(obj, name);
+    if (!relocs) return [null, `${obj} ${name}: copied with the blob but not one known section`];
+    for (const [off, kind, target] of relocs) {
+      if (target === null) return [null, `${obj}: a relocation in ${name} names nothing linked`];
+      const site = address + off, k = tableOf(target);
+      if (k !== null) {
+        if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
+            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(obj, name, off)]);
+        else kept.add(k);
+        continue;
+      }
+      if (L2.short.includes(kind)) {
+        if (!(address <= target && target < address + size)) return [null, `${obj}: a short relative branch leaves its section`];
+        continue;
+      }
+      if (!L2.calls.includes(kind)) continue;
+      const instruction = site - 2, h0 = link.half(instruction), h1 = link.half(instruction + 2);
+      check((h0 & 0xfe00) === 0xe200, `${obj}: no CALL/JUMP.L`);
+      let span = (h0 & 0xff) << 16 | h1;
+      if (span & 0x800000) span -= 0x1000000;
+      check(instruction + 2 * span === target, `${obj}: relocation and linked bytes disagree`);
+      const here = l2BlobOffset(runs, instruction), there = l2BlobOffset(runs, target);
+      if (there === null) { veneers.add(target); patches.push([here, h0, ['veneer', target]]); }
+      else if (there - here !== target - instruction) patches.push([here, h0, there - here]);
+    }
+  }
+  const veneerStart = ceilTo(codeBytes, 4);
+  const veneerAt = new Map([...veneers].sort((a, b) => a - b).map((t, n) => [t, veneerStart + L2.veneerBytes * n]));
+  for (let k = 0; k < tables.length; k++) {
+    if (kept.has(k) || !refs[k].length) continue;
+    for (const [, , , key] of [...refs[k]].sort(tupleCompare)) {
+      const why = Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
+      if (why) { kept.add(k); break; }
+    }
+  }
+  const live = tables.map(t => t ?? [0, 0, '', '']);
+  const [placed] = l2PlaceTables(live, tables.map((t, k) => k).filter(k => tables[k] && !kept.has(k) && refs[k].length),
+    veneerStart + L2.veneerBytes * veneers.size, capacity);
+  const end = Math.max(veneerStart + L2.veneerBytes * veneers.size, ...placed.map(([k, at]) => at + tables[k][1]));
+  const copied = [], addresses = [];
+  for (const [k, offset] of placed) {
+    const [start, size] = tables[k];
+    copied.push([start, size, offset]);
+    for (const [site, high, target] of refs[k]) addresses.push([l2BlobOffset(runs, site), high ? 1 : 0, offset + target - start]);
+  }
+  const halves = [];
+  for (const [here, h0, what] of patches) {
+    const displacement = Array.isArray(what) ? veneerAt.get(what[1]) - here : what;
+    const [a, b] = l2Pcrel24(h0, displacement);
+    halves.push([here, a], [here + 2, b]);
+  }
+  for (const [target, at] of veneerAt) L2.veneer.forEach((h, n) =>
+    halves.push([at + 2 * n, h !== null ? h : n === 1 ? Math.floor(target / 65536) : target & 0xffff]));
+  const total = ceilTo(end, L2.align);
+  check(new Set([...halves.map(h => h[0]), ...addresses.map(a => a[0])]).size === halves.length + addresses.length, 'Overlapping patches');
+  const [vobj, vname, vvalue, vtable] = plan.vtable, vat = link.section(vobj, vname);
+  if (!vat) return [null, `${vtable}: its section is not in the link`];
+  const entries = [];
+  for (const slot of plan.slots) {
+    const word = vat[0] + vvalue + slot, original = link.word(word), offset = l2BlobOffset(runs, original);
+    if (offset === null) return [null, `${vtable}+${slot} names a function outside the blob`];
+    entries.push([word, original, offset]);
+  }
+  const number = link.symbol(plan.number);
+  if (number === null) return [null, plan.number + ' is not in the linked module'];
+  if (total > capacity) return [null, `${total} bytes: larger than the arena (${capacity})`];
+  return [{owner: plan.owner, number, cls: plan.cls, bytes: total,
+    segments: [...runs.map(([s, e, off]) => [s, e - s, off]), ...copied],
+    entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
+}
+export function l2RecordsData(blobs, at) {
+  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 56 + 8 * b.segments.length +
+    12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length, 0);
+  const out = new Uint8Array(size), d = view(out);
+  let p = 0;
+  const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; }, u16 = v => { d.setUint16(p, v, true); p += 2; };
+  u32(blobs.length); u32(L2.arenaStart); u32(L2.arenaEnd - L2.arenaStart);
+  let offset = p + 4 * blobs.length;
+  const bodies = blobs.map(b => {
+    const here = offset;
+    offset += 56 + 8 * b.segments.length + 12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length;
+    return here;
+  });
+  for (const o of bodies) u32(at + o);
+  blobs.forEach((b, i) => {
+    const seg = bodies[i] + 56, ent = seg + 8 * b.segments.length, pat = ent + 12 * b.entries.length,
+      adr = pat + 4 * b.patches.length;
+    for (const v of [b.number, b.cls, b.bytes, b.segments.length, at + seg, b.entries.length, at + ent,
+      b.patches.length, at + pat, b.addresses.length, at + adr, 0, 0, 0]) u32(v);
+    for (const [s, n, off] of b.segments) { u32(s); u16(n); u16(off); }
+    for (const [w, o, off] of b.entries) { u32(w); u32(o); u32(off); }
+    for (const [off, v] of b.patches) { u16(off); u16(v); }
+    for (const [off, high, target] of b.addresses) { u16(off); u16(high); u32(target); }
+  });
+  check(p === size, 'Records size');
+  return out;
+}
+// The records object a link with the capability places last (tooling/native.py links it last too).
+function l2RecordsObject(data) {
+  return {name: L2.records, owner: null, sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
+    {index: 1, name: '.data.l2_loader', group: 'data', type: 1, flags: 3, size: data.length, alignment: 4, data}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
+  // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
+  const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
+  for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown, so the pair is refused (tooling/voice_heap.py).
@@ -981,7 +1209,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     ...(kit.extensions?.some(e => extensions.has(e.id) && processorOf(e)) ? [{kind: 'master_filter'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
-    ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
+    ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
+      .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
   check(!services.has('sample_studio') || services.has('samples'),
     'Sample Studio needs a sample engine or Drumline page 2 in the build.');
@@ -998,6 +1227,31 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  const place = all => placeObjects(kit, all, definitions, extensions, services, limit);
+  const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
+    ...(Object.keys(units).length ? {units} : {})});
+  if (!services.has('l2_loader')) return done(place(objects));
+  // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
+  // machine's blob from its plan and this link, then the same link with the records last.
+  check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0))]);
+  const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
+  const blobs = [], left = [];
+  for (const m of kit.machines.filter(m => selected.has(m.id))) {
+    const plan = kit.l2.plans[m.id];
+    if (!plan) { if (kit.l2.left?.[m.id]) left.push({owner: m.id, reason: kit.l2.left[m.id]}); continue; }
+    const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
+    if (record) blobs.push(record); else left.push({owner: m.id, reason});
+  }
+  check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
+  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at))]);
+  check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
+    "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
+  return {...done(second), l2: {blobs, left, records: at}};
+}
+
+// One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
+function placeObjects(kit, objects, definitions, extensions, services, limit) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1079,8 +1333,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
-    ...(Object.keys(units).length ? {units} : {}),
+  return {module, globals, aliases, objects, segments, placements,
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
 
@@ -1320,6 +1573,8 @@ const capabilityApplied = (p, service, input) => {
 // its reviewed bytes, including a value whose bytes equal stock's.
 export function imageSettings(kit, input) {
   const found = {};
+  // A switch is on exactly when its edits are (its hooks differ from stock's).
+  for (const c of kit.switches ?? []) if (capabilityApplied(kit.profile, c, input)) found[c] = 1;
   for (const edit of kit.profile.patches.filter(e => e.choices && e.setting)) {
     if (!capabilityApplied(kit.profile, edit.service, input)) continue;
     const value = Object.entries(edit.choices).find(([, b]) => equal(siteBytes(input, edit), unhex(b)))?.[0];

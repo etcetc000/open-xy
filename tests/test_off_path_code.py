@@ -16,8 +16,7 @@ class WithoutCapabilities(unittest.TestCase):
         names = set(cpu_capabilities(ROOT))
         extension = ROOT / 'extensions/cpu/extension.json'
         if extension.is_file():
-            # idle is deprecated and out of cpu, and l2_loader is only `sdk.py build`'s: their code is still the
-            # SDK's, so the copy removes them too.
+            # idle is deprecated and out of cpu: its code is still the SDK's, so the copy removes it too.
             self.assertEqual([c for c in cpu_capabilities(ROOT) if c not in OUTSIDE_CPU_EXTENSION],
                              document(extension)['capabilities'])
             self.assertTrue(set(OUTSIDE_CPU_EXTENSION) <= names)

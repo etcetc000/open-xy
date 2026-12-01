@@ -5,7 +5,7 @@ again when the space is needed. Nothing is placed at build time and nothing of t
 The arena. Stock keeps a 65,552-byte debug-log ring in on-chip L2 (RING). The capability moves it to the top of the
 SDK's DDR reservation (RING_HOME: eight fixed-byte edits, each `Rn = imm32` of the ring's start, RING_SITES), which
 stock's own zero fill covers, and the loader uses the freed range [ARENA_START, ARENA_END) as its arena. A build with
-the capability needs its module to end below RING_HOME (native.check_l2_ring).
+the capability needs its module to end below RING_HOME (native.check_module).
 
 What a blob is. The machine's hot set (tooling/l2_hot.py: the functions its audio slots reach by calls, refused by
 the same rule, l2_hot.judge): the machine's own linked DDR code, NOT copied at build time. Its records list the DDR
@@ -124,6 +124,14 @@ def ring_limit():
     return RING_HOME
 
 
+def free_tail_top(reserved_end, active):
+    """The top of the module reservation's free tail that any other capability may place something in, below the
+    module's end: `reserved_end` (the reservation's top), or the moved log ring's home when l2_loader is among the
+    `active` capabilities, since the ring owns the top 64 KiB then. A capability placing data in the free tail
+    takes its top from here, whichever of the two capabilities was added first."""
+    return RING_HOME if SERVICE in active else reserved_end
+
+
 def scan(image, ranges):
     """Every constant in the loaded image naming an address in one of the ranges: aligned data words (W), the
     high/low halfword pairs of 64-bit forms (Q) and .H/.L halves of one register within 8 bytes (S).
@@ -237,53 +245,6 @@ class Image:
         return struct.unpack('<I', self.read(address, 4))[0]
 
 
-def tables_of(program, nodes, sections_at):
-    """The hot set's constant tables that hold no pointer: [(address, size, object, name)]."""
-    out = []
-    for node in sorted(nodes):
-        if node[0] != 'T':
-            continue
-        o = program.objects[node[1]]
-        b = program.block(node)
-        found = [s for s in o.symbols if s['name'] == b.name and o.defined(s['section'])]
-        if len(found) != 1 or not b.size:
-            continue
-        i, value = found[0]['section'], found[0]['value']
-        if not l2_hot.is_table(o.sections[i]):
-            continue
-        at = sections_at.get((node[1], o.sections[i]['name']))
-        if at is None or value + b.size > at[1]:
-            continue
-        if any(sec == i and value <= off < value + b.size for sec, off, _k, _s, _a in o.relocs_full):
-            continue          # it holds an address: it stays in DDR
-        out.append((at[0] + value, b.size, node[1], b.name))
-    return out
-
-
-def segments_of(program, nodes, sections_at):
-    """The input sections holding a hot set's code: [(address, size, object, section index)], or a reason."""
-    out = []
-    for node in sorted(nodes):
-        if node[0] == 'T':
-            continue          # tables: tables_of
-        o = program.objects[node[1]]
-        if node[0] == 'O':
-            indices = [i for i, s in enumerate(o.sections) if l2_hot.is_text(s) and s['size']]
-        else:
-            name = program.block(node).name
-            indices = sorted({s['section'] for s in o.symbols if s['name'] == name and o.defined(s['section'])})
-            if len(indices) != 1 or not l2_hot.is_text(o.sections[indices[0]]):
-                return None, f'{name}: not one code section'
-        for i in indices:
-            key = (node[1], o.sections[i]['name'])
-            if sections_at.get(key) is None:
-                return None, f'{key[0]} {key[1]}: not in the link map, or listed twice'
-            address, size = sections_at[key]
-            require(size == o.sections[i]['size'], 'Map and object disagree: ' + ' '.join(key))
-            out.append((address, size, node[1], i))
-    return sorted(set(out)), None
-
-
 def layout(segments):
     """Merge DDR-adjacent segments and give each merged segment its blob offset (keeping its address modulo ALIGN).
     Returns [(DDR start, DDR end, blob offset)] and the code bytes."""
@@ -336,67 +297,184 @@ def place_tables(tables, candidates, offset, capacity):
     return lay(sorted(candidates, key=lambda k: (tables[k][1], k)))
 
 
-def blob(program, machine, nodes, sections_at, image, final_symbols, where, capacity=None, code=None):
-    """One machine's blob record, or (None, reason). `capacity`: the arena's bytes; tables are copied only while the
-    blob still fits it (smallest first), so a machine whose code fits never loses its blob to its tables. `code`:
-    the linked module's disassembly (l2_escape.Code); without it no table is copied."""
-    segments, reason = segments_of(program, nodes, sections_at)
-    if reason:
-        return None, reason
-    if not segments:
-        return None, 'no code'
-    runs, code_bytes = layout(segments)
-    # Every input section a merged segment covers, the gaps' too (another function's code copied with it, never
-    # entered from the copy): its relative branches are patched as well, so every copied byte stays exact.
-    covered = set(segments)
-    for (obj, name), at in sections_at.items():
-        if at is None or not any(start < at[0] + at[1] and at[0] < end for start, end, _off in runs):
-            continue
-        o = program.objects.get(obj)
+class Link:
+    """What finalize reads of one link: each placed input section's address and size, each object's relocations
+    with their linked targets, the linked bytes and the global symbols. The browser builder's linkKit gives the
+    same view of its own link (builder/core.mjs l2Link)."""
+
+    def __init__(self, objects, sections_at, image, final_symbols):
+        self.objects, self.at, self.image, self.symbols = objects, sections_at, image, final_symbols
+
+    def section(self, obj, name):
+        return self.at.get((obj, name))
+
+    def placed(self):
+        return [(obj, name, at[0], at[1]) for (obj, name), at in self.at.items() if at is not None]
+
+    def relocations(self, obj, name):
+        """[(offset, kind, target or None)] of one input section: None when the target is not linked."""
+        o = self.objects.get(obj)
         index = [i for i, s in enumerate(o.sections) if s['name'] == name] if o else []
         if len(index) != 1:
-            return None, f'{obj} {name}: copied with the blob but not one known section'
-        if not any(start <= at[0] and at[0] + at[1] <= end for start, end, _off in runs):
-            return None, f'{obj} {name}: straddles a segment edge'
-        covered.add((at[0], at[1], obj, index[0]))
-    tables = tables_of(program, nodes, sections_at)
-
-    def table_of(target):
-        return next((k for k, (a, n, _o, _name) in enumerate(tables) if a <= target < a + n), None)
-    refs = {k: [] for k in range(len(tables))}     # table -> [(site, high, target)]
-    kept = set()                                   # tables referenced otherwise: they stay in DDR
-    patches, veneers = [], set()
-    for address, _size, obj, i in sorted(covered):
-        o = program.objects[obj]
+            return None
+        out = []
         for sec, off, kind, symbol, addend in o.relocs_full:
-            if sec != i:
+            if sec != index[0]:
                 continue
             s = o.symbols[symbol]
             if o.defined(s['section']):
-                at = sections_at.get((obj, o.sections[s['section']]['name']))
-                if at is None:
-                    return None, f'{obj}: relocation into an unlinked section {o.sections[s["section"]]["name"]}'
-                target = at[0] + s['value'] + addend
+                at = self.at.get((obj, o.sections[s['section']]['name']))
+                target = None if at is None else at[0] + s['value'] + addend
             else:
-                if s['name'] not in final_symbols:
-                    return None, f'{obj}: {s["name"]} is not in the linked module'
-                target = final_symbols[s['name']]['value'] + addend
+                found = self.symbols.get(s['name'])
+                target = None if found is None else found['value'] + addend
+            out.append((off, kind, target))
+        return out
+
+    def half(self, address):
+        return self.image.half(address)
+
+    def word(self, address):
+        return self.image.word(address)
+
+    def symbol(self, name):
+        found = self.symbols.get(name)
+        return None if found is None else found['value']
+
+
+def machine_plan(program, machine, nodes, where):
+    """The link-independent part of one machine's blob: its hot set's code sections, the constant tables it may copy
+    and its vtable's audio slots, as (plan, None), or (None, reason). Every name is an (object, input section) pair,
+    so the native build and a browser kit (which carries the plans, tooling/browser_kit.py) read the same plan."""
+    code = set()
+    for node in sorted(nodes):
+        if node[0] == 'T':
+            continue
+        o = program.objects[node[1]]
+        if node[0] == 'O':
+            indices = [i for i, s in enumerate(o.sections) if l2_hot.is_text(s) and s['size']]
+        else:
+            name = program.block(node).name
+            indices = sorted({s['section'] for s in o.symbols if s['name'] == name and o.defined(s['section'])})
+            if len(indices) != 1 or not l2_hot.is_text(o.sections[indices[0]]):
+                return None, f'{name}: not one code section'
+        code.update((node[1], o.sections[i]['name']) for i in indices)
+    if not code:
+        return None, 'no code'
+    tables = []
+    for node in sorted(nodes):
+        if node[0] != 'T':
+            continue
+        o = program.objects[node[1]]
+        b = program.block(node)
+        found = [s for s in o.symbols if s['name'] == b.name and o.defined(s['section'])]
+        if len(found) != 1 or not b.size:
+            continue
+        i, value = found[0]['section'], found[0]['value']
+        if not l2_hot.is_table(o.sections[i]) or value + b.size > o.sections[i]['size']:
+            continue
+        if any(sec == i and value <= off < value + b.size for sec, off, _k, _s, _a in o.relocs_full):
+            continue          # it holds an address: it stays in DDR
+        tables.append([node[1], o.sections[i]['name'], value, b.size, b.name])
+    obj, slots = where
+    o = program.objects[obj]
+    vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
+    found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
+    if len(found) != 1:
+        return None, f'{vtable}: not one definition'
+    if not slots:
+        return None, 'no audio entry'
+    return dict(owner=machine.id, cls=SERVED_KINDS[machine.kind], number=number_symbol(machine),
+                code=sorted([list(k) for k in code]), tables=sorted(tables),
+                vtable=[obj, o.sections[found[0]['section']]['name'], found[0]['value'], vtable],
+                slots=sorted(slots)), None
+
+
+def _site_key(obj, name, offset):
+    return f'{obj}|{name}|{offset}'
+
+
+def _table_refs(plan, link):
+    """Each address-pair relocation in the plan's own code that names one of its tables: [(key, site, table)]."""
+    spans = []
+    for k, (obj, name, value, size, _n) in enumerate(plan['tables']):
+        at = link.section(obj, name)
+        if at is not None:
+            spans.append((at[0] + value, at[0] + value + size, k))
+    out = []
+    for obj, name in plan['code']:
+        at, relocs = link.section(obj, name), link.relocations(obj, name)
+        if at is None or relocs is None:
+            continue
+        for off, kind, target in relocs:
+            k = next((k for lo, hi, k in spans if target is not None and lo <= target < hi), None)
+            if k is not None and kind in (6, 7):
+                out.append((_site_key(obj, name, off), at[0] + off, k))
+    return out
+
+
+def verdicts(plan, link, code):
+    """Whether the address each of the plan's table pairs loads may escape its function (tooling/l2_escape.py, on
+    the linked module's disassembly `code`): {site key: '' (proven) or the reason}. A pair's verdict does not
+    depend on where the link put the code, so a kit carries those of its export's link."""
+    return {key: (l2_escape.escapes(code, site) or '') for key, site, _k in _table_refs(plan, link)}
+
+
+def finalize(plan, proven, link, capacity):
+    """One machine's blob record from its plan, its table verdicts and a link, or (None, reason). The browser
+    builder's l2Finalize (builder/core.mjs) is the same function; tests/test_l2_loader.py compares them."""
+    segments = []
+    for obj, name in plan['code']:
+        at = link.section(obj, name)
+        if at is None:
+            return None, f'{obj} {name}: not in the link'
+        segments.append((at[0], at[1], obj, name))
+    segments.sort()
+    runs, code_bytes = layout([(a, n, o, s) for a, n, o, s in segments])
+    # Every input section a merged segment covers, the gaps' too (another function's code copied with it, never
+    # entered from the copy): its relative branches are patched as well, so every copied byte stays exact.
+    covered = set(segments)
+    for obj, name, address, size in link.placed():
+        if not any(start < address + size and address < end for start, end, _off in runs):
+            continue
+        if not any(start <= address and address + size <= end for start, end, _off in runs):
+            return None, f'{obj} {name}: straddles a segment edge'
+        covered.add((address, size, obj, name))
+    tables = []
+    for obj, name, value, size, label in plan['tables']:
+        at = link.section(obj, name)
+        tables.append(None if at is None else (at[0] + value, size, obj, label))
+
+    def table_of(target):
+        return next((k for k, t in enumerate(tables) if t and target is not None and t[0] <= target < t[0] + t[1]), None)
+    own = {tuple(c) for c in plan['code']}
+    refs = {k: [] for k in range(len(tables))}     # table -> [(site, high, target, key)]
+    kept = set()                                   # tables referenced otherwise: they stay in DDR
+    patches, veneers = [], set()
+    for address, size, obj, name in sorted(covered):
+        relocs = link.relocations(obj, name)
+        if relocs is None:
+            return None, f'{obj} {name}: copied with the blob but not one known section'
+        for off, kind, target in relocs:
+            if target is None:
+                return None, f'{obj}: a relocation in {name} names nothing linked'
             site = address + off
             k = table_of(target)
             if k is not None:
-                if kind in (6, 7) and image.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
-                    refs[k].append((site, kind == 7, target))
+                if (obj, name) in own and kind in (6, 7) and \
+                        link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
+                    refs[k].append((site, kind == 7, target, _site_key(obj, name, off)))
                 else:
                     kept.add(k)
                 continue
             if kind in l2_hot.SHORT:
-                if not (address <= target < address + o.sections[i]['size']):
+                if not (address <= target < address + size):
                     return None, f'{obj}: a short relative branch leaves its section'
                 continue
             if kind not in l2_hot.CALLS:
                 continue      # absolute: keeps naming DDR
             instruction = site - 2
-            h0, h1 = image.half(instruction), image.half(instruction + 2)
+            h0, h1 = link.half(instruction), link.half(instruction + 2)
             require(h0 & 0xfe00 == 0xe200, f'{obj}: no CALL/JUMP.L at {instruction:#x}')
             span = (h0 & 0xff) << 16 | h1
             span -= (span & 0x800000) << 1
@@ -410,27 +488,26 @@ def blob(program, machine, nodes, sections_at, image, final_symbols, where, capa
     veneer_start = -(-code_bytes // 4) * 4
     veneer_at = {t: veneer_start + VENEER_BYTES * n for n, t in enumerate(sorted(veneers))}
     # A table is copied only when every address pair naming it is PROVEN to leave its loaded address a load base
-    # inside its function (tooling/l2_escape.py, on the linked module's disassembly `code`); without the
-    # disassembly, or with any pair not proven, it stays in DDR, with the first reason found.
+    # (the verdicts); with any pair not proven, or without a verdict, it stays in DDR, with the first reason found.
     escaped = {}
     for k in range(len(tables)):
         if k in kept or not refs[k]:
             continue
-        for site, _high, _target in sorted(refs[k]):
-            why = 'no disassembly to prove it' if code is None else l2_escape.escapes(code, site)
+        for site, _high, _target, key in sorted(refs[k]):
+            why = proven.get(key, 'no verdict for it')
             if why:
                 escaped[k] = f'its address may escape the copied code ({site - 2:#x}: {why})'
                 kept.add(k)
                 break
-    # The copied tables after the veneers (place_tables).
-    placed, full = place_tables(tables, [k for k in range(len(tables)) if k not in kept and refs[k]],
+    live = [t if t else (0, 0, '', '') for t in tables]
+    placed, full = place_tables(live, [k for k in range(len(tables)) if tables[k] and k not in kept and refs[k]],
                                 veneer_start + VENEER_BYTES * len(veneers), capacity)
     end = max([veneer_start + VENEER_BYTES * len(veneers)] + [at + tables[k][1] for k, at in placed])
     copied, addresses = [], []
     for k, offset in placed:
-        start, size, obj, name = tables[k]
-        copied.append((start, size, offset, obj, name))
-        for site, high, target in refs[k]:
+        start, size, obj, label = tables[k]
+        copied.append((start, size, offset, obj, label))
+        for site, high, target, _key in refs[k]:
             addresses.append((blob_offset(runs, site), int(high), offset + target - start))
     halves = []
     for here, h0, what in patches:
@@ -443,51 +520,43 @@ def blob(program, machine, nodes, sections_at, image, final_symbols, where, capa
     total = -(-end // ALIGN) * ALIGN
     require(len({h[0] for h in halves} | {a[0] for a in addresses}) == len(halves) + len(addresses),
             'Overlapping patches')
-    # The entry words: the vtable's audio slots, each naming a function of the blob.
-    obj, slots = where
-    o = program.objects[obj]
-    vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
-    found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
-    if len(found) != 1:
-        return None, f'{vtable}: not one definition'
-    at = sections_at.get((obj, o.sections[found[0]['section']]['name']))
+    obj, name, value, vtable = plan['vtable']
+    at = link.section(obj, name)
     if at is None:
-        return None, f'{vtable}: its section is not in the link map, or listed twice'
-    table_at = at[0] + found[0]['value']
+        return None, f'{vtable}: its section is not in the link'
     entries = []
-    for slot in sorted(slots):
-        word = table_at + slot
-        original = image.word(word)
+    for slot in plan['slots']:
+        word = at[0] + value + slot
+        original = link.word(word)
         offset = blob_offset(runs, original)
         if offset is None:
             return None, f'{vtable}+{slot:#x} names {original:#x}, outside the blob'
         entries.append((word, original, offset))
-    if not entries:
-        return None, 'no audio entry'
-    number = final_symbols.get(number_symbol(machine))
+    number = link.symbol(plan['number'])
     if number is None:
-        return None, number_symbol(machine) + ' is not in the linked module'
+        return None, plan['number'] + ' is not in the linked module'
+    if total > capacity:
+        return None, f'{total} bytes: larger than the arena ({capacity})'
     relative = sum(1 for p in patches if not isinstance(p[2], tuple))
-    record = dict(owner=machine.id, number=number['value'], cls=SERVED_KINDS[machine.kind], bytes=total,
+    record = dict(owner=plan['owner'], number=number, cls=plan['cls'], bytes=total,
                   code_bytes=code_bytes, segments=[(s, e - s, off) for s, e, off in runs] +
                   [(s, n, off) for s, n, off, _o, _name in copied], entries=entries,
                   patches=sorted(halves), addresses=sorted(addresses), veneers=len(veneers), relative_patches=relative,
-                  tables=[dict(name=name, object=obj, address=s, bytes=n, offset=off) for s, n, off, obj, name in copied],
-                  tables_kept=[dict(name=tables[k][3], object=tables[k][2], bytes=tables[k][1],
+                  tables=[dict(name=label, object=obj, address=s, bytes=n, offset=off) for s, n, off, obj, label in copied],
+                  tables_kept=[dict(name=plan['tables'][k][4], object=plan['tables'][k][0], bytes=plan['tables'][k][3],
                                     reason=escaped[k] if k in escaped
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
-                               for k in range(len(tables)) if k in kept or k in full or not refs[k]])
+                               for k in range(len(tables)) if k in kept or k in full or not refs[k]],
+                  saving=0, rank=0, info=0)
     return record, None
 
 
-def plan(program, machines, sections_at, image, final_symbols, code=None):
-    """Every served machine's blob, or why it has none: (blobs, left). The loader serves them smallest first when
-    the arena is short (each record's saving and rank are 0: no machine declares what its blob saves)."""
+def plans(program, machines):
+    """Every served machine's plan, or why it has none: ({owner: plan}, [left])."""
     roots, where = l2_hot.entries(program, machines)
-    capacity = ARENA_END - ARENA_START
-    blobs, left = [], []
+    found, left = {}, []
     for m in machines:
         if m.kind not in SERVED_KINDS:
             continue
@@ -497,19 +566,66 @@ def plan(program, machines, sections_at, image, final_symbols, code=None):
             continue
         hot, out = l2_hot.hot_set(program, nodes)
         reason = l2_hot.judge(program, m.id, hot, out)
-        record = None
-        if reason is None:
-            record, reason = blob(program, m, hot, sections_at, image, final_symbols, where[m.id], capacity, code)
-        if record is not None and record['bytes'] > capacity:
-            reason = f"{record['bytes']} bytes: larger than the arena ({capacity})"
-        if reason is not None:
+        plan_, reason = (None, reason) if reason else machine_plan(program, m, hot, where[m.id])
+        if reason:
             left.append(dict(owner=m.id, reason=reason))
+        else:
+            found[m.id] = plan_
+    return found, left
+
+
+def finalize_all(found, left, proven, link, order):
+    """The records for the machines `order` names, in that order: (blobs, left). The loader serves them smallest
+    first when the arena is short (each record's saving and rank are 0: no machine declares what its blob saves)."""
+    blobs, left = [], [dict(x) for x in left if x['owner'] in order]
+    for owner in order:
+        if owner not in found:
             continue
-        record.update(saving=0, rank=0, info=0)
-        blobs.append(record)
+        record, reason = finalize(found[owner], proven, link, ARENA_END - ARENA_START)
+        if reason:
+            left.append(dict(owner=owner, reason=reason))
+        else:
+            blobs.append(record)
+    left.sort(key=lambda x: order.index(x['owner']))
     numbers = [(b['cls'], b['number']) for b in blobs]
     require(len(set(numbers)) == len(numbers), 'Two blobs for one machine number')
     return blobs, left
+
+
+def records_data(blobs, at):
+    """The records as the bytes the link places at `at` (records_text, assembled and relocated): the browser
+    builder writes the same bytes (builder/core.mjs l2Records)."""
+    out = bytearray()
+    put = lambda fmt, *v: out.extend(struct.pack('<' + fmt, *v))
+    put('I', len(blobs))
+    for origin, end in ARENA:
+        put('II', origin, end - origin)
+    head = len(out) + 4 * len(blobs)
+    bodies, offset = [], head
+    for b in blobs:
+        n = 56 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
+        bodies.append(offset)
+        offset += n
+    for offset in bodies:
+        put('I', at + offset)
+    for b, offset in zip(blobs, bodies):
+        seg = offset + 56
+        ent = seg + 8 * len(b['segments'])
+        pat = ent + 12 * len(b['entries'])
+        adr = pat + 4 * len(b['patches'])
+        put('14I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
+            len(b['patches']), at + pat, len(b['addresses']), at + adr, b.get('saving', 0), b.get('rank', 0),
+            b.get('info', 0))
+        for s, n, off in b['segments']:
+            put('IHH', s, n, off)
+        for w, o, off in b['entries']:
+            put('III', w, o, off)
+        for off, value in b['patches']:
+            put('HH', off, value)
+        for off, high, target in b['addresses']:
+            put('HHI', off, high, target)
+    require(len(out) == records_bytes(blobs), 'Records size')
+    return bytes(out)
 
 
 def records_bytes(blobs):

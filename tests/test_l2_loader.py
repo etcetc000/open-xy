@@ -2,9 +2,11 @@
 its profile edits against stock, its state machine on the host (tests/fixtures/l2_loader.cpp) and its device code
 on the BF707 simulator in both board roles (tests/fixtures/l2_loader_sim)."""
 import copy
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -39,7 +41,81 @@ MAP = """
 """
 
 
+# One machine's plan and a link of it (test_finalize_is_the_builders): two code sections in one run, a call out of
+# the blob (a veneer), a call inside it, a constant table loaded by an address pair, and its vtable.
+FAKE = dict(
+    plan=dict(owner='m', cls=0, number='num', code=[['m.o', '.text.a'], ['m.o', '.text.b']],
+              tables=[['m.o', '.rodata.t', 0, 64, 'tab']], vtable=['m.o', '.data.vt', 0, 'vt'], slots=[4]),
+    sections=[['m.o', '.text.a', 0x8d000010, 0x40], ['m.o', '.text.b', 0x8d000060, 0x20],
+              ['s.o', '.text', 0x8d001000, 0x10], ['m.o', '.rodata.t', 0x8d002004, 0x40],
+              ['m.o', '.data.vt', 0x8d003000, 8]],
+    relocations={'m.o|.text.a': [[6, 10, 0x8d001000], [0x12, 6, 0x8d002008], [0x16, 7, 0x8d002008]],
+                 'm.o|.text.b': [[2, 10, 0x8d000010]], 'm.o|.data.vt': [[4, 18, 0x8d000060]]},
+    halves={0x8d000014: 0xe300, 0x8d000016: 0x07f6, 0x8d000022: 0x2008, 0x8d000026: 0x8d00,
+            0x8d000060: 0xe3ff, 0x8d000062: 0xffd8},
+    words={0x8d003004: 0x8d000060}, symbols={'num': 5},
+    verdicts={'m.o|.text.a|18': '', 'm.o|.text.a|22': ''})
+
+
+class FakeLink:
+    def __init__(self, fake):
+        self.f = fake
+
+    def section(self, obj, name):
+        return next(((a, n) for o, s, a, n in self.f['sections'] if (o, s) == (obj, name)), None)
+
+    def placed(self):
+        return [tuple(s) for s in self.f['sections']]
+
+    def relocations(self, obj, name):
+        return [tuple(r) for r in self.f['relocations'].get(obj + '|' + name, [])]
+
+    def half(self, address):
+        return self.f['halves'].get(address, 0)
+
+    def word(self, address):
+        return self.f['words'][address]
+
+    def symbol(self, name):
+        return self.f['symbols'].get(name)
+
+
+FAKE_JS = '''
+import {l2Finalize, l2RecordsData} from './builder/core.mjs';
+const f = JSON.parse(process.argv[1]), key = (o, s) => o + '|' + s;
+const link = {
+  section: (o, s) => { const x = f.sections.find(x => x[0] === o && x[1] === s); return x ? [x[2], x[3]] : null; },
+  placed: () => f.sections,
+  relocations: (o, s) => f.relocations[key(o, s)] ?? [],
+  half: a => f.halves[a] ?? 0, word: a => f.words[a], symbol: n => f.symbols[n] ?? null,
+};
+const [blob, reason] = l2Finalize(f.plan, f.verdicts, link, 0x08034c00 - 0x08025000);
+if (!blob) throw new Error(reason);
+process.stdout.write(Buffer.from(l2RecordsData([blob], 0x8d0c0000)).toString('hex'));
+'''
+
+
 class Records(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_finalize_is_the_builders(self):
+        # tooling/l2_loader.py finalize and records_data, and builder/core.mjs l2Finalize and l2RecordsData, make the
+        # same bytes from one plan and link: the browser builder's image is sdk.py build's.
+        blob, reason = l2_loader.finalize(FAKE['plan'], FAKE['verdicts'], FakeLink(FAKE), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual(blob['veneers'], 1)
+        self.assertEqual([t['name'] for t in blob['tables']], ['tab'])
+        self.assertEqual(len(blob['addresses']), 2)
+        data = l2_loader.records_data([blob], 0x8d0c0000)
+        js = json.dumps({**FAKE, 'halves': {str(k): v for k, v in FAKE['halves'].items()},
+                         'words': {str(k): v for k, v in FAKE['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, data.hex())
+        # Without a verdict the table stays in DDR, in both.
+        kept, _ = l2_loader.finalize(FAKE['plan'], {}, FakeLink(FAKE), 0x08034c00 - 0x08025000)
+        self.assertEqual((kept['tables'], kept['addresses']), ([], []))
+
     def test_map(self):
         found = l2_loader.input_sections(MAP)
         self.assertEqual(found[('sdk/startup.o', '.text')], (0x8d0d0380, 0x40))
@@ -166,13 +242,25 @@ class Profile(unittest.TestCase):
         for change in ({'service': 'telemetry'}, {'build': False}, {'kind': 'text'}, {'address': '0x8c0ba0ec'}):
             self.assertFalse(pipeline.reviewed_protected_edit(dict(moves[0], **change)))
 
-    def test_capability_is_native_only_and_outside_the_cpu_extension(self):
+    def test_the_ring_owns_the_free_tail_top_when_on(self):
+        top = 0x8d4cc380
+        self.assertEqual(l2_loader.free_tail_top(top, {'block_trims'}), top)
+        self.assertEqual(l2_loader.free_tail_top(top, {'l2_loader'}), l2_loader.RING_HOME)
+        self.assertEqual(l2_loader.ring_limit(), l2_loader.RING_HOME)
+
+    def test_a_switch_in_the_cpu_extension_off_by_default(self):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
-        self.assertEqual(registry['l2_loader'], {'build': True, 'native': True})
-        self.assertIn('l2_loader', extensions.native_capabilities())
-        self.assertNotIn('l2_loader', document(ROOT / 'extensions/cpu/extension.json')['capabilities'])
-        kit = (ROOT / 'tooling/browser_kit.py').read_text(encoding='utf-8')
-        self.assertIn('extensions.native_capabilities()', kit)
+        self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True, 'setting': {
+            'label': 'On-chip L2', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}})
+        self.assertEqual(extensions.switch_capabilities(), ('l2_loader',))
+        cpu = document(ROOT / 'extensions/cpu/extension.json')
+        self.assertIn('l2_loader', cpu['capabilities'])
+        self.assertEqual(cpu['settings']['l2_loader'], 0)
+        # Only at 1 does it turn its service on.
+        e = extensions.extension_at(ROOT / 'extensions/cpu')
+        self.assertNotIn('l2_loader', extensions.active_capabilities(e))
+        import dataclasses
+        self.assertIn('l2_loader', extensions.active_capabilities(dataclasses.replace(e, settings={'l2_loader': 1})))
 
     def test_tick_shares_the_background_site(self):
         profile = config()
@@ -182,10 +270,13 @@ class Profile(unittest.TestCase):
         self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
         hooks = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
         body = hooks[hooks.index('sdk_l2_tick_hook:'):]
-        # Stock's work (or the transport's handler) first, then the loader's tick.
-        self.assertLess(body.index('CALL sdk_l2_tick_next;'), body.index('CALL sdk_l2_tick;'))
-        native = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
-        self.assertIn("L2_TICK_NEXT = 'sdk_l2_tick_next'", native)
+        # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)
+        # first, then the loader's tick.
+        self.assertLess(body.index('CALL (P1);'), body.index('CALL sdk_l2_tick;'))
+        self.assertIn('P1.L = 0x6a10;', body)
+        from tooling import native
+        self.assertEqual(native.service_fallbacks({'l2_loader'})['telemetry'], {'sdk_telemetry_tick': 'kit_absent'})
+        self.assertNotIn('telemetry', native.service_fallbacks(set()))
 
     def test_case_status_hook(self):
         profile = config()
@@ -316,7 +407,6 @@ class Build(unittest.TestCase):
             data = sections['.data']
             self.assertEqual(table + loader['records_bytes'], data['address'] + data['size'])
             self.assertEqual(int(loader['records_address'], 16), table)
-            self.assertEqual(symbols['sdk_l2_report']['value'], 1)
             end = max(s['address'] + s['size'] for s in sections.values() if s['flags'] & 2)
             self.assertLessEqual(end, l2_loader.RING_HOME)
 
@@ -382,7 +472,7 @@ def run_simulator(out=None):
         def link(blobs):
             (folder / 'records.s').write_text(l2_loader.records_text(blobs), encoding='utf-8', newline='\n')
             run([tool('as'), '-mcpu=bf707', 'records.s', '-o', 'records.o'])
-            run([tool('ld'), '--gc-sections', '--defsym=sdk_l2_report=1', '-T', 'native.ld', '-o', 'native.elf',
+            run([tool('ld'), '--gc-sections', '-T', 'native.ld', '-o', 'native.elf',
                  'probe.o', 'loader.o', 'blobs.o', libgcc, 'records.o'])
             return elf32((folder / 'native.elf').read_bytes())
         # Two links, as a build does (tooling/native.py l2_loader_step): the records last, nothing else moves.

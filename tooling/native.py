@@ -45,9 +45,6 @@ DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_gui_role=0x8d5c3eac, s
 # The stock calls the audio transport's hooks run first or forward to (profile service
 # 'telemetry'); defined only for a build that links them.
 TELEMETRY_DEFINITIONS = dict(stock_telemetry_tick=0x8d4d6a10, stock_telemetry_receive=0x8d4d669e)
-# The l2_loader capability's background tick runs stock's service first (l2_loader_hooks.s sdk_l2_tick_hook):
-# through the audio transport's handler when the build links it, which calls stock itself, else stock's routine.
-L2_TICK_NEXT = 'sdk_l2_tick_next'
 TEMPLATES = 'sdk/platform/opxy-1.2.1/'
 RUNTIME_ASM, RUNTIME_CXX = 'sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'
 # The sample kernel (opxy/sample_kernel.hpp): linked only for a machine that includes it.
@@ -739,7 +736,7 @@ def service_users(machines):
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
-            [c for e in extensions_of(machines) for c in e.capabilities])
+            [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)])
 
 
 def module_bytes(profile):
@@ -861,6 +858,10 @@ def service_fallbacks(services, shared=False):
         # (device_identity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
+    if 'l2_loader' in services:
+        # The on-chip loader's tick runs stock's background service through the audio transport's handler when
+        # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
+        fallbacks.setdefault('telemetry', {})['sdk_telemetry_tick'] = 'kit_absent'
     if shared:
         fallbacks.setdefault('master_filter', {}).update(dict.fromkeys(MASTER_PROCESSOR_BUS, 'kit_absent'))
         fallbacks.setdefault('sample_studio', {}).update(dict.fromkeys(MASTER_STUDIO_BUS, 'kit_absent'))
@@ -927,8 +928,6 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
     loader = [l2_loader.RECORDS_OBJECT] if l2_loader.SERVICE in used else []
-    if loader:
-        aliases[L2_TICK_NEXT] = 'sdk_telemetry_tick' if 'telemetry' in used else f"{TELEMETRY_DEFINITIONS['stock_telemetry_tick']:#x}"
     # GNU ld synthesizes FILE symbols from object arguments; relative names keep
     # independent rebuilds byte-identical.
     command = [tools['ld'], '-T', ROOT / LINKER, f'-Map={name}.map', '-o', f'{name}.elf',
@@ -1059,9 +1058,6 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                    {m.id: m.name for m in machines})
     stack_usage(directory)
     loader_on = l2_loader.SERVICE in data_services
-    if loader_on:
-        # The loader's case status in benchmark reports: profiling builds only (l2_loader.cpp sdk_l2_note).
-        definitions = {**definitions, 'sdk_l2_report': int(profiling)}
     runtime_members = runtime_objects(directory, gcc, plan(machines, profile), definitions)
     if loader_on:
         write_l2_records(directory, tools, [])   # the first link's empty table (l2_loader_step)
@@ -1109,36 +1105,53 @@ def write_l2_records(directory, tools, blobs):
     obj.write_bytes(normalize_object(read(obj)))
 
 
-def l2_loader_plan(directory, tools, profile, linked, runtime_members):
-    """Every blob the linked module (module.elf, module.map) gives the selected machines, and why the others have
-    none (tooling/l2_loader.py plan); and the records table's address."""
+def l2_loader_view(directory, tools, profile, machines, runtime_members, name='module'):
+    """The linked module (module.elf, module.map) as the l2_loader capability reads it: its program (every object
+    and the assembly of its GCC units), its link view (tooling/l2_loader.py Link) and its disassembly."""
     directory = Path(directory)
-    names = [name for name, _m, _step in plan(linked, profile)] + [runtime.object_name(m) for m in runtime_members]
+    names = [name for name, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
     objects = l2_hot.read_objects(directory, names, ())
     # A GCC-compiled unit keeps its assembly beside its object (compile_cxx); hand-written ones are read whole.
     assembly_of = {name: (directory / name).with_suffix('.s') for name in names
                    if (directory / name).with_suffix('.s').is_file()}
-    hooks = {p['symbol'] for p in profile['patches'] if p['kind'] == 'hook'} | \
-        {s for p in profile['patches'] for s in p.get('symbols', {}).values()}
+    hooks = {p['symbol'] for p in profile['patches'] if p['kind'] == 'hook'} |         {s for p in profile['patches'] for s in p.get('symbols', {}).values()}
     program = l2_hot.Program(objects, assembly_of, (), hooks)
-    sections, symbols = elf32(read(directory / 'module.elf'))
-    sections_at = l2_loader.input_sections((directory / 'module.map').read_text(encoding='utf-8'))
-    code = l2_escape.Code(execute([tools['objdump'], '-d', directory / 'module.elf']))
-    blobs, left = l2_loader.plan(program, linked, sections_at, l2_loader.Image(sections), symbols, code)
+    sections, symbols = elf32(read(directory / (name + '.elf')))
+    sections_at = l2_loader.input_sections((directory / (name + '.map')).read_text(encoding='utf-8'))
+    view = l2_loader.Link(objects, sections_at, l2_loader.Image(sections), symbols)
+    return program, view, l2_escape.Code(execute([tools['objdump'], '-d', directory / (name + '.elf')])), symbols
+
+
+def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='module'):
+    """Every served machine's plan and its table verdicts, from the linked module: ({owner: plan}, [left],
+    {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
+    program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
+    found, left = l2_loader.plans(program, machines)
+    proven = {}
+    for p in found.values():
+        proven.update(l2_loader.verdicts(p, view, code))
+    return found, left, proven
+
+
+def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
+    """The selection's blobs from the module linked last (l2_loader.finalize), and the records table's address."""
+    _program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
+    blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked])
     return blobs, left, symbols[l2_loader.TABLE]['value']
 
 
 def l2_loader_step(directory, tools, profile, definitions, machines, linked, runtime_members):
-    """The l2_loader capability's records, from the first link (its table empty): every served machine's blob or
-    why it has none. Links again with them; the second link's code, constant data and initialised data before the
-    records must sit where the first link put them, and the records computed again from it must be the same.
-    Returns the record for the compile report."""
+    """The l2_loader capability's records, from the first link (its table empty): every served machine's plan and
+    table verdicts (l2_loader_plans), then its blob for this link (l2_loader.finalize). Links again with them; the
+    second link's code, constant data and initialised data before the records must sit where the first link put
+    them, and the records finalized again from it must be the same. Returns the record for the compile report."""
     directory = Path(directory)
     first, _ = elf32(read(directory / 'module.elf'))
-    blobs, left, at = l2_loader_plan(directory, tools, profile, linked, runtime_members)
+    found, left, proven = l2_loader_plans(directory, tools, profile, linked, runtime_members)
+    blobs, left_now, at = l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven)
     write_l2_records(directory, tools, blobs)
     overflow = link(directory, tools, profile, definitions, machines, list(linked), runtime_members=runtime_members)
-    require(overflow is None, f'The on-chip loader\'s records ({l2_loader.records_bytes(blobs)} bytes) do not fit, ' +
+    require(overflow is None, f"The on-chip loader's records ({l2_loader.records_bytes(blobs)} bytes) do not fit, " +
             str(overflow))
     second, symbols = elf32(read(directory / 'module.elf'))
     for name in ('.text', '.rodata'):
@@ -1146,14 +1159,59 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
                 'The l2_loader second link moved ' + name)
     require(symbols[l2_loader.TABLE]['value'] == at and
             second['.data']['address'] == first['.data']['address'] and
-            at + l2_loader.records_bytes(blobs) <= second['.data']['address'] + second['.data']['size'],
+            at + l2_loader.records_bytes(blobs) == second['.data']['address'] + second['.data']['size'],
             'The l2_loader records moved or are not the last initialised data')
-    again, left_again, at_again = l2_loader_plan(directory, tools, profile, linked, runtime_members)
-    require(l2_loader.records_text(again) == l2_loader.records_text(blobs) and left_again == left and at_again == at,
-            'The l2_loader records differ when computed from the second link')
-    record = l2_loader.report(blobs, left, l2_loader.records_bytes(blobs), at)
+    again, left_again, at_again = l2_loader_records(directory, tools, profile, linked, runtime_members, found, left,
+                                                    proven)
+    require(again == blobs and left_again == left_now and at_again == at,
+            'The l2_loader records differ when finalized from the second link')
+    data = second['.data']
+    require(bytes(data['data'][at - data['address']:]) == l2_loader.records_data(blobs, at),
+            'The l2_loader records differ from records_data (the browser builder writes those bytes)')
+    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs), at)
     save_json(directory / 'l2-loader-plan.json', record)
     return record
+
+
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version):
+    """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
+    a native build with it on compiles them ({object name: bytes}), and every served machine's plan and table
+    verdicts, from the package's own link and, for a machine the package does not link, from a link of that
+    machine alone. Returns (objects, {'plans', 'left', 'verdicts'})."""
+    directory, package = Path(directory), Path(package)
+    shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
+    gcc = compiler_paths(compiler)
+    services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
+    source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
+                             [h for h in SHARED_HEADERS if includes_header(machines, h)], services, version,
+                             unit_sources(machines, profile))
+    objects = {}
+    for unit in ('l2_loader', 'l2_loader_hooks'):
+        obj = directory / 'sdk' / (unit + '.o')
+        build_sdk_unit(gcc, tools, source(obj.parent, unit), obj)
+        obj.write_bytes(normalize_object(read(obj)))
+        objects['sdk/' + unit + '.o'] = read(obj)
+    report = document(package / 'analysis/compile-report.json')
+    runtime_members = report.get('runtime', [])
+    linked = [m for m in machines if m.id in report['linked']]
+    plans, left, verdicts = l2_loader_plans(directory, tools, profile, linked, runtime_members)
+    left = {x['owner']: x['reason'] for x in left}
+    definitions = configuration(package_collection(package))[2]
+    from .catalog import OFFICIAL
+    core = [m for m in machines if m.id in OFFICIAL and m.id in report['linked']]
+    for m in machines:
+        if m.id in report['linked'] or m.kind not in l2_loader.SERVED_KINDS:
+            continue
+        # The package checked that it fits beside the official machines (linked_machines).
+        chosen = core + [m]
+        overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+        require(overflow is None, f'{m.id} does not fit beside the official machines, ' + str(overflow))
+        found, why, proven = l2_loader_plans(directory, tools, profile, subset(machines, chosen, ()),
+                                             runtime_members, 'l2alone')
+        plans.update({k: v for k, v in found.items() if k == m.id})
+        verdicts.update(proven)
+        left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
+    return objects, dict(plans=plans, left=left, verdicts=verdicts)
 
 
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None):

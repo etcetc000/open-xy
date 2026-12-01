@@ -407,21 +407,22 @@ class Built(unittest.TestCase):
 class Extensions(unittest.TestCase):
     def test_one_cpu_extension_labelled_experimental(self):
         # One CPU extension, labelled experimental, always; it carries the
-        # load governor (a switch: named, it is on) and the fast helpers at 0, off.
+        # load governor (a switch: named, it is on), the fast helpers and the on-chip loader at 0, off.
         self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
                          ('cpu', 'CPU (experimental)',
                           ('boot_log_fix', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                           'fast_helpers'),
-                          False, {'fast_helpers': 0}))
+                           'fast_helpers', 'l2_loader'),
+                          False, {'fast_helpers': 0, 'l2_loader': 0}))
         for key in ('description', 'note'):
             self.assertIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
         for words in ('Governor on', 'Fast helpers off, 1 on'):
             self.assertIn(words, cpu.text['note'])
         self.assertIn('fast helpers (off)', cpu.text['description'])
+        self.assertIn('on-chip L2 (off)', cpu.text['description'])
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
         self.assertEqual(services, set(CPU) - {'idle'} | {'boot_log_fix', 'load_governor', 'pitch_constants', 'fast_helpers'})

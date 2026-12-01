@@ -188,11 +188,6 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
-    # The on-chip loader's records are planned from the linked module (tooling/l2_loader.py), which the browser's
-    # linker does not do yet (docs/cpu-capabilities.md#l2_loader).
-    native = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.native_capabilities()))
-    require(not native, 'These capabilities plan machine code from the linked module, which the browser builder '
-                        'cannot do yet; build with sdk.py build, or leave them out of the extension: ' + ', '.join(native))
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):
@@ -273,6 +268,23 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         if name in extension_objects:
             entry['extension'] = extension_objects[name]
         objects.append(entry)
+    # The on-chip loader (a switch, l2_loader): carried off; its units and every machine's plan let the builder
+    # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
+    # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
+    declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
+    l2 = None
+    if 'l2_loader' in declared:
+        with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+            units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
+                                             native.package_version(package))
+        at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
+                  len(objects))
+        for name, data in units.items():
+            destination = child(object_dir, name)
+            destination.write_bytes(data)
+            objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                    service='l2_loader'))
+            at += 1
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit also
     # carries the stock calls the audio transport's hooks continue to, whether its collection
     # links them or not, so a machine pack's addresses equal its site's whatever either's
@@ -296,10 +308,15 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
     # which a machine pack's machines may not add to (core.mjs importMachinePack).
     kit['build'] = native.shared_build(profile, machines)
-    fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
-                                         native.master_shared(machines))
+    fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)) |
+                                         ({'l2_loader'} if l2 is not None else set()), native.master_shared(machines))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
+    switches = [c for c in extensions.switch_capabilities() if c in declared]
+    if switches:
+        kit['switches'] = switches
+    if l2 is not None:
+        kit['l2'] = l2
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:

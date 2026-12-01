@@ -155,6 +155,25 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
 
+        # The on-chip loader at 1 (a switch, kit.l2): the builder finalizes the same blobs and records from the
+        # kit's plans and its own link, so the OS is sdk.py build's with cpu at that setting.
+        self.assertEqual(kit['switches'], ['l2_loader'])
+        self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
+        self.assertEqual(sorted(o['name'] for o in kit['objects'] if o.get('service') == 'l2_loader'),
+                         ['sdk/l2_loader.o', 'sdk/l2_loader_hooks.o'])
+        loader = self.work() / 'cpu-l2'
+        loader.mkdir()
+        (loader / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
+        for profiling in ('on', 'off'):
+            built = self.build(*machines, extensions=[loader], profiling=profiling)
+            plan_ = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
+            self.assertEqual(sorted(b['owner'] for b in plan_['blobs']), ['probefx', 'probesynth'])
+            module, firmware = self.link(kit_dir, built, ['cpu'], {'l2_loader': 1}, profiling)
+            self.assertEqual(module, (built / 'analysis/module.bin').read_bytes(), profiling)
+            self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes(), profiling)
+
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player
         # reading its track instrument, kits with the drum-kit controls and modelEdit, and a synth
