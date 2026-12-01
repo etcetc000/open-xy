@@ -1260,6 +1260,24 @@ test('the 4 MiB layout keeps heap voices in module memory, counted there', async
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
 
+test('a 4 MiB image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
+  // More machines than recovery searches exhaustively: the selection is guessed from the code the
+  // module holds, which for the heap synth is its 4 MiB units' code, not the standard units'.
+  const {kit, stock} = await heapFixture();
+  const code = (seed, extra = []) => ({name:'a/voice.o', owner:'a', symbols:[], relocations:[], sections:[
+    {index:1, name:'.text', group:'text', type:1, alignment:4, size:32, data:Uint8Array.from({length:32}, (_, i) => i * 7 + seed)}, ...extra]});
+  const moved = {...code(3, [{index:2, name:'.bss', group:'bss', type:8, alignment:4, size:4096, data:new Uint8Array()}]),
+    path:'layouts/expanded/a/voice.o'};
+  const large = {...kit, objects:[...kit.objects, code(1)], layoutObjects:{expanded:[moved]},
+    machines:[...kit.machines.map(m => ({...m, name:'Heavy', heapVoices:4099})),
+      ...Array.from({length:10}, (_, i) => machine('m' + i, 35 + i, 83 + i))]};
+  const expanded = memoryKit(large, true), linked = linkKit(expanded, ['a']);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  const standard = await patchFirmware(large, linkKit(large, ['a']), stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, standard), {stock, selected:['a'], extensions:[], memory:'standard'});
+});
+
 test('a kit\'s layout objects replace a heap synth\'s own units, by name', async () => {
   const {base} = await packFixture();
   base.machines[0].heapVoices = 147567;

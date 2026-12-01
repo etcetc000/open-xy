@@ -1417,13 +1417,14 @@ export async function recoverFirmware(kit, input, layout = null) {
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
-    const present = presentMachines(kit, payload), held = presentExtensions(kit, payload, input);
+    // The machines' code as the layout links it (memoryKit: a heap synth's units differ at 4 MiB).
+    const present = presentMachines(built, payload), held = presentExtensions(kit, payload, input);
     const guess = sharedClaim((kit.extensions ?? []).filter(e => held.includes(e.id))) ? [] : held;
     const choices = (kit.extensions ?? []).length <= RECOVERABLE_EXTENSIONS ? extensionChoices(kit)
       : guess.length ? [guess, []] : [[]];
     // The guess first, then the other extension choices, each once.
     const tries = [guess, ...choices.filter(choice => choice.join() !== guess.join())];
-    for (const selected of present.length ? presentSelections(kit, present) : []) {
+    for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
           if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
