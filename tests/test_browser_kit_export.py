@@ -58,6 +58,53 @@ console.log(JSON.stringify({compared, build:imported.build}));
 '''
 
 
+# Imports a machine pack into a site kit carrying cpu and links every selection of the result and of a kit exported
+# natively with the same machines, On-chip L2 at 1: modules, numbers and firmware must be the same. Then the whole
+# collection with the native package's numbers (written for the caller to compare with sdk.py build), and the
+# refusals: a pack without plans (an earlier release's), and one whose plan names a shared object that differs.
+IMPORT_L2 = '''
+import {readFileSync, writeFileSync} from 'node:fs';
+import {openKit, linkKit, patchFirmware, readMachinePack, importMachinePack, readLayout} from './builder/core.mjs';
+const [siteFile, packFile, nativeFile, stockFile, layoutFile, out] = process.argv.slice(1);
+const site = JSON.parse(readFileSync(siteFile, 'utf8')), pack = readMachinePack(readFileSync(packFile));
+const imported = await importMachinePack(site, pack);
+const native = await openKit(JSON.parse(readFileSync(nativeFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile));
+const on = {l2_loader: 1}, same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const ids = native.machines.map(m => m.id);
+if (imported.machines.map(m => m.id).join() !== ids.join()) throw new Error('machine order');
+let compared = 0, blobs = 0;
+for (let mask = 1; mask < 2 ** ids.length; mask++) {
+  const selection = ids.filter((_, i) => mask & 2 ** i);
+  const a = linkKit(imported, selection, null, ['cpu'], on), b = linkKit(native, selection, null, ['cpu'], on);
+  if (!same(a.module, b.module) || JSON.stringify(a.numbers) !== JSON.stringify(b.numbers) ||
+      JSON.stringify(a.l2.blobs) !== JSON.stringify(b.l2.blobs))
+    throw new Error('module differs: ' + selection.join('+'));
+  for (const profiling of [false, true])
+    if (!same(await patchFirmware(imported, a, stock, {profiling, settings: on}),
+              await patchFirmware(native, b, stock, {profiling, settings: on})))
+      throw new Error('firmware differs: ' + selection.join('+'));
+  blobs = Math.max(blobs, a.l2.blobs.length);
+  compared++;
+}
+const numbers = readLayout(imported, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
+const whole = linkKit(imported, ids, numbers, ['cpu'], on);
+writeFileSync(out + '.bin', whole.module);
+writeFileSync(out + '.ldr', await patchFirmware(imported, whole, stock, {profiling: false, settings: on}));
+const refusal = async changed => {
+  const kit = await importMachinePack(site, changed);
+  linkKit(kit, ids, null, ['cpu'], {});           // off: unaffected
+  try { linkKit(kit, ids, null, ['cpu'], on); } catch (error) { return error.message; }
+  throw new Error('not refused');
+};
+const {l2, ...older} = pack;
+const earlier = await refusal(older);
+const shared = Object.keys(l2.objects);
+const differs = shared.length ? await refusal({...pack, l2: {...l2, objects: {...l2.objects, [shared[0]]: '0'.repeat(64)}}}) : '';
+console.log(JSON.stringify({compared, blobs, packPlans: Object.keys(l2.plans).sort(), earlier, differs, shared}));
+'''
+
+
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class BrowserKitExport(unittest.TestCase):
@@ -215,6 +262,46 @@ class BrowserKitExport(unittest.TestCase):
         outcome = json.loads(result.stdout)
         self.assertEqual(outcome['compared'], 2 ** 7 - 1)
         self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
+
+    def test_a_pack_machine_with_on_chip_l2_is_sdk_py_build(self):
+        # A pack carries its machines' on-chip loader plans (tooling/machine_pack.py loader_part): imported into a
+        # site carrying cpu, every selection with On-chip L2 at 1 links as the kit exported natively with all the
+        # machines does, and the whole collection is sdk.py build's. A pack without plans, or whose plan names a
+        # shared object the site holds otherwise, is refused with On-chip L2 on and links with it off.
+        from tooling import machine_pack
+        cpu = ROOT / 'extensions/cpu'
+        site = (FIXTURES / 'probesynth',)
+        pack = (FIXTURES / 'probefx', FIXTURES / 'probesample')
+        site_dir = self.export(*site, extensions=[cpu])
+        native_dir = self.export(*site, *pack, extensions=[cpu])
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        for m in whole['machines']:
+            if m['id'] == 'probesynth':
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
+        loader = self.work() / 'cpu-l2'
+        loader.mkdir()
+        (loader / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
+        built = self.build(*site, *pack, extensions=[loader], profiling='off')
+        out = self.work() / 'imported'
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_L2, str(site_dir / 'kit.json'),
+                                 str(pack_file), str(native_dir / 'kit.json'), str(stock_os()),
+                                 str(built / 'layout.json'), str(out)], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome['compared'], 2 ** 3 - 1)
+        self.assertEqual(outcome['packPlans'], ['probefx', 'probesample'])
+        report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
+        self.assertEqual(outcome['blobs'], len(report['blobs']))
+        self.assertGreaterEqual(outcome['blobs'], 2)
+        self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())
+        self.assertEqual(out.with_suffix('.ldr').read_bytes(), (built / 'candidate/os.ldr').read_bytes())
+        self.assertIn('comes from an earlier Open-XY release', outcome['earlier'])
+        if outcome['shared']:
+            self.assertIn("this site's differs", outcome['differs'])
 
     def test_audio_snapshot_machines_export_and_link_in_any_selection(self):
         # A synth and an effect showing their own audio, beside a machine without: the export's

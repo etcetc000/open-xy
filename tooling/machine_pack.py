@@ -11,7 +11,7 @@ MAX_PACK_BYTES = 64 * 1024 * 1024
 FORMAT = 'opxy-machine-pack/2'
 
 
-def write(kit, output, notices=None):
+def write(kit, output, notices=None, l2=None):
     """Called only after the kit's native/browser verification completes.
 
     A pack carries only its custom machines (the kit's personal ones, of any kind) and
@@ -21,7 +21,9 @@ def write(kit, output, notices=None):
     built with every service, define and header-tied unit the pack's machines use, or its
     kit carries them built so (builder/core.mjs importMachinePack, variant_build).
     `notices` are the custom machines' own (the site's kit already holds the rest);
-    by default the kit's.
+    by default the kit's. `l2` is the on-chip loader's plans and table verdicts of the kit's native build
+    (browser_kit.loader_plans; the kit's own kit.l2 by default): the pack carries its machines' (loader_part),
+    so a site offering On-chip L2 places them as sdk.py build of the same selection does.
     """
     machines = [m for m in kit['machines'] if m['origin'] == 'personal']
     require(machines, 'A machine pack needs at least one custom machine')
@@ -37,6 +39,9 @@ def write(kit, output, notices=None):
                 definitions=kit['definitions'], fixed=kit['fixed'], build=kit['build'], machines=machines,
                 objects=[o for o in kit['objects'] if o['owner'] in owners],
                 notices=kit['notices'] if notices is None else notices)
+    part = loader_part(kit, owners, kit.get('l2') if l2 is None else l2)
+    if part is not None:
+        pack['l2'] = part
     data = json.dumps(pack, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     require(len(data) + 124 <= MAX_PACK_BYTES, 'Machine pack exceeds 64 MiB')
     path = Path(output) / 'machines.zip'
@@ -72,3 +77,25 @@ def variant_build(site, carried, machines):
         return dict(target=site)
     return dict(target=dict(services=sorted(services), defines=[d for d in DEFINE_ORDER if d in defines],
                             headers=[h for h in SHARED_HEADERS if h in headers]))
+
+
+def loader_part(kit, owners, l2):
+    """The on-chip loader's part of a pack (builder/core.mjs importMachinePack): each of its machines' plan or why
+    it has none, the verdicts on the table addresses its plans' code loads, and the SHA-256 of every object of the
+    kit's a plan names that the pack does not carry (the SDK's): the site places a machine only when its own objects
+    of those names are the same. None without plans (l2 None)."""
+    if l2 is None:
+        return None
+    plans = {k: v for k, v in l2['plans'].items() if k in owners}
+    code = {(obj, name) for p in plans.values() for obj, name in p['code']}
+    verdicts = {k: v for k, v in l2['verdicts'].items() if tuple(k.split('|')[:2]) in code}
+    named = {obj for p in plans.values() for obj in [c[0] for c in p['code']] + [x[0] for x in p['tables']] + [p['vtable'][0]]}
+    hashes = {o['name']: o['sha256'] for o in kit['objects']}
+    shared = {}
+    for obj in sorted(named):
+        if obj.split('/')[0] in owners:
+            continue
+        require(obj in hashes, f'A loader plan names {obj}, which the kit does not hold')
+        shared[obj] = hashes[obj]
+    return dict(plans=plans, left={k: v for k, v in l2['left'].items() if k in owners}, verdicts=verdicts,
+                objects=shared)

@@ -241,6 +241,17 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
     return dict(variants, objects=entries)
 
 
+def loader_plans(package, tools, compiler):
+    """Every served machine's on-chip loader plan and table verdicts from a native package (native.l2_loader_kit),
+    for a machine pack whose kit does not carry the loader (kit.l2): a site that offers On-chip L2 places the pack's
+    machines from them (tooling/machine_pack.py)."""
+    profile, machines, _definitions = native.configuration(native.package_collection(package))
+    with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+        _units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
+                                          native.package_version(package))
+    return l2
+
+
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
@@ -488,7 +499,8 @@ def main(argv=None):
         if args.machine_pack:
             from .machine_pack import write
             custom = {m['id'] for m in kit['machines'] if m['origin'] == 'personal'}
-            write(kit, out, notices([m for m in machines if m.id in custom]))
+            write(kit, out, notices([m for m in machines if m.id in custom]),
+                  kit.get('l2') or loader_plans(package, tool_paths(args.toolchain), Path(args.compiler)))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')

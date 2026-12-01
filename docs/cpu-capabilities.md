@@ -520,7 +520,9 @@ two units, every served machine's plan and the verdicts on its table addresses
 (`kit.l2`, from the export's own link), and the builder's linker finalizes each selected
 machine's blob from them and its own link exactly as `tooling/l2_loader.py` `finalize`
 does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with the
-records last.
+records last. A machine imported from a machine pack is placed from the plans the pack
+carries ([catalog.md](catalog.md)), the same way; one from a pack without plans is
+refused with On-chip L2 on.
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
 (`8d4bc354`..`8d4cc364`), and the module must end below it. Any other capability that

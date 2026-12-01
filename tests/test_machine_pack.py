@@ -236,3 +236,22 @@ class KitVariants(unittest.TestCase):
         site_build = native.shared_build(profile, [controls])
         self.assertEqual(machine_pack.variant_build(site_build, native.carried_variants(profile, [controls]), [amp]),
                          dict(target=native.shared_build(profile, [controls, fixture('probekit23')])))
+
+
+class LoaderPart(unittest.TestCase):
+    def test_a_pack_carries_its_machines_plans_and_the_shared_objects_they_name(self):
+        def plan(owner, code):
+            return dict(owner=owner, cls=0, number=owner + '_number', code=code, tables=[],
+                        vtable=[owner + '/record.o', '.data', 0, owner + '_vtable'], slots=[4])
+        l2 = dict(plans={'mine': plan('mine', [['mine/voice.o', '.text.r'], ['sdk/divide.o', '.text']]),
+                         'site': plan('site', [['site/voice.o', '.text.r']])},
+                  left={'other': 'no audio entry found', 'site2': 'x'},
+                  verdicts={'mine/voice.o|.text.r|8': '', 'site/voice.o|.text.r|4': 'stored'})
+        kit = dict(objects=[dict(name='sdk/divide.o', sha256='a' * 64), dict(name='mine/voice.o', sha256='b' * 64)])
+        part = machine_pack.loader_part(kit, {'mine', 'other'}, l2)
+        self.assertEqual(sorted(part['plans']), ['mine'])
+        self.assertEqual(part['left'], {'other': 'no audio entry found'})
+        self.assertEqual(part['verdicts'], {'mine/voice.o|.text.r|8': ''})
+        # Only the objects the pack does not carry: the site's must be the same for the plan to hold.
+        self.assertEqual(part['objects'], {'sdk/divide.o': 'a' * 64})
+        self.assertIsNone(machine_pack.loader_part(kit, {'mine'}, None))
