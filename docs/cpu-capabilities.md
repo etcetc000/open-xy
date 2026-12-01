@@ -32,7 +32,8 @@ service fails with "the <name> capability has no firmware sites for OP-XY OS
 The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects six:
 `boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants` and
 `fast_helpers`, the last at its setting 0, off. It does not select `idle`, which is
-[deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
+[deprecated](#idle), `release_floor`, or `l2_loader`, which only `sdk.py build` makes
+([below](#l2_loader)). The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
 same fast helpers setting and profiling. A collection that wants only some of the
 capabilities selects them with a settings extension of its own that names just those,
@@ -53,6 +54,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
+| `l2_loader` (`sdk.py build` only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
 
 ## Budgets
 
@@ -75,6 +77,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
+| `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | MODULE_BYTES |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 
 ## Off means off
@@ -507,3 +510,96 @@ CCES, so CI skips it), `8d5bf5ec`'s own answers and stock's note pitch on 24,576
 inputs with booted and with random tables, stock against the edits, equal on every
 input. The whole-image runs above are not in this repository. To print the call's
 figures: `python tests/sim_cycles.py`.
+
+## l2_loader
+
+**Not in the `cpu` extension; `sdk.py build` only.** A collection selects it with a
+settings extension of its own (for example one naming `cpu`'s six capabilities and
+`l2_loader`, in place of `cpu`). The builder refuses it: its records are planned from the
+linked module, which the browser's linker does not do yet (`"native": true` in the
+registry; `tooling/browser_kit.py` refuses to export a kit carrying it, naming it).
+
+What it does: copies the audio code (and small constant tables) of the machines the
+current project uses from DDR into a 63 KiB arena of on-chip L2 while the project plays,
+and points their vtable words at the copy. Only selected machines take space: the eight
+tracks' engines and the two sends' effects. Every synth, drum, sample and effect machine is
+served the same way; nothing names a machine.
+
+What it changes in stock:
+- Stock's debug-log ring, 64 KiB of on-chip L2 (`08024cf4`..`08034d04`), moves to the top
+  of the module reservation (`8d4bc354`). Every instruction that names it loads its start
+  whole (`R0 = imm32` or `R1 = imm32`, the 64-bit form) at the eight sites in the table
+  above; each edit changes only that immediate. The reservation's zero fill covers the new
+  home, so the ring starts zeroed as it did in L2. A module with the capability on must end
+  below the ring's home (`tooling/native.py` `check_module`).
+- The arena is `08025000`..`08034c00` (64,512 bytes, guards of 780 and 260 bytes against
+  the ring's neighbours). Stock's page tables map it cacheable on both the instruction and
+  the data side (checked against a stock image: `tooling/l2_loader.py` `check_pages`).
+- Stock's engine-change function (`8d50e740`) first calls `sdk_l2_request` with the track
+  and the new machine number, then goes on as stock's. The request records the slot's
+  selection and posts at most one job to stock's background job queue (`8d4dd728`), which
+  runs in stock's lowest-priority task.
+- The background service's tick (`8c0ba4f4`) runs stock's work (or the audio transport's
+  handler, when that is in the build) and then `sdk_l2_tick`, which compares each slot's
+  selection with stock's own engine and effect words and requests a difference it sees on
+  two ticks in a row: a change the hook did not see.
+- With profiling, benchmark-one's note-on call (`8d57c9ea`) goes through
+  `sdk_l2_note_hook`, which writes the loader's state for that case into seven timing
+  records a synth case leaves unused (`l2_loader.cpp` `sdk_l2_note`), then continues to
+  stock's note-on.
+
+How a switch stays safe (`l2_loader.hpp`): a load copies the segments, writes its patches
+and table addresses, flushes every line it wrote (data lines written back and
+invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), and only then
+stores the vtable words, one aligned store each. So a call reads either the DDR original
+or a complete, flushed copy. An eviction stores the DDR originals first and waits for two
+flips of the audio task's block flag before anything writes the freed space, so no block
+that read an old word can still be running there. A machine with a voice or an effect
+still alive in stock's state (its voice pool, its effect words) is never evicted; its
+copy lingers and is taken back if it is selected again. Only the DSP board loads; on the
+GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
+there (the USB benchmark runs on the GUI board).
+
+Off: the eight ring sites and the two hook sites hold stock's bytes, the shared tick site
+enters the transport's handler alone (or stays stock's), and none of its units or records
+is linked.
+
+What the build does: `tooling/native.py` `l2_loader_step` links the module once with an
+empty records table, finds each served machine's hot set (`tooling/l2_hot.py`: the
+functions reachable from its vtable's audio slots, as whole input sections), lays out its
+blob (`tooling/l2_loader.py`: DDR segments keeping their address modulo a cache line, the
+relative calls between them patched, calls out of the blob through veneers), copies a
+constant table of at most 2,048 bytes with it only when `tooling/l2_escape.py` proves that
+every use of the table's address stays a load base (no address is stored, passed or
+returned), writes the records and links again. The second link must leave code, constant
+data and initialised data where the first put them, and the records computed from it must
+be the same. A machine whose code the analysis cannot follow, or whose blob is larger than
+the arena, has no blob and runs from DDR, as without the capability; the compile report
+(`analysis/compile-report.json`, `l2_loader`) names each one and why.
+
+What it saves: **not measured.** The simulator has no cache and no DDR model, so it cannot
+show the gain. An earlier version of this loader, without the copied tables, ran in builds
+outside this repository; its figures are not reported here. A device A/B (the same roster
+with and without it, profiling on) is the measurement.
+
+What it costs: MODULE_COST
+
+What it risks: the loader writes into the arena and stores vtable words while the project
+plays. A missing flush, or a word stored before its copy is complete, would run stale
+code; the order is tested on the host and the code runs on the simulator, but only a
+device shows a cache mistake. Stock's debug log lives in DDR instead of L2. A machine
+switch during playback costs the background task a copy of its blob (at most the arena's
+64,512 bytes).
+
+Tests: `test_l2_loader.py`: the records and the blob layout; the profile's ring moves and
+hooks against stock's bytes, and that no other 64-bit immediate in stock names the ring;
+the arena's pages; the state machine on the host (`tests/fixtures/l2_loader.cpp`: random
+switches with machines alive, evictions, drains, reconcile, re-adoption; after every step
+no word names an incomplete or unflushed copy and nothing is written outside the arena or
+into a draining copy); and on the BF707 Functional-Sim (needs CCES, so CI skips it) the
+device code with five synthetic machines in both board roles: a load runs the copy and its
+copied table after the DDR original is made wrong; a switch puts the old word back and
+waits two flips; the tick's reconcile; the GUI board ignoring all but the benchmark's
+synchronous load, which evicts and completes its drain without flips. `test_l2_escape.py`:
+the table proof's accepted and refused patterns. Off means off: `test_off_path_code.py`
+removes it with the others.

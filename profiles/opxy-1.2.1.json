@@ -242,6 +242,13 @@
     ],
     "telemetry": [
       "audioTransport"
+    ],
+    "l2_loader": [
+      "l2_loader"
+    ],
+    "audio_tick": [
+      "audioTransport",
+      "l2_loader"
     ]
   },
   "patches": [
@@ -1119,14 +1126,18 @@
     },
     {
       "kind": "hook",
-      "name": "Audio transport: the audio processor's background service, after stock's",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
       "before": "00de4d8d106a0000",
       "symbol": "sdk_telemetry_tick",
-      "service": "telemetry",
-      "call": true
+      "service": "audio_tick",
+      "call": true,
+      "symbols": {
+        "l2_loader": "sdk_l2_tick_hook",
+        "telemetry": "sdk_telemetry_tick"
+      }
     },
     {
       "kind": "hook",
@@ -2873,6 +2884,116 @@
       "symbol": "sdk_sample_studio_frame",
       "call": false,
       "service": "sample_studio"
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba0e8",
+      "file_offset": "0xf1324",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba1b8",
+      "file_offset": "0xf13f4",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba90c",
+      "file_offset": "0xf1b48",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba992",
+      "file_offset": "0xf1bce",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba9a6",
+      "file_offset": "0xf1be2",
+      "length": 8,
+      "before": "01da0208f44c0000",
+      "after": "01da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc1a",
+      "file_offset": "0x104e56",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc40",
+      "file_offset": "0x104e7c",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8d5aed16",
+      "file_offset": "0x1e5f6e",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: stock's engine-change function (the DSP's one writer of the track engine words), before it stores",
+      "address": "0x8d50e740",
+      "file_offset": "0x14599c",
+      "length": 6,
+      "before": "00e80000f405",
+      "symbol": "sdk_l2_change_hook",
+      "service": "l2_loader",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: the benchmark's note-on call, after its timing-record reset: the case's loader status (profiling builds)",
+      "address": "0x8d57c9ea",
+      "file_offset": "0x1b3c46",
+      "length": 4,
+      "before": "fce3198f",
+      "symbol": "sdk_l2_note_hook",
+      "service": "l2_loader",
+      "call": true
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

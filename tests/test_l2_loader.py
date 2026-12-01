@@ -1,0 +1,490 @@
+"""The l2_loader capability (docs/cpu-capabilities.md#l2_loader): its build side (tooling/l2_loader.py, l2_hot.py),
+its profile edits against stock, its state machine on the host (tests/fixtures/l2_loader.cpp) and its device code
+on the BF707 simulator in both board roles (tests/fixtures/l2_loader_sim)."""
+import copy
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from test_divide import blackfin_compiler
+from test_sample_services import HOST_CXX
+from tooling import extensions, l2_loader, pipeline
+from tooling.formats import elf32, ldr
+from tooling.pipeline import config, document
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
+SIM = ROOT / 'tests/fixtures/l2_loader_sim'
+CCES = Path(os.environ.get('OPXY_TEST_CCES') or r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
+HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+MODULE = 0x8d0d0380
+
+MAP = """
+.text           0x000000008d0d0380   0x14c1e4
+ *(.text .text.*)
+ .text          0x000000008d0d0380       0x40 sdk/startup.o
+                0x000000008d0d0380                sdk_startup
+ .text._ZN3foo6renderEv
+                0x000000008d0d03c0      0x120 foo/voice.o
+                0x000000008d0d03c0                _ZN3foo6renderEv
+ .text._ZN3foo4stepEv
+                0x000000008d0d04e0       0x80 foo/voice.o
+ *fill*         0x000000008d0d0560        0x4
+ .text.cachehot.native
+                0x000000008d0d0564       0x10 foo/native.o
+"""
+
+
+class Records(unittest.TestCase):
+    def test_map(self):
+        found = l2_loader.input_sections(MAP)
+        self.assertEqual(found[('sdk/startup.o', '.text')], (0x8d0d0380, 0x40))
+        self.assertEqual(found[('foo/voice.o', '.text._ZN3foo6renderEv')], (0x8d0d03c0, 0x120))
+        self.assertEqual(found[('foo/voice.o', '.text._ZN3foo4stepEv')], (0x8d0d04e0, 0x80))
+        self.assertEqual(found[('foo/native.o', '.text.cachehot.native')], (0x8d0d0564, 0x10))
+        self.assertEqual(len(found), 4)
+
+    def test_layout_merges_neighbours_and_keeps_line_offsets(self):
+        runs, size = l2_loader.layout([(0x1004, 0x20, 'a', 1), (0x1030, 0x10, 'a', 2), (0x2010, 0x40, 'b', 1)])
+        self.assertEqual(runs, [(0x1004, 0x1040, 4), (0x2010, 0x2050, 0x50)])
+        self.assertEqual(size, 0x90)
+        for start, _end, offset in runs:
+            self.assertEqual(start % l2_loader.ALIGN, offset % l2_loader.ALIGN)
+        self.assertEqual(l2_loader.blob_offset(runs, 0x1030), 0x30)
+        self.assertEqual(l2_loader.blob_offset(runs, 0x2048), 0x88)
+        self.assertIsNone(l2_loader.blob_offset(runs, 0x1800))
+
+    def test_pcrel24(self):
+        # CALL +10 bytes is `00 e3 05 00` (bfin-elf-as/ld); JUMP.L -4 is `ff e2 fe ff`.
+        self.assertEqual(l2_loader.pcrel24(0xe3ff, 10), (0xe300, 0x0005))
+        self.assertEqual(l2_loader.pcrel24(0xe200, -4), (0xe2ff, 0xfffe))
+        self.assertEqual(l2_loader.pcrel24(0xe3ab, 0x2fffe), (0xe301, 0x7fff))
+
+    def test_apply_is_position_independent(self):
+        record = dict(bytes=64, segments=[(0x8d000000, 8, 0), (0x8d100000, 4, 32)], patches=[(2, 0xbeef), (40, 0x1234)])
+        out = l2_loader.apply([b'\x01\x02\x03\x04\x05\x06\x07\x08', b'\x09\x0a\x0b\x0c'], record)
+        self.assertEqual(out[:8], b'\x01\x02\xef\xbe\x05\x06\x07\x08')
+        self.assertEqual(out[32:36], b'\x09\x0a\x0b\x0c')
+        self.assertEqual(out[40:42], b'\x34\x12')
+        self.assertEqual(len(out), 64)
+
+    def test_table_addresses_follow_the_arena_address(self):
+        # A copied table's address pair (l2_loader.hpp Address): the blob's arena address plus the table byte's offset.
+        record = dict(bytes=64, segments=[(0x8d000000, 8, 0), (0x8d300040, 4, 32)], patches=[],
+                      addresses=[(0, 0, 34), (4, 1, 34)])
+        out = l2_loader.apply([bytes(8), b'\x09\x0a\x0b\x0c'], record, at=0x08025020)
+        self.assertEqual(struct.unpack_from('<H', out, 0)[0], (0x08025020 + 34) & 0xffff)
+        self.assertEqual(struct.unpack_from('<H', out, 4)[0], (0x08025020 + 34) >> 16)
+        self.assertEqual(out[32:36], b'\x09\x0a\x0b\x0c')
+
+    def test_tables_only_while_the_blob_fits(self):
+        tables = [(0x8d300004, 4000, 'o', 'big'), (0x8d310010, 100, 'o', 'a'), (0x8d320000, 200, 'o', 'b')]
+        # Everything fits: address order, each keeping its address modulo 32, after the code.
+        placed, left = l2_loader.place_tables(tables, [0, 1, 2], 1000, 8192)
+        self.assertEqual(left, set())
+        self.assertEqual([k for k, _ in placed], [0, 1, 2])
+        for k, at in placed:
+            self.assertEqual(at % 32, tables[k][0] % 32)
+            self.assertGreaterEqual(at, 1000)
+        ends = [at + tables[k][1] for k, at in placed]
+        self.assertTrue(all(placed[n + 1][1] >= ends[n] for n in range(len(placed) - 1)))
+        # Too big with all of them: the small ones are copied, the big one stays in DDR, the blob fits.
+        placed, left = l2_loader.place_tables(tables, [0, 1, 2], 1000, 2048)
+        self.assertEqual(left, {0})
+        self.assertEqual(sorted(k for k, _ in placed), [1, 2])
+        self.assertLessEqual(max(-(-(at + tables[k][1]) // 32) * 32 for k, at in placed), 2048)
+        # Code alone at the limit: no table, the code still makes a blob.
+        self.assertEqual(l2_loader.place_tables(tables, [0, 1, 2], 2048, 2048), ([], {0, 1, 2}))
+        self.assertEqual(l2_loader.place_tables(tables, [0, 1, 2], 1000, None)[1], set())
+
+    def test_records_size_and_layout(self):
+        blobs = [dict(owner='a', number=52, cls=0, bytes=96, segments=[(0x8d000000, 40, 0), (0x8d100000, 8, 64)],
+                      entries=[(0x8d200008, 0x8d000004, 4)], patches=[(10, 1), (12, 2), (40, 3)],
+                      addresses=[(20, 0, 66), (24, 1, 66)]),
+                 dict(owner='b', number=23, cls=1, bytes=32, segments=[(0x8d000100, 20, 0)],
+                      entries=[(0x8d200110, 0x8d000100, 0)], patches=[], addresses=[])]
+        text = l2_loader.records_text(blobs)
+        longs = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.long'))
+        shorts = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.short'))
+        self.assertEqual(4 * longs + 2 * shorts, l2_loader.records_bytes(blobs))
+        self.assertIn('.Ladr0, 0, 0, 0', text)
+        # A segment record is 8 bytes (l2_loader.hpp Segment: u32 source, u16 bytes, u16 offset).
+        self.assertIn('    .long 0x8d100000\n    .short 8, 64', text)
+        self.assertEqual(l2_loader.records_bytes(blobs) -
+                         l2_loader.records_bytes([dict(b, segments=[]) for b in blobs]), 8 * 3)
+        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        self.assertIn('struct Segment { u32 source; u16 bytes, offset; };', header)
+        self.assertIn('const u32 kRanges = 1;', header)
+        with self.assertRaises(ValueError):
+            l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 0x10000, 0)])])
+        # bfin-elf-as reads `.align n` as n bytes: the records' words need 4.
+        self.assertNotIn('.align 2', text)
+        self.assertEqual(text.count('.align 4'), 1 + len(blobs))
+        # The empty table (the first link's) is the count and the arena.
+        self.assertEqual(l2_loader.records_bytes([]), 4 + 8)
+        self.assertIn(f'    .long {l2_loader.ARENA_START:#x}, {l2_loader.ARENA_END - l2_loader.ARENA_START}',
+                      l2_loader.records_text([]))
+
+    def test_no_machine_names(self):
+        # Generic: every machine is served by what the link shows, none by name.
+        for name in ('l2_loader.py', 'l2_hot.py', 'l2_escape.py'):
+            source = (ROOT / 'tooling' / name).read_text(encoding='utf-8')
+            for machine in ('timestretch', 'macroosc', 'karplus', 'wavetable'):
+                self.assertNotIn(machine, source.lower(), name)
+
+
+class Profile(unittest.TestCase):
+    def test_ring_moves_and_hooks(self):
+        profile = config()
+        l2_loader.check_profile(profile)
+        moves = [p for p in profile['patches'] if p.get('service') == l2_loader.SERVICE and p['kind'] == 'limit']
+        self.assertEqual([int(p['address'], 16) for p in moves], list(l2_loader.RING_SITES))
+        # The arena lies inside the ring, keeping a guard each side; the ring's home inside the module reservation,
+        # below stock's relocated tables, at the ring's address modulo a cache line.
+        self.assertTrue(l2_loader.RING[0] < l2_loader.ARENA_START < l2_loader.ARENA_END < l2_loader.RING[1])
+        self.assertEqual(l2_loader.ARENA_START % 32, 0)
+        self.assertLessEqual(l2_loader.RING_HOME + l2_loader.RING_BYTES,
+                             profile['module_base'] + profile['reserved_bytes'] - profile['table_bytes'])
+        # Each edit changes the immediate only; anything else is refused.
+        for change in (lambda p: p.update(length=4), lambda p: p.update(after=p['after'][:-4] + 'ffff'),
+                       lambda p: p.pop('build'), lambda p: p.update(address='0x8c0ba0ea')):
+            bad = copy.deepcopy(profile)
+            change([p for p in bad['patches'] if p.get('service') == l2_loader.SERVICE and p['kind'] == 'limit'][0])
+            with self.assertRaises(ValueError):
+                l2_loader.check_profile(bad)
+
+    def test_protected_code_admits_only_the_ring_moves(self):
+        profile = config()
+        moves = [p for p in profile['patches'] if p.get('service') == l2_loader.SERVICE and p['kind'] == 'limit']
+        self.assertTrue(all(pipeline.reviewed_protected_edit(p) for p in moves))
+        inside = [p for p in moves if any(lo <= int(p['address'], 16) < hi for lo, hi in pipeline.PROTECTED)]
+        self.assertEqual(len(inside), 7)
+        for change in ({'service': 'telemetry'}, {'build': False}, {'kind': 'text'}, {'address': '0x8c0ba0ec'}):
+            self.assertFalse(pipeline.reviewed_protected_edit(dict(moves[0], **change)))
+
+    def test_capability_is_native_only_and_outside_the_cpu_extension(self):
+        registry = document(ROOT / 'profiles/extensions.json')['capabilities']
+        self.assertEqual(registry['l2_loader'], {'build': True, 'native': True})
+        self.assertIn('l2_loader', extensions.native_capabilities())
+        self.assertNotIn('l2_loader', document(ROOT / 'extensions/cpu/extension.json')['capabilities'])
+        kit = (ROOT / 'tooling/browser_kit.py').read_text(encoding='utf-8')
+        self.assertIn('extensions.native_capabilities()', kit)
+
+    def test_tick_shares_the_background_site(self):
+        profile = config()
+        tick = [p for p in profile['patches'] if p['address'] == '0x8c0ba4f4']
+        self.assertEqual(len(tick), 1)
+        self.assertEqual(tick[0]['service'], 'audio_tick')
+        self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
+        hooks = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
+        body = hooks[hooks.index('sdk_l2_tick_hook:'):]
+        # Stock's work (or the transport's handler) first, then the loader's tick.
+        self.assertLess(body.index('CALL sdk_l2_tick_next;'), body.index('CALL sdk_l2_tick;'))
+        native = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        self.assertIn("L2_TICK_NEXT = 'sdk_l2_tick_next'", native)
+
+    def test_case_status_hook(self):
+        profile = config()
+        hook = [p for p in profile['patches'] if p.get('symbol') == 'sdk_l2_note_hook']
+        self.assertEqual(len(hook), 1)
+        hook = hook[0]
+        self.assertEqual((hook['address'], hook['length'], hook['before'], hook['call'], hook['service']),
+                         ('0x8d57c9ea', 4, 'fce3198f', True, 'l2_loader'))
+        h0, h1 = struct.unpack('<HH', bytes.fromhex(hook['before']))
+        offset = ((h0 & 0xff) << 16) | h1
+        offset -= (1 << 24) if offset & 0x800000 else 0
+        self.assertEqual(int(hook['address'], 16) + 2 * offset, 0x8d50e81c)
+        source = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
+        body = source[source.index('sdk_l2_note_hook:'):]
+        self.assertIn('P1.L = 0xe81c;', body)
+        self.assertIn('P1.H = 0x8d50;', body)
+        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }', loader)
+        self.assertIn('if (gui && from != kBenchmarkCall) return;', loader)
+        self.assertIn('if (post && gui) { sdk_l2_state.pending = 0; post = false; }', loader)
+
+    def test_flush_comes_before_the_words(self):
+        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        flush = header.index('p.flush(at, at + b.bytes);')
+        self.assertLess(flush, header.index('p.store(', flush))
+        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        body = loader[loader.index('void flush(u32 first, u32 end) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
+        self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");'))
+
+    def test_unchanged_requests_post_nothing(self):
+        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        body = header[header.index('inline bool request('):]
+        self.assertLess(body.index('if (unchanged(s, t, slot, number))'), body.index('s.generation = s.generation + 1;'))
+
+
+@unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied')
+class Stock(unittest.TestCase):
+    def setUp(self):
+        self.image = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+
+    def bytes_at(self, address, count):
+        for b in ldr(self.image):
+            if b['count'] and not b['fill'] and b['target'] <= address and address + count <= b['target'] + b['count']:
+                at = b['offset'] + 16 + address - b['target']
+                return self.image[at:at + count]
+        raise AssertionError(f'No stock bytes at {address:#x}')
+
+    def test_the_profile_edits_are_the_ring_sites(self):
+        moves = [p for p in config()['patches'] if p.get('service') == l2_loader.SERVICE and p['kind'] == 'limit']
+        expected = l2_loader.ring_edits(self.bytes_at)
+        self.assertEqual([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in moves],
+                         expected)
+
+    def test_only_the_eight_sites_name_the_ring(self):
+        hits = l2_loader.scan(self.image, [l2_loader.RING])
+        # The 64-bit instructions (first halfword 0xd800-0xdfff) whose immediate names any byte of the ring: the eight
+        # sites, each loading its start. (Other halfword pairs that read as such a value are not immediates.)
+        wide = [(a, v) for kind, a, v in hits if kind == 'Q' and
+                struct.unpack('<H', self.bytes_at(a - 2, 2))[0] & 0xf800 == 0xd800]
+        self.assertEqual(sorted(a for a, _v in wide), [s + 2 for s in l2_loader.RING_SITES])
+        self.assertTrue(all(v == l2_loader.RING[0] for _a, v in wide))
+        self.assertFalse([h for h in hits if h[0] == 'S'])
+        # No data word holds its start (the data words inside its range are its neighbours' contents).
+        self.assertFalse([h for h in hits if h[0] == 'W' and h[2] == l2_loader.RING[0]])
+
+    def test_the_arena_is_cacheable_on_both_sides(self):
+        pages = l2_loader.check_pages(self.image)
+        self.assertTrue(pages['data'] and pages['instruction'])
+
+    def test_the_hooks_replace_stock_instructions(self):
+        for p in config()['patches']:
+            if p.get('service') == l2_loader.SERVICE and p['kind'] == 'hook':
+                self.assertEqual(self.bytes_at(int(p['address'], 16), p['length']).hex(), p['before'])
+
+
+class Loader(unittest.TestCase):
+    def test_state_machine(self):
+        # The loader's state-machine test: a missing compiler is a failure, not a skip.
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX (the on-chip loader state '
+                                  'machine test cannot run, and must not be reported as passed)')
+        with tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
+            binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(PLATFORM),
+                       str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            # About 35 s on the release host.
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertTrue(result.stdout.startswith('ok'), result.stdout)
+            self.assertIn('re-adoption ok:', result.stdout)
+
+
+class Build(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_COMPILER'), 'needs the pinned Blackfin tools (set OPXY_TEST_COMPILER)')
+    def test_a_build_with_it_serves_every_machine_it_can(self):
+        """sdk.py compile of a synth and an effect with a settings extension naming l2_loader: both get a blob from
+        the two links, the records are the module's last initialised data, and the module ends below the ring."""
+        import json
+        import shutil
+        import sys
+        home = Path(os.environ['OPXY_TEST_COMPILER'])
+        with tempfile.TemporaryDirectory(prefix='l2-loader-build-') as work:
+            work = Path(work)
+            for name in ('probesynth', 'probefx'):
+                shutil.copytree(ROOT / 'tests/fixtures/machines' / name, work / name)
+            (work / 'loader').mkdir()
+            (work / 'loader/extension.json').write_text(json.dumps({
+                'id': 'loader', 'name': 'On-chip loader', 'description': 'Runs selected machines from on-chip L2.',
+                'claims': [], 'actions': [], 'capabilities': ['l2_loader']}), encoding='utf-8')
+            out = work / 'out'
+            command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
+                       '--compiler', str(home), '--out', str(out), '--overwrite', '--profiling', 'on',
+                       '--machine', str(work / 'probesynth'), '--machine', str(work / 'probefx'),
+                       '--extension', str(work / 'loader')]
+            run = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=1800, **HIDDEN)
+            self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr[-4000:])
+            report = json.loads(next(out.rglob('compile-report.json')).read_text(encoding='utf-8'))
+            loader = report['l2_loader']
+            self.assertEqual(sorted(b['owner'] for b in loader['blobs']), ['probefx', 'probesynth'], loader['left'])
+            for b in loader['blobs']:
+                self.assertLessEqual(b['bytes'], l2_loader.ARENA_END - l2_loader.ARENA_START)
+                self.assertGreater(b['entries'], 0)
+            sections, symbols = elf32(next(out.rglob('module.elf')).read_bytes())
+            table = symbols[l2_loader.TABLE]['value']
+            data = sections['.data']
+            self.assertEqual(table + loader['records_bytes'], data['address'] + data['size'])
+            self.assertEqual(int(loader['records_address'], 16), table)
+            self.assertEqual(symbols['sdk_l2_report']['value'], 1)
+            end = max(s['address'] + s['size'] for s in sections.values() if s['flags'] & 2)
+            self.assertLessEqual(end, l2_loader.RING_HOME)
+
+
+# ------------------------------------------------------------------------------------------------- the simulator
+MACHINES = (('blob_a', 40, 0), ('blob_b', 41, 0), ('blob_e', 72, 1), ('blob_c', 42, 0), ('blob_d', 43, 0))
+VALUES = {'blob_a': 0x1234, 'blob_b': 0x0100, 'blob_e': 0x0777, 'blob_c': 0x0c00, 'blob_d': 0x0d00}
+
+
+def sim_blobs(sections, symbols):
+    """The probe's five blobs as tooling/l2_loader.py lays them out (layout, blob_offset): each function and its
+    table, the vtable word, and the table's address pair (the P0.L and P0.H immediates) as address records."""
+    text = sections['.text']
+    out = []
+    for name, number, cls in MACHINES:
+        code, table = symbols[name], symbols[name + '_table']
+        # P0.L = table; P0.H = table: each immediate is the instruction's second halfword.
+        at = code['value'] - text['address']
+        low, high = struct.unpack_from('<H', text['data'], at + 2)[0], struct.unpack_from('<H', text['data'], at + 6)[0]
+        assert (high << 16 | low) == table['value'], name
+        runs, size = l2_loader.layout(sorted([(code['value'], code['size'], 'probe', 0),
+                                              (table['value'], table['size'], 'probe', 1)]))
+        target = l2_loader.blob_offset(runs, table['value'])
+        out.append(dict(owner=name, number=number, cls=cls, bytes=-(-size // 32) * 32,
+                        segments=[(start, end - start, offset) for start, end, offset in runs],
+                        entries=[(symbols[name + '_word']['value'], code['value'],
+                                  l2_loader.blob_offset(runs, code['value']))],
+                        patches=[], addresses=[(l2_loader.blob_offset(runs, code['value'] + 2), 0, target),
+                                               (l2_loader.blob_offset(runs, code['value'] + 6), 1, target)]))
+    return out
+
+
+def run_simulator(out=None):
+    """Build the probe (tests/fixtures/l2_loader_sim) with the records for its blobs and run it; returns its words."""
+    compiler = blackfin_compiler()
+
+    def tool(name):
+        return compiler.with_name('bfin-elf-' + name + compiler.suffix)
+    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+             '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
+             '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
+             '-ffunction-sections', '-fdata-sections']
+    with tempfile.TemporaryDirectory(prefix='l2-loader-sim-') as scratch:
+        folder = Path(out or scratch)
+        folder.mkdir(parents=True, exist_ok=True)
+
+        def run(command, timeout=600):
+            r = subprocess.run([str(c) for c in command], cwd=folder, capture_output=True, timeout=timeout, **HIDDEN)
+            if r.returncode:
+                raise AssertionError(f'{command[0]} failed:\n' + (r.stdout + r.stderr).decode(errors='replace')[-3000:])
+            return r.stdout + r.stderr
+
+        for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'l2_loader.cpp', 'loader')):
+            run([compiler, *flags, f'-I{PLATFORM}', '-S', source, '-o', obj + '.gs'])
+            run([tool('as'), '-mcpu=bf707', obj + '.gs', '-o', obj + '.o'])
+        run([tool('as'), '-mcpu=bf707', SIM / 'blobs.s', '-o', 'blobs.o'])
+        (folder / 'native.ld').write_text(
+            f'OUTPUT_ARCH(bfin)\nENTRY(sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
+            '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) '
+            '. = ALIGN(4); __sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')
+        libgcc = next(compiler.parent.parent.glob('lib/gcc/bfin-elf/*/libgcc.a'))
+
+        def link(blobs):
+            (folder / 'records.s').write_text(l2_loader.records_text(blobs), encoding='utf-8', newline='\n')
+            run([tool('as'), '-mcpu=bf707', 'records.s', '-o', 'records.o'])
+            run([tool('ld'), '--gc-sections', '--defsym=sdk_l2_report=1', '-T', 'native.ld', '-o', 'native.elf',
+                 'probe.o', 'loader.o', 'blobs.o', libgcc, 'records.o'])
+            return elf32((folder / 'native.elf').read_bytes())
+        # Two links, as a build does (tooling/native.py l2_loader_step): the records last, nothing else moves.
+        sections, symbols = link([])
+        blobs = sim_blobs(sections, symbols)
+        sections2, symbols2 = link(blobs)
+        for name, _n, _c in MACHINES:
+            for s in (name, name + '_table', name + '_word'):
+                assert symbols[s]['value'] == symbols2[s]['value'], s
+        run([tool('objcopy'), '-O', 'binary', 'native.elf', 'native.bin'])
+        entry = symbols2['sim_probe']['value']
+        blob = (folder / 'native.bin').read_bytes()
+        blob += b'\0' * (-len(blob) % 4)
+        (folder / 'native_pad.bin').write_bytes(blob)
+        # The simulator resets to 0x11a00000: P0 = 0x080a0000; JUMP (P0), the CCES runtime's start.
+        (folder / 'reset.bin').write_bytes(bytes.fromhex('08e1000048e10a08500000000000'))
+        (folder / 'code.s').write_text('\n'.join([
+            '.section candidate;', '.global _candidate;', '_candidate:', '.INC/BINARY "native_pad.bin";',
+            '.section reset_jump;', '.global _reset_jump;', '_reset_jump:', '.INC/BINARY "reset.bin";']) + '\n')
+        mem = [f'MEM_CANDIDATE {{START({MODULE:#010x}) END(0x8d4d037f) TYPE(RAM) WIDTH(8)}}',
+               'MEM_RESET_JUMP {START(0x11a00000) END(0x11a0000f) TYPE(RAM) WIDTH(8)}']
+        sec = ['candidate {INPUT_SECTIONS($OBJECTS(candidate))}>MEM_CANDIDATE',
+               'reset_jump {INPUT_SECTIONS($OBJECTS(reset_jump))}>MEM_RESET_JUMP']
+        (folder / 'probe.c').write_text(
+            '#include <stdio.h>\nstatic unsigned a[256];\nint main(){*(volatile unsigned*)0x1FC00004&=~2u;asm("ssync;");'
+            '*(volatile unsigned*)0x1FC01004&=~2u;asm("csync;");unsigned n=((unsigned(*)(unsigned*))' + hex(entry) +
+            ')(a),i;puts("L2_BEGIN");for(i=0;i<n;++i)printf("%08x\\n",a[i]);puts("L2_END");return 0;}\n')
+        # The CCES runtime moves out of L1, the arena's L2 and the stock DDR words the probe sets.
+        ldf = (CCES / 'Blackfin/ldf/ADSP-BF707.ldf').read_text()
+        ldf = re.sub(r'^\s*MEM_L1_\w+\s*\{[^}]*\}\s*$', '', ldf, flags=re.M)
+        for old, new in (('START(0x08002000)', 'START(0x080a0000)'),
+                         ('START(0x84000000) END(0x85FFFFFF)', 'START(0x87000000) END(0x873FFFFF)'),
+                         ('START(0x86000000) END(0x87FFFFFF)', 'START(0x87400000) END(0x877FFFFF)'),
+                         ('#define START_ADDR 0x11A00000', '#define START_ADDR 0x080A0000'),
+                         ('MEMORY {', 'MEMORY {\n' + '\n'.join(mem) + '\n'),
+                         ('  SECTIONS {', '  SECTIONS {\n' + '\n'.join(sec) + '\n')):
+            assert old in ldf, old
+            ldf = ldf.replace(old, new, 1)
+        ldf = re.sub(r'>\s*MEM_L1_\w+', '>MEM_L2_SRAM', ldf)
+        (folder / 'probe.ldf').write_text(ldf)
+        run([CCES / 'ccblkfn.exe', '-proc', 'ADSP-BF707', '-si-revision', '1.0', 'probe.c', 'code.s', '-T', 'probe.ldf',
+             '-o', 'probe.dxe'], timeout=900)
+        r = subprocess.run([str(CCES / 'System/chipfactory.exe'), '-proc', 'ADSP-BF707', '-sim-type', 'Functional-Sim',
+                            '-bound-exe-time', '4000000000', '-exit-value', 'probe.dxe'],
+                           cwd=folder, capture_output=True, timeout=3600, **HIDDEN)
+        log = r.stdout + r.stderr
+        found = re.search(rb'L2_BEGIN\s+(.*?)L2_END', log, re.S)
+        if not found:
+            raise AssertionError('No probe output:\n' + log.decode(errors='replace')[-2000:])
+        return [int(v, 16) for v in found[1].split()], blobs, symbols2
+
+
+def encoded(value):
+    # l2_loader.cpp put: the fewest cycles that encode to `value` in a benchmark report.
+    return (value * 580352 + 65534) // 65535
+
+
+class Simulator(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
+                         'Needs the Blackfin compiler and CCES')
+    def test_both_board_roles_on_the_bf707_simulator(self):
+        words, blobs, symbols = run_simulator()
+        self.assertEqual(words[0], 0xf2000001)
+        v = words[1:]
+        self.assertEqual(len(v), 28)
+        arena = lambda word: l2_loader.ARENA_START <= word < l2_loader.ARENA_END
+        a, c = symbols['blob_a']['value'], symbols['blob_c']['value']
+        # The DSP board: a request posts one job; the job loads; the word names the copy; the copy runs with its
+        # copied table after the DDR original is made wrong.
+        self.assertEqual(v[0], 3 + VALUES['blob_a'])
+        self.assertEqual(v[1], 1)
+        self.assertTrue(arena(v[3]), hex(v[3]))
+        self.assertEqual(v[3] % 32, a % 32)
+        self.assertEqual(v[4], 3 + VALUES['blob_a'])
+        # A switch: the old machine's word goes back to DDR, two block flips pass before its space is reused.
+        self.assertGreaterEqual(v[5], 2)
+        self.assertEqual(v[6], a)
+        self.assertEqual(v[7], 3)
+        self.assertTrue(arena(v[8]))
+        self.assertEqual(v[9], 10 + VALUES['blob_b'])
+        # A send effect.
+        self.assertTrue(arena(v[10]))
+        self.assertEqual(v[11], 5 + VALUES['blob_e'])
+        # The tick's reconcile: a difference on two ticks in a row requests it, one job.
+        self.assertEqual((v[12], v[13], v[14]), (0, 42, 1))
+        self.assertTrue(arena(v[15]))
+        # The GUI board: other requests and the tick change nothing; the benchmark's synchronous load posts nothing,
+        # evicts what does not leave room (drain completed without flips: forced) and runs the copy.
+        self.assertEqual((v[16], v[17], v[18]), (0, 0, 0))
+        self.assertTrue(arena(v[19]))
+        self.assertEqual(v[20], c)
+        self.assertGreaterEqual(v[21], 1)
+        self.assertEqual(v[22], 7 + VALUES['blob_d'])
+        # Its status in the benchmark report: from the arena, on the GUI board (role + 1), one note call.
+        self.assertEqual((v[23], v[24], v[25]), (encoded(1), encoded(2), encoded(1)))
+        self.assertEqual(v[26], 5)
+        self.assertEqual(v[27], 2)
+        # No two loaded copies overlap (d's arena range against b's and e's).
+        loaded = {'blob_b': v[8], 'blob_e': v[10], 'blob_d': v[19]}
+        spans = sorted((loaded[b['owner']] - b['entries'][0][2], b['bytes']) for b in blobs if b['owner'] in loaded)
+        self.assertTrue(all(spans[k][0] + spans[k][1] <= spans[k + 1][0] for k in range(len(spans) - 1)), spans)
+
+
+if __name__ == '__main__':
+    unittest.main()

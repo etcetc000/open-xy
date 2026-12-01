@@ -433,7 +433,7 @@ test('a pack machine is refused where the site records a hooked service but lack
     const {base, pack} = await kindsFixture();
     pack.machines[2].features = ['trackControl', 'auxTrack', 'audioTransport'];
     pack.machines[0].features = ['deviceIdentity'];
-    await withServices(base, ['telemetry', 'device_identity', 'parameter_receive']);
+    await withServices(base, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive']);
     const handlers = new Set(base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
       .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]));
     assert.ok(handlers.size > 0, service);
@@ -461,12 +461,12 @@ test('pack machines with audio snapshots, the device identity or a drawn player 
     preview:{wasm:'', sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', graphics:{},
       defaults:Array(4).fill(0), player:true}});
   await assert.rejects(importMachinePack(base, pack), /needs the (telemetry|device_identity|parameter_receive) service/);
-  for (const [service, id] of [['telemetry', 'third'], ['device_identity', 'custom'], ['parameter_receive', 'custom']]) {
+  for (const [service, id] of [['telemetry', 'third'], ['audio_tick', 'third'], ['device_identity', 'custom'], ['parameter_receive', 'custom']]) {
     const {base:site} = await kindsFixture();
-    await withServices(site, ['telemetry', 'device_identity', 'parameter_receive'].filter(s => s !== service));
+    await withServices(site, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive'].filter(s => s !== service));
     await assert.rejects(importMachinePack(site, pack), new RegExp(`needs the ${service} service`), service);
   }
-  await withServices(base, ['telemetry', 'device_identity', 'parameter_receive']);
+  await withServices(base, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive']);
   const candidate = await importMachinePack(base, pack);
   assert.deepEqual(candidate.machines.map(m => m.id), ['a', 'custom', 'another', 'third', 'fourth']);
   // A player's preview is a drawn page's, with its artwork; only a player's is marked one.

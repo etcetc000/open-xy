@@ -188,6 +188,11 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
+    # The on-chip loader's records are planned from the linked module (tooling/l2_loader.py), which the browser's
+    # linker does not do yet (docs/cpu-capabilities.md#l2_loader).
+    native = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.native_capabilities()))
+    require(not native, 'These capabilities plan machine code from the linked module, which the browser builder '
+                        'cannot do yet; build with sdk.py build, or leave them out of the extension: ' + ', '.join(native))
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):

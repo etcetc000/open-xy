@@ -82,7 +82,9 @@ def capabilities():
     chooses the source of the SDK units it names (tooling/native.py UNIT_SOURCES); no stock
     byte depends on it. A hook build capability whose service also changes the code generated
     for every machine (idle: the voice and effect adapters) says so with `"adapters": true`:
-    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities)."""
+    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities). A hook build capability
+    whose build plans code after the link (l2_loader: its records come from the linked module, tooling/l2_loader.py)
+    says so with `"native": true`: a browser kit refuses it too (native_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
@@ -104,7 +106,8 @@ def capabilities():
         if capability.get('build') is not None:
             # Hooks, and fixed bytes each marked as the build's (the profile's own record
             # that the edit is a build capability's); no setting.
-            require(capability in ({'build': True}, {'build': True, 'adapters': True}) and edits and
+            require(capability in ({'build': True}, {'build': True, 'adapters': True}, {'build': True, 'native': True})
+                    and edits and
                     all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
                     'Invalid build capability: ' + name)
@@ -146,6 +149,12 @@ def adapter_capabilities():
     """The registry's build capabilities that change the code generated for every machine
     (`"adapters": true`, idle): a browser kit cannot carry them (tooling/browser_kit.py)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('adapters'))
+
+
+def native_capabilities():
+    """The registry's build capabilities whose build plans code after the link (`"native": true`, l2_loader):
+    only `sdk.py build` makes them; a browser kit cannot carry them (tooling/browser_kit.py)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('native'))
 
 
 def unit_capabilities():

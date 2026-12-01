@@ -2,10 +2,11 @@
 with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
-(CPU_CAPABILITIES: the ones extensions/cpu names, and the deprecated idle) add: their registry entries (profiles/extensions.json), their firmware profile services and
+(CPU_CAPABILITIES: the ones extensions/cpu names, the deprecated idle and the native-only l2_loader) add: their registry entries (profiles/extensions.json), their firmware profile services and
 edits (profiles/opxy-1.2.1.json), the SDK units of their services and the sources a unit capability chooses, the
-template placeholders their code generation fills (@IDLE_*@), and the two places tooling/native.py names them
-(UNIT_SOURCES, the load governor's profile check). Each removal must find what it removes, so a change to the
+template placeholders their code generation fills (@IDLE_*@), the places tooling/native.py names them
+(UNIT_SOURCES, the load governor's and the on-chip loader's profile checks) and the on-chip loader's entry in the
+shared background-service site (audio_tick). Each removal must find what it removes, so a change to the
 capabilities that this copy no longer matches fails here, naming the step, rather than passing unseen.
 
 Each collection below is compiled and linked with `sdk.py compile` (pinned Blackfin tools) from both trees, with
@@ -49,9 +50,12 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 
 
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
-# (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
+# (docs/cpu-capabilities.md#idle) but its code is still the SDK's; l2_loader, which only `sdk.py build` makes
+# (docs/cpu-capabilities.md#l2_loader), is not in it yet.
 CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                    'fast_helpers')
+                    'fast_helpers', 'l2_loader')
+# The capabilities a collection selects with a settings extension of its own: not in extensions/cpu.
+OUTSIDE_CPU_EXTENSION = ('idle', 'l2_loader')
 
 
 def cpu_capabilities(root):
@@ -85,6 +89,11 @@ def without_capabilities(root, target):
     profile['patches'] = [p for p in profile['patches'] if p.get('service') not in names]
     for name in names:
         del profile['services'][name]
+    # A site several services share keeps its other services' handlers (tooling/firmware.py hook_symbol).
+    for p in profile['patches']:
+        if names & set(p.get('symbols', {})):
+            p['symbols'] = {s: v for s, v in p['symbols'].items() if s not in names}
+            profile['services'][p['service']] = [u for u in profile['services'][p['service']] if u not in names]
     profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # The copy's reviewed digest is its own profile's (tooling/pipeline.py reads it from builder/core.mjs).
     core = target / 'builder/core.mjs'
@@ -131,6 +140,8 @@ def without_capabilities(root, target):
     if 'load_governor' in names:
         _replace(native_py, "    load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])\n",
                  '', "the load governor's profile check")
+    if 'l2_loader' in names:
+        _replace(native_py, "    l2_loader.check_profile(profile)\n", '', "the on-chip loader's profile check")
     return target
 
 
