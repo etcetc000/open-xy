@@ -4,6 +4,8 @@
  * Pointer loads/jumps preserve ASTAT. Replayed loads below belong to audio
  * processing, interleaved with the skipped timestamp/statistics instructions.
  * Keep these shims linked in both modes so one browser kit supports either.
+ * A continuation in stock L1 code is loaded whole (Pn = imm32, one 64-bit
+ * load), as stock reaches L1 (stock.hpp stock_whole).
  */
 .section .text
 .align 2
@@ -11,16 +13,14 @@
 .global sdk_profile_voice_start
 .type sdk_profile_voice_start, STT_FUNC
 sdk_profile_voice_start:
-    P0.H = 0x11a0;
-    P0.L = 0x933c;
+    P0 = 0x11a0933c;
     JUMP (P0);
 .size sdk_profile_voice_start, .-sdk_profile_voice_start
 
 .global sdk_profile_osc_start
 .type sdk_profile_osc_start, STT_FUNC
 sdk_profile_osc_start:
-    P0.H = 0x11a0;
-    P0.L = 0x964e;
+    P0 = 0x11a0964e;
     JUMP (P0);
 .size sdk_profile_osc_start, .-sdk_profile_osc_start
 
@@ -29,16 +29,14 @@ sdk_profile_osc_start:
 sdk_profile_osc_end:
     P1 = [FP+8];
     P1 = [P1+0x94];
-    P0.H = 0x11a0;
-    P0.L = 0x978c;
+    P0 = 0x11a0978c;
     JUMP (P0);
 .size sdk_profile_osc_end, .-sdk_profile_osc_end
 
 .global sdk_profile_filter_start
 .type sdk_profile_filter_start, STT_FUNC
 sdk_profile_filter_start:
-    P0.H = 0x11a0;
-    P0.L = 0x97ce;
+    P0 = 0x11a097ce;
     JUMP (P0);
 .size sdk_profile_filter_start, .-sdk_profile_filter_start
 
@@ -47,8 +45,7 @@ sdk_profile_filter_start:
 sdk_profile_filter_end:
     P2 = [FP+12];
     P1 = [FP+8];
-    P0.H = 0x11a0;
-    P0.L = 0x9974;
+    P0 = 0x11a09974;
     JUMP (P0);
 .size sdk_profile_filter_end, .-sdk_profile_filter_end
 
@@ -58,8 +55,7 @@ sdk_profile_voice_end:
     /* R7 supplies the original voice-lifetime return; P0 is live at resume. */
     R7 = [SP+0x38];
     P0 = [FP+8];
-    P1.H = 0x11a0;
-    P1.L = 0x9bd4;
+    P1 = 0x11a09bd4;
     JUMP (P1);
 .size sdk_profile_voice_end, .-sdk_profile_voice_end
 

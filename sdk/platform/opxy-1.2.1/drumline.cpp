@@ -204,6 +204,15 @@ const Drumline service = {is_drumline, edit, press, publish, lock};
 
 const void* sdk_drumline_service() { return &service; }
 
+// Stock's Drumline render (11a06d28), read from stock's own method table (0x8404ce3c,
+// +12) as the drum renderer reads it, so the SDK names no address in stock's L1
+// code: a build that moves the render (docs/cpu-capabilities.md, hot_code)
+// points that entry at its new place.
+namespace {
+typedef u32 DrumlineRender(unsigned char*, i32*, const i32*, const i32*);
+DrumlineRender* stock_render() { return stock<DrumlineRender>(word(0x8404ce3c + 12)); }
+}  // namespace
+
 // The drum renderer's call of a stock dbox voice's render (8d51b55a, through
 // sdk_dbox_methods): stock's render 11a06d28 with the voice's payload as its
 // first block found it, so every per-hit value stays with its hit; then the
@@ -211,11 +220,10 @@ const void* sdk_drumline_service() { return &service; }
 // envelope and before the renderer pans it, while one of its own parameters is
 // off its default. The send hooks read the send pair kept here. Audio role.
 u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32* parameters) {
-    typedef u32 Render(unsigned char*, i32*, const i32*, const i32*);
     const u32 index = dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)));
     if (index >= kDboxVoices || !region) {
         if (index < kDboxVoices) sdk_drum_send_dbox[index] = 0;
-        return stock<Render>(0x11a06d28)(self, out, region, parameters);
+        return stock_render()(self, out, region, parameters);
     }
     Voice& v = voices[index];
     const DrumlinePage& page = page_of();
@@ -230,7 +238,7 @@ u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32*
         if (v.processed && processor->start) processor->start(v.state, v.choices);
     }
     sdk_drum_send_dbox[index] = static_cast<opxy::u16>(v.pair);
-    const u32 result = stock<Render>(0x11a06d28)(self, out, v.payload, parameters);
+    const u32 result = stock_render()(self, out, v.payload, parameters);
     if (v.processed && processor->process) processor->process(v.state, v.choices, out);
     return result;
 }

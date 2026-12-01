@@ -3,6 +3,10 @@
   "id": "opxy-1.2.1",
   "firmware_version": "1.2.1+0",
   "cpu": "bf707",
+  "l1_code": [
+    "0x11a00000",
+    "0x11a0c000"
+  ],
   "stock_sha256": "60358afdaa9b58ed40411602f6d5d4e1e3e02553ff2da7e25038e71dd002b52f",
   "stock_bytes": 2373336,
   "stock_catalog_sha256": "36d14444dcc12cac8f33784c4d0e96079cfa0b5042ac9edfe31d34cc9b303ff0",

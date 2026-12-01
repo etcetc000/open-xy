@@ -10,6 +10,21 @@ typedef __UINTPTR_TYPE__ Address;
 // A stock object or function at an absolute address; functions use the C ABI.
 template <class T> T* at(Address address) { return reinterpret_cast<T*>(address); }
 template <class Function> Function* stock(u32 address) { return at<Function>(address); }
+// A stock function in L1 code memory (the profile's l1_code), its address loaded whole: on the device one
+// 64-bit immediate load into a pointer register, as stock's own code reaches L1. The compiler builds most
+// constant addresses from two 16-bit halves (Pn.H, Pn.L, often apart), and one whose low 13 or more bits are
+// zero from a 16-bit immediate and a shift; loaded whole, every reference to stock L1 in the image is one
+// instruction that image tools read exactly (tests/test_stock_l1_loads.py). Same size as two halves: one
+// 8-byte instruction for two 4-byte ones.
+template <class Function, u32 kAddress> Function* stock_whole() {
+#if defined(__bfin__)
+    Function* function;
+    __asm__("%0 = %1;" : "=a"(function) : "i"(kAddress));
+    return function;
+#else
+    return stock<Function>(kAddress);
+#endif
+}
 inline u32 word(u32 address) { return *reinterpret_cast<const volatile u32*>(address); }
 inline u32 byte(u32 address) { return *reinterpret_cast<const volatile unsigned char*>(address); }
 
