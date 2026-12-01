@@ -513,12 +513,15 @@ voice on the track, fades it over one block and restarts the same index
 (`8d51ca94`, `8d51ad04`).
 
 Stock has 27 voice slots, so the adapter keeps at most 27 voices, plus one
-spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start: a
-free voice, else one whose index has missed two blocks of renders (blocks are
+spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start: the
+lowest free voice, else one whose index has missed two blocks of renders (blocks are
 counted from the renders themselves), or, once nothing of the machine has
 rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20 ms), any whose
 note did not just start. Ended voices are released once per counted block, and
-at a note start after such a pause. When a whole chord of `voiceCapacity` notes
+at a note start after such a pause. A note that finds a free voice takes it
+without first asking the owned voices before it, which those checks have already
+settled; it chooses what asking them would (`tests/test_voice_pick.py` compares
+the two adapters on random call streams). When a whole chord of `voiceCapacity` notes
 changes at once on new indices, the spare covers one note and the rest start
 about two blocks late, until their old notes have missed two blocks; a capacity
 above the chord size avoids that delay. A factory call for an index

@@ -148,6 +148,14 @@ static bool before(const Slot& a, const Slot& b) {
 // waiting note, this note waits in place of that one, which has not yet
 // sounded and asks again for a free voice as it renders.
 static void acquire(Handle* handle, opxy::u32 now, bool steal) {
+    // A free voice first: the scan below would ask each owned voice before it
+    // whether its note ended, which the last counted block's sweep (or the
+    // start's, after a pause) has already settled, and then take that one.
+    for (opxy::u32 i = 0; i < kVoices; ++i)
+        if (!voices[i].owner) {
+            begin(voices[i], handle, now);
+            return;
+        }
     Slot* open = nullptr;
     Slot* chosen = nullptr;
     for (opxy::u32 i = 0; i < kVoices; ++i) {
