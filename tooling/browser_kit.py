@@ -322,7 +322,11 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     if chosen_units:
         kit['unitSources'] = chosen_units
     # Its SDK objects as pack machines may need them built (native.kit_variants).
-    variants = kit_variants(output, tools, compiler, profile, machines, built, kit['version'], definitions,
+    # The on-chip loader's units are the switch's alone, linked only at its setting 1 (kit.l2): the variants'
+    # link order is the native build's without it, as a native build at 0 has it.
+    l2_units = {o['name'] for o in objects if o.get('service') == 'l2_loader'}
+    variants = kit_variants(output, tools, compiler, profile, machines,
+                            {k: v for k, v in built.items() if k not in l2_units}, kit['version'], definitions,
                             document(package / 'analysis/compile-report.json').get('benchmark_sweep', False))
     if variants:
         kit['variants'] = variants

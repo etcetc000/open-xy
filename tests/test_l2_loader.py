@@ -375,7 +375,7 @@ class Loader(unittest.TestCase):
 class Build(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('OPXY_TEST_COMPILER'), 'needs the pinned Blackfin tools (set OPXY_TEST_COMPILER)')
     def test_a_build_with_it_serves_every_machine_it_can(self):
-        """sdk.py compile of a synth and an effect with a settings extension naming l2_loader: both get a blob from
+        """sdk.py compile of a synth and an effect with a settings extension with l2_loader at 1: both get a blob from
         the two links, the records are the module's last initialised data, and the module ends below the ring."""
         import json
         import shutil
@@ -388,7 +388,7 @@ class Build(unittest.TestCase):
             (work / 'loader').mkdir()
             (work / 'loader/extension.json').write_text(json.dumps({
                 'id': 'loader', 'name': 'On-chip loader', 'description': 'Runs selected machines from on-chip L2.',
-                'claims': [], 'actions': [], 'capabilities': ['l2_loader']}), encoding='utf-8')
+                'claims': [], 'actions': [], 'capabilities': ['l2_loader'], 'settings': {'l2_loader': 1}}), encoding='utf-8')
             out = work / 'out'
             command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
                        '--compiler', str(home), '--out', str(out), '--overwrite', '--profiling', 'on',
