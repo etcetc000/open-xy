@@ -1139,9 +1139,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
 
     # hot_code at 1: each machine function in a section of its own, which audio code placement can move.
     placing = hot_code_on(machines, profile)
+    sections = ('-ffunction-sections',) if placing else ()
 
     def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else (*own_unit_defines(m), *(('-ffunction-sections',) if placing else ()))
+        unit_defines = defines if m is None else own_unit_defines(m) + sections
         compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
 
     def build_unit(obj, m, step):
