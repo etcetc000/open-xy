@@ -242,10 +242,10 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 
 
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
-    # A kit carries the reviewed profile; the builder derives its experimental memory itself.
-    require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    # A kit carries the reviewed profile; the builder derives its experimental memory itself.
+    require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
     require(sha(stock_catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
