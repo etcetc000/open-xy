@@ -204,11 +204,16 @@ class BrowserKitExport(unittest.TestCase):
             folder = work / f'probex{n}'
             folder.mkdir()
             (folder / 'extension.json').write_text(json.dumps({
-                'id': f'probex{n}', 'name': f'Probe {n}', 'description': 'Test fixture: an empty linked extension.',
+                'id': f'probex{n}', 'name': f'Probe {n}', 'description': 'Test fixture: a small linked extension.',
                 'claims': [], 'actions': []}), encoding='utf-8')
+            # Each carries code of its own: recovery finds a linked extension in a kit this size by its code
+            # (an extension without any is never guessed, so the export's own check could not recover it).
             (folder / 'extension.cpp').write_text(
                 '#include <opxy/extension.hpp>\nnamespace opxy { namespace extensions { namespace probex%d {\n'
-                'extern constexpr Hooks hooks = Hooks();\n}}}\n' % n, encoding='utf-8')
+                'u32 seen[3];\nnamespace { void activity() { seen[0] += %d; seen[1] ^= seen[0] * %d; '
+                'seen[2] = (seen[1] >> %d) + %d; } }\n'
+                'extern constexpr Hooks hooks = Hooks().with_input_activity(activity);\n}}}\n'
+                % (n, 1001 + n * 7, 37 + n * 2, n + 3, 501 + n * 11), encoding='utf-8')
             extra.append(folder)
         kit_dir = self.export(*machines, extensions=[ROOT / 'extensions/cpu', *extra])
         result = subprocess.run(['node', '--input-type=module', '-e', RECOVER_L2, str(kit_dir / 'kit.json'),
