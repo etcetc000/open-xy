@@ -578,9 +578,12 @@ empty records table, finds each served machine's hot set (`tooling/l2_hot.py`: t
 functions reachable from its vtable's audio slots, as whole input sections), lays out its
 blob (`tooling/l2_loader.py`: DDR segments keeping their address modulo a cache line, the
 relative calls between them patched, calls out of the blob through veneers), copies a
-constant table of at most 2,048 bytes with it only when `tooling/l2_escape.py` proves that
-every use of the table's address stays a load base (no address is stored, passed or
-returned), writes the records and links again. The second link must leave code, constant
+constant table of at most 16 KiB with it only when `tooling/l2_escape.py` proves that
+every use of the table's address stays a load base (no address is stored or returned, and
+one passed to a direct call is followed into the callee, which must keep it the same way;
+a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
+caller's own frame is never followed), writes the records and links again. A table that
+does not fit beside its blob's code in the arena stays in DDR. The second link must leave code, constant
 data and initialised data where the first put them, and the records computed from it must
 be the same. A machine whose code the analysis cannot follow, or whose blob is larger than
 the arena, has no blob and runs from DDR, as without the capability; the compile report
