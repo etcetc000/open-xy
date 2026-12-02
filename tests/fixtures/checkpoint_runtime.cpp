@@ -33,6 +33,9 @@ const ExtensionEntry known_entries[] = {{"observer", 1, action_notify, &observer
 Result backend(Command) { ++calls; return Result::success; }
 }
 namespace opxy { namespace platform {
+extensions::Motion extension_motion() { return {}; }
+extensions::InputMonitor extension_input_monitor() { return {}; }
+bool extension_monitor_input(bool) { return false; }
 const ExtensionEntry* extension_collection(u32& count) { count = 2; return known_entries; }
 const ExtensionRegistry& extension_registry() { return known_registry; }
 const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {nullptr, backend}; return b; }

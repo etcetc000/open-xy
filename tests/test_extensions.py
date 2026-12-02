@@ -115,6 +115,16 @@ class Extensions(unittest.TestCase):
         self.assertNotRegex(header, r'const u32 claim_')
         self.assertTrue(all(type(c['key']) is int for c in claims.values()))
 
+    def test_checkpoint_permission_keeps_its_bit_without_motion(self):
+        with Folder() as folder, tempfile.TemporaryDirectory() as output:
+            configured = extensions.extension_at(folder.declare(
+                claims=['metronome_checkpoint'], actions=['checkpoint']))
+            for input_features in (False, True):
+                source = extensions.generate_collection(Path(output), [configured],
+                                                        input_features=input_features).read_text()
+                self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
+                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
         extensions.check_profile(profile)

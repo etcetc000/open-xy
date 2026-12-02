@@ -13,7 +13,7 @@ struct Seen {
     Motion motion;
     InputMonitor monitor;
 };
-Seen seen;
+Seen seen = {};
 // What an accepted Record release does: 0 nothing, 1 replace, 2 insert, 3 replace track 3.
 u32 command, written;
 const Note take[2] = {{-12, 40, 60, 90}, {480, 60, 64, 100}};

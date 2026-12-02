@@ -3,8 +3,8 @@ opxy::u32 sdk_live_input_option_bits() { return 0; }
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-opxy::u32 gui_role = 1;
-opxy::u32 stock_gui_role() { return gui_role; }
+opxy::u32 host_gui_role = 1;
+opxy::u32 stock_gui_role() { return host_gui_role; }
 using namespace opxy;
 using namespace opxy::platform;
 namespace {
@@ -76,9 +76,9 @@ bool open(Session&,Row*,u32 count,const char* title,const char* const* labels,u3
 }}
 }}
 int main() {
-    gui_role=0; sdk_input_monitor_startup();
+    host_gui_role=0; sdk_input_monitor_startup();
     require(!io_calls,"audio startup must perform no file I/O");
-    gui_role=1; sdk_input_monitor_startup();
+    host_gui_role=1; sdk_input_monitor_startup();
     require(!extension_input_monitor().available,"missing preference must default Off");
     capable=false;require(!sdk_input_monitor_menu(),"no permission owner means no menu");capable=true;
     require(sdk_input_monitor_menu() && initial_choice==0,"menu must show current Off preference");

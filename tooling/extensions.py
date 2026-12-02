@@ -449,8 +449,8 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     """The collection and the registry tables the runtime reads: each claim's
     key, and the claims that grant each action (0: any claim its holder owns)."""
     claims, actions = registry()
-    if not input_features:
-        actions = {name: action for name, action in actions.items() if action.get('event') != 'motion'}
+    # Action bits are registry IDs, including in a build without motion. Removing
+    # an unused action would renumber later permissions such as checkpoint.
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
     action_bit = {name: 1 << i for i, name in enumerate(actions)}
     mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)

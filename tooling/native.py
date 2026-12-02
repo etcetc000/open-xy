@@ -938,7 +938,7 @@ MASTER_STUDIO_BUS = ('sdk_studio_master', 'sdk_studio_receive')
 def absent_extension_symbols(e):
     """The accessors an unselected extension's object defines, each resolving to
     kit_absent (null), as builder/core.mjs linkKit resolves them."""
-    suffixes = ('hooks',) + (('processor', 'panel') if e.master_processor is not None else ())
+    suffixes = ('hooks',) + (('motion',) if e.motion else ()) + (('processor', 'panel') if e.master_processor is not None else ())
     return {f'sdk_extension_{e.id}_{suffix}': 'kit_absent' for suffix in suffixes}
 
 

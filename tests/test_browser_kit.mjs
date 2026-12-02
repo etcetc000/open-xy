@@ -349,7 +349,7 @@ function asKind(m, kind) {
 // Every kind a native build makes, with the services each uses linked by the site.
 async function kindsFixture() {
   const {base, pack} = await packFixture();
-  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux']);
+  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux', 'aux_menu']);
   pack.machines.push({...pack.machines[0], id:'third', prefix:'third', asset:'third.svg'});
   pack.objects.push(await capsuleOf('third/voice.o', 'third', 'third_record'));
   asKind(pack.machines[0], 'drum'); asKind(pack.machines[1], 'player'); asKind(pack.machines[2], 'aux');
@@ -599,7 +599,7 @@ async function variantFixture() {
   base.variants = {
     build:{services:['kit_controls', 'played_pad', 'track_instrument'], defines:[KIT, ME], headers:[CI]},
     order:['sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/kit_controls.o', 'sdk/played_pad.o',
-      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o'],
+      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o'],
     shapes:{[CI]:['sdk/startup.o']},
     serviceFallbacks:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}},
     objects:[
@@ -639,7 +639,7 @@ test("a pack machine needing what the site's variants carry swaps them in for ev
   assert.deepEqual(candidate.build, {...base.build, services:[...base.build.services, 'kit_controls'].sort(), defines:[KIT]});
   assert.deepEqual(candidate.objects.map(o => o.name), ['a/voice.o', 'sitep/player_object.o', 'custom/voice.o',
     'another/voice.o', 'third/voice.o', 'sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o',
-    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o',
+    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o',
     'sdk/runtime/_divsi3.o']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/memory.o'), ['share_kit']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start']);
@@ -677,7 +677,7 @@ test("a pack player declaring its track instrument links the carried unit alone,
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start_ci']);
   assert.deepEqual(candidate.objects.map(o => o.name).filter(name => name.startsWith('sdk/')), ['sdk/memory.o',
     'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o',
-    'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
+    'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
   assert.ok(!candidate.objects.some(o => o.name === 'sdk/played_pad.o' || o.name === 'sdk/kit_controls.o'));
   assert.equal(candidate.serviceFallbacks, undefined);
   // Only a selection with that player links its service; every selection links the reshaped startup.
