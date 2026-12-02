@@ -321,13 +321,14 @@ class BrowserKitExport(unittest.TestCase):
         # shared object the site holds otherwise, is refused with On-chip L2 on and links with it off.
         from tooling import machine_pack
         cpu = ROOT / 'extensions/cpu'
-        site = (FIXTURES / 'probesynth',)
-        pack = (FIXTURES / 'probefx', FIXTURES / 'probesample')
+        # The site holds the sample engine: a pack never adds a service (samples) its site does not link.
+        site = (FIXTURES / 'probesample',)
+        pack = (FIXTURES / 'probefx', FIXTURES / 'probesynth')
         site_dir = self.export(*site, extensions=[cpu])
         native_dir = self.export(*site, *pack, extensions=[cpu])
         whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
         for m in whole['machines']:
-            if m['id'] == 'probesynth':
+            if m['id'] == 'probesample':
                 m['origin'] = 'catalog'
         pack_file = machine_pack.write(whole, self.work(), 'Test pack')
         declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
@@ -344,7 +345,7 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         outcome = json.loads(result.stdout)
         self.assertEqual(outcome['compared'], 2 ** 3 - 1)
-        self.assertEqual(outcome['packPlans'], ['probefx', 'probesample'])
+        self.assertEqual(outcome['packPlans'], ['probefx', 'probesynth'])
         report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
         self.assertEqual(outcome['blobs'], len(report['blobs']))
         self.assertGreaterEqual(outcome['blobs'], 2)
