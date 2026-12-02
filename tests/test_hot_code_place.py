@@ -8,11 +8,14 @@ image adds a module record; place moves the group to the reservation's free tail
 the slot.
 """
 import hashlib
+import json
 import struct
+import subprocess
 import unittest
 
 from tooling import hot_code
 from tooling.formats import header
+from tooling.pipeline import ROOT
 
 L1, SLOT, METHOD, TABLE, CODE, MODULE = 0x11a00000, 0x11a00100, 0x84000000, 0x84000010, 0x8d500000, 0x8d000000
 GROUP = struct.pack('<H', 0x0010) * 128            # RTS everywhere: decodable, names nothing
@@ -110,6 +113,48 @@ class PlaceAndVerify(unittest.TestCase):
 
 H = lambda *h: struct.pack('<%dH' % len(h), *h)
 HALF = 'loads P2.H = 0x11a0, the high half of the moved group\'s L1 page'
+
+
+class Unplace(unittest.TestCase):
+    """unplace gives the image place started from, in Python and in the builder (builder/hot_code.mjs), for a region
+    whose copy has a call fixed up through a bridge in its entry window."""
+    # CALL CODE + 0x40 (outside the region), NOP x13, RTS: 32 bytes.
+    CALLING = struct.pack('<HH', 0xe300, 0x0020) + struct.pack('<H', 0) * 13 + struct.pack('<H', 0x0010)
+
+    def setUp(self):
+        self.stock = calling_image()
+        self.linked = calling_image(bytes(0x100))
+        self.plan = {'regions': [dict(entry=hex(CODE), end=hex(CODE + len(self.CALLING)), subs=[],
+                                      sha256=hashlib.sha256(self.CALLING).hexdigest(), dismissed=[])]}
+        self.placed, self.report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), self.plan, hot_code.Facts(PROFILE))
+
+    def test_python_gives_back_the_linked_image(self):
+        self.assertEqual(len(self.report['fixups']), 1)
+        self.assertEqual(hot_code.unplace(self.placed, self.plan, PROFILE), self.linked)
+
+    def test_the_builder_gives_back_the_same(self):
+        script = ("import {unplace} from './builder/hot_code.mjs';\n"
+                  "import {readLdr, header} from './builder/core.mjs';\n"
+                  "const [image, plan, profile] = JSON.parse(process.argv[1]);\n"
+                  "const out = unplace(Uint8Array.from(Buffer.from(image, 'hex')), plan, profile, {readLdr, header});\n"
+                  "console.log(Buffer.from(out).toString('hex'));")
+        profile = dict(PROFILE, module_base=MODULE)
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps([self.placed.hex(), self.plan, profile])],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(bytes.fromhex(result.stdout.strip()), self.linked)
+
+
+def calling_image(module=b''):
+    """image() with Unplace.CALLING as the stock code region."""
+    records = [(L1, bytes(0x100) + GROUP + bytes(0x400 - 0x100 - len(GROUP))),
+               (METHOD, struct.pack('<4I', SLOT, 0, 0, 0) + struct.pack('<I', SLOT + 4) + bytes(12)),
+               (CODE, Unplace.CALLING + bytes(0x100 - len(Unplace.CALLING)))]
+    body = header(0x0104, MODULE, 0x10000, 0) + b''.join(header(1, a, len(d), 0) + d for a, d in records)
+    if module:
+        body += header(4, MODULE, len(module), 0) + module
+    body += header(0x8004, 0, 0, 0)
+    return header(0x5004, 0x1000, 0, len(body)) + body
 
 
 def with_records(module, *records):

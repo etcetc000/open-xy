@@ -344,11 +344,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
-    hot_import = "import {hotCodeStep, sha256Sync} from './hot_code.mjs';\n"
+    hot_import = "import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
     require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
         "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
-        hot_import, 'const {hotCodeStep, sha256Sync} = HotCode;\n').replace('export ', '')
+        hot_import, 'const {hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -361,14 +361,14 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
-               'patchFirmware recoverFirmware extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
                'MACHINE_PACK_LIMIT readMachinePack importMachinePack').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
-        'export ', '') + '\nreturn {hotCodeStep, sha256Sync};\n})();\n'
+        'export ', '') + '\nreturn {hotCodeStep, sha256Sync, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
     bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'

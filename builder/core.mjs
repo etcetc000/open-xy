@@ -1,5 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
-import {hotCodeStep, sha256Sync} from './hot_code.mjs';
+import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -1405,11 +1405,31 @@ export function imageSettings(kit, input) {
 }
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
+// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// no image site shows; recoverFirmware reports it beside the image's settings.
+export function stepSettings(kit, extensionIds, settings = {}) {
+  const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));
+  return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
     return {stock: input.slice(), selected: null};
+  }
+  // An OS built with hot_code at 1: the step undone with the kit's plan (builder/hot_code.mjs unplace) gives the image
+  // it started from, which holds stock and the selection as any other build; the rebuild is compared with the OS.
+  const original = input;
+  let stepped = false;
+  if (p.hot_code !== undefined) {
+    const last = readLdr(input).at(-2), slot = p.hot_code.slot.map(Number);
+    if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
+      check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
+        'OS file (os.ldr) instead.');
+      input = unplace(input, kit.hotCode, p, {readLdr, header});
+      stepped = true;
+    }
   }
   const blocks = readLdr(input), first = blocks[0], module = blocks.at(-2), final = blocks.at(-1);
   check(blocks.length === p.stock_records + 1 && first.count === 0 &&
@@ -1442,17 +1462,21 @@ export async function recoverFirmware(kit, input, layout = null) {
     // and the one that rebuilds the image is reported with the image's settings.
     let found = null;
     const rebuilds = async (selected, extensions) => {
+      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
+      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
+      if (stepped && steps.hot_code === undefined) return false;
       for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
         Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
+        const chosen = {...settings, ...units, ...steps};
         let linked;
-        try { linked = linkKit(built, selected, layout, extensions, units); }
+        try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
         if (!equal(linked.module, payload)) continue;
         for (const profiling of [true, false]) {
-          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: {...settings, ...units}}), input)) {
-            found = {...settings, ...units};
+          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
+            found = chosen;
             return true;
           }
         }

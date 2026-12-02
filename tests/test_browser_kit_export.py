@@ -57,6 +57,23 @@ for (let mask = 1; mask < 2 ** ids.length; mask++) {
 console.log(JSON.stringify({compared, build:imported.build}));
 '''
 
+# Links the kit's whole collection at the settings given, patches the stock OS and recovers it: prints whether the
+# recovered stock is the stock OS, and the selection, extensions and settings recovery reports.
+RECOVER = '''
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, patchFirmware, recoverFirmware, readLayout} from './builder/core.mjs';
+const [kitFile, stockFile, layoutFile, extensions, settings, profiling] = process.argv.slice(1);
+const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile)), chosen = JSON.parse(settings);
+const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
+const linked = linkKit(kit, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), chosen);
+const firmware = await patchFirmware(kit, linked, stock, {settings: chosen, profiling: profiling === 'on'});
+const recovered = await recoverFirmware(kit, firmware, numbers);
+console.log(JSON.stringify({stock: recovered.stock.length === stock.length && recovered.stock.every((v, i) => v === stock[i]),
+  changed: firmware.length !== stock.length, selected: recovered.selected, extensions: recovered.extensions,
+  settings: recovered.settings ?? {}}));
+'''
+
 # Imports a machine pack into a site kit and links every selection of both with the extensions and settings
 # given: modules and firmware (profiling off) must be the same. Prints the count.
 IMPORT_SETTINGS = '''
@@ -244,6 +261,35 @@ class BrowserKitExport(unittest.TestCase):
                 module, firmware = self.link(kit_dir, built, ['hot_test'], {'hot_code': 1, service: 1}, 'off')
                 self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
+
+    def recover(self, kit, package, extensions, settings, profiling='off'):
+        result = subprocess.run(['node', '--input-type=module', '-e', RECOVER, str(kit / 'kit.json'), str(stock_os()),
+                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        return json.loads(result.stdout)
+
+    def test_an_os_built_with_hot_code_recovers_stock_and_its_build(self):
+        # The builder undoes the step (builder/hot_code.mjs unplace) and recovers stock byte for byte, and the build:
+        # the selection, its extensions and hot_code at 1. So does it with each capability that adds its own records
+        # or moves stock data (fast_memory, l2_loader) at 1 beside it, where the SDK has them.
+        from tooling import extensions
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        present = [c for c in ('fast_memory', 'l2_loader') if c in extensions.capabilities()]
+        for also in [{}] + [{c: 1} for c in present]:
+            with self.subTest(also=also):
+                kit_dir = self.export(collection=self.hot_collection(0, *machines, also={c: 0 for c in also}))
+                package = kit_dir / 'source'
+                for profiling in ('on', 'off'):
+                    recovered = self.recover(kit_dir, package, ['hot_test'], {'hot_code': 1, **also}, profiling)
+                    self.assertTrue(recovered['stock'] and recovered['changed'], recovered)
+                    self.assertEqual(sorted(recovered['selected']), ['probefx', 'probesynth'])
+                    self.assertEqual(recovered['extensions'], ['hot_test'])
+                    self.assertEqual(recovered['settings'].get('hot_code'), 1)
+                    self.assertTrue(all(recovered['settings'].get(c) == v for c, v in also.items()), recovered)
+                recovered = self.recover(kit_dir, package, ['hot_test'], {'hot_code': 0})
+                self.assertTrue(recovered['stock'])
+                self.assertEqual(recovered['settings'].get('hot_code'), 0)
 
     def test_a_pack_machine_takes_hot_code_as_a_native_kit(self):
         # A pack's machine carries what the step and the placement need in its objects (their sections and

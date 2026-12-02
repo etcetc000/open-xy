@@ -5,7 +5,9 @@
 // readLdr and header are core.mjs's, passed in (no import cycle).
 
 const FORMAT = 'opxy-hot-code/1';
-const EDIT_KINDS = ['hook', 'limit'];
+// The SDK edits a region may hold: a hook, and fixed bytes that are whole instructions (`limit`; `move`, an edit that
+// moves a stock address an instruction names).
+const EDIT_KINDS = ['hook', 'limit', 'move'];
 const HOOK_FORMS = {'4,false': 'jumpl', '4,true': 'call', '8,false': 'jumpa', '8,true': 'calla'};
 
 function require(ok, message) { if (!ok) throw new Error('hot_code: ' + message); }
@@ -939,6 +941,62 @@ function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
   require(Object.keys(rep.entry_jumps).length === entrySet.size && Object.keys(rep.entry_jumps).every(k => entrySet.has(k)), 'verify: entry jumps');
   return {regions: regs.length, slot_used: rep.slot_used, entry_jumps: Object.keys(rep.entry_jumps).length,
     bridges: Object.keys(rep.bridges).length, fixups: nfix, direct_calls: seen.size, drumline_home: hex(home), checks: 'all passed'};
+}
+
+// The image the step started from, from one it made with `plan` (tooling/hot_code.py unplace): the moved group back
+// in the slot, its near calls as stock has them; each entry window back from its copy, the copy's transfers pointed
+// where the original's go; each direct call back to its entry; the method slot and jump table back; the group's
+// record (the last before FINAL) dropped. recoverFirmware reads stock from it.
+export function unplace(image, plan, profile, {readLdr, header}) {
+  const facts = new Facts(profile), [loSlot, hiSlot] = facts.slot;
+  const view = new View(image, readLdr), read = view.read.bind(view), first = view.blocks[0], home = view.blocks.at(-2);
+  require(view.blocks.length > 2 && !home.fill && home.count === facts.home_bytes,
+    'not an image the hot_code step made: its last record is not the moved group');
+  const slot = image.slice(home.offset + 16, home.offset + 16 + (hiSlot - loSlot));
+  for (const [pc, target] of facts.near_calls) slot.set(encPcrel24(0xe300, pc, target), pc - loSlot);
+  const jumpIntoSlot = at => {
+    const [, k, t] = decode(read, at);
+    require(k === 'jumpa' && loSlot <= t && t < hiSlot, 'no jump into the slot at ' + hex(at));
+    return t;
+  };
+  const regions = plan.regions.map(r => [h(r.entry), h(r.end), (r.subs ?? []).map(h)]);
+  const cloneOf = new Map(regions.flatMap(([e, , subs]) => [e, ...subs].map(s => [jumpIntoSlot(s), s])));
+  const out = image.slice();
+  const put = (address, payload) => {
+    for (const [o, lo, n] of view.pieces(address, payload.length)) out.set(payload.subarray(lo - address, lo - address + n), o);
+  };
+  for (const [e, end, subs] of regions) {
+    const base = jumpIntoSlot(e), size = end - e, code = view.read(base, size).slice();
+    const info = region(read, base, base + size);
+    require(!info.errors.length, 'the copy of ' + hex(e) + ' does not decode: ' + info.errors.slice(0, 2).join('; '));
+    for (const [pc, k, t] of info.out) {
+      const at = pc - base;
+      if (k === 'call' || k === 'jumpl' || k === 'jumps') {
+        let original = cloneOf.get(t);
+        if (original === undefined) {
+          const [, kind, target] = decode(read, t);
+          require(kind === 'jumpa' && loSlot <= t && t < hiSlot, 'the copy of ' + hex(e) + ': no bridge at ' + hex(t));
+          original = target;
+        }
+        code.set(k === 'jumps' ? encJumps(e + at, original) : encPcrel24(k === 'call' ? 0xe300 : 0xe200, e + at, original), at);
+      } else if ((k === 'calla' || k === 'jumpa') && cloneOf.has(t)) code.set(encAbs(k === 'calla' ? 0xde00 : 0xdc00, cloneOf.get(t)), at);
+    }
+    const windows = new Set([e, ...subs].flatMap(s => range(s - e, s - e + 8)));
+    const original = view.read(e, size);
+    require(range(0, size).every(i => windows.has(i) || code[i] === original[i]),
+      'the copy of ' + hex(e) + ' differs from its original outside the entry windows');
+    for (const s of [e, ...subs]) put(s, code.subarray(s - e, s - e + 8));
+  }
+  for (const d of plan.direct_calls ?? [])
+    for (const [pc, k, t] of region(read, h(d.caller), h(d.end)).out)
+      if ((k === 'calla' || k === 'jumpa') && cloneOf.has(t)) put(pc, encAbs(k === 'calla' ? 0xde00 : 0xdc00, cloneOf.get(t)));
+  put(facts.method_slot, le32(facts.method_entry));
+  put(facts.jump_table, le32(...facts.jump_entries));
+  put(loSlot, slot);
+  const joined = new Uint8Array(out.length - 16 - home.count);
+  joined.set(out.subarray(0, home.offset)); joined.set(out.subarray(home.offset + 16 + home.count), home.offset);
+  joined.set(header(0x5004, first.target, 0, joined.length - 16), 0);
+  return joined;
 }
 
 // The step on the assembled image (tooling/hot_code.py run): `patches` are the build's edits with the bytes it

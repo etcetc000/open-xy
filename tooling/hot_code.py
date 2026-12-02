@@ -64,7 +64,9 @@ from .formats import header, ldr, require
 
 FORMAT = 'opxy-hot-code/1'
 SERVICE = 'hot_code'
-EDIT_KINDS = ('hook', 'limit')
+# The SDK edits a region may hold: a hook, and fixed bytes that are whole instructions (`limit`; `move`, an edit that
+# moves a stock address an instruction names).
+EDIT_KINDS = ('hook', 'limit', 'move')
 HOOK_FORMS = {(4, False): 'jumpl', (4, True): 'call', (8, False): 'jumpa', (8, True): 'calla'}
 # LDIMM register numbers (reg(5) of 1110 0001 Z H S reg): R0-R7, P0-P5, SP, FP, I0-I3, M0-M3, B0-B3, L0-L3.
 REGISTERS = ['R%d' % i for i in range(8)] + ['P%d' % i for i in range(6)] + ['SP', 'FP'] + \
@@ -810,6 +812,68 @@ def verify(before, after, stock_raw, rep, facts, pinned=None):
     return dict(regions=len(regs), cloned_bytes=sum(int(r['end'], 16) - int(r['entry'], 16) for r in regs),
                 slot_used=rep['slot_used'], entry_jumps=len(rep['entry_jumps']), bridges=len(rep['bridges']),
                 fixups=nfix, direct_calls=len(seen), drumline_home=hex(home), checks='all passed')
+
+
+def unplace(image, plan, profile):
+    """The image the step started from, from one it made with `plan` (as place left it): the moved group back in the
+    slot from its loader record, its near calls as stock has them; each entry window back from its copy in the slot,
+    the copy's transfers pointed where the original's go; each direct call back to its entry; the method slot and
+    jump table back to stock's values; and the group's record (the last before FINAL) dropped. Recovery reads stock
+    from it (builder/core.mjs recoverFirmware, which does the same with builder/hot_code.mjs unplace)."""
+    facts = Facts(profile)
+    lo_slot, hi_slot = facts.slot
+    view = hc.View(image, ldr)
+    first, home = view.blocks[0], view.blocks[-2]
+    require(len(view.blocks) > 2 and not home['fill'] and home['count'] == facts.home_bytes,
+            'not an image the hot_code step made: its last record is not the moved group')
+    moved = image[home['offset'] + 16:home['offset'] + 16 + home['count']]
+    slot = bytearray(moved[:hi_slot - lo_slot])
+    for pc, target in facts.near_calls.items():
+        slot[pc - lo_slot:pc - lo_slot + 4] = hc.enc_pcrel24(0xe300, pc, target)
+
+    def jump_into_slot(at):
+        _n, k, t, _b, _h = hc.decode(view.read, at)
+        require(k == 'jumpa' and lo_slot <= t < hi_slot, 'no jump into the slot at %#x' % at)
+        return t
+    regions = [(int(r['entry'], 16), int(r['end'], 16), [int(s, 16) for s in r.get('subs', [])]) for r in plan['regions']]
+    clone_of = {jump_into_slot(s): s for e, _end, subs in regions for s in [e] + subs}
+    out = bytearray(image)
+
+    def put(address, payload):
+        for o, lo, n in view.pieces(address, len(payload)):
+            out[o:o + n] = payload[lo - address:lo - address + n]
+    for e, end, subs in regions:
+        base, size = jump_into_slot(e), end - e
+        code = bytearray(view.read(base, size))
+        info = hc.region(view.read, base, base + size)
+        require(not info['errors'], 'the copy of %#x does not decode: %s' % (e, info['errors'][:2]))
+        for pc, k, t in info['out']:
+            at = pc - base
+            if k in ('call', 'jumpl', 'jumps'):
+                original = clone_of.get(t)
+                if original is None:
+                    _n, kind, original, _b, _h = hc.decode(view.read, t)
+                    require(kind == 'jumpa' and lo_slot <= t < hi_slot, 'the copy of %#x: no bridge at %#x' % (e, t))
+                code[at:at + (2 if k == 'jumps' else 4)] = (hc.enc_jumps(e + at, original) if k == 'jumps' else
+                                                            hc.enc_pcrel24(0xe300 if k == 'call' else 0xe200, e + at, original))
+            elif k in ('calla', 'jumpa') and t in clone_of:
+                code[at:at + 8] = hc.enc_abs(0xde00 if k == 'calla' else 0xdc00, clone_of[t])
+        windows = {s - e + i for s in [e] + subs for i in range(8)}
+        original = view.read(e, size)
+        require(all(code[i] == original[i] for i in range(size) if i not in windows),
+                'the copy of %#x differs from its original outside the entry windows' % e)
+        for s in [e] + subs:
+            put(s, bytes(code[s - e:s - e + 8]))
+    for d in plan.get('direct_calls', []):
+        info = hc.region(view.read, int(d['caller'], 16), int(d['end'], 16))
+        for pc, k, t in info['out']:
+            if k in ('calla', 'jumpa') and t in clone_of:
+                put(pc, hc.enc_abs(0xde00 if k == 'calla' else 0xdc00, clone_of[t]))
+    put(facts.method_slot, struct.pack('<I', facts.method_entry))
+    put(facts.jump_table, struct.pack('<%dI' % len(facts.jump_entries), *facts.jump_entries))
+    put(lo_slot, bytes(slot))
+    out = out[:home['offset']] + out[home['offset'] + 16 + home['count']:]
+    return header(0x5004, first['target'], 0, len(out) - 16) + bytes(out[16:])
 
 
 def applied_edits(view, patch_profile):
