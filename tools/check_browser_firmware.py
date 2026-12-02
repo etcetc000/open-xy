@@ -83,7 +83,9 @@ def selection_services(kit, result):
                            # kit.json names it master_processor; older kits, master_filter (core.mjs processorOf).
                            (['master_filter'] if any(e.get('master_processor') or e.get('master_filter')
                                                      for e in chosen) else []) +
-                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []))
+                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []) +
+                           # A Sample Studio extension adds its editor and player (core.mjs linkKit: kind sampleStudio).
+                           (['sampleStudio'] if any(e.get('sample_studio') for e in chosen) else []))
 
 
 def selection_settings(kit, result):
@@ -299,8 +301,17 @@ def verify_generated(directory, stock_file, content):
                 art = extensions.validate_master_artwork(path)
                 require((prefix / name).read_bytes() == art, 'Extension artwork differs')
                 expected_files[name] = art
+            if extension.sample_studio:
+                # The builder installs a Sample Studio extension's page artwork as it is.
+                name = 'content/display/' + extensions.SAMPLE_STUDIO_ARTWORK
+                art = (extension.root / extensions.SAMPLE_STUDIO_ARTWORK).read_bytes()
+                require((prefix / name).read_bytes() == art, 'Sample Studio artwork differs')
+                expected_files[name] = art
         with zipfile.ZipFile(prefix.with_suffix('.zip')) as archive:
-            require(set(archive.namelist()) == set(expected_files) and archive.testzip() is None, 'Invalid ZIP file')
+            names = set(archive.namelist())
+            require(names == set(expected_files) and archive.testzip() is None,
+                    f'Invalid ZIP file {prefix.name}.zip: extra {sorted(names - set(expected_files))}, '
+                    f'missing {sorted(set(expected_files) - names)}')
             for name, data in expected_files.items():
                 require(archive.read(name) == data, 'ZIP payload differs')
     expanded = check_expanded(directory, kit, stock, boot_label)

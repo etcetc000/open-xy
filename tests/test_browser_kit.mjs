@@ -1390,7 +1390,8 @@ test('the mixer links with only the per-key sends: Sample Studio\'s player resol
 });
 test('the mixer links with only Sample Studio: the sends resolve to kit_absent, and it needs a sample engine', () => {
   const {k, sends, studio} = mixerKit();
-  assert.throws(() => linkKit(k, ['a'], null, ['studio']), /Sample Studio needs a sample engine or Drumline page 2/);
+  assert.throws(() => linkKit(k, ['a'], null, ['studio']),
+    e => /Sample Studio needs a sample engine or Drumline page 2/.test(e.message) && e.needsSamples === true);
   k.machines[0].kind = 'sample';
   const alone = linkKit(k, ['a'], null, ['studio']);
   for (const service of ['sample_studio', 'master_bus', 'mixer', 'samples']) assert.ok(alone.services.has(service), service);

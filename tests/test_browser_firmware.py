@@ -20,6 +20,17 @@ class BrowserFirmware(unittest.TestCase):
                          {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
+    def test_a_sample_studio_extension_adds_its_services(self):
+        # As the builder adds kind sampleStudio for a chosen Sample Studio extension (core.mjs linkKit).
+        kit = {'profile': config(), 'machines': [{'id': 'sampler', 'kind': 'sample'}],
+               'extensions': [{'id': 'studio', 'sample_studio': {'asset': 'sample_studio.svg'}}]}
+        result = {'selected': ['sampler'], 'extensions': []}
+        without = release.selection_services(kit, result)
+        result['extensions'] = ['studio']
+        services = release.selection_services(kit, result)
+        self.assertNotIn('sample_studio', without)
+        self.assertTrue({'sample_studio', 'extensions'} <= services)
+
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [
             {'id': 'chosen', 'linked': False, 'settings': {'release_floor': {'value': 12}}},

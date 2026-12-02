@@ -46,6 +46,8 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   catch (error) {
     // Heap voices with experimental memory: refused before any link, by design.
     if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
+    // Sample Studio without a sample engine or Drumline page 2: refused before any link, by design.
+    if (error.needsSamples === true) { console.log('Sample Studio refused without a sample engine:', selected.join(' + ')); return; }
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.
     if (error.capacity !== true || memory.suffix || layouts.length !== 2) throw error;
