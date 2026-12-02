@@ -24,7 +24,7 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
               ('void', 'frame', (), ''))
 
 
-def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False):
+def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (machine_record.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -39,12 +39,18 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     the service's sdk_drumline_service, which the browser builder resolves to
     kit_absent (null) when the selection leaves the extension out."""
     declarations, screens = [], []
-    kept = 'u32 sdk_project_kept(void*) { return 0; }\nvoid sdk_project_loaded(const char*) {}'
+    kept = 'u32 sdk_project_kept(void*) { return 0; }'
+    load = []
+    if checkpoint:
+        declarations.append('void sdk_checkpoint_discard() __asm__("sdk_checkpoint_discard");')
+        load.append('sdk_checkpoint_discard();')
     if control:
         declarations += ['u32 sdk_control_kept_write(void*) __asm__("sdk_control_kept_write");',
                          'void sdk_control_kept_load(const char*) __asm__("sdk_control_kept_load");']
-        kept = ('u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }\n'
-                'void sdk_project_loaded(const char* path) { sdk_control_kept_load(path); }')
+        kept = 'u32 sdk_project_kept(void* file) { return sdk_control_kept_write(file); }'
+        load.append('sdk_control_kept_load(path);')
+    kept += '\nvoid sdk_project_loaded(const char*' + (' path' if control else '') + ') {'
+    kept += (' ' + ' '.join(load) + ' ' if load else '') + '}'
     for result, name, types, empty in LOCK_CALLS:
         arguments = ', '.join(f'a{i}' for i in range(len(types)))
         if locks:
@@ -84,7 +90,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     return source
 
 
-def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False):
+def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu), encoding='utf-8', newline='\n')
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint), encoding='utf-8', newline='\n')
     return destination

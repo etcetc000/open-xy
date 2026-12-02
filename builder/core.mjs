@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '0aa58ffb77ab9ba2cc268c3a659ef1deae924e90159197655ce9cd42fdd95441';
+export const PROFILE_SHA256 = '5ac055ed1a0c948217ddf0ca4e3804cab320b659b30afd77b955cddb850fd793';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -574,7 +574,7 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
 // What an extension holds exclusively: its claims, stock Drumline's second page when
 // it supplies it, and each capability setting it chooses (both would write one site;
 // tooling.extensions.check_collection allows one of each).
-const exclusiveUses = e => [...(e.claims ?? []), ...(e.drumline_page ? ['drumline_page'] : []),
+const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
   ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
@@ -1006,10 +1006,15 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     error.heapVoices = true;
     throw error;
   }
+  const checkpoint = kit.extensions?.some(e => extensions.has(e.id) && e.actions?.includes('checkpoint'));
+  const control = kit.machines.some(m => selected.has(m.id) &&
+    (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
+    ...(checkpoint ? [{kind: 'checkpoint'}] : []),
+    ...(checkpoint && control ? [{kind: 'checkpointControl'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && processorOf(e)) ? [{kind: 'master_filter'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
@@ -1032,6 +1037,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  const extensionList = [...extensions];
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1113,7 +1119,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
+  return {module, globals, aliases, objects, segments, services, extensions: extensionList, numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }

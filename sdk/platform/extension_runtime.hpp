@@ -12,6 +12,7 @@ const u32 action_notify = 1u << 1;
 const u32 action_monitor_input = 1u << 2;
 enum class ActionScope : u32 { claimed_control, motion };
 #endif
+const u32 action_checkpoint = 1u << 3;
 
 struct ExtensionEntry {
     const char* id;
@@ -30,11 +31,13 @@ struct ExtensionRegistry {
     u32 claim_count;
     const u32* action_claims;
     u32 action_count;
+    // Nonempty chord masks make claim_keys[c] a deferred modifier.
+    const __UINT64_TYPE__* claim_chords;
 #ifndef OPXY_PLAIN_EXTENSIONS
     const ActionScope* action_scopes;
     constexpr ExtensionRegistry(const u32* keys, u32 claims, const u32* required, u32 actions,
-                                const ActionScope* scopes = nullptr)
-        : claim_keys(keys), claim_count(claims), action_claims(required), action_count(actions), action_scopes(scopes) {}
+                                const __UINT64_TYPE__* chords, const ActionScope* scopes = nullptr)
+        : claim_keys(keys), claim_count(claims), action_claims(required), action_count(actions), claim_chords(chords), action_scopes(scopes) {}
 #endif
 };
 // Generated with the collection (tooling.extensions.generate_collection).
@@ -54,6 +57,16 @@ const char* extensions_monitor_owner();
 const extensions::InputMonitorText* extensions_monitor_text();
 bool extensions_monitor_available();
 #endif
+bool extensions_modifier(u32 key);
+bool extensions_chord(u32 modifier, u32 key);
+
+struct CheckpointBackend {
+    void (*sync)();
+    extensions::CheckpointResult (*command)(extensions::CheckpointCommand);
+};
+// Generated: no backend or storage is linked without a checkpoint subscriber.
+const CheckpointBackend& extension_checkpoint_backend();
+
 // Once, while the stock USB host stack starts: every extension that takes the event
 // adds its drivers to the registry.
 void extensions_usb_host_ready(const usb::Registry& registry);

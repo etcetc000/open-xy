@@ -617,7 +617,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'stock_browser',
-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'track_control',
+             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
@@ -654,6 +654,9 @@ UNIT_SERVICES['input_monitor_audio'] = 'input_monitor'
 UNIT_SERVICES['input_monitor_hooks'] = 'input_audio'
 UNIT_SERVICES['input_monitor_ui'] = 'input_overlay'
 UNIT_SERVICES.update(dict.fromkeys(('aux_menu', 'aux_menu_hooks'), 'input_overlay'))
+
+UNIT_SERVICES['checkpoint'] = 'checkpoint'
+UNIT_SERVICES['checkpoint_control'] = 'checkpoint_control'
 UNIT_SERVICES['drum_hooks'] = 'drums'
 UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
 # A 1.21 kit screen's played-pad snapshot: only a build with a kit declaring SDK 1.21
@@ -743,7 +746,10 @@ def service_users(machines):
     require(not studio or 'sample' in users or 'drum' in users or
             any(e.drumline_page is not None for e in extensions_of(machines)),
             'Sample Studio needs a sample-family machine in the build (the samples service)')
-    return (users + ['trackControl' for m in machines if track_control(m)] +
+    checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
+    control = any(track_control(m) or 'hidePages' in m.definition for m in machines)
+    return (users + (['checkpoint'] if checkpoint else []) +
+            (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
@@ -893,6 +899,12 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
+    if 'checkpoint' in services:
+        fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
+    if 'checkpoint_control' in services:
+        fallbacks['checkpoint_control'] = {'sdk_checkpoint_control_support': 'kit_absent'}
+    if {'checkpoint', 'samples'} <= services:
+        fallbacks.setdefault('samples', {})['sdk_sample_machine'] = 'kit_absent'
     if 'drumline' in services:
         fallbacks['drumline'] = {'sdk_drumline_service': 'kit_absent'}
     if 'mixer' in services:
@@ -1203,7 +1215,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             members = linked_extensions(machines)
             if not input_features:
                 members = [e for e in members if supports_plain_extension(e)]
-            return extension_cxx(extensions.generate_collection(folder, members, input_features=input_features))
+            return extension_cxx(extensions.generate_collection(folder, members, control='control' in services,
+                                                                 samples='samples' in services, input_features=input_features))
         if step == 'screen_order':
             return cxx(generate_screen_order(folder, input_overlay=overlay))
         if step == 'registration_stock':
@@ -1219,7 +1232,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return cxx(generate_startup(folder, control='control' in services, aux='aux' in services,
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
-                                        monitor=input_features and 'input_monitor' in services, aux_menu=overlay))
+                                        monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
+                                        checkpoint='checkpoint' in services))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'

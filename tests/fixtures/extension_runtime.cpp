@@ -64,7 +64,8 @@ const extensions::MotionHooks reader_motion = {observe_motion, nullptr};
 const extensions::MotionHooks writer_motion = {write_motion, nullptr};
 u32 claim_keys[] = {50, 51}, action_claims[] = {1u, 0, 0};
 const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::claimed_control, ActionScope::motion};
-const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, action_scopes};
+const __UINT64_TYPE__ claim_chords[] = {0, 0};
+const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
 ExtensionEntry collection[] = {{"observer", 0, 0, &first, &reader_motion},
                                {"writer", 1u, action_edit_notes | action_notify, &second},
                                {"motion_writer", 0, action_monitor_input, &motion_owner_hooks, &writer_motion}};
@@ -72,6 +73,7 @@ ExtensionEntry collection[] = {{"observer", 0, 0, &first, &reader_motion},
 namespace opxy { namespace platform {
 const ExtensionEntry* extension_collection(u32& count) { count = 3; return collection; }
 const ExtensionRegistry& extension_registry() { return tables; }
+const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {}; return b; }
 TrackPattern extension_pattern(u32 track) {
     return {stock_context.pattern, stock_context.length, stock_context.scale, track < 7};
 }
