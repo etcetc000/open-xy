@@ -1607,7 +1607,9 @@ export function presentSelections(kit, present) {
 // A settings extension looks present when its capabilities are on in the image and one of them has
 // an edit that shows it (an extension of edit-less capabilities alone is tried, never guessed).
 const presentExtensions = (kit, payload, input) => (kit.extensions ?? [])
-  .filter(e => e.linked === false ? e.capabilities.every(c => capabilityApplied(kit.profile, c, input)) &&
+  // A switch (l2_loader) may be off at the extension's setting 0: its edits then hold stock's bytes.
+  .filter(e => e.linked === false ? e.capabilities.every(c => (kit.switches ?? []).includes(c) ||
+      capabilityApplied(kit.profile, c, input)) &&
       e.capabilities.some(c => kit.profile.patches.some(edit => edit.service === c))
     : holdsCode(kit.objects.filter(o => o.extension === e.id), payload)).map(e => e.id);
 // Whether an image has a capability on, as tooling.settings reads it. Its fixed edits (those
@@ -1681,13 +1683,15 @@ export async function recoverFirmware(kit, input, layout = null) {
         Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
+        // The link takes the image's switch settings too (l2_loader at 1 links its units and records).
+        const chosen = {...settings, ...units};
         let linked;
-        try { linked = linkKit(built, selected, layout, extensions, units); }
+        try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
         if (!equal(linked.module, payload)) continue;
         for (const profiling of [true, false]) {
-          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: {...settings, ...units}}), input)) {
-            found = {...settings, ...units};
+          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), input)) {
+            found = chosen;
             return true;
           }
         }

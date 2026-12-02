@@ -104,6 +104,25 @@ const differs = shared.length ? await refusal({...pack, l2: {...l2, objects: {..
 console.log(JSON.stringify({compared, blobs, packPlans: Object.keys(l2.plans).sort(), earlier, differs, shared}));
 '''
 
+# Links the whole collection with every extension at each On-chip L2 setting and recovers the image: the builder
+# must find the same machines, extensions and setting (recoverFirmware), with the loader off and on.
+RECOVER_L2 = '''
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, patchFirmware, recoverFirmware} from './builder/core.mjs';
+const [kitFile, stockFile] = process.argv.slice(1);
+const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile));
+const ids = kit.machines.map(m => m.id), extensions = kit.extensions.map(e => e.id), out = [];
+for (const value of [0, 1]) {
+  const linked = linkKit(kit, ids, null, extensions, {l2_loader: value});
+  const image = await patchFirmware(kit, linked, stock, {profiling: false, settings: {l2_loader: value}});
+  const found = await recoverFirmware(kit, image);
+  out.push({selected: found.selected, extensions: found.extensions, l2: found.settings?.l2_loader ?? 0,
+            blobs: linked.l2?.blobs.length ?? 0});
+}
+console.log(JSON.stringify(out));
+'''
+
 
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
@@ -220,6 +239,33 @@ class BrowserKitExport(unittest.TestCase):
             module, firmware = self.link(kit_dir, built, ['cpu'], {'l2_loader': 1}, profiling)
             self.assertEqual(module, (built / 'analysis/module.bin').read_bytes(), profiling)
             self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes(), profiling)
+
+    def test_recovery_finds_on_chip_l2_off_and_on_among_six_extensions(self):
+        # With more extensions than the builder tries every choice of, recovery must see cpu in an image whose
+        # On-chip L2 is 0 (its hooks then hold stock's bytes) and relink with the image's setting when it is 1.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        work = self.work()
+        extra = []
+        for n in range(5):
+            folder = work / f'probex{n}'
+            folder.mkdir()
+            (folder / 'extension.json').write_text(json.dumps({
+                'id': f'probex{n}', 'name': f'Probe {n}', 'description': 'Test fixture: an empty linked extension.',
+                'claims': [], 'actions': []}), encoding='utf-8')
+            (folder / 'extension.cpp').write_text(
+                '#include <opxy/extension.hpp>\nnamespace opxy { namespace extensions { namespace probex%d {\n'
+                'extern constexpr Hooks hooks = Hooks();\n}}}\n' % n, encoding='utf-8')
+            extra.append(folder)
+        kit_dir = self.export(*machines, extensions=[ROOT / 'extensions/cpu', *extra])
+        result = subprocess.run(['node', '--input-type=module', '-e', RECOVER_L2, str(kit_dir / 'kit.json'),
+                                 str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        off, on = json.loads(result.stdout)
+        for found in (off, on):
+            self.assertEqual(sorted(found['selected']), ['probefx', 'probesynth'])
+            self.assertEqual(sorted(found['extensions']), sorted(['cpu'] + [f'probex{n}' for n in range(5)]))
+        self.assertEqual((off['l2'], on['l2']), (0, 1))
+        self.assertEqual((off['blobs'], on['blobs']), (0, 2))
 
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player
