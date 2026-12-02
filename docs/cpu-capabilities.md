@@ -535,8 +535,9 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
   a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
   builder computes the same order. Calls through pointers are not followed. Units compile as in every build (one
-  code section per unit), so a reached unit moves whole: compiling machine units with `-ffunction-sections` would
-  change the image at 0 (the compiler orders an object's inline functions differently), so it is not used.
+  code section per unit), so a reached unit moves whole: compiling every machine's units with `-ffunction-sections`
+  would change the image at 0 (the compiler orders an object's inline functions differently), so only a machine
+  that lists its hot functions does ([below](#hot-functions));
 - puts the moved group at the top of the free tail, below any range another active capability keeps there at run
   time (`native.TAIL_CLAIMS`, which a kit carries as `tailClaims`), and above the module.
 
@@ -596,9 +597,30 @@ What it risks, bluntly:
   which the step rewrites, so it follows the move.
 - The 64-bit immediate load has run in module code only in builds outside this repository.
 
-Tests: `tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
+Tests: `tests/test_hot_functions.py` (the list, the compile, the stale-name check, the placement in both builders),
+`tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
 checks, and with the Blackfin tools and a stock OS a fixture build off and on: off byte-identical to without it, on
 placing a one-region plan made from the stock OS, with `load_governor`'s edits inside it, through `sdk.py build`'s own
 verification), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, and `tests/test_browser_kit_export.py` (the site at 0
 and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).
+
+### Hot functions
+
+A machine may list the functions of its own C++ units that run while it plays, in `hot-functions.json` in its
+folder: `{"schema": 1, "functions": ["<symbol>", ...]}`, each the function's symbol as the compiler writes it (C++
+names mangled), without the leading underscore the C ABI adds. Such a machine's own units (its sources and its
+generated adapter units; never the SDK's, never its native routines) compile with `-ffunction-sections`, one code
+section per function, and each listed function's section is named `.text.hotlist.<symbol>`. Then:
+
+- with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
+  in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
+  the head of the module's code instead of spread through whole units;
+- the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
+  cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
+  everywhere or removed. A stale list never places nothing silently.
+
+The file is the machine's: a kit and a machine pack carry the objects it shaped, so the builder places the same
+sections. Its cost: that machine's image changes in every build, `hot_code` at 0 too (its units' code is laid out
+function by function). A machine without the file compiles, links and places exactly as before
+(`tests/test_hot_functions.py`).

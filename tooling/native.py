@@ -333,22 +333,95 @@ def sdk_defines(machines):
     return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) else ()
 
 
-def compile_cxx(cxx, assembler, source, obj, includes=(), defines=()):
+def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
     The driver never chooses an assembler, so object bytes depend only on the
     hash-checked compiler files and the pinned binutils. Repository sources are
     passed relative to the root so STT_FILE symbols match across rebuilds.
+
+    `hot`: the hot functions of a machine that lists them (hot_functions), or None. Such a unit compiles with
+    one code section per function and its listed functions' sections renamed (mark_hot_functions); returns the
+    listed names it defines (with `hot`), else the object path.
     """
     obj = Path(obj).resolve()
     assembly = obj.with_suffix('.s')
     generated = Path(source).is_absolute()
-    flags = [*CXX_FLAGS, *defines, *('-I' + str((ROOT / path).resolve()) for path in includes), '-fstack-usage']
+    flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
+             *('-I' + str((ROOT / path).resolve()) for path in includes), '-fstack-usage']
     subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
                    cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
                    timeout=300, **hidden_process())
+    found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
-    return obj
+    return obj if hot is None else found
+
+
+# A machine's hot functions (hot_code, docs/cpu-capabilities.md#hot-functions): an optional file in its folder that
+# lists, by symbol name (without the C ABI's leading underscore), the functions of its own C++ units that run while it
+# plays. A machine with it compiles its own units with one code section per function, and each listed function's
+# section is renamed .text.hotlist.<name>: with hot_code at 1, audio_sections places those sections with the audio
+# code, first. No machine without the file compiles or links differently.
+HOT_FUNCTIONS = 'hot-functions.json'
+HOT_SECTION = '.text.hotlist.'
+_HOT_NAME = re.compile(r'[A-Za-z_][A-Za-z0-9_.$]*')
+# GCC's prefixes of a function section's name (-ffunction-sections), before the function's own name.
+_GCC_INFIXES = ('unlikely.', 'startup.', 'exit.', 'hot.')
+_FUNCTION_SECTION = re.compile(r'^(\s*\.section\s+)\.text\.([^,\s]+)(.*)$')
+
+
+def hot_functions(m):
+    """Machine `m`'s listed hot functions (HOT_FUNCTIONS), as a tuple of names, or None without the file."""
+    root = getattr(m, 'root', None)
+    path = Path(root) / HOT_FUNCTIONS if root is not None else None
+    if path is None or not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding='utf-8'))
+    names = data.get('functions') if isinstance(data, dict) else None
+    require(isinstance(data, dict) and set(data) == {'schema', 'functions'} and data['schema'] == 1 and
+            isinstance(names, list) and names and all(isinstance(n, str) and _HOT_NAME.fullmatch(n) for n in names) and
+            len(set(names)) == len(names),
+            f'{m.id}: {HOT_FUNCTIONS} is {{"schema": 1, "functions": [symbol names, each once]}}')
+    return tuple(names)
+
+
+def function_of_section(name):
+    """The function a -ffunction-sections code section holds: its name after .text., less GCC's infix."""
+    for infix in _GCC_INFIXES:
+        if name.startswith(infix) and len(name) > len(infix):
+            return name[len(infix):]
+    return name
+
+
+def mark_hot_functions(assembly, hot):
+    """Rename the code section of each function in `hot` in GCC's assembly to HOT_SECTION + its name; nothing else
+    changes (no alignment is added). Returns ({listed names found}, {every function section's function})."""
+    out, found, functions = [], set(), set()
+    for line in assembly.read_text(encoding='utf-8').split('\n'):
+        m = _FUNCTION_SECTION.match(line)
+        if m:
+            function = function_of_section(m.group(2))
+            functions.add(function)
+            if function in hot:
+                found.add(function)
+                line = f'{m.group(1)}{HOT_SECTION}{function}{m.group(3)}'
+        out.append(line)
+    assembly.write_text('\n'.join(out), encoding='utf-8')
+    return found, functions
+
+
+def check_hot_functions(m, found, functions):
+    """Every function machine `m` lists must be one its own units define in its own code section: a name the compiler
+    no longer gives (renamed, a clone such as name.isra.0 or name.part.3, inlined everywhere, removed) places nothing,
+    so it stops the build, with any clone of the same name."""
+    stale = [n for n in hot_functions(m) if n not in found]
+    if stale:
+        hints = []
+        for n in stale:
+            near = sorted(f for f in functions if f.startswith(n + '.'))
+            hints.append(n + (f' (compiled as {", ".join(near)})' if near else ''))
+        require(False, f'{m.id}: {HOT_FUNCTIONS} lists functions its units do not define in their own code section '
+                       '(renamed, cloned, inlined or removed): ' + '; '.join(hints))
 
 
 def includes(m=None):
@@ -1057,9 +1130,10 @@ def map_input_sections(text):
 def audio_sections(objects, machines):
     """The .text input sections (object, section name) holding the code each block's audio runs for `machines`:
     each section a machine's audio slot (audio_slots) names, and each section a direct call or jump (a pcrel24
-    relocation) of a reached section names, through the objects' own symbols. `objects`: [(name, bytes)] in
-    link order. Calls through pointers are not followed. In link order. The browser builder computes the same
-    from a kit's objects (builder/core.mjs audioSections)."""
+    relocation) of a reached section names, through the objects' own symbols, and each function a machine lists as
+    hot (a HOT_SECTION section, hot_functions; its calls are not followed). `objects`: [(name, bytes)] in link order.
+    Calls through pointers are not followed. In link order. The browser builder computes the same from a kit's
+    objects (builder/core.mjs audioSections)."""
     tables = [object_tables(data) for _name, data in objects]
     defined = {}
     for index, (_sections, symbols, _relocations) in enumerate(tables):
@@ -1091,6 +1165,8 @@ def audio_sections(objects, machines):
             continue
         reached.add(at)
         work.extend(target(index, r[3]) for r in tables[index][2] if r[0] == section and r[2] in CALL_RELOCATIONS)
+    reached |= {(index, section) for index, (sections, _s, _r) in enumerate(tables)
+                for section, (name, flags, _size) in enumerate(sections) if flags & 4 and name.startswith(HOT_SECTION)}
     out = []
     for index, (name, _data) in enumerate(objects):
         sections = tables[index][0]
@@ -1195,9 +1271,17 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # hot_code at 1: the audio code placed first (place_audio_code), from the objects as every build compiles them.
     placing = hot_code_on(machines, profile)
 
+    # A machine listing hot functions (hot_functions): the names each of its units defines, checked once all are built.
+    hot_found = {}
+
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
-        compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
+        hot = None if m is None else hot_functions(m)
+        found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
+        if hot is not None:
+            names, functions = hot_found.setdefault(m.id, (set(), set()))
+            names.update(found[0])
+            functions.update(found[1])
 
     def build_unit(obj, m, step):
         folder = obj.parent
@@ -1218,6 +1302,9 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+    for m in machines:
+        if hot_functions(m) is not None:
+            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
     # Before any link: one that leaves some machines out (linked_machines) can't see their clash.
     one_definition([(owner, read(directory / name)) for name, owner in object_owners(machines, profile).items()],
                    {m.id: m.name for m in machines})

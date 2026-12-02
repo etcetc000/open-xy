@@ -978,7 +978,9 @@ function audioSlots(m) {
 
 // The .text sections holding the code each block's audio runs for `machines` (tooling/native.py audio_sections):
 // each section a machine's audio slot names, and each section a direct call or jump (a pcrel24 relocation) of a
-// reached section names, through the objects' own symbols. Calls through pointers are not followed.
+// reached section names, through the objects' own symbols, and each function a machine lists as hot (a
+// .text.hotlist. section, tooling/native.py hot_functions; its calls are not followed). Calls through pointers are not
+// followed.
 export function audioSections(objects, machines) {
   const defined = new Map();
   for (const o of objects) for (const s of o.symbols)
@@ -1009,6 +1011,7 @@ export function audioSections(objects, machines) {
     reached.add(s);
     for (const r of o.relocations) if (r.section === index && (r.type === 10 || r.type === 13)) work.push(target(o, r.symbol));
   }
+  for (const o of objects) for (const s of o.sections) if (s.group === 'text' && s.name.startsWith('.text.hotlist.')) reached.add(s);
   for (const o of objects) for (const s of o.sections) if (reached.has(s))
     check(o.sections.filter(x => x.name === s.name).length === 1, o.name + ': two sections named ' + s.name);
   return new Set([...reached].filter(s => s.size));
