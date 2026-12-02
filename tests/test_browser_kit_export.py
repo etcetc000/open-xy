@@ -207,6 +207,10 @@ class BrowserKitExport(unittest.TestCase):
         entry = next(e for e in kit['extensions'] if e['id'] == 'hot_test')
         self.assertEqual(entry['settings']['hot_code']['value'], 0)
         self.assertEqual(kit['hotCode']['regions'][0]['entry'], '0x8d51c480')
+        # The export's own check linked selections at 1 in the browser and with GNU ld and the placed script, and
+        # their modules were the same: a placed link orders every group's objects as GNU ld reads the script.
+        checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
+        self.assertTrue(any(r.get('settings', {}).get('hot_code') == 1 for r in checked), 'no selection checked at 1')
         off = self.build(collection=self.hot_collection(0, *machines))
         module, firmware = self.link(kit_dir, off, ['hot_test'], {'hot_code': 0})
         self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())

@@ -1055,6 +1055,13 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
   const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
     ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
+  // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
+  // those objects come first in every later input order (every group's, not only .text), the rest after them in
+  // their own order (tooling/native.py placed_script; tools/browser_link_reference.mjs).
+  if (hot) {
+    const named = o => o.sections.some(s => hot.has(s));
+    objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
+  }
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {

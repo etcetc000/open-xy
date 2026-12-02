@@ -73,7 +73,16 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   referenceLink(ld, memory.script, prefix, linked, objectDir);
   execFileSync(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin'], {stdio: 'pipe', windowsHide: true});
   const actual = readFileSync(prefix + '.bin');
-  assert.deepEqual(Buffer.from(linked.module), actual, 'GNU linker mismatch: ' + selected.join(', '));
+  // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
+  // minutes and exhausts memory instead of failing. The first differing offset says where to look.
+  const browser = Buffer.from(linked.module);
+  if (!browser.equals(actual)) {
+    let at = 0;
+    while (at < Math.min(browser.length, actual.length) && browser[at] === actual[at]) at++;
+    assert.fail('GNU linker mismatch: ' + selected.join(', ') +
+      (Object.keys(settings).length ? ' settings ' + JSON.stringify(settings) : '') +
+      `: ${browser.length} bytes in the browser, ${actual.length} from GNU, first difference at module offset 0x${at.toString(16)}`);
+  }
   // Export exact symbol addresses for independent Python LDR assembly too.
   const result = {name, mask: mask.toString(), selected, extensions, layout: numbering, sizes: linked.sizes, globals: Object.fromEntries(linked.globals),
     module_sha256: await sha256(linked.module), ...(Object.keys(settings).length ? {settings} : {})};
