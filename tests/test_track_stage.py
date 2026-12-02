@@ -149,7 +149,7 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument'}
         for p in profile['patches']:
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e'):
-                self.assertEqual('symbols' in p, p['symbol'] == 'sdk_screen_advance')
+                self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
     def test_a_shared_hook_names_declared_services(self):

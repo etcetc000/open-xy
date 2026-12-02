@@ -439,6 +439,23 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
     unit_headers = lambda headers: [h for h in UNIT_HEADERS.values() if h in headers]
     found = {}  # (name, bytes) -> the entry, its builds included
 
+    def kit_plan(services, headers):
+        plain = plain_extension_variants(services)
+        mixed_aux = {'aux', 'input_overlay'} <= services
+        for name, owner, step in sdk_plan(services, unit_headers(headers), linked, master_shared(machines)):
+            yield name, owner, step
+            if mixed_aux and step in ('aux_tracks', 'aux_hooks'):
+                yield name.removesuffix('.o') + '_plain.o', owner, step
+            elif name in plain:
+                yield 'sdk/plain/' + Path(name).name, owner, step
+            if step == 'input_monitor_stock':
+                yield 'sdk/input_monitor_absent.o', None, 'input_monitor_absent'
+
+    def kit_source(defines, headers, services):
+        normal = sdk_unit_source(machines, defines, headers, services, version, chosen_sources)
+        plain = sdk_unit_source(machines, defines, headers, services, version, chosen_sources, input_features=False)
+        return lambda folder, step, name: (plain if '/plain/' in name or name.endswith('_plain.o') else normal)(folder, step)
+
     def add(name, data, build, service=None):
         entry = found.setdefault((name, data), dict(name=name, owner=None, builds=[], data=data))
         if service is not None:
@@ -459,8 +476,7 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
     def text(how):
         return preprocess_cxx(gcc['cxx'], how[1], how[2], how[3])
 
-    site_source = sdk_unit_source(machines, tuple(site['defines']), site['headers'], site_services, version,
-                                  chosen_sources)
+    site_source = kit_source(tuple(site['defines']), site['headers'], site_services)
     site_text, rebuilt = {}, set()
     (directory / 'site').mkdir(parents=True, exist_ok=True)
     work = 0
@@ -472,16 +488,16 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
             if not extra_defines and not extra_headers and services == site_services:
                 continue
             headers = [h for h in SHARED_HEADERS if h in site['headers'] or h in extra_headers]
-            source = sdk_unit_source(machines, defines, headers, services, version, chosen_sources)
+            source = kit_source(defines, headers, services)
             work += 1
             (directory / str(work)).mkdir()
-            for name, _m, step in sdk_plan(services, unit_headers(headers), linked, master_shared(machines)):
+            for name, _m, step in kit_plan(services, headers):
                 reshaped = [h for h in headers if step in HEADER_SHAPES.get(h, ())]
                 # A header reshapes only its units: the others are this define set's without it.
                 if extra_headers and not any(step in HEADER_SHAPES[h] for h in extra_headers):
                     continue
                 folder = directory / str(work)
-                how = source(folder, step)
+                how = source(folder, step, name)
                 build = dict(defines=list(defines), **({'headers': reshaped} if reshaped else {}))
                 service = UNIT_SERVICES.get(step)
                 if name not in objects:
@@ -492,12 +508,12 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
                 if how[0] != 'cxx' or step.startswith('extension:'):
                     continue  # assembled, or an extension's (no defines): the native build's object
                 if name not in site_text:
-                    site_text[name] = text(site_source(directory / 'site', step))
+                    site_text[name] = text(site_source(directory / 'site', step, name))
                 if text(how) == site_text[name]:
                     continue
                 data = compiled(folder, name, how)
                 if name not in rebuilt:
-                    require(compiled(directory / 'site', name, site_source(directory / 'site', step)) == objects[name],
+                    require(compiled(directory / 'site', name, site_source(directory / 'site', step, name)) == objects[name],
                             name + ": rebuilt for the site's build, it differs from the native build's")
                     rebuilt.add(name)
                 if data != objects[name]:
@@ -528,7 +544,7 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
             if runtime.object_name(member) not in objects:
                 entries.append(dict(name=runtime.object_name(member), owner=None, runtime=True, data=candidates[member]))
     every = site_services | set(carried['services'])
-    order = [name for name, _m, _step in sdk_plan(every, unit_headers(site['headers']), linked, master_shared(machines))]
+    order = [name for name, _m, _step in kit_plan(every, site['headers'])]
     # The SDK's objects ('sdk' is a reserved machine prefix), its arithmetic runtime aside.
     shared = [name for name in objects if name.startswith('sdk/') and not name.startswith(runtime.PREFIX)]
     require([name for name in order if name in objects] == [name for name in shared if name in order] and
@@ -588,6 +604,7 @@ def sdk_plan(services, headers, linked, shared=False):
     return ([(f'sdk/{step}.o', None, step) for step in SDK_UNITS
              if (UNIT_SERVICES.get(step) is None or UNIT_SERVICES[step] in services) and
              (step not in UNIT_HEADERS or UNIT_HEADERS[step] in headers) and
+             (step != 'input_monitor_absent' or 'input_monitor' not in services) and
              (step != 'master_bus' or shared)] +
             [(f'sdk/extension_{e.id}.o', None, 'extension:' + e.id) for e in linked])
 
@@ -601,6 +618,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'stock_browser',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'track_control',
+             'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
+             'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
              'synth_pages', 'aux_tracks', 'aux_hooks', 'presets',
              'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
@@ -628,6 +647,13 @@ UNIT_HOST = {'sample_kernel': 'sdk/host/sample_kernel.cpp'}
 # compiles synth_controls with the last control touched (control_interaction_unit).
 SHARED_HEADERS = tuple(sorted({*UNIT_HEADERS.values(), 'control_interaction'}))
 UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'usb_host'), 'extensions'))
+UNIT_SERVICES['input_monitor_stock'] = 'input_monitor'
+UNIT_SERVICES['input_monitor_absent'] = 'motion_runtime'
+UNIT_SERVICES.update(dict.fromkeys(('live_input_stock', 'live_input_menu', 'live_input_hooks'), 'live_input'))
+UNIT_SERVICES['input_monitor_audio'] = 'input_monitor'
+UNIT_SERVICES['input_monitor_hooks'] = 'input_audio'
+UNIT_SERVICES['input_monitor_ui'] = 'input_overlay'
+UNIT_SERVICES.update(dict.fromkeys(('aux_menu', 'aux_menu_hooks'), 'input_overlay'))
 UNIT_SERVICES['drum_hooks'] = 'drums'
 UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
 # A 1.21 kit screen's played-pad snapshot: only a build with a kit declaring SDK 1.21
@@ -721,6 +747,9 @@ def service_users(machines):
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
+            (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
+            (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
+            (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
@@ -777,6 +806,20 @@ def object_owners(machines, profile=None, runtime_members=()):
     """Object name -> owning machine ID (None for the SDK's shared objects), in link order."""
     return {**{name: (m.id if m else None) for name, m, _step in plan(machines, profile)},
             **{runtime.object_name(name): None for name in runtime_members}}
+
+
+def supports_plain_extension(extension):
+    return not extension.live_input and not extension.motion and 'monitor_input' not in extension.actions
+
+
+def plain_extension_variants(services):
+    variants = {}
+    if 'input_overlay' in services:
+        variants.update({f'sdk/{name}.o': 'input_overlay' for name in ('startup', 'screen_order')})
+    if 'motion_runtime' in services:
+        variants.update({f'sdk/{name}.o': 'motion_runtime' for name in
+                         ('extension_runtime', 'extension_collection', 'extension_stock')})
+    return variants
 
 
 def object_services(machines, profile=None):
@@ -836,7 +879,18 @@ def service_fallbacks(services, shared=False):
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
     if 'aux' in services:
-        fallbacks['aux'] = {'sdk_aux_startup': 'kit_absent'}
+        fallbacks['aux'] = dict.fromkeys(('sdk_aux_startup', 'sdk_aux_machine_menu', 'sdk_aux_machine_turn'), 'kit_absent')
+    if 'extensions' in services:
+        fallbacks['input_monitor'] = {'sdk_input_monitor_startup': 'kit_absent'}
+    if 'extensions' in services or 'aux_menu' in services:
+        fallbacks['live_input'] = dict.fromkeys(('sdk_live_input_publish', 'sdk_live_input_option_bits',
+                                                'sdk_live_input_rendered', 'sdk_live_input_turn',
+                                                'sdk_live_input_page', 'sdk_live_input_toggle_page',
+                                                'sdk_live_input_caption', 'sdk_live_input_page_hint'), 'kit_absent')
+    if 'input_audio' in services:
+        fallbacks.setdefault('input_monitor', {})['sdk_input_monitor_audio'] = 'kit_absent'
+    if 'input_overlay' in services:
+        fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
     if 'drumline' in services:
@@ -1022,11 +1076,24 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         unit_defines = defines if m is None else own_unit_defines(m)
         compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines)
 
-    def build_unit(obj, m, step):
+    services = active_services(profile, service_users(machines))
+    input_features = 'motion_runtime' in services
+    overlay = 'input_overlay' in services
+    plain_sdk_unit = sdk_unit_source(machines, defines,
+                                     [h for h in SHARED_HEADERS if includes_header(machines, h)],
+                                     services, version, chosen_sources, input_features=False)
+
+    def build_plain_aux(step, obj):
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        return build_sdk_unit(gcc, tools, plain_sdk_unit(obj.parent, step), obj)
+
+
+    def build_unit(obj, m, step, *, input_features=input_features):
         folder = obj.parent
-        folder.mkdir(exist_ok=True)
+        folder.mkdir(parents=True, exist_ok=True)
         if m is None:
-            return build_sdk_unit(gcc, tools, sdk_unit(folder, step), obj)
+            source = sdk_unit if input_features else plain_sdk_unit
+            return build_sdk_unit(gcc, tools, source(folder, step), obj)
         if step.startswith('source:'):
             return cxx(m.source(step.removeprefix('source:')), obj, m)
         if step.startswith('native:'):
@@ -1041,6 +1108,26 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+    # Browser kits can drop the overlay from a selection after compilation.
+    # Keep the two original aux objects available with the same link positions.
+    if {'aux', 'input_overlay'} <= services:
+        for step in ('aux_tracks', 'aux_hooks'):
+            obj = directory / 'sdk' / (step + '_plain.o')
+            build_plain_aux(step, obj)
+            obj.write_bytes(normalize_object(read(obj)))
+    if input_features:
+        variants = plain_extension_variants(services)
+        for name, _m, step in plan(machines, profile):
+            if name not in variants:
+                continue
+            obj = directory / 'sdk' / 'plain' / Path(name).name
+            build_unit(obj, None, step, input_features=False)
+            obj.write_bytes(normalize_object(read(obj)))
+            require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+    if 'input_monitor' in services:
+        obj = directory / 'sdk/input_monitor_absent.o'
+        build_unit(obj, None, 'input_monitor_absent')
+        obj.write_bytes(normalize_object(read(obj)))
     # Before any link: one that leaves some machines out (linked_machines) can't see their clash.
     one_definition([(owner, read(directory / name)) for name, owner in object_owners(machines, profile).items()],
                    {m.id: m.name for m in machines})
@@ -1075,7 +1162,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
-def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None):
+def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
@@ -1083,10 +1170,20 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     (unit_sources). A site kit's variants (kit_variants) make the same units for other defines,
     headers and services."""
     chosen_sources = chosen_sources or {}
+    if input_features is None:
+        input_features = 'motion_runtime' in services
+    overlay = input_features and 'input_overlay' in services
+    extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
     def source(folder, step):
         def cxx(path):
             return 'cxx', str(path), includes(), defines
+        def extension_cxx(path, extra=()):
+            return 'cxx', str(path), includes() + list(extra), extension_defines
+        if not overlay and step == 'aux_tracks':
+            return 'cxx', TEMPLATES + 'aux_tracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
+        if not overlay and step == 'aux_hooks':
+            return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
         if step == 'synth_controls' and 'control_interaction' in headers:
@@ -1094,15 +1191,21 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step.startswith('extension:'):
             chosen = step.removeprefix('extension:')
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
-            return 'cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)], ()
+            return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
+                    () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
-            return cxx('sdk/platform/extension_runtime.cpp')
+            return extension_cxx('sdk/platform/extension_runtime.cpp')
+        if step == 'extension_stock':
+            return extension_cxx(TEMPLATES + 'extension_stock.cpp')
         if step == 'extension_collection':
-            return cxx(extensions.generate_collection(folder, linked_extensions(machines)))
+            members = linked_extensions(machines)
+            if not input_features:
+                members = [e for e in members if supports_plain_extension(e)]
+            return extension_cxx(extensions.generate_collection(folder, members, input_features=input_features))
         if step == 'screen_order':
-            return cxx(generate_screen_order(folder))
+            return cxx(generate_screen_order(folder, input_overlay=overlay))
         if step == 'registration_stock':
             return cxx(generate_registration_stock(folder))
         if step in PLAIN_SOURCES:  # divide, memory: a unit capability may choose their source
@@ -1114,7 +1217,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', startup_label.generate(folder, version)
         if step == 'startup':
             return cxx(generate_startup(folder, control='control' in services, aux='aux' in services,
-                                        locks='drum_locks' in services, drumline='drumline' in services))
+                                        locks='drum_locks' in services, drumline='drumline' in services,
+                                        extensions='extensions' in services,
+                                        monitor=input_features and 'input_monitor' in services, aux_menu=overlay))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'
@@ -1124,7 +1229,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
 def build_sdk_unit(gcc, tools, how, obj):
     """Compile or assemble one SDK unit into `obj` as sdk_unit_source says."""
     if how[0] == 'as':
-        return execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, ROOT / how[1]])
+        return execute([tools['as'], '-mcpu=bf707', '-I', ROOT, *(how[2] if len(how) > 2 else ()),
+                        '-o', obj, ROOT / how[1]])
     return compile_cxx(gcc['cxx'], tools['as'], how[1], obj, how[2], how[3])
 
 
@@ -1364,10 +1470,13 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             require(handler is not None and all(entry in body for entry in stage),
                     'Track stage entry of ' + m.id + ' is not a function start')
             bounds[m.id] = max(bounds[m.id], depth(handler, False) + max(depth(entry) for entry in stage))
-    if 'sdk_master_process' in symbols:
-        entry = symbols['sdk_master_process']['value']
-        require(entry in body, 'Master audio entry is not a function start')
-        bounds['sdk:master_filter'] = depth(entry)
+    for name, label in (('sdk_master_process', 'master_filter'),
+                        ('sdk_input_monitor_audio_hook', 'input_monitor'),
+                        ('sdk_live_input_exit', 'live_input_exit')):
+        if name in symbols:
+            entry = symbols[name]['value']
+            require(entry in body, 'SDK audio entry is not a function start: ' + name)
+            bounds['sdk:' + label] = depth(entry)
     if 'sdk_drum_send_voice_hook' in symbols:
         # Entered from stock's mixer: the voice loop after a voice has rendered
         # (8d51c7b2), after the track gain's in-place loop (8d510ea8), and after
