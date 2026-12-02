@@ -127,6 +127,21 @@ class Compile(unittest.TestCase):
                          ['.text', '.text.hotlist.probe_render', '.text.probe_cold'])
 
 
+class Transport(unittest.TestCase):
+    def test_the_snapshot_transport_splits_only_in_a_build_with_a_list(self):
+        listed, plain = machine(self, ['probe_render']), machine(self)
+        for machines, split in (([plain], False), ([plain, listed], True), ([], False)):
+            source = native.sdk_unit_source(machines, ('-DX=1',), [], set(), '0.0.0')
+            for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
+                               ('telemetry_native', native.TEMPLATES + 'telemetry_native.cpp')):
+                with self.subTest(step=step, split=split):
+                    self.assertEqual(source(None, step), ('cxx', path, native.includes(),
+                                                          ('-DX=1', '-ffunction-sections') if split else ('-DX=1',)))
+            # No other SDK unit changes.
+            self.assertEqual(source(None, 'telemetry_registry'),
+                             ('cxx', native.TEMPLATES + 'telemetry_registry.cpp', native.includes(), ('-DX=1',)))
+
+
 class Placement(unittest.TestCase):
     # As tests/test_hot_code.py Placement: the method table names render; render calls helper. start is listed hot
     # (nothing reaches it) and calls _sdk_fn, which is not followed; cold is neither reached nor listed.

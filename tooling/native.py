@@ -1342,6 +1342,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
+# The SDK units a build with listed hot functions compiles one section per function (sdk_unit_source): the audio
+# snapshot transport, which every block's audio of a machine with audioTransport calls.
+SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
+
+
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
@@ -1350,10 +1355,16 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     (unit_sources). A site kit's variants (kit_variants) make the same units for other defines,
     headers and services."""
     chosen_sources = chosen_sources or {}
+    # A build with a machine that lists hot functions (hot_functions) compiles the audio snapshot transport's units
+    # one section per function too, so the audio code placement takes only the functions a machine's audio reaches,
+    # not the whole units. Every other build compiles them as before.
+    split = any(hot_functions(m) is not None for m in machines)
 
     def source(folder, step):
         def cxx(path):
             return 'cxx', str(path), includes(), defines
+        if split and step in SPLIT_UNITS:
+            return 'cxx', str(SPLIT_UNITS[step]), includes(), (*defines, '-ffunction-sections')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
         if step == 'synth_controls' and 'control_interaction' in headers:

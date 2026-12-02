@@ -616,6 +616,10 @@ section per function, and each listed function's section is named `.text.hotlist
 - with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
   in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
   the head of the module's code instead of spread through whole units;
+- a build with such a machine also compiles the SDK's audio snapshot transport (`telemetry_protocol`,
+  `telemetry_native`, linked with any machine declaring `audioTransport`) one section per function, so the placement
+  takes only the transport functions a machine's audio reaches rather than the whole units; every build without a
+  listed machine compiles them as before;
 - the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
   cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
   everywhere or removed. A stale list never places nothing silently.
