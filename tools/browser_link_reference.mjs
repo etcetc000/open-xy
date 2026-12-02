@@ -22,7 +22,7 @@ export function referenceLink(ld, script, prefix, linked, objectDir) {
   }
   const definitions = [...Object.entries(linked.definitions), ...linked.aliases.entries()]
     .map(([key, value]) => `--defsym=${key}=0x${value.toString(16)}`);
-  const args = ['-T', script, '-e', 'extensions_synth_exit', '-o', prefix + '.elf', ...definitions,
+  const args = ['-T', script, '-e', 'extensions_synth_exit', '-Map=' + prefix + '.map', '-o', prefix + '.elf', ...definitions,
     // A unit capability's other value links its own objects (core.mjs linkKit), kept apart by path;
     // the selection's records object is the browser's own (core.mjs recordsObject), written beside.
     ...linked.objects.map(o => {

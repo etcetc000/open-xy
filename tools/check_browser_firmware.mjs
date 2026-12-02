@@ -32,9 +32,23 @@ if (rejected.length) {
   }
 }
 // A selection numbered with a layout (the native package's own) is recovered with it.
+// hot_code at 1 refuses a selection whose code it cannot move safely (a reference into a region it moves, an entry
+// window or the Drumline home): the step throws, as sdk.py build's does. Such a selection is listed, never written;
+// the Python check requires its own step to refuse each one too (check_browser_firmware.py).
+const hotRefusals = [];
+const hotRefused = async (name, run) => {
+  try { return await run(); }
+  catch (error) {
+    if (!/^hot_code: /.test(error.message)) throw error;
+    hotRefusals.push({name, reason: error.message});
+    console.log('hot_code refused:', name, error.message);
+    return null;
+  }
+};
 for (const {name, selected, extensions, layout, settings: chosen = {}} of selections) {
   const linked = linkKit(kit, selected, layout, extensions, chosen), target = resolve(directory, 'reference', name);
-  const firmware = await patchFirmware(kit, linked, stock, {settings: chosen});
+  const firmware = await hotRefused(name, () => patchFirmware(kit, linked, stock, {settings: chosen}));
+  if (firmware === null) { assert.equal(chosen.hot_code, 1, 'Only hot_code at 1 refuses a linked selection'); continue; }
   const recovered = await recoverFirmware(kit, firmware, layout);
   // Capability settings an image holds come back with its selection.
   const settings = recoveredSettings(linked, firmware, chosen);
@@ -87,7 +101,8 @@ if (offersExpandedMemory(kit.profile)) {
     const linked = linkKit(expanded, selected, layout, extensions, chosen);
     assert.equal(await sha256(linked.module), module_sha256);
     for (const profiling of [true, false]) {
-      const firmware = await patchFirmware(expanded, linked, stock, {profiling, settings: chosen});
+      const firmware = await hotRefused(name, () => patchFirmware(expanded, linked, stock, {profiling, settings: chosen}));
+      if (firmware === null) { assert.equal(chosen.hot_code, 1, 'Only hot_code at 1 refuses a linked selection'); break; }
       // The module's record, found by its address (a hot_code step adds its own record after it).
       assert.ok(readLdr(firmware).some(b => !b.fill && b.target === expanded.profile.module_base));
       for (const edit of expanded.profile.patches.filter(e => e.kind === 'heap'))
@@ -107,3 +122,4 @@ if (offersExpandedMemory(kit.profile)) {
 const all = kit.linked ?? kit.machines.map(m => m.id);
 assert.deepEqual(linkKit(kit, all).module, linkKit(kit, [...all].reverse()).module);
 console.log('Browser container/assets checks: checked selections recovered in both profiling modes; altered builds recover only verified stock; foreign changes rejected.');
+writeFileSync(resolve(directory, 'reference/hot-code-refusals.json'), JSON.stringify(hotRefusals, null, 2));
