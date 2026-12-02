@@ -1,4 +1,6 @@
-"""The synth voice adapter, taking a free voice before its scan, chooses what the scan alone chose: every engine callback (which voice,
+"""The synth voice adapter, taking the lowest free voice in one step, sweeping at a counted block only the voices
+it could free (none when every owned voice rendered since the last one and no note waits) and leaving a render that
+holds its voice the waiting steps, chooses what the full scan and sweep chose: every engine callback (which voice,
 which owner), the adapter's whole shared state after every call (voices, handles, block count) and every rendered
 word of the adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter
 without that step (tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and
@@ -116,19 +118,21 @@ class VoicePick(unittest.TestCase):
                                                  f'against {b[first] if first is not None else ""}')
                         self.assertGreater(int(a[-1].split()[3]), 1000)  # the streams called the engine
                         stale += int(a[-1].split()[4])
-        # Taking a free voice first skips the scan's questions to the owned voices below the lowest free one: whether
+        # Taking a free voice first (in one step) skips the scan's questions to the owned voices below the lowest free one: whether
         # an ended note frees one (the hashes above), and forgetting a stale waiting note. At no call of any stream
         # did such a voice hold one: the last counted block's sweep has always forgotten it first.
         self.assertEqual(stale, 0)
 
-    def test_a_free_voice_is_taken_first(self):
-        # The new template takes a free voice before the scan; the reference does not.
+    def test_the_pool_s_shortcuts_are_in_the_template_only(self):
+        # The new template takes the lowest free voice in one step, sweeps at a counted block only the voices it
+        # could free, and leaves a render that holds its voice the waiting steps; the reference does none of these.
         text = (ROOT / 'sdk/platform/opxy-1.2.1/voice.cpp.in').read_text(encoding='utf-8')
-        line = ('        if (!voices[i].owner) {\n'
-                '            begin(voices[i], handle, now);\n'
-                '            return;')
-        self.assertIn(line, text)
-        self.assertNotIn(line, (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8'))
+        reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
+        for line in ('    if (const opxy::u32 free_bits = ~owned_bits & (0xffffffffu >> (32 - kVoices))) {\n',
+                     '        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);\n',
+                     '    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);\n'):
+            self.assertIn(line, text)
+            self.assertNotIn(line, reference)
 
 
 if __name__ == '__main__':
