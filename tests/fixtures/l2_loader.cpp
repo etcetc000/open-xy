@@ -22,7 +22,8 @@ using ll::u16;
 
 namespace {
 void require(bool ok, const char* message) {
-    if (!ok) { std::fprintf(stderr, "%s\n", message); std::exit(1); }
+    // What passed so far reaches the test before the failure (stdout flushed first, whatever the C runtime does).
+    if (!ok) { std::fflush(stdout); std::fprintf(stderr, "%s\n", message); std::fflush(stderr); std::exit(1); }
 }
 u32 rng = 12345;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
@@ -197,6 +198,7 @@ void job() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);   // unbuffered: even a crash loses no progress line
     std::memset(&s, 0, sizeof s); WIDE_ON();
     for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
     const u32 count = 20;

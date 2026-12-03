@@ -305,11 +305,39 @@ class Profile(unittest.TestCase):
             self.assertEqual(off['stock_voice_wrappers'], 0x84c69838)
             self.assertEqual(on['stock_voice_wrappers'], 0x11906d9c + 0x84c69838 - 0x84c6899c)
 
-    def test_the_ring_owns_the_free_tail_top_when_on(self):
-        top = 0x8d4cc380
-        self.assertEqual(l2_loader.free_tail_top(top, {'block_trims'}), top)
-        self.assertEqual(l2_loader.free_tail_top(top, {'l2_loader'}), l2_loader.RING_HOME)
+    def test_the_ring_is_a_free_tail_claim_when_on(self):
+        # The moved ring is the loader's claim on the reservation's free tail (native.TAIL_CLAIMS): hot_code's home
+        # search, in sdk.py build and the builder alike, places nothing over it while l2_loader is on.
+        from tooling import hot_code, native
+        from tooling.pipeline import config
+        ring = (l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)
+        self.assertEqual(native.tail_claims(config(), {'block_trims'}), [])
+        self.assertEqual(native.tail_claims(config(), {'l2_loader'}), [ring])
         self.assertEqual(l2_loader.ring_limit(), l2_loader.RING_HOME)
+        top, size = 0x8d4cc380, 12304
+        self.assertGreater(hot_code.home_address(top, 0x8d000000, size), ring[0])
+        home = hot_code.home_address(top, 0x8d000000, size, [ring])
+        self.assertLessEqual(home + size, ring[0])
+
+    def test_l2_wide_without_the_loader_is_refused_before_compiling(self):
+        # l2_wide at 1 with l2_loader at 0 would apply the page-table edits with no loader to use them: refused,
+        # first thing in compile_collection (no toolchain is reached: the paths given here do not exist).
+        import dataclasses
+        from unittest import mock
+        from tooling import native
+        e = extensions.extension_at(ROOT / 'extensions/cpu')
+        alone = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1}))
+        both = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1, 'l2_loader': 1}))
+        self.assertIn('l2_wide', alone)
+        self.assertNotIn('l2_loader', alone)
+        with self.assertRaisesRegex(ValueError, 'l2_wide needs l2_loader'):
+            native.check_l2_services(set(alone))
+        native.check_l2_services(set(both))
+        native.check_l2_services(set())
+        with mock.patch.object(native, 'selected_services', return_value={'l2_wide'}), \
+                self.assertRaisesRegex(ValueError, 'l2_wide needs l2_loader'):
+            native.compile_collection(tempfile.gettempdir(), Path('missing-toolchain'), Path('missing-compiler'),
+                                      config(), [], {}, '0.0.0')
 
     def test_a_switch_in_the_cpu_extension_off_by_default(self):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
