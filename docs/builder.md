@@ -243,8 +243,8 @@ keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
 `sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
 ([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
-selection, with profiling on or off, except that they refuse heap voices rather than keep them in
-module memory. A 4 MiB `layout.json` turns it on there too;
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
+`layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
@@ -420,9 +420,20 @@ by what each needs:
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
 - **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
-  runs on the built image, which the builder does not do yet. A kit carries an
-  extension that has it at 0 (the `cpu` extension) without it, so nothing of it
-  is in the site's builds; `sdk.py kit` refuses one that sets it to 1.
+  runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
+  a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
+  audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
+  build`'s byte for byte, profiling on or off, machine-pack machines included
+  (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
+  plan: a kit exported from a collection that names one carries it (`hotCode`);
+  a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
+  selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
+  of it is in the build. An OS built with it at 1 is recovered like any other:
+  the builder undoes the step with the kit's plan (`unplace`, as
+  `tooling/hot_code.py` does), finding the moved group's record after the
+  module's, copying each region back from its copy and dropping the record,
+  then reverses the edits; the stock OS comes back byte for byte, with the
+  selection and `hot_code` at 1.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with

@@ -1041,7 +1041,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   async function withPacks(plain, unlocked, opened = new Map()) {
     const packs = [...(plain ? [plain] : []),
       ...sealedPacks.filter(p => unlocked.includes(p)).map(p => opened.get(p) ?? p.contents)];
-    return packs.length ? core.importMachinePack(baseSource, core.combineMachinePacks(packs)) : baseKit;
+    return packs.length ? core.importMachinePack(baseSource, core.combineMachinePacks(packs, baseSource)) : baseKit;
   }
   const unlockedPacks = () => sealedPacks.filter(p => p.contents);
   // The sealed packs unlocked in this browser (a key kept for that very pack, core.keptSealedKey),

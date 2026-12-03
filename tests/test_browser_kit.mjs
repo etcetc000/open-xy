@@ -922,6 +922,56 @@ test('packs and sites without a valid build record are refused', async () => {
   }
 });
 
+// Every machine compiles its own units one section per function exactly when its build offers hot_code
+// (tooling.native.hot_code_offered: the build record's defines hold OPXY_HOT_CODE), whether or not it lists hot
+// functions: a pack's machines import only into a site built the same way, named by the first of them.
+const HOT = '-DOPXY_HOT_CODE=1';
+test('pack machines import only into a site that offers hot code exactly when their pack collection did', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (site) base.build.defines.push(HOT);
+    if (author) pack.build.defines.push(HOT);
+    if (listed) pack.machines[0].hotFunctions = true;
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${pack.machines[0].id} comes from a pack exported ` +
+      `from a collection that ${author ? 'offers' : 'does not offer'} hot code, which this site ` +
+      `${site ? 'offers' : 'does not'}`), `site ${site}, listed ${listed}`);
+  }
+  for (const hot of [false, true]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (hot) { base.build.defines.push(HOT); pack.build.defines.push(HOT); }
+    if (listed) pack.machines[0].hotFunctions = true;
+    await importMachinePack(base, pack);
+  }
+  const {base, pack} = await kindsFixture();
+  pack.machines[0].hotFunctions = 1;
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine hot functions/);
+});
+
+test('a sealed pack imports only into a site that offers hot code exactly when its pack collection did', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) {
+    const {base, pack} = await packFixture(), other = await secondPack(pack);
+    if (site) base.build.defines.push(HOT);
+    if (author) pack.build.defines.push(HOT);
+    const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK));
+    const unlocked = await unlockSealedPack(sealed, UNLOCK);
+    const refused = new RegExp(`^Error: custom comes from a pack exported from a collection that ` +
+      `${author ? 'offers' : 'does not offer'} hot code, which this site ${site ? 'offers' : 'does not'}`);
+    await assert.rejects(importMachinePack(base, unlocked), refused);
+    // Unlocked alone or with a pack built as the site is, as the builder joins them.
+    assert.throws(() => combineMachinePacks([unlocked], base), refused);
+    const matching = {...other, build:{...other.build, defines:other.build.defines.filter(d => d !== HOT).concat(site ? [HOT] : [])}};
+    assert.throws(() => combineMachinePacks([matching, unlocked], base), refused);
+    // Joined without the site, packs built differently are refused rather than hidden in one build.
+    assert.throws(() => combineMachinePacks([matching, unlocked]), /differ in hot code/);
+    await importMachinePack(base, combineMachinePacks([matching], base));
+  }
+  // Built as the site is, it imports.
+  const {base, pack} = await packFixture();
+  base.build.defines.push(HOT); pack.build.defines.push(HOT);
+  const unlocked = await unlockSealedPack(readSealedPack(await sealPack(packZip(pack), UNLOCK)), UNLOCK);
+  await importMachinePack(base, combineMachinePacks([unlocked], base));
+});
+
 test('pack drum kits, players and aux machines are checked as their kinds are built', async () => {
   for (const [change, error] of [
     // A kit has eight controls on positions; a player's menu number is a stock player type's.

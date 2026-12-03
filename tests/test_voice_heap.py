@@ -552,6 +552,48 @@ class NativeLink(unittest.TestCase):
             self.assertEqual(native.layout_objects(Path(folder) / 'none2', tool_paths(TOOLS), TOOLS.parent, plain,
                                                    machines_, objects), {})
 
+    def test_sdk_py_builds_the_4_mib_layout_with_the_builders_units(self):
+        # sdk.py compile --memory expanded keeps a heap synth's voices in module memory, compiling its voice and
+        # registration units exactly as a browser kit carries them for the builder's 4 MiB option
+        # (native.layout_objects, builder/core.mjs memoryKit); every other object is the standard build's.
+        from tooling import native
+        from tooling.pipeline import tool_paths
+        machines_ = (FOLDER / 'probesynth', FOLDER / 'voiceheap')
+        with tempfile.TemporaryDirectory(prefix='voice-expanded-') as folder:
+            def compile_(name, *memory):
+                out = Path(folder) / name
+                result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', *memory,
+                                         *(a for m in machines_ for a in ('--machine', str(m))), '--toolchain', str(TOOLS),
+                                         '--compiler', str(TOOLS.parent), '--out', str(out)],
+                                        capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+                self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+                return out, result.stdout, json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            standard, _out, before = compile_('standard')
+            expanded, stdout, report = compile_('expanded', '--memory', 'expanded')
+            pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+            # Standard memory is unchanged: the voices stay on the heap.
+            self.assertNotIn('module_memory', before)
+            self.assertEqual(before['heap_voices'], {'voiceheap': pool + 3})
+            self.assertLess(before['memory']['voiceheap']['state_bytes'], pool // 10)
+            # With the 4 MiB layout they are module state, and nothing reserves stock heap.
+            self.assertEqual(report['module_memory'], 'expanded')
+            self.assertNotIn('heap_voices', report)
+            self.assertNotIn('Heap voices, reserved from the stock heap', stdout)
+            self.assertGreaterEqual(report['memory']['voiceheap']['state_bytes'], pool)
+            objdump = TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
+            symbols = subprocess.run([str(objdump), '-t', str(expanded / 'module.elf')], capture_output=True, text=True,
+                                     **HIDDEN).stdout
+            self.assertNotIn('voice_heap', symbols)
+            # The moved units are the kit's 4 MiB units; every other object is the standard build's.
+            profile, collection, _definitions = native.configuration([{'path': str(m)} for m in machines_])
+            objects = {name: (standard / name).read_bytes() for name in before['objects']}
+            built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, collection,
+                                          objects, before.get('benchmark_sweep', False))
+            self.assertEqual(sorted(report['objects']), sorted(before['objects']))
+            for name in report['objects']:
+                with self.subTest(object=name):
+                    self.assertEqual((expanded / name).read_bytes(), built.get(name, objects[name]))
+
 
 if __name__ == '__main__':
     unittest.main()

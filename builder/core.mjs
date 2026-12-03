@@ -1,4 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
+import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -731,7 +732,8 @@ export async function openKit(kit) {
       v.minimum <= v.value && v.value <= v.maximum && typeof v.label === 'string' && typeof v.unit === 'string' &&
       (kit.profile.patches.some(edit => edit.setting === c && Object.hasOwn(edit.choices ?? {}, String(v.value))) ||
         // A unit capability is off (0) or on (1), each value with the kit's objects.
-        v.minimum === 0 && v.maximum === 1 && ['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)))),
+        v.minimum === 0 && v.maximum === 1 && (['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)) ||
+          STEP_CAPABILITIES.includes(c)))),
       'Invalid extension settings');
     if(processorOf(e)) {
       check(!(e.master_processor && e.master_filter), 'Repeated master processor capability');
@@ -883,10 +885,13 @@ export async function openKit(kit) {
 // objects, which the kit holds (block_trims, output_slack); or one with no edit that chooses its
 // SDK units' sources (fast_helpers: kit.unitSources). A capability that changes every machine's
 // generated code (idle) has none of its objects in a kit, whose export refuses it: never carried.
+// The capabilities whose work is a step after the link (tooling/extensions.py step_capabilities): 0 off or 1 on.
+const STEP_CAPABILITIES = ['hot_code'];
 function carriedCapability(kit, c) {
   if (kit.profile.services?.[c]?.join() !== c) return false;
   const edits = kit.profile.patches.filter(edit => edit.service === c);
-  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c);
+  // A step capability (hot_code) has no edits: the builder runs its step (builder/hot_code.mjs).
+  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c) || STEP_CAPABILITIES.includes(c) && kit.profile[c] !== undefined;
   if (!edits.every(edit => ['limit', 'hook'].includes(edit.kind))) return false;
   return edits.some(edit => edit.kind === 'hook') ? kit.objects.some(o => o.service === c)
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
@@ -1029,6 +1034,58 @@ export function recordsObject(machines) {
 
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
+// extension selects the capability with its setting at 1.
+function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
+
+// The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
+function audioSlots(m) {
+  const [table, slot] = {effect: ['_' + m.prefix + '_fx_vtable', 0x10], player: ['_' + m.prefix + '_player_vtable', 0x14],
+    drum: ['_' + m.prefix + '_vtable', 12]}[m.kind] ?? ['_' + m.prefix + '_vtable', 8];
+  return [table, m.kind === 'player' ? [0x14, 0x18, 0x1c, 0x28, 0x34] : [slot]];
+}
+
+// The .text sections holding the code each block's audio runs for `machines` (tooling/native.py audio_sections):
+// each section a machine's audio slot names, and each section a direct call or jump (a pcrel24 relocation) of a
+// reached section names, through the objects' own symbols, and each function a machine lists as hot (a
+// .text.hotlist. section, tooling/native.py hot_functions; its calls are not followed). Calls through pointers are not
+// followed.
+export function audioSections(objects, machines) {
+  const defined = new Map();
+  for (const o of objects) for (const s of o.symbols)
+    if (s.binding === 1 && s.section && s.section < 0xff00 && s.name) defined.set(s.name, [o, s.section, s.value]);
+  const target = (o, index) => {
+    const s = o.symbols[index];
+    if (s.section && s.section < 0xff00) return [o, s.section];
+    const found = defined.get(s.name);
+    return found ? [found[0], found[1]] : null;
+  };
+  const work = [];
+  for (const m of machines) {
+    const [table, slots] = audioSlots(m);
+    check(defined.has(table), 'No method table for ' + m.id);
+    const [o, section, value] = defined.get(table);
+    for (const offset of slots) {
+      const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
+      check(slot.length === 1, m.id + ': an audio slot is not a relocated word');
+      work.push(target(o, slot[0].symbol));
+    }
+  }
+  const reached = new Set();
+  while (work.length) {
+    const at = work.pop();
+    if (!at) continue;
+    const [o, index] = at, s = o.sections[index];
+    if (reached.has(s) || s.group !== 'text') continue;
+    reached.add(s);
+    for (const r of o.relocations) if (r.section === index && (r.type === 10 || r.type === 13)) work.push(target(o, r.symbol));
+  }
+  for (const o of objects) for (const s of o.sections) if (s.group === 'text' && s.name.startsWith('.text.hotlist.')) reached.add(s);
+  for (const o of objects) for (const s of o.sections) if (reached.has(s))
+    check(o.sections.filter(x => x.name === s.name).length === 1, o.name + ': two sections named ' + s.name);
+  return new Set([...reached].filter(s => s.size));
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
@@ -1082,10 +1139,21 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
   const extensionList = [...extensions];
+  // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
+  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+    ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
+  // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
+  // those objects come first in every later input order (every group's, not only .text), the rest after them in
+  // their own order (tooling/native.py placed_script; tools/browser_link_reference.mjs).
+  if (hot) {
+    const named = o => o.sections.some(s => hot.has(s));
+    objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
+  }
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
-    const all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    let all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    if (group === 'text' && hot) all = [...all.filter(x => hot.has(x.s)), ...all.filter(x => !hot.has(x.s))];
     cursor = align(cursor, Math.max(group === 'text' ? 1 : 4, ...all.map(({s}) => s.alignment)));
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
@@ -1142,6 +1210,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       aliases.set(symbol, globals.get(fallback));
     }
   }
+  // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
+  // gives them to tooling/hot_code.py (elf_functions): the hot_code step decodes module code from them.
+  const functions = new Set(objects.flatMap(o => o.symbols.filter(s => s.type === 2 && s.section).map(s => definedValue(o, s))));
   const module = new Uint8Array(initialized), out = view(module);
   for (const o of objects) {
     for (const s of o.sections) if (s.group && s.type !== 8 && s.size) {
@@ -1167,8 +1238,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: extensionList, numbers, definitions,
+  return {module, globals, aliases, functions, objects, segments, services, extensions: extensionList, numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
+    ...(hot ? {codePlacement: {sections: hot.size, order: objects.flatMap(o => o.sections.filter(s => hot.has(s)).map(s => [o.path ?? o.name, s.name]))}} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
 
@@ -1188,7 +1260,7 @@ export function readLdr(bytes) {
   }
   throw new Error('Missing FINAL record');
 }
-function header(flags, target, count, argument) {
+export function header(flags, target, count, argument) {
   const bytes = new Uint8Array(16), d = view(bytes);
   [0xad000000 | flags, target, count, argument].forEach((v, i) => d.setUint32(i * 4, v, true));
   bytes[2] = bytes.reduce((a, b) => a ^ b, 0); return bytes;
@@ -1273,7 +1345,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
     overlaps[0].target <= low && overlaps[0].target + overlaps[0].count >= high,
     'Reservation is not covered by the unchanged stock zero-fill');
   check(linked.module.length > 0 && linked.sizes.allocated <= moduleBytes(p), 'Module exceeds its profile');
-  const patched = stock.slice(), touched = new Set();
+  const patched = stock.slice(), touched = new Set(), applied = [];
   for (const edit of p.patches) {
     const site = Number(edit.address), offset = Number(edit.file_offset), before = unhex(edit.before);
     const covering = blocks.filter(b => b.target < site + before.length && site < b.target + b.count);
@@ -1306,6 +1378,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
       check(!touched.has(offset + i), 'Overlapping patch intervals'); touched.add(offset + i);
     }
     patched.set(after, offset);
+    applied.push({...edit, before: hex(before), after: hex(after)});
   }
   const at = final.offset;
   const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, patched.subarray(at)]);
@@ -1316,7 +1389,17 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
-  return candidate;
+  if (!hotCodeOn(linked.services, values)) return candidate;
+  // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
+  // kit's collection supplied.
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
+    ['__extensions_reserved_end', low + moduleBytes(p)]]);
+  // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
+    linked.functions).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from
@@ -1417,11 +1500,31 @@ export function imageSettings(kit, input) {
 }
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
+// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// no image site shows; recoverFirmware reports it beside the image's settings.
+export function stepSettings(kit, extensionIds, settings = {}) {
+  const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));
+  return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
     return {stock: input.slice(), selected: null};
+  }
+  // An OS built with hot_code at 1: the step undone with the kit's plan (builder/hot_code.mjs unplace) gives the image
+  // it started from, which holds stock and the selection as any other build; the rebuild is compared with the OS.
+  const original = input;
+  let stepped = false;
+  if (p.hot_code !== undefined) {
+    const last = readLdr(input).at(-2), slot = p.hot_code.slot.map(Number);
+    if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
+      check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
+        'OS file (os.ldr) instead.');
+      input = unplace(input, kit.hotCode, p, {readLdr, header});
+      stepped = true;
+    }
   }
   const blocks = readLdr(input), first = blocks[0], module = blocks.at(-2), final = blocks.at(-1);
   check(blocks.length === p.stock_records + 1 && first.count === 0 &&
@@ -1454,17 +1557,21 @@ export async function recoverFirmware(kit, input, layout = null) {
     // and the one that rebuilds the image is reported with the image's settings.
     let found = null;
     const rebuilds = async (selected, extensions) => {
+      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
+      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
+      if (stepped && steps.hot_code === undefined) return false;
       for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
         Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
+        const chosen = {...settings, ...units, ...steps};
         let linked;
-        try { linked = linkKit(built, selected, layout, extensions, units); }
+        try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
         if (!equal(linked.module, payload)) continue;
         for (const profiling of [true, false]) {
-          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: {...settings, ...units}}), input)) {
-            found = {...settings, ...units};
+          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
+            found = chosen;
             return true;
           }
         }
@@ -1974,13 +2081,20 @@ export async function reopenSealedPack(storage, sealed, id = null) {
 
 // Machine packs imported together, as one (importMachinePack): each must come from the same
 // release and SDK revision, and their machines, objects and builds are joined in this order.
-export function combineMachinePacks(packs) {
+// With `base`, the site's kit as exported, each pack is first checked against the site's hot code
+// (checkHotCode), as importMachinePack checks one pack: joined, the packs' builds would hide one
+// built otherwise. Without it, packs built differently there are refused together.
+export function combineMachinePacks(packs, base = null) {
   check(Array.isArray(packs) && packs.length > 0, 'Invalid machine packs');
+  if (base && validBuild(base.build)) for (const p of packs) if (validBuild(p?.build) && Array.isArray(p.machines) && p.machines.length)
+    checkHotCode(base, p.build, p.machines[0]?.id);
   if (packs.length === 1) return packs[0];
   const [first] = packs, same = ['format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed'];
   check(packs.every(p => p && typeof p === 'object' && same.every(key => sameValue(p[key], first[key])) &&
     validBuild(p.build) && Array.isArray(p.machines) && Array.isArray(p.objects) && typeof p.notices === 'string'),
     'These machine packs target different Open-XY releases or SDK revisions. Ask their authors for matching packs.');
+  check(packs.every(p => p.build.defines.includes(HOT_CODE_DEFINE) === first.build.defines.includes(HOT_CODE_DEFINE)),
+    'These machine packs were exported from collections that differ in hot code. Ask their authors for matching packs.');
   const union = key => [...new Set(packs.flatMap(p => p.build[key]))];
   return {...Object.fromEntries(same.map(key => [key, first[key]])),
     build:{services:union('services'), defines:union('defines'), headers:union('headers')},
@@ -2028,7 +2142,7 @@ function safeArtwork(text) {
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
   'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
-  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'hotFunctions', 'title']);
 // Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
 // be absent, at no position (a synth's or a note player's).
 const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
@@ -2157,6 +2271,7 @@ function checkPackMachine(m, fixed = {}) {
   check(m.grayscaleArtwork === undefined || typeof m.artwork === 'string', 'Invalid machine artwork');
   check(m.heapVoices === undefined || m.kind === 'synth' && Number.isInteger(m.heapVoices) && m.heapVoices > 0,
     'Invalid machine heap voices');
+  check(m.hotFunctions === undefined || m.hotFunctions === true, 'Invalid machine hot functions');
   // What it adds to its build's SDK objects beyond its services (tooling.native.machine_build):
   // only its kind's defines, the kit controls' exactly with that feature, and shared headers.
   const build = m.build ?? {defines:[], headers:[]};
@@ -2174,8 +2289,22 @@ function validBuild(build) {
     Object.keys(build).sort().join() === 'defines,headers,services' &&
     names(build.services) && names(build.defines) && names(build.headers);
 }
+// The define every SDK unit of a collection offering hot_code compiles with (tooling.native.HOT_CODE_DEFINE).
+const HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1';
+// Every machine compiles its own C++ units one section per function exactly when its build offers hot_code
+// (tooling.native.hot_code_offered, HOT_CODE_DEFINE in the build's defines), whether or not it lists hot
+// functions: a native build of this site's collection with a pack's machine (`id`) compiles them as the site's
+// build does, which the pack's (`build`) must match.
+function checkHotCode(base, build, id) {
+  const packHot = build.defines.includes(HOT_CODE_DEFINE), siteHot = base.build.defines.includes(HOT_CODE_DEFINE);
+  check(packHot === siteHot,
+    `${id} comes from a pack exported from a collection that ` +
+    (packHot ? 'offers' : 'does not offer') + ' hot code, which this site ' + (siteHot ? 'offers' : 'does not') +
+    '. Ask its author for a pack exported from a collection that ' + (siteHot ? 'offers' : 'does not offer') +
+    ' hot code too.');
+}
 // The SDK unit defines in the order a build gives them (tooling.native.DEFINE_ORDER).
-const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1'];
+const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1', HOT_CODE_DEFINE];
 // The defines a kit's variants may carry (tooling.native.VARIANT_DEFINES); the master bus's comes
 // from the site's extensions alone.
 const VARIANT_DEFINES = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1'];
@@ -2366,6 +2495,7 @@ export async function importMachinePack(base, pack) {
     check([...activeServices(base.profile, [m])].every(s => pack.build.services.includes(s)) &&
       own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
       'Invalid machine build');
+    checkHotCode(base, pack.build, m.id);
     if (m.catalog === '') return m;
     const entry = JSON.parse(m.catalog.trim().slice(1)), indent = '\n            ';
     const numbered = ['effect', 'player'].includes(m.kind);
