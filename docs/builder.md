@@ -231,7 +231,10 @@ reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
 heap edits write the smaller size, while the tables, hooks and every other edit
 are unchanged. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
-may be unstable under heavy use. The selection summary shows the choice,
+may be unstable under heavy use. A synth that keeps a large voice pool in
+the stock heap with standard memory keeps it in module memory with this
+option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
@@ -444,9 +447,11 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- every non-empty selection with every extension choice (including none) matches
-  GNU ld, including symbols and BSS; a unit capability's other value is checked with
-  its extension alone and with the largest extension choice that holds it;
+- checked machine selections fit with extensions off. The check compares each optional
+  extension choice against GNU ld, including symbols and BSS for choices that fit,
+  and capacity rejection for choices that exceed the selected memory layout.
+  A unit capability's other value is checked with its extension alone and with
+  the largest extension choice that holds it;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

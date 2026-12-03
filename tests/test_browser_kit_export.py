@@ -1,6 +1,7 @@
 """The browser builder export (`sdk.py kit`) run end to end: the native package, the kit's objects and
 fallbacks, the subset check against GNU ld (tools/check_browser_kit.mjs) and the builder page: without it a
 broken export could pass every other test, since none runs it past its refusals."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -98,6 +99,32 @@ def float_synth_folder(folder):
     machine.pop('identity', None)
     (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
 
+
+# IMPORT at both memory layouts: a pack imported into a site kit links every selection, with standard
+# memory and with the experimental 4 MiB, as the kit exported natively with the pack's machines does.
+IMPORT_LAYOUTS = """
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, memoryKit, patchFirmware, readMachinePack, importMachinePack} from './builder/core.mjs';
+const [siteFile, packFile, nativeFile, stockFile] = process.argv.slice(1);
+const imported = await importMachinePack(JSON.parse(readFileSync(siteFile, 'utf8')), readMachinePack(readFileSync(packFile)));
+const native = await openKit(JSON.parse(readFileSync(nativeFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile));
+const ids = native.machines.map(m => m.id), same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+if (imported.machines.map(m => m.id).join() !== ids.join()) throw new Error('machine order');
+const compared = {standard: 0, expanded: 0};
+for (const expanded of [false, true]) {
+  const a = memoryKit(imported, expanded), b = memoryKit(native, expanded);
+  for (let mask = 1; mask < 2 ** ids.length; mask++) {
+    const selection = ids.filter((_, i) => mask & 2 ** i);
+    const x = linkKit(a, selection), y = linkKit(b, selection);
+    if (!same(x.module, y.module) || Object.keys(x.sizes).some(k => x.sizes[k] !== y.sizes[k])) throw new Error('module differs: ' + selection.join('+'));
+    if (!same(await patchFirmware(a, x, stock, {profiling:false}), await patchFirmware(b, y, stock, {profiling:false})))
+      throw new Error('firmware differs: ' + selection.join('+'));
+    compared[expanded ? 'expanded' : 'standard']++;
+  }
+}
+console.log(compared.standard, compared.expanded, (imported.layoutObjects?.expanded ?? []).map(o => o.name).join(','));
+"""
 
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
@@ -317,6 +344,52 @@ class BrowserKitExport(unittest.TestCase):
                          {'sdk/telemetry_protocol.o', 'sdk/telemetry_native.o', 'sdk/telemetry_hooks.o',
                           'sdk/telemetry_registry.o'})
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
+
+
+    def test_heap_voices_link_into_module_memory_with_the_4_mib_layout(self):
+        # A heap synth's kit carries its voice and registration units built for the experimental 4 MiB
+        # layout (tooling.native.layout_objects). The export's own check links every selection at both
+        # layouts in the browser and with GNU ld and requires the same module (tools/check_browser_kit.mjs):
+        # at 4 MiB the voices are module state, counted in the allocation; with standard memory they stay
+        # on the heap, the native build's objects unchanged.
+        from tooling import voice_heap
+        from machine_fixtures import fixture
+        kit_dir = self.export(FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        moved = kit['layoutObjects']['expanded']
+        self.assertEqual(sorted((o['name'], o['owner']) for o in moved),
+                         [('voiceheap/registration.o', 'voiceheap'), ('voiceheap/voice.o', 'voiceheap')])
+        for o in moved:
+            self.assertEqual((kit_dir / 'objects/layouts/expanded' / o['name']).read_bytes(),
+                             base64.b64decode(o['bytes']))
+            self.assertNotEqual(next(k['bytes'] for k in kit['objects'] if k['name'] == o['name']), o['bytes'])
+        pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+        reference = kit_dir / 'reference'
+        for file, at_least in (('selections-expanded.json', True), ('selections.json', False)):
+            results = [r for r in json.loads((reference / file).read_text(encoding='utf-8')) if 'voiceheap' in r['selected']]
+            self.assertTrue(results, file)
+            for r in results:
+                self.assertEqual(r['sizes']['bss'] >= pool, at_least, (file, r['name']))
+            # The heap reservation is linked only with standard memory.
+            self.assertEqual({'voiceheap_voice_heap_reserve' in r['globals'] for r in results}, {not at_least}, file)
+
+
+    def test_a_pack_heap_synth_links_into_module_memory_with_the_4_mib_layout(self):
+        # A pack carries its heap synth's units for the 4 MiB layout (tooling.machine_pack.write); imported into a
+        # site without it, every selection links at both layouts as the kit exported with the synth does.
+        from tooling import machine_pack
+        site_dir = self.export(FIXTURES / 'probesynth')
+        native_dir = self.export(FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        for m in whole['machines']:
+            if m['id'] == 'probesynth':
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_LAYOUTS, str(site_dir / 'kit.json'), str(pack_file),
+                                 str(native_dir / 'kit.json'), str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        # Selections compared with standard memory, with the 4 MiB layout, and the units the pack moved.
+        self.assertEqual(result.stdout.split(), ['3', '3', 'voiceheap/voice.o,voiceheap/registration.o'])
 
 
 if __name__ == '__main__':

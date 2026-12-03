@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '2335350523fa162bb0bbe15efe0ec8c87ff68ce8395d127931acc6d30c33e299';
+export const PROFILE_SHA256 = '5ac055ed1a0c948217ddf0ca4e3804cab320b659b30afd77b955cddb850fd793';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -482,7 +482,8 @@ export function keywordsByUse(machines) {
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
 const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
-const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true});
+// By the name the builder shows: a machine's title (SDK 1.32) or else its name.
+const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
   // Open-XY's own machines first, then the rest, each group by name.
   featured: (a, b) => (b.m.origin === 'official') - (a.m.origin === 'official') || byName(a.m, b.m) || a.index - b.index,
@@ -507,7 +508,7 @@ export function browseMachines(machines, {query = '', kind = 'all', keywords = [
     .filter(({m}) => keywords.every(keyword => m.keywords?.includes(keyword)))
     .filter(({m}) => {
       if (!words.length) return true;
-      const text = [m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
+      const text = [m.title ?? '', m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
         KIND_WORDS[m.kind] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
       return words.every(word => text.includes(word));
     })
@@ -574,7 +575,7 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
 // What an extension holds exclusively: its claims, stock Drumline's second page when
 // it supplies it, and each capability setting it chooses (both would write one site;
 // tooling.extensions.check_collection allows one of each).
-const exclusiveUses = e => [...(e.claims ?? []), ...(e.drumline_page ? ['drumline_page'] : []),
+const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
   ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
@@ -660,9 +661,21 @@ export function expandedProfile(profile) {
 // The kit linked and patched for the chosen memory; the reviewed kit is unchanged.
 export const memoryKit = (kit, expanded) => {
   check(typeof expanded === 'boolean', 'Expanded memory must be a boolean');
+  if (!expanded) return kit;
+  // A synth whose voices standard memory keeps in the stock heap keeps them in module memory here,
+  // where they count like any other state: the kit carries its units so built (kit.layoutObjects,
+  // tooling/voice_heap.py), linked in place of the standard ones under the same names.
+  const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
   // experimental marks the kit (not the profile, which matches the release check's) for linkKit.
-  return expanded ? {...kit, profile: expandedProfile(kit.profile), experimental: true} : kit;
+  return {...kit, profile: expandedProfile(kit.profile), experimental: true,
+    objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
+// A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
+// the voice unit places its voices, the registration unit reserves stock heap for them or not. A
+// layout links both or neither of a synth's, or its voices would have no storage.
+const placedUnits = owner => ['voice', 'registration'].map(step => `${owner}/${step}.o`);
+const pairedUnits = entries => [...new Set(entries.map(o => o?.owner))].every(owner =>
+  sameValue(entries.filter(o => o?.owner === owner).map(o => o?.name).sort(), placedUnits(owner).sort()));
 const screenTemplateOk = async kit => typeof kit.screenTemplate === 'string' &&
   await sha256(utf8.encode(kit.screenTemplate)) === kit.profile.screen_template_sha256;
 export async function openKit(kit) {
@@ -689,12 +702,13 @@ export async function openKit(kit) {
   check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
   check(!kit.objects.some(o => o.name === 'sdk/extension_collection.o') || Array.isArray(kit.extensions),
     'This kit predates extension selection. Export a new kit to choose extensions.');
+  check(extensions.filter(e => e?.live_input === true).length <= 1, 'Only one live input processor can be included');
   const extensionIds = new Set(), processorIds = new Set(), processorAssets = new Set();
   for (const e of extensions) {
     check(e && /^[a-z][a-z0-9_]{0,31}$/.test(e.id) && !extensionIds.has(e.id) &&
       Object.entries({name: 32, description: 140, note: 100}).every(([key, limit]) => key === 'note' && e[key] === undefined ||
         typeof e[key] === 'string' && e[key].length > 0 && e[key].length <= limit) &&
-      EXTENSION_ORIGINS.includes(e.origin) &&
+      EXTENSION_ORIGINS.includes(e.origin) && (e.motion === undefined || e.motion === true) && (e.live_input === undefined || e.live_input === true) &&
       e.claim_labels && typeof e.claim_labels === 'object' &&
       Object.keys(e.claim_labels).sort().join() === [...(e.claims ?? [])].sort().join() &&
       Object.values(e.claim_labels).every(l => typeof l === 'string' && l.length > 0 && l.length <= 40) &&
@@ -759,6 +773,21 @@ export async function openKit(kit) {
     check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
+    const inputVariant = o.requiresService ?? o.unlessService;
+    if (inputVariant !== undefined) {
+      const featureObject = o.extension ? 'extension_' + o.extension :
+        /^(startup|screen_order|extension_runtime|extension_collection|extension_stock)$/.test(o.name.split('/').at(-1).slice(0, -2))
+          ? o.name.split('/').at(-1).slice(0, -2) : null;
+      const validName = o.requiresService
+        ? /^sdk\/aux_(tracks|hooks)\.o$/.test(o.name) || (featureObject && o.name === 'sdk/' + featureObject + '.o')
+        : /^sdk\/aux_(tracks|hooks)_plain\.o$/.test(o.name) || (featureObject && o.name === 'sdk/plain/' + featureObject + '.o');
+      const absentMonitor = o.name === 'sdk/input_monitor_absent.o' &&
+        o.service === 'motion_runtime' && o.unlessService === 'input_monitor';
+      check(o.owner === null && (((inputVariant === 'input_overlay' ||
+        (inputVariant === 'motion_runtime' && ['extension_runtime','extension_collection','extension_stock'].includes(featureObject))) &&
+        validName) || absentMonitor) &&
+        !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
+    }
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
       /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid arithmetic runtime object');
     check(o.extension === undefined || (o.owner === null && o.service === undefined && extensionIds.has(o.extension)),
@@ -792,20 +821,54 @@ export async function openKit(kit) {
       }
     }
   }
+  // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
+  // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
+  // registration units together (pairedUnits).
+  let layoutObjects;
+  if (kit.layoutObjects !== undefined) {
+    const entries = kit.layoutObjects?.expanded;
+    check(kit.layoutObjects && typeof kit.layoutObjects === 'object' && Object.keys(kit.layoutObjects).join() === 'expanded' &&
+      Array.isArray(entries) && entries.length > 0 && new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,owner,sha256' &&
+        objects.some(base => base.name === o.name && base.owner === o.owner && base.service === undefined &&
+          base.extension === undefined && !base.runtime) &&
+        kit.machines.some(m => m.id === o.owner && m.kind === 'synth' && m.heapVoices)) && pairedUnits(entries),
+      'Invalid layout objects');
+    layoutObjects = {expanded: []};
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      layoutObjects.expanded.push({name: o.name, owner: o.owner, path: `layouts/expanded/${o.name}`, ...readObject(bytes)});
+    }
+  }
   for (const id of extensionIds) {
     const owned = objects.filter(o => o.extension === id);
     if (extensions.find(e => e.id === id).linked === false) {
       check(owned.length === 0, 'A settings extension links no code: ' + id);
       continue;
     }
-    check(owned.length === 1 && owned[0].symbols.some(s => s.section && s.binding === 1 &&
-      s.name === 'sdk_extension_' + id + '_hooks'), 'Missing extension accessor: ' + id);
-    if(processorOf(extensions.find(e => e.id===id))) {
-      const has = suffix => owned[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
+    const primary = owned.filter(o => o.unlessService === undefined);
+    const alternatives = owned.filter(o => o.unlessService !== undefined);
+    const hasAccessor = o => o.symbols.some(s => s.section && s.binding === 1 &&
+      s.name === 'sdk_extension_' + id + '_hooks');
+    check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
+      (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
+        alternatives.length === 0), 'Missing extension accessor: ' + id);
+    const extension = extensions.find(e => e.id === id);
+    if (extension.motion) {
+      check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
+    }
+    if (extension.live_input) {
+      check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
+    }
+    if (processorOf(extension)) {
+      const has = suffix => primary[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
-  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {})};
+  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(layoutObjects ? {layoutObjects} : {})};
 }
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
@@ -968,17 +1031,27 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
-  // further their headroom is unknown, so the pair is refused (tooling/voice_heap.py).
-  const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices);
+  // further their headroom is unknown. That layout keeps them in module memory when the kit
+  // carries the synth's units so built (memoryKit), as kits and machine packs exported with heap
+  // synths do; a synth without them (one from an earlier pack) is refused (tooling/voice_heap.py).
+  const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices && !kit.moduleVoices?.has(m.id));
   if (kit.experimental === true && heapSynths.length) {
-    const error = new Error(`${heapSynths.map(m => m.name).join(', ')} keep their voices in the stock heap, which ` +
+    const error = new Error(`${heapSynths.map(m => m.title ?? m.name).join(', ')} keep their voices in the stock heap, which ` +
       'the experimental memory makes smaller: build with standard memory.');
     error.heapVoices = true;
     throw error;
   }
+  const checkpoint = kit.extensions?.some(e => extensions.has(e.id) && e.actions?.includes('checkpoint'));
+  const control = kit.machines.some(m => selected.has(m.id) &&
+    (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
+    ...(checkpoint ? [{kind: 'checkpoint'}] : []),
+    ...(checkpoint && control ? [{kind: 'checkpointControl'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && processorOf(e)) ? [{kind: 'master_filter'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
@@ -990,6 +1063,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const units = unitSettings(kit, [...extensions], settings);
   const replaced = new Map(Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])));
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
+    (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
   // the same place): the SDK's machine tables and startup read it, so every SDK kit links it.
@@ -998,6 +1072,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  const extensionList = [...extensions];
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1013,7 +1088,11 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
         const used = new Map();
         for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
         const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${owner} ${(size / 1024).toFixed(1)} KiB`);
-        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}`);
+        // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
+        const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
+        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(m => m.name).join(', ')} ` +
+          `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
+        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
         error.capacity = true;  // callers can tell a selection that does not fit from other link errors
         throw error;
       }
@@ -1039,7 +1118,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
-    for(const suffix of ['hooks', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
+    for(const suffix of ['hooks', ...(e.motion ? ['motion'] : []), ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
       kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
@@ -1079,7 +1158,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
+  return {module, globals, aliases, objects, segments, services, extensions: extensionList, numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
@@ -1387,13 +1466,14 @@ export async function recoverFirmware(kit, input, layout = null) {
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
-    const present = presentMachines(kit, payload), held = presentExtensions(kit, payload, input);
+    // The machines' code as the layout links it (memoryKit: a heap synth's units differ at 4 MiB).
+    const present = presentMachines(built, payload), held = presentExtensions(kit, payload, input);
     const guess = sharedClaim((kit.extensions ?? []).filter(e => held.includes(e.id))) ? [] : held;
     const choices = (kit.extensions ?? []).length <= RECOVERABLE_EXTENSIONS ? extensionChoices(kit)
       : guess.length ? [guess, []] : [[]];
     // The guess first, then the other extension choices, each once.
     const tries = [guess, ...choices.filter(choice => choice.join() !== guess.join())];
-    for (const selected of present.length ? presentSelections(kit, present) : []) {
+    for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
           if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
@@ -1741,7 +1821,7 @@ function safeArtwork(text) {
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
   'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
-  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices']);
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
 // Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
 // be absent, at no position (a synth's or a note player's).
 const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
@@ -1803,6 +1883,7 @@ function checkPackMachine(m, fixed = {}) {
     m.prefix === m.id && typeof m.kind === 'string' && Object.hasOwn(PACK_CONTROLS, m.kind) &&
     m.origin === 'personal' && m.source === undefined && m.cpu === undefined &&
     typeof m.name === 'string' && m.name.length > 0 && m.name.length <= 80 &&
+    (m.title === undefined || typeof m.title === 'string' && m.title.length > 0 && [...m.title].length <= 40) &&
     typeof m.description === 'string' && [...m.description].length <= 160,
     'Invalid custom machine metadata');
   const [fewest, absent] = PACK_CONTROLS[m.kind];
@@ -2051,7 +2132,9 @@ export async function importMachinePack(base, pack) {
   // A format 2 pack without its build record predates packs of every kind.
   check(Object.hasOwn(pack, 'build'), 'This pack comes from an earlier Open-XY release. Ask its author for one ' +
     'exported with this release.');
-  check(Object.keys(pack).sort().join() === keys.sort().join(), 'Unsupported machine pack');
+  // layoutObjects: a heap voice synth's units for the experimental 4 MiB layout (memoryKit), only in a
+  // pack that has such a synth (tooling.machine_pack.write).
+  check(Object.keys(pack).filter(key => key !== 'layoutObjects').sort().join() === keys.sort().join(), 'Unsupported machine pack');
   check(pack.version === base.version && typeof base.sdk === 'string' && pack.sdk === base.sdk &&
     pack.profileSha256 === await sha256(decode64(base.profileSource)) &&
     sameValue(pack.definitions, base.definitions) && sameValue(pack.fixed, base.fixed),
@@ -2132,11 +2215,22 @@ export async function importMachinePack(base, pack) {
     o.service === undefined && o.extension === undefined && o.runtime === undefined) &&
     added.every(m => pack.objects.some(o => o.owner === m.id)), 'Missing or unowned machine objects');
   check(typeof pack.notices === 'string' && pack.notices.length <= 1024 ** 2, 'Invalid machine notices');
+  // Each replaces one of the pack's own objects with the 4 MiB layout, a synth's voice and
+  // registration units together (pairedUnits); openKit checks the rest (a synth with heap voices
+  // owns them).
+  const moved = pack.layoutObjects?.expanded;
+  check(pack.layoutObjects === undefined || pack.layoutObjects && typeof pack.layoutObjects === 'object' &&
+    Object.keys(pack.layoutObjects).join() === 'expanded' && Array.isArray(moved) && moved.length > 0 &&
+    moved.length <= pack.objects.length && moved.every(o => o && sameValue(o, objectRecord(o)) &&
+      Object.keys(o).sort().join() === 'bytes,name,owner,sha256' && addedIds.has(o.owner) &&
+      pack.objects.some(p => p.name === o.name && p.owner === o.owner)) && pairedUnits(moved), 'Invalid machine objects');
   // Machine objects before the SDK's, as a native build of the site's collection with these
   // machines after its own links them (tooling/native.py plan).
   const first = site.objects.findIndex(o => o.owner === null), shared = first < 0 ? site.objects.length : first;
   const objects = [...site.objects.slice(0, shared), ...pack.objects, ...site.objects.slice(shared)];
+  const layoutObjects = [...(site.layoutObjects?.expanded ?? []), ...(moved ?? [])];
   const candidate = await openKit({...site, linked:undefined, variants:undefined, machines:[...base.machines, ...added], objects,
+    layoutObjects:layoutObjects.length ? {expanded:layoutObjects} : undefined,
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.

@@ -211,15 +211,20 @@ combined selection. After a site release, its author needs to export a matching
 pack. Checks do not certify an author's native code, measure CPU or establish
 device recovery. The format is a single stored `machines.json` entry in ZIP,
 identified as `opxy-machine-pack/2`; use the exporter rather than assembling it
-by hand.
+by hand. A pack with a synth whose voices go to the stock heap also carries
+that synth's voice and registration units for the experimental 4 MiB memory
+(`layoutObjects`, always both), so the site keeps its voices in module memory
+there ([memory and limits](api.md#memory-and-limits)); a pack with only one of
+them is refused.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
-`extension`, `path` is the extension's folder, and there is no `cpu` record
-(extensions run on the controller path, not in audio). Its IDs are unique among
-extensions. Submit one the same way as a machine: a pull request that changes only
-that file. `sdk.py catalog check`, `fetch` and `test` cover both catalogs, and
-`fetch` writes both into the collection.
+`extension`, and `path` is the extension's folder. The `cpu` field belongs to
+the machine catalog. Include hardware timing evidence in the pull request
+for an extension that runs on the audio path. Extension IDs are unique among
+extensions. Submit an entry with a pull request that changes only this file.
+`sdk.py catalog check`, `fetch` and `test` cover both catalogs, and `fetch` writes
+both into the collection.
 
 The builder's machine details panel links to the catalog's maintainer profile,
 repository and source at the pinned release commit. Community machines also
@@ -306,8 +311,9 @@ request that changes `catalog/` or anything published machines build against
 published machine and checks it as its own repository's CI does, and compiles
 the firmware module with all of them on the pinned Windows tools. People choose
 which machines they install, so the catalog doesn't need to fit the module at
-once: when it doesn't, the module links Open-XY's own machines, and each other
-machine must fit beside them.
+once: when it doesn't, the reference module links Open-XY's own machines and
+the catalog's extensions. Each other machine must fit beside the core machines
+with optional extensions off.
 
 Maintainers merge `main` into `staging` after each catalog merge, so both
 branches carry every entry. Merged catalog changes reach the site with the next
