@@ -384,10 +384,11 @@ def each(pool, check, context, results):
             check(context, result)
         return
     try:
-        for _ in pool.map(_check_in_worker, repeat(check), results, chunksize=4):
+        for _ in pool.map(_check_in_worker, repeat(check), results):
             pass
     except BaseException:
-        pool.shutdown(cancel_futures=True)  # the checks still queued would only delay the failure
+        # The checks still queued would only delay the failure; one per worker may still be running.
+        pool.shutdown(wait=False, cancel_futures=True)
         raise
 
 
