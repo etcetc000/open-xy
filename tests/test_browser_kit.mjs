@@ -573,6 +573,31 @@ test('packs and sites without a valid build record are refused', async () => {
   }
 });
 
+// Every machine compiles its own units one section per function exactly when its build offers hot_code
+// (tooling.native.hot_code_offered: the build record's defines hold OPXY_HOT_CODE), whether or not it lists hot
+// functions: a pack's machines import only into a site built the same way, named by the first of them.
+const HOT = '-DOPXY_HOT_CODE=1';
+test('pack machines import only into a site that offers hot code exactly when their pack collection did', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (site) base.build.defines.push(HOT);
+    if (author) pack.build.defines.push(HOT);
+    if (listed) pack.machines[0].hotFunctions = true;
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${pack.machines[0].id} comes from a pack exported ` +
+      `from a collection that ${author ? 'offers' : 'does not offer'} hot code, which this site ` +
+      `${site ? 'offers' : 'does not'}`), `site ${site}, listed ${listed}`);
+  }
+  for (const hot of [false, true]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (hot) { base.build.defines.push(HOT); pack.build.defines.push(HOT); }
+    if (listed) pack.machines[0].hotFunctions = true;
+    await importMachinePack(base, pack);
+  }
+  const {base, pack} = await kindsFixture();
+  pack.machines[0].hotFunctions = 1;
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine hot functions/);
+});
+
 test('pack drum kits, players and aux machines are checked as their kinds are built', async () => {
   for (const [change, error] of [
     // A kit has eight controls on positions; a player's menu number is a stock player type's.

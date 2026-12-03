@@ -9,12 +9,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tooling.formats import elf32, ldr, mapped_offset, require, sha
-from tooling import extensions, screen, startup_label
+from tooling import extensions, hot_code, screen, startup_label
 from tooling.adapters import aux_preset_files, catalog_defaults
 from tooling.firmware import active_services, assemble, hook_instruction, hook_symbol, patch_active
 from tooling.machines import number_layout
 from tooling.memory import expanded_profile
-from tooling.native import Collection, configuration, number_suffixes, package_collection, service_users
+from tooling.native import Collection, configuration, number_suffixes, package_collection, service_users, tail_claims
 
 
 def check_startup_label(module, symbols, base, expected):
@@ -90,7 +90,34 @@ def assembled(stock, module, symbols, reviewed, services, profiling, values=None
             patch['after'] = hook_instruction(patch, symbols[hook_symbol(patch, services)]['value']).hex()
         elif patch['kind'] == 'startup':
             patch['after'] = startup_label.jump(symbols[patch['symbol']]['value']).hex()
-    return assemble(stock, module, profile, reviewed, len(profile['patches']), services, profiling)
+    return assemble(stock, module, profile, reviewed, len(profile['patches']), services, profiling), profile
+
+
+def hot_stepped(kit, stock, image, prefix, reviewed, patch_profile, services, values):
+    """The image after the hot_code step (tooling/hot_code.py run, as sdk.py build runs it) when the selection
+    sets hot_code to 1, from the GNU link's ELF and map and the kit's plan; else the image unchanged."""
+    if values.get('hot_code') != 1:
+        return image
+    require(kit.get('hotCode') is not None, "hot_code at 1 without the kit's plan: " + prefix.name)
+    plan = prefix.with_suffix('.hot-plan.json')
+    plan.write_text(json.dumps(kit['hotCode']), encoding='utf-8')
+    stepped, _record = hot_code.run(image, stock, prefix.with_suffix('.elf'), plan, reviewed, patch_profile,
+                                    tail_claims(reviewed, services))
+    return stepped
+
+
+def hot_refusals(directory):
+    """The selections the builder's hot_code step refused (check_browser_firmware.mjs): this step must refuse each too."""
+    return {r['name'] for r in json.loads((directory / 'reference/hot-code-refusals.json').read_text())}
+
+
+def require_refused(kit, stock, image, prefix, reviewed, patch_profile, services, values, name):
+    """A selection the builder's step refused: Python's step refuses it too."""
+    try:
+        hot_stepped(kit, stock, image, prefix, reviewed, patch_profile, services, values)
+    except ValueError:
+        return
+    raise ValueError('The builder refused hot_code here and Python did not: ' + name)
 
 
 def check_module(prefix, result, profile, boot_label):
@@ -148,14 +175,21 @@ def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_
     if reviewed is None:
         return 0
     selections = json.loads(results.read_text())
+    refused = hot_refusals(directory)
     for result in selections:
         prefix = directory / 'reference' / result['name']
         module, symbols = check_module(prefix, result, reviewed, boot_label)
         check_numbers(kit, result, symbols)  # every 4 MiB build, the whole collection included
         services = source_selection_services(reviewed, result, machines_by_id, extension_sources)
+        values = selection_settings(kit, result)
         for profiling, suffix in ((True, '.ldr'), (False, '.profiling-off.ldr')):
-            require(assembled(stock, module, symbols, reviewed, services, profiling, selection_settings(kit, result)) == prefix.with_suffix(suffix).read_bytes(),
-                    'Python/browser firmware differs (experimental memory): ' + suffix)
+            image, patch_profile = assembled(stock, module, symbols, reviewed, services, profiling, values)
+            if result['name'] in refused:
+                require_refused(kit, stock, image, prefix, reviewed, patch_profile, services, values, result['name'])
+                break
+            require(hot_stepped(kit, stock, image, prefix, reviewed, patch_profile, services, values) ==
+                    prefix.with_suffix(suffix).read_bytes(),
+                    'Python/browser firmware differs (experimental memory): ' + result['name'] + suffix)
     return len(selections)
 
 
@@ -213,6 +247,7 @@ def verify_generated(directory, stock_file, content):
     # the native package links (all of them when they fit), with every extension,
     # reproduces it exactly.
     selections = json.loads((directory / 'reference/selections.json').read_text())
+    refused = hot_refusals(directory)
     linked = kit.get('linked', [m['id'] for m in kit['machines']])
     full = [r for r in selections if set(r['selected']) == set(linked) and r['layout'] is not None and
             r['extensions'] == [e['id'] for e in kit.get('extensions', [])] and 'settings' not in r]
@@ -232,9 +267,14 @@ def verify_generated(directory, stock_file, content):
         numbers = check_numbers(kit, result, symbols)
         services = source_selection_services(kit['profile'], result, machines_by_id, extension_sources)
         values = selection_settings(kit, result)
+        if result['name'] in refused:
+            image, patch_profile = assembled(stock, module, symbols, kit['profile'], services, True, values)
+            require_refused(kit, stock, image, prefix, kit['profile'], patch_profile, services, values, result['name'])
+            continue
         modes = {}
         for profiling in (True, False):
-            expected = assembled(stock, module, symbols, kit['profile'], services, profiling, values)
+            expected, patch_profile = assembled(stock, module, symbols, kit['profile'], services, profiling, values)
+            expected = hot_stepped(kit, stock, expected, prefix, kit['profile'], patch_profile, services, values)
             suffix = '.ldr' if profiling else '.profiling-off.ldr'
             require(expected == prefix.with_suffix(suffix).read_bytes(), 'Python/browser firmware differs: ' + result['name'] + suffix)
             modes[profiling] = expected
