@@ -111,7 +111,9 @@ extends the site's collection whatever the site's catalog holds: machines the
 catalog has added, removed or reordered since the pack was exported do not
 matter. It must come from the site's release and SDK revision. It cannot
 replace existing machines (a machine whose ID the site already has is refused),
-change the SDK runtime or add extensions. It may hold machines of every kind
+change the SDK runtime or add extensions, and it cannot hold a machine declaring
+[`romFloat`](api.md#rom-float) yet (`sdk.py kit --machine-pack` refuses one by
+name). It may hold machines of every kind
 the SDK builds: synths, drum kits, sample engines, effects, note players and
 machines that take over an aux track. Each must use only what the site's own
 SDK objects were built with: the profile services its kind and features switch

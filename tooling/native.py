@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, hot_code, load_governor, records, release_floor, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, extensions, hot_code, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -255,6 +255,7 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     extensions.check_profile(profile)
+    rom_float.check_profile(profile)
     check_unit_sources()
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     machines = Collection(collection(entries, layout), extensions.check_collection(
@@ -277,6 +278,8 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
+    if rom_float.users(machines):
+        definitions.update(rom_float.definitions(profile))
     for m in machines:
         if m.kind == 'player':
             definitions[m.prefix + '_player_id'] = m.identity['player']
@@ -826,7 +829,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
-             'track_instrument', 'track_instrument_hooks')
+             'track_instrument', 'track_instrument_hooks',
+             rom_float.UNIT)
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -922,6 +926,9 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
+# ROM float (SDK 1.34, rom_float.s): the entries into the boot ROM's float routines, linked only
+# with a machine declaring romFloat, whose own references the build renames to them.
+UNIT_SERVICES[rom_float.UNIT] = rom_float.SERVICE
 
 
 def service_users(machines):
@@ -932,7 +939,8 @@ def service_users(machines):
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
     or ampEnvelope, and 'ampEnvelope' one declaring ampEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
-    deviceIdentity; 'trackInstrument': a note player declaring it),
+    deviceIdentity; 'trackInstrument': a note player declaring it;
+    'romFloat': a machine of any kind declaring romFloat),
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none), the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
@@ -961,6 +969,7 @@ def service_users(machines):
             ['trackInstrument' for m in machines if player_instrument(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
+            [rom_float.KEY for m in rom_float.users(machines)] +
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
@@ -1200,6 +1209,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     try:
         subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120)
     except subprocess.CalledProcessError as error:
+        rom_float.require_declared(error.output)
         overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
         if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
             raise
@@ -1500,7 +1510,14 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
-        obj.write_bytes(normalize_object(read(obj)))
+        data = normalize_object(read(obj))
+        # A romFloat machine's compiled float operations and maths functions call the ROM's
+        # entries: every object of it, audio code included, so its audio follows the ROM's results
+        # (docs/api.md#rom-float, which states how they differ from a host's). Its native routines keep libgcc's helpers and have no maths functions: nothing
+        # checks that they leave the argument area the ROM's functions write.
+        if m is not None and rom_float.declares(m.definition) and not step.startswith('native:'):
+            data = rom_float.rename_imports(data)
+        obj.write_bytes(data)
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
         if offered and hot_functions(m) is not None:
@@ -1632,6 +1649,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return ('as', chosen) if chosen.endswith('.s') else cxx(chosen)
         if step == 'sample_kernel':
             return 'as', KERNEL_ASM
+        if step == rom_float.UNIT:
+            return 'as', rom_float.SOURCE
         if step == 'startup_label':
             return 'as', startup_label.generate(folder, version)
         if step == 'startup':
@@ -1801,7 +1820,7 @@ def _frame_delta(text):
     return 0
 
 
-def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None):
+def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None, rom=None):
     """Worst-case stack bytes of each machine's audio entry; recursion fails the build.
 
     Frames are the deepest SP excursion along each function (LINK counts its
@@ -1815,8 +1834,11 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
     here (its lint admits only the SP forms measured). Its indirect jumps stay
     within the routine (a computed branch, such as into a loop), and it makes no
     indirect calls; its direct calls are followed as any function's.
+
+    A ROM float entry (`rom`: address -> stack bytes) jumps into the boot ROM: it counts its
+    routine's measured stack (the profile's boot_rom record) and reaches nothing in the module.
     """
-    native = native or {}
+    native, rom = native or {}, rom or {}
     starts, body, current = [], {}, None
     for line in disassembly.splitlines():
         if m := _FUNCTION.match(line):
@@ -1837,6 +1859,8 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
         key = (function, indirect)
         if key in memo:
             return memo[key]
+        if function in rom:
+            return rom[function]
         require(key not in active, 'Recursive call path from an audio callback at %#x' % function)
         active.add(key)
         frame = deepest = 0
@@ -1944,7 +1968,13 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
                                    label['size'], symbols['kit_startup_label_text']['value']),
             'Unexpected startup label thunk')
     (directory / 'disassembly.txt').write_text(disassembly, encoding='utf-8')
-    stack = audio_stack_bounds(disassembly, module, low, symbols, machines, native_entries(machines, symbols))
+    # Every ROM float entry is in the module exactly when a machine declares romFloat, so each
+    # call of one counts its routine's stack.
+    rom = rom_float.stack_bytes(profile)
+    require(all((entry in symbols) == bool(rom_float.users(machines)) for entry in rom),
+            'Expected the ROM float entries exactly when a machine declares romFloat')
+    stack = audio_stack_bounds(disassembly, module, low, symbols, machines, native_entries(machines, symbols),
+                               {symbols[e]['value']: n for e, n in rom.items() if e in symbols})
     sizes = dict(initialized_bytes=len(module), bss_bytes=allocated['.bss']['size'],
                  allocated_span_bytes=intervals[-1][1] - low)
     limit = module_bytes(profile)
