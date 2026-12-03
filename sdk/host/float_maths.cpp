@@ -21,7 +21,7 @@ const double ln2 = 0.69314718055994530942, ln10 = 2.30258509299404568402;
 double log_positive(double x) {
     uint64_t u = bits(x);
     int exponent = int(u >> 52) - 1023;
-    double m = from_bits((u & 0x000fffffffffffffull) | 0x3ff0000000000000ull);  // [1, 2)
+    double m = from_bits(uint64_t((u & 0x000fffffffffffffull) | 0x3ff0000000000000ull));  // [1, 2)
     if (m > 1.4142135623730951) {
         m *= 0.5;
         ++exponent;
