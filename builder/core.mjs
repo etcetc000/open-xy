@@ -2082,9 +2082,12 @@ export async function reopenSealedPack(storage, sealed, id = null) {
 // Machine packs imported together, as one (importMachinePack): each must come from the same
 // release and SDK revision, and their machines, objects and builds are joined in this order. One
 // pack is returned as it is, for importMachinePack's own checks. Joined, the packs' builds would
-// hide a pack built otherwise than the site: with `base`, the site's kit as exported, each pack is
-// then checked against the site's hot code (checkHotCode), after the release and SDK revision, in
-// importMachinePack's order. Without it, packs built differently are refused together.
+// hide a pack built otherwise than the site: with `base`, the site's kit as exported, the packs'
+// format, release, SDK revision, definitions and fixed numbers are checked against the site's first
+// (with importMachinePack's messages), then the site's build record, then each pack's hot code
+// (checkHotCode). The profile hash, the site's variants and the machine-count limit are checked
+// later, by importMachinePack on the joined pack. Without `base`, packs built differently are
+// refused together.
 export function combineMachinePacks(packs, base = null) {
   check(Array.isArray(packs) && packs.length > 0, 'Invalid machine packs');
   if (packs.length === 1) return packs[0];
