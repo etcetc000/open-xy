@@ -89,6 +89,9 @@ class Runtime(unittest.TestCase):
             (folder / 'checkpoint.cpp').write_text((PLATFORM / 'checkpoint.cpp').read_text())
         self.run_fixture('checkpoint', prepare)
 
+    def test_confirm_lets_a_second_press_through_within_its_window(self):
+        self.run_fixture('confirm')
+
     def test_extension_observers_order_and_write_ownership(self):
         self.run_fixture('extension_runtime')
 
@@ -149,7 +152,9 @@ class Runtime(unittest.TestCase):
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
             (folder / 'extension_stock.cpp').write_text((PLATFORM / 'extension_stock.cpp').read_text().replace(
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
-            probe = replace(extension_at(PROBE), motion=True)
+            # The probe also holds withholding claims here, to drive the key hook's skip.
+            probe = replace(extension_at(PROBE), motion=True,
+                            claims=('record_double_tap', 'song_page_shift_m1', 'record_stop'))
             generate_collection(folder, [probe])
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)
