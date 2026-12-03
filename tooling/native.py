@@ -1428,6 +1428,8 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
     program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
     found, left = l2_loader.plans(program, machines)
+    for p in found.values():
+        l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
     proven = {}
     for p in found.values():
         proven.update(l2_loader.verdicts(p, view, code))
@@ -1436,8 +1438,12 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
 
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
     """The selection's blobs from the module linked last (l2_loader.finalize), and the records table's address."""
-    _program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
+    program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
     blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked], l2_wide_on(profile, linked))
+    looped = l2_loader.loop_calls(program, linked)
+    for b in blobs:
+        if b['owner'] in looped:
+            b['loop_calls_out'] = looped[b['owner']]      # the report only (veneers inside loops)
     return blobs, left, symbols[l2_loader.TABLE]['value']
 
 

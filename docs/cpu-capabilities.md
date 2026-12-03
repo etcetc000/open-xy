@@ -800,7 +800,22 @@ every use of the table's address stays a load base (no address is stored or retu
 one passed to a direct call is followed into the callee, which must keep it the same way;
 a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
 caller's own frame is never followed), writes the records and links again. A table that
-does not fit beside its blob's code in the arena stays in DDR. The second link must leave code, constant
+does not fit beside its blob's code in the arena stays in DDR.
+
+The hot set is found from the code alone: no machine lists its functions, and a machine needs no change to be served.
+A call out of the hot set (to a hand-written routine with writable data, say) is a long call through a veneer, also
+inside a loop: the callee runs from DDR as without the capability and the rest from the copy (the compile report lists
+such calls per blob, `loop_calls_out`). A veneer costs 3 cycles a call more than a direct call on the BF707
+Functional-Sim (1,000 calls each way of a leaf and of a 19-instruction callee; a run outside this repository; the
+simulator does not model the indirect jump's pipeline cost on the device). Per voice and block that is 3 cycles times
+the calls the loop makes: 192 cycles (0.03 % of a block) even at one call a sample; refusing the machine instead keeps all
+of its code in DDR. The device A/B of a build with such a blob is the measurement of the whole trade. A call out of a hand-written object, or a short or conditional jump out, has
+no veneer: such a machine has no blob. A function holding a switch's jump table (the compiler's `.rodata` table of case
+addresses inside its body) is copied, and the table with it as one of its constant tables, located by its relocations;
+the proof then follows the dispatch's `JUMP (Pn)` to every case the table names (and refuses the address in R0-R2 at
+that jump, which may be an indirect tail call). Copied, the table's words name the copy's cases (two address records a
+word). Not proven, the table stays in DDR and the copy's dispatch enters the DDR original at the case: the same code,
+from DDR. A function that forms the address of one of its own code labels otherwise (a computed goto) is not copied. The second link must leave code, constant
 data and initialised data where the first put them, and the records computed from it must
 be the same. A machine whose code the analysis cannot follow, or whose blob is larger than
 the arena, has no blob and runs from DDR, as without the capability; the compile report
@@ -812,11 +827,14 @@ outside this repository; its figures are not reported here. A device A/B (the sa
 with and without it, profiling on) is the measurement.
 
 What it costs, on the build of the catalog machines above with only it on: about 11 KB of module (the loader, its
-hooks and 2,268 bytes of records; re-measured at the next full check), 2,816 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
+hooks and 4,008 bytes of records, 32-bit offsets; the module total is re-measured at the next full check), 2,816 bytes
+of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
-get a blob (fm2op 3,488 bytes, timestretch 40,512, ringmod 2,592, karplus 6,976, pingpong 2,240, with 13 tables
-copied and none kept in DDR); macroosc has none (its render calls a function the hot set does not copy, inside a
-loop), and chords, a note player, is not served. In the background task, a switch costs a copy of the new blob.
+get a blob (fm2op 7,616 bytes, timestretch 40,576, ringmod 2,592, karplus 7,040, pingpong 2,240, with 14 tables
+copied and none kept in DDR; `sdk.py compile` of the seven with an extension setting `l2_loader` to 1). macroosc is
+planned (its render's dispatch holds a jump table, and a call out sits inside a loop) but its blob, 65,504 bytes, is
+larger than the 64,512-byte arena: it gets one with `l2_wide`. chords, a note player, is not
+served. In the background task, a switch costs a copy of the new blob.
 
 What it risks: the loader writes into the arena and stores vtable words while the project
 plays. A missing flush, or a word stored before its copy is complete, would run stale
@@ -864,7 +882,8 @@ works in the first range's 64 KB arena alone, as without `l2_wide`; a part witho
 loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
 
 What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it
-(`TABLE_CAP`), and a blob may take up to 64 KiB (its 16-bit offsets). Tables the address proof keeps in DDR stay there:
+(`TABLE_CAP`), and a blob may take up to the second range's 256 KiB (its records' offsets are 32-bit: 12 bytes a
+segment, 8 a patch, 12 an address record, 4 more each than 16-bit offsets took, with or without `l2_wide`). Tables the address proof keeps in DDR stay there:
 more space does not change that.
 
 When it loads and evicts: as `l2_loader` (above). The machines the project's tracks and sends select are loaded when

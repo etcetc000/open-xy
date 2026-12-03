@@ -59,14 +59,14 @@ typedef unsigned u32;
 typedef unsigned short u16;
 
 // The generated records (tooling/l2_loader.py records_text).
-// DDR code or a constant table, its length and its offset in the blob (both below 64 KB: a blob larger than the
-// arena has no record, tooling/l2_loader.py).
-struct Segment { u32 source; u16 bytes, offset; };
+// DDR code or a constant table, its length and its offset in the blob (32-bit: a blob may be larger than 64 KiB in
+// l2_wide's 256 KiB range; one larger than the largest range has no record, tooling/l2_loader.py).
+struct Segment { u32 source, bytes, offset; };
 struct Entry { u32 word, original, offset; };      // a vtable audio word, the DDR function it names, that one's offset
-struct Patch { u16 offset, value; };               // a halfword written after the copy
+struct Patch { u32 offset, value; };               // a halfword (value) written at `offset` after the copy
 // A table address in the copied code: the halfword at `offset` gets the high (high != 0) or low half of the blob's
 // arena address + `target` (a copied table's byte).
-struct Address { u16 offset, high; u32 target; };
+struct Address { u32 offset, high, target; };
 struct Blob {
     u32 number, cls, bytes;                        // machine number, slot class (0 engine, 1 send effect), arena bytes
     u32 segments; const Segment* segment;
@@ -203,7 +203,7 @@ inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
 inline void load(State& s, const Table& t, const Platform& p, u32 i, u32 at) {
     const Blob& b = *t.blob[i];
     for (u32 k = 0; k < b.segments; ++k) p.copy(at + b.segment[k].offset, b.segment[k].source, b.segment[k].bytes);
-    for (u32 k = 0; k < b.patches; ++k) p.half(at + b.patch[k].offset, b.patch[k].value);
+    for (u32 k = 0; k < b.patches; ++k) p.half(at + b.patch[k].offset, static_cast<u16>(b.patch[k].value));
     for (u32 k = 0; k < b.addresses; ++k) {
         const u32 v = at + b.address[k].target;
         p.half(at + b.address[k].offset, static_cast<u16>(b.address[k].high ? v >> 16 : v & 0xffff));

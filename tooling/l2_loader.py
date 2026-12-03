@@ -24,7 +24,8 @@ pointer (no relocation inside it), every reference the copied code makes to it i
 address each pair loads stays in registers of its function and is only used to read: those halves are rewritten at
 load time to the copy's address (Address records: the loader adds the blob's arena address). Any other reference, or
 any pair not proven, keeps the table in DDR, as does a table only code outside the blob reads: those read the DDR
-original, the same bytes.
+original, the same bytes. A switch's jump table (switch_tables) is the one table with pointers: its words name its
+function's cases, and copied, each word naming copied code gets two Address records (low and high half) for the copy.
 
 Every other patch is independent of where the blob lands, so the loader copies, patches, fixes the table addresses,
 flushes and only then re-points the vtable's audio words. The records also give each entry word's address, its DDR
@@ -80,8 +81,9 @@ ARENA = ((ARENA_START, ARENA_END),)
 # only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
-# A blob's segments and patches are 16-bit offsets (l2_loader.hpp Segment): no blob is larger than this.
-BLOB_LIMIT = 0x10000
+# The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (l2_loader.hpp Segment, Patch,
+# Address), so a blob may pass 64 KiB.
+BLOB_LIMIT = WIDE_END - WIDE_START
 # The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
 TABLE_CAP = 16384
 # (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
@@ -414,6 +416,20 @@ def machine_plan(program, machine, nodes, where):
         if any(sec == i and value <= off < value + b.size for sec, off, _k, _s, _a in o.relocs_full):
             continue          # it holds an address: it stays in DDR
         tables.append([node[1], o.sections[i]['name'], value, b.size, b.name])
+    # A switch's jump tables (l2_hot._CASE): constant tables of words naming the function's own code. Copied like any
+    # table (its address pair proven, l2_escape dispatch), their words then name the copy (finalize). The plan's
+    # optional `switches` lists, per function, the indices of its jump tables in `tables` (dispatch reads it).
+    groups = []
+    for node in sorted(nodes):
+        if node[0] != 'F' or not program.block(node).switches:
+            continue
+        found = switch_tables(program, node)
+        if found is None:
+            continue          # not located: the tables stay in DDR, and the copy's dispatch enters the DDR original
+        name = program.block(node).name
+        mine = [[node[1], section, value, size, f'{name} jump table {k}'] for k, (section, value, size) in enumerate(found)]
+        tables += mine
+        groups.append(mine)
     obj, slots = where
     o = program.objects[obj]
     vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
@@ -422,10 +438,68 @@ def machine_plan(program, machine, nodes, where):
         return None, f'{vtable}: not one definition'
     if not slots:
         return None, 'no audio entry'
-    return dict(owner=machine.id, cls=SERVED_KINDS[machine.kind], number=number_symbol(machine),
+    plan = dict(owner=machine.id, cls=SERVED_KINDS[machine.kind], number=number_symbol(machine),
                 code=sorted([list(k) for k in code]), tables=sorted(tables),
                 vtable=[obj, o.sections[found[0]['section']]['name'], found[0]['value'], vtable],
-                slots=sorted(slots)), None
+                slots=sorted(slots))
+    if groups:
+        plan['switches'] = sorted(sorted(plan['tables'].index(t) for t in group) for group in groups)
+    return plan, None
+
+
+def switch_tables(program, node):
+    """A compiled function's jump tables in its object, [(section name, offset, bytes)] in offset order, or None when
+    they cannot all be located: each starts where an address pair of the function points into a .rodata section, and
+    runs over the consecutive data words (R_BFIN_BYTE4_DATA) naming the function's own code; their number and lengths
+    must be those its assembly shows."""
+    o = program.objects[node[1]]
+    b = program.block(node)
+    found = [s for s in o.symbols if s['name'] == b.name and o.defined(s['section'])]
+    if len(found) != 1 or not b.size:
+        return None
+    code, start = found[0]['section'], found[0]['value']
+    named = {t[2] for t in b.switches}
+    words = {}
+    for sec, off, kind, symbol, addend in o.relocs_full:
+        s = o.symbols[symbol]
+        if kind == 18 and s['section'] == code and start <= s['value'] + addend < start + b.size:
+            words[(sec, off)] = True
+    tables = set()
+    for sec, off, kind, symbol, addend in o.relocs_full:
+        if sec != code or not start <= off < start + b.size or kind not in (6, 7):
+            continue
+        s = o.symbols[symbol]
+        if s['type'] != 3 or not o.defined(s['section']):
+            continue              # an address pair naming a symbol, not a place in a section
+        i = s['section']
+        if o.sections[i]['name'] not in named or not l2_hot.is_table(o.sections[i]):
+            continue
+        at, n = s['value'] + addend, 0
+        while (i, at + 4 * n) in words:
+            n += 1
+        if n:
+            tables.add((o.sections[i]['name'], at, 4 * n))
+    tables = sorted(tables, key=lambda t: (t[1], t[0]))
+    if sorted(t[2] // 4 for t in tables) != sorted(len(t[1]) for t in b.switches):
+        return None
+    return tables
+
+
+def dispatch(plan, link, code):
+    """Tell the escape proof where each of the plan's switch dispatches may go (l2_escape.Code.dispatch): for each
+    function with jump tables (the plan's `switches`), every word of all of them, as linked. The parser checked that the function forms no
+    address of its own code labels otherwise (l2_hot), so an indirect jump in it reaches one of these or leaves it."""
+    for group in plan.get('switches', []):
+        targets = set()
+        for obj, name, value, size, _label in (plan['tables'][k] for k in group):
+            at = link.section(obj, name)
+            if at is None:
+                targets = set()
+                break
+            targets.update(link.word(at[0] + value + j) for j in range(0, size, 4))
+        f = code.function_of(min(targets)) if targets else None
+        if f is not None and all(f[0] <= t <= f[1] for t in targets):
+            code.dispatch.setdefault(f[0], set()).update(targets)
 
 
 def _site_key(obj, name, offset):
@@ -455,6 +529,7 @@ def verdicts(plan, link, code):
     """Whether the address each of the plan's table pairs loads may escape its function (tooling/l2_escape.py, on
     the linked module's disassembly `code`): {site key: '' (proven) or the reason}. A pair's verdict does not
     depend on where the link put the code, so a kit carries those of its export's link."""
+    dispatch(plan, link, code)
     return {key: (l2_escape.escapes(code, site) or '') for key, site, _k in _table_refs(plan, link)}
 
 
@@ -551,6 +626,14 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
         copied.append((start, size, offset, obj, label))
         for site, high, target, _key in refs[k]:
             addresses.append((blob_offset(runs, site), int(high), offset + target - start))
+        # A word of the table naming the copied code (a switch's case): it names the copy instead. Any other word
+        # keeps naming DDR (the same bytes).
+        at = link.section(obj, plan['tables'][k][1])
+        for off, kind, target in link.relocations(obj, plan['tables'][k][1]) or []:
+            word = at[0] + off
+            there = blob_offset(runs, target) if target is not None else None
+            if kind == 18 and start <= word < start + size and there is not None and link.word(word) == target:
+                addresses += [(offset + word - start, 0, there), (offset + word - start + 2, 1, there)]
     halves = []
     for here, h0, what in patches:
         displacement = veneer_at[what[1]] - here if isinstance(what, tuple) else what
@@ -616,6 +699,19 @@ def plans(program, machines):
     return found, left
 
 
+def loop_calls(program, machines):
+    """{owner: [[function, target]]}: each machine's calls out of its hot set made inside a loop (each a veneer),
+    for the compile report only (l2_hot.loop_calls_out); not part of a plan."""
+    roots, _where = l2_hot.entries(program, machines)
+    out = {}
+    for m in machines:
+        if m.kind in SERVED_KINDS and roots.get(m.id):
+            looped = l2_hot.loop_calls_out(program, l2_hot.hot_set(program, roots[m.id])[1])
+            if looped:
+                out[m.id] = [list(x) for x in looped]
+    return out
+
+
 def finalize_all(found, left, proven, link, order, wide=False):
     """The records for the machines `order` names, in that order: (blobs, left). The loader serves the selected
     machines in slot order (l2_loader.hpp)."""
@@ -646,34 +742,34 @@ def records_data(blobs, at, wide=False):
     head = len(out) + 4 * len(blobs)
     bodies, offset = [], head
     for b in blobs:
-        n = 44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
+        n = 44 + 12 * len(b['segments']) + 12 * len(b['entries']) + 8 * len(b['patches']) + 12 * len(b['addresses'])
         bodies.append(offset)
         offset += n
     for offset in bodies:
         put('I', at + offset)
     for b, offset in zip(blobs, bodies):
         seg = offset + 44
-        ent = seg + 8 * len(b['segments'])
+        ent = seg + 12 * len(b['segments'])
         pat = ent + 12 * len(b['entries'])
-        adr = pat + 4 * len(b['patches'])
+        adr = pat + 8 * len(b['patches'])
         put('11I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
             len(b['patches']), at + pat, len(b['addresses']), at + adr)
         for s, n, off in b['segments']:
-            put('IHH', s, n, off)
+            put('III', s, n, off)
         for w, o, off in b['entries']:
             put('III', w, o, off)
         for off, value in b['patches']:
-            put('HH', off, value)
+            put('II', off, value)
         for off, high, target in b['addresses']:
-            put('HHI', off, high, target)
+            put('III', off, high, target)
     require(len(out) == records_bytes(blobs, wide), 'Records size')
     return bytes(out)
 
 
 def records_bytes(blobs, wide=False):
     head = 4 + 8 * len(arena(wide)) + 4 * len(blobs)
-    return head + sum(44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) +
-                      8 * len(b['addresses']) for b in blobs)
+    return head + sum(44 + 12 * len(b['segments']) + 12 * len(b['entries']) + 8 * len(b['patches']) +
+                      12 * len(b['addresses']) for b in blobs)
 
 
 def records_text(blobs, wide=False):
@@ -690,16 +786,15 @@ def records_text(blobs, wide=False):
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
                   f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
-        require(all(0 <= n <= 0xffff and 0 <= off <= 0xffff for _s, n, off in b['segments']),
-                f"{b['owner']}: a segment's length or offset does not fit 16 bits (l2_loader.hpp Segment)")
-        lines += [f'    .long {s:#x}{nl}    .short {n}, {off}' for s, n, off in b['segments']]
+        require(all(0 <= off and off + n <= BLOB_LIMIT for _s, n, off in b['segments']),
+                f"{b['owner']}: a segment ends past the largest blob ({BLOB_LIMIT} bytes)")
+        lines += [f'    .long {s:#x}, {n}, {off}' for s, n, off in b['segments']]
         lines.append(f'.Lent{k}:')
         lines += [f'    .long {w:#x}, {o:#x}, {off}' for w, o, off in b['entries']]
         lines.append(f'.Lpat{k}:')
-        lines += [f'    .short {off}, {value:#x}' for off, value in b['patches']]
-        lines += ['.align 4', f'.Ladr{k}:']
-        for off, high, target in b['addresses']:
-            lines += [f'    .short {off}, {high}', f'    .long {target}']
+        lines += [f'    .long {off}, {value:#x}' for off, value in b['patches']]
+        lines.append(f'.Ladr{k}:')
+        lines += [f'    .long {off}, {high}, {target}' for off, high, target in b['addresses']]
     lines.append(f'.size {TABLE}, .-{TABLE}')
     return nl.join(lines) + nl
 
@@ -728,6 +823,7 @@ def report(blobs, left, records_size, address, wide=False):
                             relative_patches=b['relative_patches'], veneers=b['veneers'],
                             addresses=len(b['addresses']), tables=b['tables'], tables_kept=b['tables_kept'],
                             tables_copied_bytes=sum(t['bytes'] for t in b['tables']),
-                            tables_kept_bytes=sum(t['bytes'] for t in b['tables_kept']))
+                            tables_kept_bytes=sum(t['bytes'] for t in b['tables_kept']),
+                            **({'loop_calls_out': b['loop_calls_out']} if b.get('loop_calls_out') else {}))
                        for b in blobs],
                 left=left)

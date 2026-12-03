@@ -1201,6 +1201,13 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     const [start, size] = tables[k];
     copied.push([start, size, offset]);
     for (const [site, high, target] of refs[k]) addresses.push([l2BlobOffset(runs, site), high ? 1 : 0, offset + target - start]);
+    // A word of the table naming the copied code (a switch's case) names the copy; any other keeps naming DDR.
+    const [tobj, tname] = plan.tables[k], at = link.section(tobj, tname);
+    for (const [off, kind, target] of link.relocations(tobj, tname) ?? []) {
+      const word = at[0] + off, there = target === null ? null : l2BlobOffset(runs, target);
+      if (kind === 18 && start <= word && word < start + size && there !== null && link.word(word) === target)
+        addresses.push([offset + word - start, 0, there], [offset + word - start + 2, 1, there]);
+    }
   }
   const halves = [];
   for (const [here, h0, what] of patches) {
@@ -1228,28 +1235,28 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
 }
 export function l2RecordsData(blobs, at) {
-  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 8 * b.segments.length +
-    12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length, 0);
+  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
+    12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length, 0);
   const out = new Uint8Array(size), d = view(out);
   let p = 0;
-  const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; }, u16 = v => { d.setUint16(p, v, true); p += 2; };
+  const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; };
   u32(blobs.length); u32(L2.arenaStart); u32(L2.arenaEnd - L2.arenaStart);
   let offset = p + 4 * blobs.length;
   const bodies = blobs.map(b => {
     const here = offset;
-    offset += 44 + 8 * b.segments.length + 12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length;
+    offset += 44 + 12 * b.segments.length + 12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length;
     return here;
   });
   for (const o of bodies) u32(at + o);
   blobs.forEach((b, i) => {
-    const seg = bodies[i] + 44, ent = seg + 8 * b.segments.length, pat = ent + 12 * b.entries.length,
-      adr = pat + 4 * b.patches.length;
+    const seg = bodies[i] + 44, ent = seg + 12 * b.segments.length, pat = ent + 12 * b.entries.length,
+      adr = pat + 8 * b.patches.length;
     for (const v of [b.number, b.cls, b.bytes, b.segments.length, at + seg, b.entries.length, at + ent,
       b.patches.length, at + pat, b.addresses.length, at + adr]) u32(v);
-    for (const [s, n, off] of b.segments) { u32(s); u16(n); u16(off); }
+    for (const [s, n, off] of b.segments) { u32(s); u32(n); u32(off); }
     for (const [w, o, off] of b.entries) { u32(w); u32(o); u32(off); }
-    for (const [off, v] of b.patches) { u16(off); u16(v); }
-    for (const [off, high, target] of b.addresses) { u16(off); u16(high); u32(target); }
+    for (const [off, v] of b.patches) { u32(off); u32(v); }
+    for (const [off, high, target] of b.addresses) { u32(off); u32(high); u32(target); }
   });
   check(p === size, 'Records size');
   return out;

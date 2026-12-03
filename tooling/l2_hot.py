@@ -13,7 +13,9 @@ audio stack bound in tooling/native.py reads the same slots). From them the grap
 A node that cannot be copied exactly (a hook's entry point, which stock enters by a relative branch; a function whose
 labels are used outside its body; one that does not end in a return or a jump; an object with writable data; a table
 over TABLE_LIMIT bytes) ends the walk there: a call to it is a call out of the hot set. `judge` refuses a machine
-whose call out would be on a per-sample path (inside a loop, or by a short or conditional jump).
+whose call out cannot take a veneer (from a fixed object, or by a short or conditional jump); a call out of a compiled
+function, inside a loop too, goes through one. A function holding a switch's jump table (_CASE) is copied with its
+table.
 
 Nothing here changes a byte of the build: tooling/l2_loader.py reads the result to describe a machine's blob.
 """
@@ -48,6 +50,12 @@ _XFER = re.compile(r'^(\s*)((?:if\s+!?cc\s+)?(?:call|jump(?:\.[lsx])?))\s+(' + N
 _LONG = re.compile(r'^\s*\.(?:long|4byte|int|word)\s+(' + NAME + r')\s*(?:[+-]\s*\d+)?\s*;?\s*$')
 _HALF = re.compile(r'\.[HhLl]\s*=\s*(' + NAME + r')')
 _LSETUP = re.compile(r'^\s*lsetup\s*\(\s*(' + NAME + r')\s*,\s*(' + NAME + r')\s*\)', re.I)
+# A switch's jump table, as GCC emits it inside the function's body: a section change to .rodata, alignment, one .L
+# label, a word per case naming a .L label of the function (`.dd .L12;`), and the change back to the function's own
+# section. The table is a constant table of the function (machine_plan locates it by its relocations; the loader
+# points its words at the copy, tooling/l2_loader.py finalize); anything else in the excursion keeps the function in
+# DDR, as before.
+_CASE = re.compile(r'^\s*\.(?:dd|long|4byte|int|word)\s+(\.L[\w.$]*)\s*;?\s*$')
 _TOKEN = re.compile(r'(?<![\w.$])(' + NAME + r')')
 # An absolute call: `Pn.H = f; Pn.L = f; ... call (Pn);` (the compiler's long call), and any other call
 # through a register (an indirect call: its target is not known from the text).
@@ -135,6 +143,7 @@ class Block:
         self.labels = set()         # .L labels defined inside
         self.abscalls = []          # (line, 'call.abs'|'jump.abs', target, (half lines)): Pn = &target; call (Pn)
         self.indirect = []          # (line, instruction): a call or jump through a register of unknown value
+        self.switches = []          # (label, [entry labels], section): its switch jump tables (_CASE)
 
 
 class Unit:
@@ -152,6 +161,7 @@ class Unit:
         func = None
         align = 4
         data = None
+        switch = None               # a jump table being read inside `func`: [label, entries, section, line]
         for i, line in enumerate(lines):
             code = _code(line)
             m = _SECTION.match(line)
@@ -179,13 +189,37 @@ class Unit:
                                      re.match(r'^\s*\.(local|comm|lcomm|align|p2align)\b', line)):
                 data.end = i - 1
                 data = None
+            if func is not None and switch is not None and not switched:
+                lab = _LABEL.match(line)
+                case = _CASE.match(code)
+                if not code or _ALIGN.match(line):
+                    continue
+                if lab and lab.group(1).startswith('.L') and not lab.group(2).strip() and switch[0] is None:
+                    switch[0] = lab.group(1)
+                    func.labels.add(lab.group(1))
+                    continue
+                if case and switch[0] is not None:
+                    switch[1].append(case.group(1))
+                    continue
+                func.problem = func.problem or 'switches section inside its body'
+                switch = None
             if func is not None:
                 if switched:
+                    if switch is None and current.startswith('.rodata') and not current.startswith('.rodata.str') \
+                            and not func.problem:
+                        switch = [None, [], current, i]
+                        continue
+                    if switch is not None and current == func.section and switch[0] and switch[1]:
+                        func.switches.append((switch[0], switch[1], switch[2]))
+                        switch = None
+                        continue
                     func.problem = func.problem or 'switches section inside its body'
+                    switch = None
                 s = _SIZE.match(line)
                 if s and s.group(1) == func.name:
                     func.end = i
                     func = None
+                    switch = None
                     continue
                 t = _TYPE.match(line)
                 lab = _LABEL.match(line)
@@ -264,6 +298,15 @@ class Unit:
                     if j not in inside and pattern.search(line):
                         b.problem = 'a label of its body is used outside it'
                         break
+            if b.problem is None and b.switches:
+                # Its code labels are reached only through its own jump tables: no code label's address is formed
+                # in the body (a computed goto), and every case names a code label of this function.
+                tables = {t[0] for t in b.switches}
+                code_labels = b.labels - tables
+                if b.refs & code_labels:
+                    b.problem = 'a code label of its body is addressed'
+                if any(e not in code_labels for t in b.switches for e in t[1]):
+                    b.problem = b.problem or 'a jump table names a label outside its body'
             if b.problem is None and b.end is not None:
                 # The copy must not fall through into whatever follows it: its last instruction returns or jumps.
                 last = [_code(self.lines[j]) for j in inside if _code(self.lines[j]) and not _code(self.lines[j]).startswith('.')
@@ -493,18 +536,28 @@ def hot_set(program, roots):
 ABSOLUTE = ('call.abs', 'jump.abs')
 
 
+def loop_calls_out(program, out):
+    """The calls out of a hot set made inside a loop of their function: [(function, target)]. Each goes through a
+    veneer (three instructions, 3 cycles on the BF707 Functional-Sim, more per call than from DDR) to a callee that
+    runs from DDR (docs/cpu-capabilities.md#l2_loader)."""
+    found = []
+    for n, line, _instruction, target in out:
+        if n[0] == 'F' and any(lo <= line <= hi for lo, hi in program.units[n[1]].loops(program.block(n))):
+            found.append((n[2], target))
+    return sorted(set(found))
+
+
 def judge(program, owner, nodes, out):
     """Why an owner's hot set cannot be copied (None if it can): a node that cannot be copied is never in `nodes`
-    (hot_set leaves it as an outgoing call); a fixed object's call out has no veneer; a call out inside a loop, or
-    by a short or conditional jump, would put a stub on a per-sample path."""
+    (hot_set leaves it as an outgoing call); a fixed object's call out has no veneer; a short or conditional jump out
+    cannot reach one. A call or long jump out of a compiled function is a long call through a veneer (P2 is free at a
+    call and at a tail jump), inside a loop too: the callee runs from DDR, as without the capability, and the rest of
+    the machine from the copy (loop_calls_out lists those for the report)."""
     for n, line, instruction, target in out:
         if n[0] == 'O':
             return f'{n[1]} calls {target} outside the copy (no veneer in a fixed object)'
         if instruction not in ('call', 'jump.l') + ABSOLUTE:
             return f'{n[2]} reaches {target} by a short or conditional jump'
-        u = program.units[n[1]]
-        if any(lo <= line <= hi for lo, hi in u.loops(program.block(n))):
-            return f'{n[2]} calls {target} (not copied) inside a loop'
     for n in nodes:
         if n[0] == 'F':
             # A short or conditional jump to another function is only exact when both are copied.
