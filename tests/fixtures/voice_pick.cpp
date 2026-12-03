@@ -52,14 +52,17 @@ void state(const void* handle) {
     if (handle) handle_state(*static_cast<const Handle*>(handle));
     else for (const Handle& h : handles) handle_state(h);
 }
-// A call made while an owned voice below the lowest free one has a waiting
-// note that a check would forget (forget(): the waiter missed two blocks).
+// A call made while an owned voice has a waiting note that a check would
+// forget (forget(): the waiter missed two blocks). The free-voice step and the
+// scan's stop at the first ended voice skip such checks.
 unsigned stale;
 void count_stale() {
     for (unsigned i = 0; i < kVoices; ++i) {
         const Slot& v = voices[i];
-        if (!v.owner) return;  // the lowest free voice: none below it qualified
-        if (v.next && age(handles[v.next - 1].seen) > 2 && age(handles[v.next - 1].asked) > 2) { ++stale; return; }
+        if (v.owner && v.next && age(handles[v.next - 1].seen) > 2 && age(handles[v.next - 1].asked) > 2) {
+            ++stale;
+            return;
+        }
     }
 }
 void trace(unsigned what, const void* voice, opxy::u32 owner) {

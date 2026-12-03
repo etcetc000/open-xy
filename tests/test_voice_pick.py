@@ -1,14 +1,15 @@
-"""The synth voice adapter, taking the lowest free voice in one step, sweeping at a counted block only the voices
-it could free (none when every owned voice rendered since the last one) and leaving a render that holds its voice
-the waiting steps (each only for a pool large enough that it is never slower), chooses what the full scan and sweep chose: every engine callback (which voice,
-which owner), the adapter's whole shared state after every call (voices, handles, block count) and every rendered
-word of the adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter
-without that step (tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and
-moving voice indices with releases, restarts, takes and clock pauses, and calls in any order
-(tests/fixtures/voice_pick.cpp). Capacities 1 to 256 (with and without the shortcuts), with and without the release
-callback."""
+"""The synth voice adapter, which from adapters.FREE_FIRST_CAPACITY takes a free voice before acquire's scan,
+chooses what the plain scan chose: every engine callback (which voice, which owner), the adapter's whole shared
+state after every call (voices, handles, block count) and every rendered word of the adapter
+(sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter without that step
+(tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and moving voice
+indices with releases, restarts, takes and clock pauses, and calls in any order (tests/fixtures/voice_pick.cpp).
+Capacities 1 to 256, with and without the release callback. Below that capacity the adapter's source is the
+plain scan's, and on the pinned Blackfin compiler no synth fixture's render loops change at any capacity."""
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -16,11 +17,12 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from tooling import adapters
+from tooling import adapters, native
 from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from test_sample_services import HOST_CXX
-from machine_fixtures import fixture
+from machine_fixtures import FOLDER, fixture
+import off_path_code
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures'
@@ -39,7 +41,8 @@ namespace probe {
 inline void initialize(Voice& voice, Shared&, opxy::u32 owner) { voice.owner = owner; trace(1, &voice, owner); }
 inline void start(Voice& voice, Shared&, opxy::u32 owner) { ++voice.notes; trace(2, &voice, owner); }
 inline void destroy(Voice& voice, Shared&, opxy::u32 owner) { trace(3, &voice, owner); }
-@RELEASE@inline void render(Voice& voice, Shared&, opxy::u32 owner, opxy::Output output, opxy::Parameters, opxy::Pitch) {
+@RELEASE@inline void render(Voice& voice, Shared&, opxy::u32 owner, opxy::Output output, opxy::Parameters,
+                           opxy::Pitch) {
     trace(4, &voice, owner);
     ++voice.renders;
     for (unsigned i = 0; i < opxy::block_frames; ++i)
@@ -116,26 +119,94 @@ class VoicePick(unittest.TestCase):
                         a, b = self.streams(old, segments, seed), self.streams(new, segments, seed)
                         self.assertEqual(len(a), segments)
                         first = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), None)
-                        self.assertIsNone(first, f'first differing segment: {first}: {a[first] if first is not None else ""} '
-                                                 f'against {b[first] if first is not None else ""}')
+                        if first is not None:
+                            self.fail(f'first differing segment: {first}: {a[first]} against {b[first]}')
                         self.assertGreater(int(a[-1].split()[3]), 1000)  # the streams called the engine
                         stale += int(a[-1].split()[4])
-        # Taking a free voice first (in one step) skips the scan's questions to the owned voices below the lowest free one: whether
-        # an ended note frees one (the hashes above), and forgetting a stale waiting note. At no call of any stream
-        # did such a voice hold one: the last counted block's sweep has always forgotten it first.
+        # Taking a free voice first, and stopping the scan at the first ended voice, skip checks of owned
+        # voices: whether an ended note frees one (the hashes above), and forgetting a stale waiting note. At
+        # no call of any stream did any voice hold one: the last counted block's sweep forgot it first.
         self.assertEqual(stale, 0)
 
-    def test_the_pool_s_shortcuts_are_in_the_template_only(self):
-        # The new template takes the lowest free voice in one step, sweeps at a counted block only the voices it
-        # could free, and leaves a render that holds its voice the waiting steps; the reference does none of these.
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/voice.cpp.in').read_text(encoding='utf-8')
-        reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
-        for line in ('    if (const opxy::u32 free_bits = kBits ? ~owned_bits & (0xffffffffu >> (32 - kVoices)) : 0) {\n',
-                     '        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);\n',
-                     '        if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);\n',
-                     'const bool kLean = kVoices > 8;\n', 'const bool kBits = kVoices > 16;\n'):
-            self.assertIn(line, text)
-            self.assertNotIn(line, reference)
+    def test_below_the_capacity_the_source_is_the_plain_scan_s(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for capacity in range(1, 2 * adapters.FREE_FIRST_CAPACITY):
+                for release in (False, True):
+                    m = machine(capacity, release)
+                    case = Path(directory) / f'{capacity}-{int(release)}'
+                    (case / 'new').mkdir(parents=True)
+                    (case / 'old').mkdir()
+                    new = generate_voice(case / 'new', m).read_text(encoding='utf-8')
+                    with mock.patch.object(adapters, 'expand', reference_expand):
+                        old = generate_voice(case / 'old', m).read_text(encoding='utf-8')
+                    with self.subTest(capacity=capacity, release=release):
+                        self.assertEqual(new == old, capacity < adapters.FREE_FIRST_CAPACITY)
+
+
+def render_loops(assembly, prefix):
+    """The instruction count of each hardware loop (LSETUP body) in `<prefix>_render`."""
+    lines = assembly.splitlines()
+    start = lines.index(f'_{prefix}_render:')
+    end = next(i for i in range(start + 1, len(lines)) if lines[i].strip().startswith(f'.size\t_{prefix}_render'))
+    body = lines[start:end]
+    counts = []
+    for line in body:
+        m = re.search(r'LSETUP \((\.L\d+), (\.L\d+)\)', line)
+        if m:
+            first = body.index(m.group(1) + ':')
+            last = body.index(m.group(2) + ':')
+            counts.append(sum(1 for x in body[first:last + 2]
+                              if x.startswith('\t') and not x.strip().startswith(('.', '//'))))
+    return counts
+
+
+@unittest.skipUnless(off_path_code.toolchain(), 'No Blackfin toolchain')
+class VoiceCode(unittest.TestCase):
+    """What the pinned Blackfin compiler makes of the template for every synth fixture, against the reference:
+    below adapters.FREE_FIRST_CAPACITY the same assembly, and from it as many hardware loops in the render, none
+    longer than the reference's (the free-voice step must not lengthen an engine's inner loop)."""
+    def generate(self, folder, name, capacity, reference):
+        m = fixture(name)
+        m.definition['resources']['voiceCapacity'] = capacity
+        folder.mkdir(parents=True)
+        if reference:
+            with mock.patch.object(adapters, 'expand', reference_expand):
+                return m, generate_voice(folder, m)
+        return m, generate_voice(folder, m)
+
+    def assembly(self, m, source):
+        compiler = off_path_code.toolchain() / 'bin' / ('bfin-elf-g++.exe' if os.name == 'nt' else 'bfin-elf-g++')
+        out = Path(source).with_suffix('.s')
+        result = subprocess.run([str(compiler), *native.CXX_FLAGS, *('-I' + str(ROOT / p) for p in native.includes(m)),
+                                 '-S', str(source), '-o', str(out)], capture_output=True, text=True, timeout=300,
+                                cwd=ROOT, **HIDDEN)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        return '\n'.join(line for line in out.read_text(encoding='utf-8').splitlines()
+                         if not line.lstrip().startswith(('.file', '.ident')))
+
+    def test_small_pools_compile_as_before_and_no_render_loop_grows(self):
+        names = sorted(f.name for f in FOLDER.iterdir() if (f / 'definition.json').is_file()
+                       and fixture(f.name).kind == 'synth')
+        self.assertTrue(names)
+        first = adapters.FREE_FIRST_CAPACITY
+        with tempfile.TemporaryDirectory() as directory:
+            cases = []
+            for name in names:
+                for capacity in sorted({1, first - 1, first, 16, 27}):
+                    folder = Path(directory) / f'{name}-{capacity}'
+                    cases.append((name, capacity, self.generate(folder / 'new', name, capacity, False),
+                                  self.generate(folder / 'old', name, capacity, True)))
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                built = list(pool.map(lambda c: (self.assembly(*c[2]), self.assembly(*c[3])), cases))
+        for (name, capacity, (m, _), _), (new, old) in zip(cases, built):
+            with self.subTest(machine=name, capacity=capacity):
+                if capacity < first:
+                    self.assertEqual(new, old)
+                else:
+                    mine, theirs = render_loops(new, m.prefix), render_loops(old, m.prefix)
+                    self.assertEqual(len(mine), len(theirs), f'render loops {mine} against {theirs}')
+                    for a, b in zip(mine, theirs):
+                        self.assertLessEqual(a, b, f'render loops {mine} against {theirs}')
 
 
 if __name__ == '__main__':

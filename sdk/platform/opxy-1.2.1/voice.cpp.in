@@ -70,19 +70,6 @@ static opxy::u16 blocks = 1;  // block stamps wrap; only short ages matter
 static opxy::u32 counted;       // the tick of the last counted block
 const opxy::u32 kYoung = 8;     // blocks stock spares a new voice for
 const opxy::u32 kSilent = 60;   // ticks, about 20 ms of CPU, without a counted block: every note has ended
-// Shortcuts that choose what the full scan and sweep would, each only for a
-// pool large enough that it is never slower (BF707 simulator, every capacity
-// measured; a smaller pool compiles to the code without them):
-// - kLean (a capacity of 8 or more): a render whose index holds its voice
-//   skips the waiting steps, and a taken note's fade runs out of line;
-// - kBits (16 or more): the pool in bits. owned_bits has bit i set while
-//   voices[i] has an owner, so a note takes the lowest free voice in one step;
-//   rendered_bits marks the voices rendered since the last counted block, so
-//   that block's sweep asks only the others (see sweep_some).
-static opxy::u32 owned_bits, rendered_bits;
-static_assert(kVoices <= 32, "One bit per voice");
-const bool kLean = kVoices > 8;
-const bool kBits = kVoices > 16;
 // Blocks since a stamp.
 static opxy::u32 age(opxy::u16 stamp) { return static_cast<opxy::u16>(blocks - stamp); }
 // A stable nonzero voice ID: the stock voice index plus one.
@@ -111,7 +98,6 @@ static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
     slot.since = now;
     handle->slot = static_cast<opxy::u8>(&slot - voices + 1);
     handle->wants = 0;
-    if (kBits) owned_bits |= 1u << (&slot - voices);
 @IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
     @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);
 @RELEASE_PENDING@
@@ -120,7 +106,6 @@ static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
 static void release(Slot& slot, opxy::u32 now) {
     @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, slot.owner);
     slot.owner = 0;
-    if (kBits) owned_bits &= ~(1u << (&slot - voices));
     if (slot.next) begin(slot, &handles[slot.next - 1], now);
 }
 // The voice a handle's note waits for while that voice's note fades, if any.
@@ -146,17 +131,6 @@ static void sweep(opxy::u32 now) {
     for (opxy::u32 i = 0; i < kVoices; ++i)
         if (voices[i].owner && ended(voices[i], now)) release(voices[i], now);
 }
-// The sweep for the voices in `bits` only, in the sweep's order. A voice
-// rendered since the last counted block is still sounding (its index's stamp
-// is this block's or the one before, and the sweep runs at that block's tick).
-// Nor has it a waiter to forget: a render that finds a waiter fades the voice
-// and hands it over at once, and a waiter that arrived after that render
-// asked within the last block, too recently to be forgotten. So the full
-// sweep would leave it as it is, and a counted block asks only the others.
-static void sweep_some(opxy::u32 bits, opxy::u32 now) {
-    for (opxy::u32 i = 0; bits; ++i, bits >>= 1)
-        if ((bits & 1) && voices[i].owner && ended(voices[i], now)) release(voices[i], now);
-}
 // Which sounding voice a note takes first: one no other note waits for, then
 // one past its first 8 blocks, then the one rendered least recently, then the
 // one whose note started first.
@@ -174,31 +148,17 @@ static bool before(const Slot& a, const Slot& b) {
 // waiting note, this note waits in place of that one, which has not yet
 // sounded and asks again for a free voice as it renders.
 static void acquire(Handle* handle, opxy::u32 now, bool steal) {
-    // A free voice first: the scan below would ask each owned voice before it
-    // whether its note ended, which the last counted block's sweep (or the
-    // start's, after a pause) has already settled, and then take that one.
-    // The lowest free voice in one step: its bit's index (a de Bruijn multiply).
-    // Past it every voice is owned, so the scan need not look for a free one.
-    if (const opxy::u32 free_bits = kBits ? ~owned_bits & (0xffffffffu >> (32 - kVoices)) : 0) {
-        static const unsigned char bit[32] = {0, 1, 28, 2, 29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4, 8,
-                                              31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9};
-        begin(voices[bit[((free_bits & (0u - free_bits)) * 0x077cb531u) >> 27]], handle, now);
-        return;
-    }
-    Slot* open = nullptr;
+@FREE_FIRST@    Slot* open = nullptr;
     Slot* chosen = nullptr;
     for (opxy::u32 i = 0; i < kVoices; ++i) {
         Slot& voice = voices[i];
-        if (!kBits && !voice.owner) { open = &voice; break; }
-        if (ended(voice, now)) {
-            if (!open) open = &voice;
-        } else if (steal && (!chosen || before(voice, *chosen))) {
+@SCAN_FREE@        if (ended(voice, now)) {
+@SCAN_ENDED@        } else if (steal && (!chosen || before(voice, *chosen))) {
             chosen = &voice;
         }
     }
     if (open) {
-        if (kBits || open->owner) release(*open, now);  // its note has ended
-        begin(*open, handle, now);
+@OPEN_RELEASE@        begin(*open, handle, now);
         return;
     }
     handle->slot = 0;
@@ -213,23 +173,6 @@ static void acquire(Handle* handle, opxy::u32 now, bool steal) {
     handle->slot = static_cast<opxy::u8>(chosen - voices + 1);
     handle->asked = blocks;
     handle->wants = 0;
-}
-// What a render does for an index that does not hold its voice: a waiting note
-// takes its voice once stock has stopped rendering the note there, which would
-// otherwise fade itself out on its next render, and a note that lost its wait
-// takes a voice once one is free. An index that holds its voice does neither.
-static void settle(Handle* handle) {
-    const opxy::u32 now = counted;
-    if (Slot* slot = pending(handle))
-        if (!sounding(*slot, now)) release(*slot, now);
-    if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
-}
-// A taken note's last block fades linearly to silence, as stock fades one;
-// then the waiting note takes the voice. Out of line, as it is rare.
-static void __attribute__((noinline)) fade_out(Slot& slot, opxy::i32* output, opxy::u32 now) {
-    const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames), step = 0x7fffffff / (frames - 1);
-@FADE_OUTPUT@
-    release(slot, now);
 }
 extern "C" {
 extern const void* const @PREFIX@_vtable[];
@@ -282,32 +225,23 @@ void* @PREFIX@_factory(opxy::u32 index) {
 }
 int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
     Handle* handle = static_cast<Handle*>(self);
-    if (kLean ? __builtin_expect(handle->seen == blocks, 0) : handle->seen == blocks) {
+    if (handle->seen == blocks) {
         ++blocks;
         counted = sdk_voice_ticks();
-        if (!kBits) sweep(counted);
-        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);
-        if (kBits) rendered_bits = 0;
+        sweep(counted);
     }
     handle->seen = blocks;
     const opxy::u32 now = counted;
-    if (kLean) {
-        if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);
-    } else {
-        // A waiting note takes its voice once stock has stopped rendering the note
-        // there, which would otherwise fade itself out on its next render.
-        if (Slot* slot = pending(handle))
-            if (!sounding(*slot, now)) release(*slot, now);
-        // A note that lost its wait takes a voice once one is free.
-        if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
-    }
+    // A waiting note takes its voice once stock has stopped rendering the note
+    // there, which would otherwise fade itself out on its next render.
+    if (Slot* slot = pending(handle))
+        if (!sounding(*slot, now)) release(*slot, now);
+    // A note that lost its wait takes a voice once one is free.
+    if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
     if (Slot* slot = held(handle)) {
 @SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, slot->owner, output, controls, increments@AUDIO_ARGUMENT@);
-@AUDIO_END@@IDLE_FOLLOW@        if (kBits) rendered_bits |= 1u << (handle->slot - 1);
-        // A taken note's last block fades linearly to silence, as stock fades one.
-        if (kLean) {
-            if (slot->next) fade_out(*slot, output, now);
-        } else if (slot->next) {
+@AUDIO_END@@IDLE_FOLLOW@        // A taken note's last block fades linearly to silence, as stock fades one.
+        if (slot->next) {
             const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames), step = 0x7fffffff / (frames - 1);
             @FADE_OUTPUT@
             release(*slot, now);

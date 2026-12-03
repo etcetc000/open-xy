@@ -653,36 +653,30 @@ voice on the track, fades it over one block and restarts the same index
 (`8d51ca94`, `8d51ad04`).
 
 Stock has 27 voice slots, so the adapter keeps at most 27 voices, plus one
-spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start:
-the lowest free voice, else one whose index has missed two blocks of renders
-(blocks are counted from the renders themselves), or, once nothing of the
-machine has rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20
-ms), any whose note did not just start. Ended voices are released once per
-counted block, and at a note start after such a pause. Three shortcuts choose
-what the full scan and sweep would (`tests/test_voice_pick.py` compares the two
-adapters on random call streams), each only for a pool large enough that it is
-never slower on the BF707 simulator: a smaller pool compiles to the code without
-it. From a capacity of 8, a render whose index holds its voice skips the waiting
-steps, and a taken note's fade runs out of line. From 16, the pool keeps a bit
-per owned voice: a note that finds a free voice takes the lowest at once,
-without first asking the owned voices before it, which those checks have already
-settled; and a counted block asks only the owned voices whose indices did not
-render since the last one, as a voice that rendered is still sounding and has no
-waiting note to forget, so asking it would free nothing. When a whole chord of
-`voiceCapacity` notes changes at once on new indices, the spare covers one note
-and the rest start about two blocks late, until their old notes have missed two
-blocks; a capacity above the chord size avoids that delay. A factory call for an
-index
-frees the voice it held, so a voice stock takes keeps its place for the
-restarted note. The spare covers a note that ended just before another starts.
-Only with more notes sounding than that (a capacity below 8, or the machine on
-several tracks) does a note take a sounding voice: one no other note waits for,
-then one past its first 8 blocks (as stock spares young voices), then the one
-rendered least recently, then the one whose note started first. As stock does
-with a voice it takes, that note fades linearly to silence over its next
-block, and the new note starts in the voice once it has, or once stock has
-stopped rendering the old note. A handle that has lost its
-voice renders silence. One adapter serves every synth.
+spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start: a
+free voice, else one whose index has missed two blocks of renders (blocks are
+counted from the renders themselves), or, once nothing of the machine has
+rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20 ms), any whose
+note did not just start. Ended voices are released once per counted block, and
+at a note start after such a pause. From a capacity of 16
+(`FREE_FIRST_CAPACITY` in `tooling/adapters.py`), a note takes the first free
+voice without first asking the owned voices before it whether their notes ended,
+and with none free takes the first ended voice without asking the rest: the
+sweep has already settled both, so the choice is the same
+(`tests/test_voice_pick.py`). Below that capacity the adapter is unchanged. When
+a whole chord of `voiceCapacity` notes changes at once on new indices, the spare
+covers one note and the rest start about two blocks late, until their old notes
+have missed two blocks; a capacity above the chord size avoids that delay. A
+factory call for an index frees the voice it held, so a voice stock takes keeps
+its place for the restarted note. The spare covers a note that ended just before
+another starts. Only with more notes sounding than that (a capacity below 8, or
+the machine on several tracks) does a note take a sounding voice: one no other
+note waits for, then one past its first 8 blocks (as stock spares young voices),
+then the one rendered least recently, then the one whose note started first. As
+stock does with a voice it takes, that note fades linearly to silence over its
+next block, and the new note starts in the voice once it has, or once stock has
+stopped rendering the old note. A handle that has lost its voice renders
+silence. One adapter serves every synth.
 
 **Heap voices (SDK 1.19).** A synth whose voices take more than 128 KiB
 (`voiceBytes × (min(voiceCapacity, 27) + 1)`) and that declares SDK 1.19 keeps

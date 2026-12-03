@@ -114,6 +114,50 @@ def idle_values(m, drum, idle, output_frames='opxy::block_frames', voice_of_held
             .replace('@VOICE_OF_HELD@', voice_of_held).replace('@SETTLES@', settles) for key, text in pieces.items()}
 
 
+# From this voice capacity a note takes a free voice before acquire's scan (voice.cpp.in), which would
+# first ask each owned voice before it whether its note ended: the last counted block's sweep (or the
+# start's, after a pause) has already settled that, so the choice is the same (tests/test_voice_pick.py);
+# and the scan stops at the first ended voice (FREE_FIRST_SCAN_ENDED).
+# It edits only acquire, which is not inlined into the render, so no engine's render code changes
+# (VoiceCode in that test); below it the adapter's text is the plain scan's, unchanged.
+FREE_FIRST_CAPACITY = 16
+
+
+def free_first_values(capacity):
+    """The voice adapter's acquire pieces: the free-voice step from FREE_FIRST_CAPACITY, else the plain scan."""
+    if capacity < FREE_FIRST_CAPACITY:
+        return dict(FREE_FIRST='', SCAN_FREE=PLAIN_SCAN_FREE, SCAN_ENDED=PLAIN_SCAN_ENDED,
+                    OPEN_RELEASE=PLAIN_OPEN_RELEASE)
+    return dict(FREE_FIRST=FREE_FIRST, SCAN_FREE='', SCAN_ENDED=FREE_FIRST_SCAN_ENDED,
+                OPEN_RELEASE=FREE_FIRST_OPEN_RELEASE)
+
+
+PLAIN_SCAN_FREE = '''        if (!voice.owner) { open = &voice; break; }
+'''
+PLAIN_SCAN_ENDED = '''            if (!open) open = &voice;
+'''
+PLAIN_OPEN_RELEASE = '''        if (open->owner) release(*open, now);  // its note has ended
+'''
+FREE_FIRST = '''    // A free voice first: the scan below would ask each owned voice before it
+    // whether its note ended, which the last counted block's sweep (or the
+    // start's, after a pause) has already settled, and then take that one.
+    for (opxy::u32 i = 0; i < kVoices; ++i)
+        if (!voices[i].owner) {
+            begin(voices[i], handle, now);
+            return;
+        }
+    // Every voice is owned past this point.
+'''
+# The first ended voice is the one taken: the scan goes on only to find a sounding voice to take, which a
+# note needs only when none has ended, and the sweep has already forgotten every stale waiting note, so the
+# checks of the voices after it would change nothing.
+FREE_FIRST_SCAN_ENDED = '''            open = &voice;
+            break;
+'''
+FREE_FIRST_OPEN_RELEASE = '''        release(*open, now);  // its note has ended
+'''
+
+
 def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     """The native machine object, method table and voice pool for a synth. In a sweep
     build (benchmark.cpp.in) its voices render with the swept controls while a sweep run
@@ -143,6 +187,7 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
                   SHIFT_ROW=shift_row,
                   PREFIX=m.prefix, NAME=m.native_name, LABELS=stock_labels(m),
                   CAPACITY=m.definition['resources']['voiceCapacity'])
+    values.update(free_first_values(m.definition['resources']['voiceCapacity']))
     values.pop('PEAK')
     values.pop('RELEASE_CALLBACK')
     # Where a synth's voices live: module memory, or a heap arena for a large pool (voice_heap.py).
