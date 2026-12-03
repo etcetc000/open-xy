@@ -195,7 +195,10 @@ const ControlMachine* owner(u32 track) {
     if (!engine) return nullptr;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine) return m.ready() == 1 ? &m : nullptr;
+        if (m.engine() == engine) {
+            if (m.ready() != 1 || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
+            return &m;
+        }
     }
     return nullptr;
 }
@@ -336,6 +339,12 @@ void route_input(u32 host, u32 route) {
 
 extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
     if (track >= control::all_tracks || !owning[track] || slot >= kEngineControls) return false;
+    // Stock can select a different controller between GUI ticks.
+    if (word(kProjectLoading) || owner(track) != hosts[track]) {
+        owning[track] = false;
+        if (turn_track == track) turn_count = 0;
+        return false;
+    }
     const i32 step = event ? event[0] : 0;
     if (!step) return true;
     // Stock's event: the step, then the detents it covers (as the LFO's pick
@@ -514,7 +523,6 @@ extern "C" void sdk_gui_tick() {
     bool loaded = false;
     for (u32 t = 0; t < control::all_tracks; ++t) {
         const ControlMachine* m = owner(t);
-        if (m && m->unique && sdk_control_copies(t) > 1) m = nullptr;
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
             release_host(t);

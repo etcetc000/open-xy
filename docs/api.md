@@ -973,8 +973,8 @@ edits nothing and arrives in `turns` instead, so the machine can give its pages
 controls of its own (with `hidePages`, the pages it hides can be its own).
 Presses still switch alternates, and Shift does not change the slot. Turns
 wait for the next tick for one track only: turning a second track's encoders
-first drops the first track's. A project load hands the encoders back to stock
-until the machine asks again.
+first drops the first track's. A project load or a change of controller hands
+the encoders back to stock until the active controller asks for its own turns.
 
 A unique machine can keep data with each project, such as Morphose's states.
 It adds `"savedBytes": n` (1..8192) to `trackControl` and supplies:

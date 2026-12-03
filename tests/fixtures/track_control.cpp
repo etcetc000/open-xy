@@ -884,5 +884,34 @@ int main() {
     for (u32 i = 0; i <= control::input_note_capacity; ++i) sdk_control_activity(11, i, 90, true);
     tick(0, "Overflow wrote an overlay");
     require(sounding_count == 0, "Overflow left note sounding");
+    route_choice = 0;
+
+    // Replace the controller between a GUI tick and the next Shift turn on CV.
+    aux_engines[11] = 40;
+    own_turns = shift = 1;
+    tick(0, "Claiming the AUX encoders wrote an overlay");
+    require(sdk_control_turn_offer(11, 0, up), "AUX owner missed its own turn");
+    aux_engines[11] = 42;
+    require(!sdk_control_turn_offer(11, 1, down), "Old owner swallowed the replacement's Shift turn");
+    tick(0, "Replacing the AUX controller wrote an overlay");
+    require(seen_shift && seen_turn_count == 0, "A turn leaked into the replacement's first tick");
+    require(sdk_control_turn_offer(11, 1, down), "Replacement could not claim its own encoders");
+    tick(0, "Turning the replacement's encoder wrote an overlay");
+    require(seen_turn_count == 1 && seen_turns[0].slot == 1 && seen_turns[0].direction == -1,
+            "Replacement did not receive its own turn");
+    // A unique controller loses its claim if a second copy appears. Even if
+    // that copy departs before the tick, the old queue and claim have expired.
+    aux_engines[11] = 0;
+    engines[2] = 40;
+    tick(0, "Claiming the instrument encoders wrote an overlay");
+    require(sdk_control_turn_offer(2, 0, up), "Instrument owner missed its own turn");
+    engines[3] = 40;
+    require(!sdk_control_turn_offer(2, 0, up), "Duplicate unique controller took a turn");
+    engines[3] = 0;
+    require(!sdk_control_turn_offer(2, 0, up), "Expired claim resumed before the controller ran");
+    tick(0, "Renewing the claim wrote an overlay");
+    require(seen_turn_count == 0 && sdk_control_turn_offer(2, 2, up), "Controller failed to renew a clean claim");
+    project_loading = 1;
+    require(!sdk_control_turn_offer(2, 0, up), "Controller took a turn during project load");
     return 0;
 }
