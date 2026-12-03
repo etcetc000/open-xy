@@ -2179,10 +2179,12 @@ export async function importMachinePack(base, pack) {
       define:`SDK objects built with ${name}, which this site's are not`,
       header:`SDK objects built for opxy/${name}.hpp, which this site's are not`}[what] +
       '. It can extend only a site whose collection already uses that' +
-      // A kit exported before kits carried variants: exported again, it carries a header's, and a
-      // service's or define's when the site links the service it goes with, if any (tooling.native
-      // carried_variants: players for the track instrument, drums for the drum-kit items).
-      (base.variants === undefined && (VARIANT_HEADERS.includes(name) ||
+      // A kit exported before kits carried variants, or before they carried this one (a feature
+      // service such as audio snapshots): exported again, it carries a header's, and a service's or
+      // define's when the site links the service it goes with, if any (tooling.native
+      // carried_variants: players for the track instrument, drums for the drum-kit items). A kit
+      // exported now carries all of these, so one it refuses is such an earlier kit.
+      ((VARIANT_HEADERS.includes(name) ||
         Object.hasOwn(VARIANT_SERVICES, name) && (VARIANT_SERVICES[name] === null ||
           base.build.services.includes(VARIANT_SERVICES[name])) ||
         VARIANT_DEFINES.includes(name) && base.build.services.includes('drums'))
@@ -2280,8 +2282,12 @@ export async function importMachinePack(base, pack) {
     } catch (error) {
       const missing = /^Unresolved import: (.+)$/.exec(error.message ?? '');
       if (!missing) throw error;
-      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. Rebuild it with ` +
-        'the matching SDK and catalog.');
+      // A compiler runtime name ('__' in C) from a site kit whose variants carry no arithmetic
+      // runtime members: one exported before kits carried them, which exported again carries them.
+      const earlierKit = missing[1].startsWith('___') && !(base.variants?.objects ?? []).some(o => o.runtime);
+      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. ` + (earlierKit ?
+        "Export the site's kit again: a kit exported now carries the arithmetic runtime." :
+        'Rebuild it with the matching SDK and catalog.'));
     }
   }
   // A native build numbers its whole collection: one with more players or effects than stock

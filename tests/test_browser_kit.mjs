@@ -920,7 +920,9 @@ test('a site whose variants leave a feature service out refuses a pack machine n
     delete v.serviceFallbacks[service];
     await importMachinePack(base, pack);
     pack.machines[0].features = [feature];
-    await assert.rejects(importMachinePack(base, pack), /custom needs the \w+ service, which this site does not link/, service);
+    // As a kit exported before its variants carried the service: exporting the site's kit again helps.
+    await assert.rejects(importMachinePack(base, pack),
+      /custom needs the \w+ service, which this site does not link.*export the site's kit again\.$/, service);
   }
   // A service with hooks only is never carried without the one whose handlers they enter.
   const {base} = await featureFixture();

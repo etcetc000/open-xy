@@ -320,9 +320,12 @@ class BrowserKitExport(unittest.TestCase):
         outcome = json.loads(result.stdout)
         self.assertEqual(outcome['compared'], 2 ** 7 - 1)
         self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
-        # A site kit without the runtime members or a service refuses the machine needing it.
-        for strip, refusal in (('runtime', r'probediv needs ___\w+, which this site.s SDK objects do not provide'),
-                               ('telemetry', 'probescope needs the telemetry service, which this site does not link')):
+        # A site kit without the runtime members or a service (one exported before kits carried
+        # them) refuses the machine needing it, and says to export the site's kit again.
+        for strip, refusal in (('runtime', r'probediv needs ___\w+, which this site.s SDK objects do not provide\. '
+                                           r'Export the site.s kit again'),
+                               ('telemetry', r'probescope needs the telemetry service, which this site does not link.*'
+                                             r'export the site.s kit again')):
             result = subprocess.run(['node', '--input-type=module', '-e', REFUSE, str(site_dir / 'kit.json'), str(pack_file),
                                      strip], cwd=ROOT, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr[-3000:])
