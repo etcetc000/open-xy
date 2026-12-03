@@ -73,19 +73,16 @@ export async function inPool(tasks, limit) {
 }
 
 // The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
-// share a claim). The linked selection, whose native build holds every extension, is linked with every choice in
-// both memory layouts: it checks how extensions combine. Every other selection is linked with no extension, each
-// extension alone and each largest choice (one no other choice holds) at standard memory, and with no extension and
-// each largest choice at 4 MiB: it checks the selection's own layout and how each extension lands in it. So each
-// new extension adds a link per selection rather than doubling them. A choice standard memory refuses for capacity
-// is linked at 4 MiB as well (check_browser_kit.mjs).
-// Returns the full choice list, with the indexes (into it) of the choices checked in each layout.
+// share a claim), the same in both memory layouts: the 4 MiB one links its own objects for heap voices
+// (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
+// choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
+// and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension
+// lands in it. So each new extension adds a link per selection rather than doubling them.
+// Returns the full choice list and the indexes (into it) of the choices checked.
 export function checkedChoices(kit, every = false) {
   const all = extensionChoices(kit);
-  const indexes = keep => all.flatMap((choice, i) => keep(choice) ? [i] : []);
-  if (every) return {all, standard: indexes(() => true), expanded: indexes(() => true)};
   const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
-  return {all, standard: indexes(c => c.length <= 1 || largest(c)), expanded: indexes(c => !c.length || largest(c))};
+  return {all, checked: all.flatMap((choice, i) => every || choice.length <= 1 || largest(choice) ? [i] : [])};
 }
 
 export function capacityInputs(linked, expanded, standard) {

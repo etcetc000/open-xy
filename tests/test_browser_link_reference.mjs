@@ -45,22 +45,15 @@ test('hot_code 1 is checked only for a kit that carries a hot-code plan', () => 
 test('the release check links every extension choice only with the linked selection', () => {
   // replace shares capture's claim, so no choice holds both: the largest choices are observer+capture and observer+replace.
   const kit = {extensions: [{id:'observer', claims:[]}, {id:'capture', claims:['record_double_tap']}, {id:'replace', claims:['record_double_tap']}]};
-  const named = ({all, standard, expanded}) => ({standard: standard.map(i => all[i].join('+')), expanded: expanded.map(i => all[i].join('+'))});
-  assert.deepEqual(named(checkedChoices(kit)), {standard: ['', 'observer', 'capture', 'observer+capture', 'replace', 'observer+replace'],
-    expanded: ['', 'observer+capture', 'observer+replace']});
+  const named = ({all, checked}) => checked.map(i => all[i].join('+'));
+  assert.deepEqual(named(checkedChoices(kit)), ['', 'observer', 'capture', 'observer+capture', 'replace', 'observer+replace']);
   const every = checkedChoices(kit, true);
-  assert.deepEqual(every.standard, [...every.all.keys()]);
-  assert.deepEqual(every.expanded, [...every.all.keys()]);
-  // Without conflicts each extension adds one standard link per selection, not twice as many.
+  assert.deepEqual(every.checked, [...every.all.keys()]);
+  // Without conflicts each extension adds one link per selection, not twice as many.
   const many = {extensions: Array.from({length: 9}, (_, i) => ({id: 'e' + i, claims: []}))};
-  assert.deepEqual([checkedChoices(many).standard.length, checkedChoices(many).expanded.length], [11, 2]);
-  assert.equal(checkedChoices(many, true).standard.length, 512);
-  // Every 4 MiB choice is also linked at standard memory, and no extensions is always checked.
-  for (const k of [kit, many, {}]) {
-    const {all, standard, expanded} = checkedChoices(k);
-    assert.ok(expanded.every(i => standard.includes(i)));
-    assert.deepEqual(all[standard[0]], []);
-  }
+  assert.deepEqual(named(checkedChoices(many)), ['', ...many.extensions.map(e => e.id), many.extensions.map(e => e.id).join('+')]);
+  assert.equal(checkedChoices(many, true).checked.length, 512);
+  assert.deepEqual(named(checkedChoices({})), ['']);
 });
 
 test('the release check runs its links side by side, in order, and stops at the first failure', async () => {

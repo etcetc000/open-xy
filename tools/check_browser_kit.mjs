@@ -86,22 +86,20 @@ const record = done => {
   if (done?.rejection) rejections.push(done.rejection);
 };
 // Each check links in the browser and runs GNU ld, objcopy and the comparison; GNU's links run side by side
-// (OPXY_RELEASE_JOBS, by default one per CPU). The extension choices each selection is linked with: checkedChoices.
+// (OPXY_RELEASE_JOBS, by default one per CPU up to 16). The extension choices each selection is linked with: checkedChoices.
 const checks = [];
 for (const mask of checkedSelections(kit.machines, kit.linked)) {
   const selected = kit.machines.filter((_, i) => mask & selectionBit(i)).map(m => m.id);
   // A mask runs to 78 digits: a short digest names the selection stably and keeps paths short.
   const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
   // Each choice keeps its index in the full list (extensionChoices) in names, as before the list was capped.
-  const {all, standard, expanded} = checkedChoices(kit, mask === linkedMask);
-  for (const choice of standard)
+  const {all, checked} = checkedChoices(kit, mask === linkedMask);
+  for (const choice of checked)
   for (const numbering of mask === linkedMask ? [null, native] : [null])
     checks.push(async () => {
-      const name = `${digest}-${choice}` + (numbering ? '-native' : '');
-      const done = [await parity(layouts[0], mask, selected, all[choice], numbering, name)];
-      // At 4 MiB: the choices checked there, and any choice standard memory refused for capacity, which must link there.
-      if (layouts.length > 1 && (expanded.includes(choice) || done[0]?.rejection))
-        done.push(await parity(layouts[1], mask, selected, all[choice], numbering, name + layouts[1].suffix));
+      const done = [];
+      for (const memory of layouts)
+        done.push(await parity(memory, mask, selected, all[choice], numbering, `${digest}-${choice}` + (numbering ? '-native' : '') + memory.suffix));
       return done;
     });
   for (const [i, {extensions, settings}] of unitChecks.entries())
@@ -111,8 +109,10 @@ for (const mask of checkedSelections(kit.machines, kit.linked)) {
       return done;
     });
 }
-console.log(`GNU link parity: ${checks.length} checks, ${releaseJobs()} at once`);
-for (const done of await inPool(checks, releaseJobs())) done.forEach(record);
+// Each running check holds its linked module and an ld process, so the default stops at 16.
+const jobs = releaseJobs(process.env, 16);
+console.log(`GNU link parity: ${checks.length} checks, ${jobs} at once`);
+for (const done of await inPool(checks, jobs)) done.forEach(record);
 // Also check the whole collection, with the largest valid
 // extension choice, is checked at it whenever it needs more than standard memory
 // and fits the larger.

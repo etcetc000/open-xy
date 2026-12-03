@@ -475,15 +475,15 @@ The export checks that:
   doesn't fit at once ([memory](api.md#memory-and-limits));
 - checked machine selections fit with extensions off. The check compares links
   against GNU ld, including symbols and BSS for choices that fit, and capacity
-  rejection for choices that exceed the selected memory layout. The linked
-  machines are linked with every extension choice in both memory layouts. Every
+  rejection for choices that exceed the selected memory layout, in both memory
+  layouts. The linked machines are linked with every extension choice. Every
   other selection is linked with no extension, each extension alone and each
-  largest choice at standard memory, and with no extension and each largest
-  choice at 4 MiB. A choice that standard memory refuses is linked at 4 MiB too.
+  largest choice.
   A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it. Links run one per CPU at once and
-  firmware checks up to 8, since each holds the whole kit; set
-  `OPXY_RELEASE_JOBS` to change both;
+  the largest extension choice that holds it. By default links run one per CPU
+  at once, up to 16, and firmware checks up to 8, since each holds the whole
+  kit. `OPXY_RELEASE_JOBS` sets both (Python's firmware check stops at 61, the
+  Windows limit);
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

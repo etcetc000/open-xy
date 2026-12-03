@@ -179,7 +179,7 @@ def check_numbers(kit, result, symbols):
     return numbers
 
 
-def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool=None):
+def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool=None, context=None):
     """GNU-linked 4 MiB modules: their symbols and sizes, and Python's LDR equal to the browser's."""
     results = directory / 'reference/selections-expanded.json'
     # A profile with the layout must pass its checks here (named errors) before its results are required.
@@ -188,7 +188,9 @@ def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_
     if reviewed is None:
         return 0
     selections = json.loads(results.read_text())
-    context = Context(directory, kit, stock, None, boot_label, machines_by_id, extension_sources, hot_refusals(directory))
+    # The caller's context when it has one, so the check reads the same one in this process as in the workers.
+    context = context or Context(directory, kit, stock, None, boot_label, machines_by_id, extension_sources,
+                                 hot_refusals(directory))
     each(pool, check_expanded_result, context, selections)
     return len(selections)
 
@@ -412,11 +414,13 @@ def verify_generated(directory, stock_file, content, jobs=None):
     require(everything.with_suffix(source_suffix).read_bytes() == (directory / 'source/candidate/os.ldr').read_bytes(),
             'Browser firmware for the linked machines differs from the native package')
     jobs = jobs or release_jobs()
+    # A forked worker inherits the loaded context; a spawned one (Windows, macOS) loads its own.
+    _worker['context'] = context
     workers = (ProcessPoolExecutor(jobs, initializer=_start_worker, initargs=(directory, stock_file, content))
                if jobs > 1 else nullcontext())
     with workers as pool:
         each(pool, check_selection, context, selections)
-        expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool)
+        expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool, context)
     print('Independent GNU/Python verification passed for the checked selections (module, symbols, BSS, LDR, assets, ZIP)'
           + (f', and {expanded} at the experimental 4 MiB layout (module, symbols, BSS, LDR).' if expanded else '.'))
 
