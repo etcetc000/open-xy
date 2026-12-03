@@ -255,3 +255,55 @@ class LoaderPart(unittest.TestCase):
         # Only the objects the pack does not carry: the site's must be the same for the plan to hold.
         self.assertEqual(part['objects'], {'sdk/divide.o': 'a' * 64})
         self.assertIsNone(machine_pack.loader_part(kit, {'mine'}, None))
+
+    @staticmethod
+    def plan(owner, table='table'):
+        return dict(owner=owner, cls=0, number=owner + '_number', code=[[owner + '/voice.o', '.text']],
+                    tables=[[owner + '/voice.o', '.rodata', 0, 4, table]],
+                    vtable=[owner + '/voice.o', '.data', 0, owner + '_vtable'], slots=[4])
+
+    def test_a_plan_naming_something_too_long_for_the_builder_refuses_only_its_machine(self):
+        # A long C++ name in one plan: that machine is refused (builder/core.mjs, On-chip L2 on only); the kit and the
+        # other plans stay as they were, and the pack carries the refusal of its own machine.
+        from tooling.browser_kit import L2_NAME_LIMIT, builder_plans
+        long = '_Z' + 'x' * L2_NAME_LIMIT
+        l2 = dict(plans={'mine': self.plan('mine', long), 'site': self.plan('site')}, left={'other': 'x'},
+                  verdicts={'mine/voice.o|.text|8': '', 'site/voice.o|.text|4': 'stored', long + '|.text|0': ''})
+        carried = builder_plans(l2)
+        self.assertEqual(list(carried['plans']), ['site'])
+        self.assertIn('longer than 256 characters', carried['refused']['mine'])
+        self.assertEqual(carried['left'], {'other': 'x'})
+        self.assertEqual(carried['verdicts'], {'mine/voice.o|.text|8': '', 'site/voice.o|.text|4': 'stored'})
+        # A plan at the limit is carried, and nothing is refused.
+        fits = builder_plans(dict(l2, plans={'mine': self.plan('mine', 'x' * L2_NAME_LIMIT)}))
+        self.assertEqual(list(fits['plans']), ['mine'])
+        self.assertNotIn('refused', fits)
+        kit = dict(objects=[])
+        part = machine_pack.loader_part(kit, {'mine'}, carried)
+        self.assertEqual(part['refused'], {'mine': carried['refused']['mine']})
+        self.assertNotIn('refused', machine_pack.loader_part(kit, {'site'}, carried))
+
+    def test_kit_machine_pack_takes_plans_from_the_kit_or_its_native_package(self):
+        # sdk.py kit --machine-pack (browser_kit.write_pack): a kit carrying cpu gives its own plans; one without
+        # (its author's collection lacks cpu) gives the native package's (loader_plans).
+        from unittest import mock
+        from tooling import browser_kit
+        kit = MachinePackTests.kit(None)
+        kit['machines'][0]['id'] = 'mine'
+        kit['objects'] = [dict(name='mine/voice.o', owner='mine', sha256='b' * 64)]
+        l2 = dict(plans={'mine': self.plan('mine')}, left={}, verdicts={'mine/voice.o|.text|8': ''})
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            machines = [SimpleNamespace(id='mine', name='Mine', root=root)]
+            for carried in (None, l2):
+                out = root / ('kit' if carried else 'plain')
+                out.mkdir()
+                with mock.patch.object(browser_kit, 'loader_plans', return_value=l2) as planned:
+                    pack = browser_kit.write_pack(dict(kit, **({'l2': carried} if carried else {})), out, machines,
+                                                  root / 'source', {'gcc': 'gcc'}, root / 'compiler')
+                self.assertEqual(planned.call_count, 0 if carried else 1)
+                if not carried:
+                    self.assertEqual(planned.call_args.args, (root / 'source', {'gcc': 'gcc'}, root / 'compiler'))
+                with zipfile.ZipFile(pack) as archive:
+                    manifest = json.loads(archive.read('machines.json'))
+                self.assertEqual(manifest['l2'], dict(plans=l2['plans'], left={}, verdicts=l2['verdicts'], objects={}))

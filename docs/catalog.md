@@ -210,9 +210,11 @@ every SDK object a plan names; `tooling/machine_pack.py` `loader_part`), so a si
 offering On-chip L2 ([`l2_loader`](cpu-capabilities.md#l2_loader)) places them as
 `sdk.py build` of the same selection does. With On-chip L2 on, the builder
 refuses, naming the reason, a machine from a pack without plans (an earlier
-release's) or with malformed ones, a pack machine whose plan names an SDK object
-the site holds built differently, and a site machine whose plan names an SDK
-object the import links built differently (a variant the pack's machines need);
+release's) or with malformed ones, a machine whose plan names something longer
+than 256 characters (the export carries the refusal, not the plan), a pack
+machine whose plan names an SDK object the site holds built differently, and a
+site machine whose plan names an SDK object the import links built differently
+(a variant the pack's machines need);
 with it off, every such machine links as before, and a site without On-chip L2
 ignores a pack's plans.
 

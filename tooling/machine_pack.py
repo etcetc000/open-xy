@@ -97,5 +97,10 @@ def loader_part(kit, owners, l2):
             continue
         require(obj in hashes, f'A loader plan names {obj}, which the kit does not hold')
         shared[obj] = hashes[obj]
-    return dict(plans=plans, left={k: v for k, v in l2['left'].items() if k in owners}, verdicts=verdicts,
+    part = dict(plans=plans, left={k: v for k, v in l2['left'].items() if k in owners}, verdicts=verdicts,
                 objects=shared)
+    # A machine whose plan the builder cannot carry (browser_kit.builder_plans): refused there with On-chip L2 on.
+    refused = {k: v for k, v in l2.get('refused', {}).items() if k in owners}
+    if refused:
+        part['refused'] = refused
+    return part

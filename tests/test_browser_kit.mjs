@@ -1972,6 +1972,7 @@ test('on-chip loader plans are checked for shape', () => {
   assert.ok(validL2(kit));
   assert.ok(validL2({...kit, refused:{c:'a reason'}}));
   assert.ok(validL2({...kit, objects:{'sdk/memory.o':'a'.repeat(64)}}, true));
+  assert.ok(validL2({...kit, refused:{b:'a reason'}, objects:{}}, true));
   for (const bad of [{...kit, plans:{b:l2Plan('a')}}, {...kit, plans:{a:{...l2Plan('a'), slots:[2]}}},
     {...kit, plans:{a:{...l2Plan('a'), code:[]}}}, {...kit, verdicts:{'a/voice.o|0':'proven'}}, {...kit, extra:1},
     {...kit, left:{b:7}}, {...kit, refused:{c:1}}])
@@ -1988,7 +1989,7 @@ test('on-chip loader plans are checked for shape', () => {
   // A pack's names the SHA-256 of each object of the site's its plans name, and nothing else is refused.
   assert.equal(validL2(kit, true), false);
   assert.equal(validL2({...kit, objects:{'sdk/memory.o':'0'}}, true), false);
-  assert.equal(validL2({...kit, refused:{}, objects:{}}, true), false);
+  assert.equal(validL2({...kit, refused:{b:1}, objects:{}}, true), false);
 });
 
 test('a pack machine takes its plan only with the SDK objects its pack linked', async () => {
@@ -2011,6 +2012,11 @@ test('a pack machine takes its plan only with the SDK objects its pack linked', 
     plans:{...plans, another:l2Plan('another', 'another/gone.o')}}})).l2;
   assert.match(missing.refused.another, /names an object its pack does not carry/);
   assert.ok(missing.plans.custom);
+  // A machine whose plan its pack could not carry (tooling/browser_kit.py builder_plans) keeps its pack's reason.
+  const longName = (await importMachinePack(base, {...pack, l2:{...pack.l2, plans:{custom:plans.custom},
+    refused:{another:'its loader plan names something longer than 256 characters'}}})).l2;
+  assert.deepEqual(Object.keys(longName.plans), ['custom']);
+  assert.deepEqual(longName.refused, {another:'its loader plan names something longer than 256 characters'});
   // A pack without plans gives its machines none (linkKit refuses them with On-chip L2 on).
   const {l2, ...older} = pack;
   const none = (await importMachinePack(base, older)).l2;

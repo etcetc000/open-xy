@@ -8,6 +8,7 @@ Object ownership comes from the native build; presentation from machine.json.
 import argparse
 import base64
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -241,6 +242,30 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
     return dict(variants, objects=entries)
 
 
+# The longest object, section or symbol name a plan the builder carries may hold (builder/core.mjs L2_NAME).
+L2_NAME_LIMIT = 256
+_VERDICT = re.compile(r'^[^|]{1,256}\|[^|]{1,256}\|\d{1,7}$')
+
+
+def builder_plans(l2):
+    """A native build's on-chip loader plans as a kit or pack carries them (builder/core.mjs validL2): a plan naming
+    something longer than L2_NAME_LIMIT (a long C++ name) moves to `refused` with its reason, so the builder refuses
+    only that machine, with On-chip L2 on, instead of the whole kit; verdicts no plan can read are left out."""
+    def names(plan):
+        return [plan['number'], *(n for c in plan['code'] for n in c), *(x[i] for x in plan['tables'] for i in (0, 1, 4)),
+                plan['vtable'][0], plan['vtable'][1], plan['vtable'][3]]
+    plans, refused = {}, dict(l2.get('refused', {}))
+    for owner, plan in l2['plans'].items():
+        if any(len(n) > L2_NAME_LIMIT for n in names(plan)):
+            refused[owner] = f'its loader plan names something longer than {L2_NAME_LIMIT} characters'
+        else:
+            plans[owner] = plan
+    out = dict(l2, plans=plans, verdicts={k: v for k, v in l2['verdicts'].items() if _VERDICT.match(k)})
+    if refused:
+        out['refused'] = refused
+    return out
+
+
 def loader_plans(package, tools, compiler):
     """Every served machine's on-chip loader plan and table verdicts from a native package (native.l2_loader_kit),
     for a machine pack whose kit does not carry the loader (kit.l2): a site that offers On-chip L2 places the pack's
@@ -249,7 +274,16 @@ def loader_plans(package, tools, compiler):
     with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
         _units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
                                           native.package_version(package))
-    return l2
+    return builder_plans(l2)
+
+
+def write_pack(kit, output, machines, package, tools, compiler):
+    """`sdk.py kit --machine-pack`: the kit's custom machines as a machine pack, with their on-chip loader plans from
+    the kit (kit.l2, when it carries cpu) or else from its native package (loader_plans)."""
+    from .machine_pack import write
+    custom = {m['id'] for m in kit['machines'] if m['origin'] == 'personal'}
+    return write(kit, output, notices([m for m in machines if m.id in custom]),
+                 kit.get('l2') or loader_plans(package, tools, compiler))
 
 
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
@@ -327,7 +361,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     if switches:
         kit['switches'] = switches
     if l2 is not None:
-        kit['l2'] = l2
+        kit['l2'] = builder_plans(l2)
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
@@ -497,10 +531,7 @@ def main(argv=None):
         subprocess.run([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
                         args.stock_os, args.stock_content], cwd=ROOT, check=True)
         if args.machine_pack:
-            from .machine_pack import write
-            custom = {m['id'] for m in kit['machines'] if m['origin'] == 'personal'}
-            write(kit, out, notices([m for m in machines if m.id in custom]),
-                  kit.get('l2') or loader_plans(package, tool_paths(args.toolchain), Path(args.compiler)))
+            write_pack(kit, out, machines, package, tool_paths(args.toolchain), Path(args.compiler))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')

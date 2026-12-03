@@ -980,11 +980,10 @@ export function dataSymbols(profile, services) {
   }));
 }
 
-// Extensions are linked only when named: omitting them builds none. `settings` are capability
-// settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 // The shape of a kit's or a pack's on-chip loader plans (tooling/l2_loader.py machine_plan): kit.l2 holds every
 // served machine's plan or why it has none, and the verdicts on its tables' address pairs; a pack's (pack.l2)
-// also the SHA-256 of each object of the site's its plans name (tooling/machine_pack.py loader_part).
+// also the SHA-256 of each object of the site's its plans name (tooling/machine_pack.py loader_part). Either may
+// name machines whose plan the builder cannot carry (refused; tooling/browser_kit.py builder_plans).
 const L2_NAME = x => typeof x === 'string' && x.length > 0 && x.length <= 256;
 const L2_INT = (x, max = 2 ** 31) => Number.isInteger(x) && x >= 0 && x < max;
 // The largest constant table a plan copies: at least tooling/l2_hot.py TABLE_LIMIT (tests/test_browser_kit.mjs).
@@ -1003,13 +1002,13 @@ function validL2Plan(id, p) {
 }
 export function validL2(l2, pack = false) {
   const keys = pack ? 'left,objects,plans,verdicts' : 'left,plans,verdicts';
-  return L2_PLAIN(l2) && Object.keys(l2).filter(k => pack || k !== 'refused').sort().join() === keys &&
+  return L2_PLAIN(l2) && Object.keys(l2).filter(k => k !== 'refused').sort().join() === keys &&
     L2_PLAIN(l2.plans) && Object.entries(l2.plans).every(([id, p]) => validL2Plan(id, p)) &&
     L2_PLAIN(l2.left) && Object.values(l2.left).every(r => typeof r === 'string' && r.length <= 1024) &&
     L2_PLAIN(l2.verdicts) && Object.entries(l2.verdicts).every(([k, v]) =>
       /^[^|]{1,256}\|[^|]{1,256}\|\d{1,7}$/.test(k) && typeof v === 'string' && v.length <= 1024) &&
     (!pack || L2_PLAIN(l2.objects) && Object.entries(l2.objects).every(([k, v]) => L2_NAME(k) && /^[a-f0-9]{64}$/.test(v))) &&
-    (pack || l2.refused === undefined || L2_PLAIN(l2.refused) &&
+    (l2.refused === undefined || L2_PLAIN(l2.refused) &&
       Object.values(l2.refused).every(r => typeof r === 'string' && r.length <= 1024));
 }
 
@@ -1236,6 +1235,8 @@ function l2RecordsObject(data) {
     {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
 }
 
+// Extensions are linked only when named: omitting them builds none. `settings` are capability
+// settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
@@ -2528,6 +2529,10 @@ export function importPlans(l2, pack, added, objects, siteObjects) {
     // Own keys only (checkPackMachine already refuses an ID that names an Object property).
     const plan = Object.hasOwn(pack.l2?.plans ?? {}, m.id) ? pack.l2.plans[m.id] : undefined;
     if (Object.hasOwn(pack.l2?.left ?? {}, m.id)) out.left[m.id] = pack.l2.left[m.id];
+    if (Object.hasOwn(pack.l2?.refused ?? {}, m.id)) {
+      out.refused[m.id] = pack.l2.refused[m.id];
+      continue;
+    }
     if (!plan) continue;
     const named = namedBy(plan);
     if (named.some(o => o.startsWith(m.id + '/') && !sha.has(o))) {
