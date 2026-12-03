@@ -326,6 +326,23 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             child(object_dir, absent_name).write_bytes(absent)
             objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
                                 bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
+    # The on-chip loader (a switch, l2_loader): carried off; its units and every machine's plan let the builder
+    # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
+    # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
+    declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
+    l2 = None
+    if 'l2_loader' in declared:
+        with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+            units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
+                                             native.package_version(package))
+        at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
+                  len(objects))
+        for name, data in units.items():
+            destination = child(object_dir, name)
+            destination.write_bytes(data)
+            objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                    service='l2_loader'))
+            at += 1
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit also
     # carries the stock calls the audio transport's hooks continue to, whether its collection
     # links them or not, so a machine pack's addresses equal its site's whatever either's
@@ -367,10 +384,15 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             if row.get('settings') == {}:
                 del row['settings']
     services = native.active_services(profile, native.service_users(machines))
-    fallbacks = native.service_fallbacks(services,
+    fallbacks = native.service_fallbacks(services | ({'l2_loader'} if l2 is not None else set()),
                                          native.master_shared(machines))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
+    switches = [c for c in extensions.switch_capabilities() if c in declared]
+    if switches:
+        kit['switches'] = switches
+    if l2 is not None:
+        kit['l2'] = l2
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
@@ -381,7 +403,11 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     if moved:
         kit['layoutObjects'] = moved
     # Its SDK objects as pack machines may need them built (native.kit_variants).
-    variants = kit_variants(output, tools, compiler, profile, machines, built, kit['version'], definitions, sweep)
+    # The on-chip loader's units are the switch's alone, linked only at its setting 1 (kit.l2): the variants'
+    # link order is the native build's without it, as a native build at 0 has it.
+    l2_units = {o['name'] for o in objects if o.get('service') == 'l2_loader'}
+    variants = kit_variants(output, tools, compiler, profile, machines,
+                            {k: v for k, v in built.items() if k not in l2_units}, kit['version'], definitions, sweep)
     if variants:
         kit['variants'] = variants
     list_packs(kit, personal)

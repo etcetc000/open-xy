@@ -58,6 +58,32 @@ class PlaceAndVerify(unittest.TestCase):
         self.assertEqual(self.report['entry_jumps'], {hex(CODE): hex(clone)})
         hot_code.verify(self.linked, self.placed, self.stock, self.report, self.facts, PINNED)
 
+    def test_verify_refuses_a_home_on_a_claim_on_both_sides(self):
+        # A claim (the on-chip loader's moved log ring, say) over the home that place chose without it: verify
+        # refuses that image when given the claim; placed with the claim, the home lies below it and verifies.
+        # builder/hot_code.mjs verify does the same with the same claim.
+        home = int(self.report['drumline']['moved_to'], 16)
+        claim = [(home + 4, home + 0x100)]
+        with self.assertRaisesRegex(ValueError, 'home overlaps a claim'):
+            hot_code.verify(self.linked, self.placed, self.stock, self.report, self.facts, PINNED, claim)
+        placed, report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), PINNED, self.facts, claims=claim)
+        self.assertLessEqual(int(report['drumline']['moved_to'], 16) + self.facts.home_bytes, claim[0][0])
+        hot_code.verify(self.linked, placed, self.stock, report, self.facts, PINNED, claim)
+        script = ("import {verify, Facts} from './builder/hot_code.mjs';\n"
+                  "import {readLdr} from './builder/core.mjs';\n"
+                  "const [linked, placed, stock, report, plan, profile, claims] = JSON.parse(process.argv[1]);\n"
+                  "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex')), facts = new Facts(profile);\n"
+                  "const run = c => { try { verify(bytes(linked), bytes(placed), bytes(stock), report, facts, plan, readLdr, c);"
+                  " return ''; } catch (e) { return e.message; } };\n"
+                  "console.log(JSON.stringify([run([]), run(claims)]));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script,
+                                 json.dumps([self.linked.hex(), self.placed.hex(), self.stock.hex(), self.report, PINNED,
+                                             PROFILE, claim])], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        without, with_claim = json.loads(result.stdout)
+        self.assertEqual(without, '')
+        self.assertIn('home overlaps a claim', with_claim)
+
     def tamper(self, address, data):
         view = hot_code.hc.View(self.placed, hot_code.ldr)
         out = bytearray(self.placed)
