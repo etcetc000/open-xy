@@ -1,8 +1,10 @@
 """The independent release checker honors selected extension services and settings."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from tooling.pipeline import config
@@ -30,6 +32,31 @@ class BrowserFirmware(unittest.TestCase):
         services = release.selection_services(kit, result)
         self.assertNotIn('sample_studio', without)
         self.assertTrue({'sample_studio', 'extensions'} <= services)
+
+    def test_a_sample_studio_extension_page_artwork_must_be_in_the_selection_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, prefix = Path(temp, 'studio'), Path(temp, 'reference/selection')
+            art = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+            name = 'content/display/sample_studio.svg'
+            (root).mkdir(parents=True)
+            (root / 'sample_studio.svg').write_bytes(art)
+            (prefix / 'content/display').mkdir(parents=True)
+            (prefix / name).write_bytes(art)
+            sources = {'studio': SimpleNamespace(root=root, master_filter=None, sample_studio={'label': 'Studio'})}
+            self.assertEqual(release.extension_files(prefix, [], sources), {})
+            files = release.extension_files(prefix, ['studio'], sources)
+            self.assertEqual(files, {name: art})
+            expected = {'os.ldr': b'ldr', **files}
+            with zipfile.ZipFile(prefix.with_suffix('.zip'), 'w') as archive:
+                archive.writestr('os.ldr', b'ldr')
+            with self.assertRaisesRegex(Exception, r"missing \['content/display/sample_studio.svg'\]"):
+                release.check_zip(prefix, expected)
+            with zipfile.ZipFile(prefix.with_suffix('.zip'), 'a') as archive:
+                archive.writestr(name, art)
+            release.check_zip(prefix, expected)
+            (prefix / name).write_bytes(art + b' ')
+            with self.assertRaisesRegex(Exception, 'Sample Studio artwork differs'):
+                release.extension_files(prefix, ['studio'], sources)
 
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [

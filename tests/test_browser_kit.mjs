@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
@@ -1371,6 +1372,15 @@ function mixerKit() {
   return {k, sends, studio};
 }
 const linkedNames = linked => linked.objects.map(o => o.name);
+test('the kit check counts Sample Studio without a sample engine as refused, not as a defect', () => {
+  // tools/check_browser_kit.mjs sizes the whole collection with every extension choice.
+  const {k} = mixerKit();
+  assert.equal(allocatedOrRefused(k, ['a'], ['studio']), null);
+  assert.equal(typeof allocatedOrRefused(k, ['a'], []), 'number');
+  assert.throws(() => allocatedOrRefused(k, ['a'], ['missing']));
+  k.machines[0].kind = 'sample';
+  assert.equal(typeof allocatedOrRefused(k, ['a'], ['studio']), 'number');
+});
 test('the mixer links with only the per-key sends: Sample Studio\'s player resolves to kit_absent', () => {
   const {k, sends, studio} = mixerKit();
   k.machines[0].features = ['padMix'];
