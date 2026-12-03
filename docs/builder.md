@@ -431,7 +431,7 @@ by what each needs:
   switch has edits (recovery reads it from them), its units are a service's that
   link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
   holds its 0 objects, and its links at 1 hold the loader's records, which the GNU
-  ld check does not link. The per-service alternates (`requiresService`,
+  ld check does not link as extra setting rows. The per-service alternates (`requiresService`,
   `unlessService`) do not fit either: they choose between two objects of
   different names by whether a service is linked, for a fixed set of input
   overlay units. A new alternate-object need should use one of these three, not

@@ -2086,15 +2086,16 @@ function checkPresetDefaults(value) {
   return defaults;
 }
 
-// A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
-// with its own model and eight controls, which the device stores as 0..127 and plays
-// as Q31 words, 127 as full scale (drum_voice.cpp.in). The preview module reports a
-// key's defaults and each model's name and labels, as the device's adapter reads them.
 // Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
 // (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
   'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+
+// A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
+// with its own model and eight controls, which the device stores as 0..127 and plays
+// as Q31 words, 127 as full scale (drum_voice.cpp.in). The preview module reports a
+// key's defaults and each model's name and labels, as the device's adapter reads them.
 export const KIT_KEYS = Array.from({length:24}, (_, i) => 53 + i);
 export const kitWord = value => value === 127 ? 0x7fffffff : value << 24;
 function kitText(api, address) {
