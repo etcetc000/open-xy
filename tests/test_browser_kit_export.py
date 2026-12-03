@@ -318,12 +318,23 @@ class BrowserKitExport(unittest.TestCase):
         # A pack carries its machines' on-chip loader plans (tooling/machine_pack.py loader_part): imported into a
         # site carrying cpu, every selection with On-chip L2 at 1 links as the kit exported natively with all the
         # machines does, and the whole collection is sdk.py build's. A pack without plans, or whose plan names a
-        # shared object the site holds otherwise, is refused with On-chip L2 on and links with it off.
-        from tooling import machine_pack
+        # shared object the site holds otherwise, is refused with On-chip L2 on and links with it off. The pack's
+        # author need not carry cpu: its plans then come from the native package (browser_kit.loader_plans).
+        from tooling import browser_kit, machine_pack
+        from tooling.pipeline import tool_paths
         cpu = ROOT / 'extensions/cpu'
+        # The effect divides by a value known only at run time, so its hot set takes an SDK object (the arithmetic
+        # runtime's division) and its plan names one the site must hold the same.
+        effect = self.work() / 'probefx'
+        shutil.copytree(FIXTURES / 'probefx', effect)
+        source = (effect / 'fx.cpp').read_text(encoding='utf-8')
+        constant = 'step = difference / 64;'
+        self.assertIn(constant, source)
+        (effect / 'fx.cpp').write_text(source.replace(
+            constant, 'step = difference / (64 + (target & 1));'), encoding='utf-8')
         # The site holds the sample engine: a pack never adds a service (samples) its site does not link.
         site = (FIXTURES / 'probesample',)
-        pack = (FIXTURES / 'probefx', FIXTURES / 'probesynth')
+        pack = (effect, FIXTURES / 'probesynth')
         site_dir = self.export(*site, extensions=[cpu])
         native_dir = self.export(*site, *pack, extensions=[cpu])
         whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
@@ -331,6 +342,22 @@ class BrowserKitExport(unittest.TestCase):
             if m['id'] == 'probesample':
                 m['origin'] = 'catalog'
         pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        # The same pack from its author's collection without cpu.
+        plain_dir = self.export(*site, *pack)
+        plain = json.loads((plain_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertNotIn('l2', plain)
+        for m in plain['machines']:
+            if m['id'] == 'probesample':
+                m['origin'] = 'catalog'
+        plans = browser_kit.loader_plans(plain_dir / 'source', tool_paths(toolchain() / 'bin'), toolchain())
+        owners = {'probefx', 'probesynth'}
+        part = machine_pack.loader_part(plain, owners, plans)
+        self.assertEqual(sorted(part['plans']), sorted(owners))
+        self.assertTrue(part['objects'], 'no plan names an SDK object')
+        site_kit = json.loads((site_dir / 'kit.json').read_text(encoding='utf-8'))
+        site_hashes = {o['name']: o['sha256'] for o in site_kit['objects']}
+        self.assertEqual(part['objects'], {name: site_hashes.get(name) for name in part['objects']})
+        plain_pack = machine_pack.write(plain, self.work(), 'Test pack', plans)
         declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
         loader = self.work() / 'cpu-l2'
         loader.mkdir()
@@ -338,22 +365,22 @@ class BrowserKitExport(unittest.TestCase):
             'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
             'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
         built = self.build(*site, *pack, extensions=[loader], profiling='off')
-        out = self.work() / 'imported'
-        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_L2, str(site_dir / 'kit.json'),
-                                 str(pack_file), str(native_dir / 'kit.json'), str(stock_os()),
-                                 str(built / 'layout.json'), str(out)], cwd=ROOT, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
-        outcome = json.loads(result.stdout)
-        self.assertEqual(outcome['compared'], 2 ** 3 - 1)
-        self.assertEqual(outcome['packPlans'], ['probefx', 'probesynth'])
         report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
-        self.assertEqual(outcome['blobs'], len(report['blobs']))
-        self.assertGreaterEqual(outcome['blobs'], 2)
-        self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())
-        self.assertEqual(out.with_suffix('.ldr').read_bytes(), (built / 'candidate/os.ldr').read_bytes())
-        self.assertIn('comes from an earlier Open-XY release', outcome['earlier'])
-        # These probe machines' plans may name no SDK object; tests/test_browser_kit.mjs covers that refusal.
-        if outcome['shared']:
+        for packed in (pack_file, plain_pack):
+            out = self.work() / 'imported'
+            result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_L2, str(site_dir / 'kit.json'),
+                                     str(packed), str(native_dir / 'kit.json'), str(stock_os()),
+                                     str(built / 'layout.json'), str(out)], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+            outcome = json.loads(result.stdout)
+            self.assertEqual(outcome['compared'], 2 ** 3 - 1)
+            self.assertEqual(outcome['packPlans'], ['probefx', 'probesynth'])
+            self.assertEqual(outcome['blobs'], len(report['blobs']))
+            self.assertGreaterEqual(outcome['blobs'], 2)
+            self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())
+            self.assertEqual(out.with_suffix('.ldr').read_bytes(), (built / 'candidate/os.ldr').read_bytes())
+            self.assertIn('comes from an earlier Open-XY release', outcome['earlier'])
+            self.assertTrue(outcome['shared'], 'no plan names an SDK object')
             self.assertIn("this site's differs", outcome['differs'])
 
     def test_audio_snapshot_machines_export_and_link_in_any_selection(self):

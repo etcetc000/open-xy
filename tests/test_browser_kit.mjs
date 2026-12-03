@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild, KIT_SWITCHES, validL2, importPlans} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild, KIT_SWITCHES, L2_TABLE_LIMIT, validL2, importPlans} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes.
@@ -1976,6 +1976,15 @@ test('on-chip loader plans are checked for shape', () => {
     {...kit, plans:{a:{...l2Plan('a'), code:[]}}}, {...kit, verdicts:{'a/voice.o|0':'proven'}}, {...kit, extra:1},
     {...kit, left:{b:7}}, {...kit, refused:{c:1}}])
     assert.equal(validL2(bad), false, JSON.stringify(bad));
+  // A table as large as the tooling plans one (tooling/l2_hot.py TABLE_LIMIT) opens; a larger one does not.
+  const tooling = Number(/^TABLE_LIMIT = (\d+)$/m.exec(readFileSync(new URL('../tooling/l2_hot.py', import.meta.url),
+    'utf8'))[1]);
+  assert.ok(tooling > 0 && tooling <= L2_TABLE_LIMIT, String(tooling));
+  const sized = n => ({...kit, plans:{a:{...l2Plan('a'), tables:[['a/voice.o', '.rodata', 0, n, 'a_table']]}}});
+  assert.ok(validL2(sized(tooling)));
+  assert.ok(validL2(sized(L2_TABLE_LIMIT)));
+  assert.equal(validL2(sized(L2_TABLE_LIMIT + 1)), false);
+  assert.equal(validL2(sized(0)), false);
   // A pack's names the SHA-256 of each object of the site's its plans name, and nothing else is refused.
   assert.equal(validL2(kit, true), false);
   assert.equal(validL2({...kit, objects:{'sdk/memory.o':'0'}}, true), false);
@@ -2013,6 +2022,13 @@ test('a pack machine takes its plan only with the SDK objects its pack linked', 
     assert.match(kit.l2.refused.custom, /machine pack's on-chip loader plans are malformed/);
     assert.ok(linkKit(kit, ['a', 'custom', 'another']).globals.has('custom_record'));
   }
+  // A machine whose ID is an Object property never reaches its plan lookup: the import refuses the ID itself.
+  const named = await packFixture();
+  named.base.l2 = NO_L2();
+  named.pack.machines[0] = {...named.pack.machines[0], id:'constructor', prefix:'constructor'};
+  named.pack.objects[0] = await capsuleOf('constructor/voice.o', 'constructor', 'constructor_record');
+  named.pack.l2 = {left:{}, plans:{}, verdicts:{}, objects:{}};
+  await assert.rejects(importMachinePack(named.base, named.pack), /Invalid custom machine metadata/);
   // A site without the loader ignores a pack's plans.
   const {l2: _, ...plain} = base;
   assert.equal((await importMachinePack(plain, {...pack, l2:'plans'})).l2, undefined);

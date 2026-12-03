@@ -987,6 +987,8 @@ export function dataSymbols(profile, services) {
 // also the SHA-256 of each object of the site's its plans name (tooling/machine_pack.py loader_part).
 const L2_NAME = x => typeof x === 'string' && x.length > 0 && x.length <= 256;
 const L2_INT = (x, max = 2 ** 31) => Number.isInteger(x) && x >= 0 && x < max;
+// The largest constant table a plan copies: at least tooling/l2_hot.py TABLE_LIMIT (tests/test_browser_kit.mjs).
+export const L2_TABLE_LIMIT = 49152;
 const L2_PLAIN = x => Boolean(x) && typeof x === 'object' && !Array.isArray(x);
 function validL2Plan(id, p) {
   return L2_PLAIN(p) && Object.keys(p).sort().join() === 'cls,code,number,owner,slots,tables,vtable' &&
@@ -994,7 +996,7 @@ function validL2Plan(id, p) {
     Array.isArray(p.code) && p.code.length > 0 && p.code.length <= 4096 &&
     p.code.every(c => Array.isArray(c) && c.length === 2 && c.every(L2_NAME)) &&
     Array.isArray(p.tables) && p.tables.length <= 4096 && p.tables.every(x => Array.isArray(x) && x.length === 5 &&
-      L2_NAME(x[0]) && L2_NAME(x[1]) && L2_INT(x[2], 2 ** 20) && L2_INT(x[3], 2049) && x[3] > 0 && L2_NAME(x[4])) &&
+      L2_NAME(x[0]) && L2_NAME(x[1]) && L2_INT(x[2], 2 ** 20) && L2_INT(x[3], L2_TABLE_LIMIT + 1) && x[3] > 0 && L2_NAME(x[4])) &&
     Array.isArray(p.vtable) && p.vtable.length === 4 && L2_NAME(p.vtable[0]) && L2_NAME(p.vtable[1]) &&
     L2_INT(p.vtable[2], 2 ** 20) && L2_NAME(p.vtable[3]) &&
     Array.isArray(p.slots) && p.slots.length > 0 && p.slots.length <= 64 && p.slots.every(s => L2_INT(s, 4096) && s % 4 === 0);
@@ -2523,7 +2525,8 @@ export function importPlans(l2, pack, added, objects, siteObjects) {
       out.refused[m.id] = "its machine pack's on-chip loader plans are malformed";
       continue;
     }
-    const plan = pack.l2?.plans[m.id];
+    // Own keys only (checkPackMachine already refuses an ID that names an Object property).
+    const plan = Object.hasOwn(pack.l2?.plans ?? {}, m.id) ? pack.l2.plans[m.id] : undefined;
     if (Object.hasOwn(pack.l2?.left ?? {}, m.id)) out.left[m.id] = pack.l2.left[m.id];
     if (!plan) continue;
     const named = namedBy(plan);
