@@ -152,9 +152,9 @@ def unlock_in_browser(site, data, unlock=UNLOCK):
         return node(UNLOCK_SCRIPT, *paths)
 
 
-def sealed(site=None, combined=None, unlock=UNLOCK):
+def sealed(site=None, combined=None, unlock=UNLOCK, tag=None):
     site = site or site_kit()
-    return site_bundle.seal(site, combined or combined_kit(site), unlock, 'your license file', salt=SALT, iv=IV)
+    return site_bundle.seal(site, combined or combined_kit(site), unlock, 'your license file', salt=SALT, iv=IV, tag=tag)
 
 
 class CipherTests(unittest.TestCase):
@@ -264,6 +264,22 @@ class SealTests(unittest.TestCase):
         for title in ('', 'x' * 81, 'tab\there'):
             with self.subTest(title=title), self.assertRaisesRegex(ValueError, 'printable'):
                 site_bundle.seal(site_kit(), combined_kit(), UNLOCK, 'label', title=title, salt=SALT, iv=IV)
+        for tag in ('', 'x' * 17, 'tab\there'):
+            with self.subTest(tag=tag), self.assertRaisesRegex(ValueError, 'The bundle tag must be 1 to 16 printable'):
+                sealed(tag=tag)
+
+    def test_a_listing_may_carry_a_short_tag_which_the_cipher_covers(self):
+        self.assertNotIn('tag', json.loads(sealed()))
+        document = json.loads(sealed(tag='Wisps'))
+        self.assertEqual(document['tag'], 'Wisps')
+        public, _payload = site_bundle.unseal(sealed(tag='Wisps'), UNLOCK)
+        self.assertEqual(public['tag'], 'Wisps')
+        with self.assertRaisesRegex(ValueError, 'does not unlock'):
+            site_bundle.unseal(json.dumps(dict(document, tag='Other')).encode(), UNLOCK)
+        # The tag shown: the catalog entry's, else the listing's, else the listing's title.
+        self.assertEqual(site_bundle.bundle_tag(dict(tag='Site'), public), 'Site')
+        self.assertEqual(site_bundle.bundle_tag({}, public), 'Wisps')
+        self.assertEqual(site_bundle.bundle_tag({}, json.loads(sealed())), 'Wisp é, Glint')
 
 
 class BrowserTests(unittest.TestCase):
@@ -288,6 +304,80 @@ class BrowserTests(unittest.TestCase):
         document = json.loads(data)
         changed = json.dumps(dict(document, title='Changed')).encode()
         self.assertEqual(unlock_in_browser(site, changed), dict(error='This file does not unlock these machines.'))
+
+    def test_the_builder_reads_a_tag_and_shows_the_tag_the_tooling_names(self):
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        cases = [(entry, tag) for entry in ({}, dict(tag='Site')) for tag in (None, 'Wisps')]
+        with tempfile.TemporaryDirectory() as directory:
+            paths = []
+            for i, (_entry, tag) in enumerate(cases):
+                path = Path(directory) / f'{i}.json'
+                path.write_bytes(sealed(site, tag=tag))
+                paths.append(path)
+            kit = Path(directory) / 'kit.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            shown = node('''
+const [kit, entries, ...paths] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+console.log(JSON.stringify(paths.map((path, i) =>
+  b.bundleTag({...JSON.parse(entries)[i], ...b.readBundle(site, new Uint8Array(readFileSync(path)))}))));
+''', kit, json.dumps([entry for entry, _tag in cases]), *paths)
+        self.assertEqual(shown, [site_bundle.bundle_tag(entry, json.loads(sealed(site, tag=tag))) for entry, tag in cases])
+        self.assertEqual(shown, ['Wisp é, Glint', 'Wisps', 'Site', 'Site'])
+        # A tagged bundle unlocks in the browser as any other.
+        self.assertNotIn('error', unlock_in_browser(site, sealed(site, tag='Wisps')))
+
+    def test_the_builder_refuses_a_listing_tag_the_tooling_cannot_seal(self):
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        document = json.loads(sealed(site))
+        for tag in ('', 'x' * 17, 'tab\there', 7):
+            with self.subTest(tag=tag):
+                self.assertEqual(unlock_in_browser(site, json.dumps(dict(document, tag=tag)).encode()),
+                                 dict(error='Unsupported site bundle'))
+
+    def test_the_builder_and_the_tooling_take_the_same_listing_text(self):
+        # The shared table: a title, unlock label or tag the tooling seals is one the builder reads, and the other way.
+        cases = json.loads((ROOT / 'tests/fixtures/site_bundle_text.json').read_text(encoding='utf-8'))['cases']
+        limits = dict(title=site_bundle.TEXT_LIMITS['title'], label=site_bundle.TEXT_LIMITS['label'],
+                      tag=site_bundle.TEXT_LIMITS['tag'])
+
+        def sealed_by_tooling(part, value):
+            try:
+                return bool(site_bundle.text(value, limits[part], part))
+            except ValueError:
+                return False
+
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        document = json.loads(sealed(site))
+        listings = []
+        for case in cases:
+            for part in limits:
+                changed = json.loads(json.dumps(document))
+                if part == 'label':
+                    changed['unlock']['label'] = case['text']
+                else:
+                    changed[part] = case['text']
+                listings.append(changed)
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listings.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps(listings), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+console.log(JSON.stringify(JSON.parse(readFileSync(listed, 'utf8')).map(listing => {
+  try { b.readBundle(site, new TextEncoder().encode(JSON.stringify(listing))); return true; }
+  catch (error) { if (error.message !== 'Unsupported site bundle') throw error; return false; }
+})));''', kit, listed)
+        self.assertEqual(len(read), len(cases) * len(limits))
+        answers = iter(read)
+        for case in cases:
+            for part in limits:
+                builder = next(answers)
+                with self.subTest(part=part, text=case['text']):
+                    self.assertEqual(sealed_by_tooling(part, case['text']), case['ok'][part])
+                    self.assertEqual(builder, case['ok'][part])
 
     def test_kept_keys_are_by_salt_bounded_and_forgotten(self):
         result = node("""
@@ -320,8 +410,12 @@ class CatalogTests(unittest.TestCase):
         path = self.catalog(dict(schema=1, reserved=[], bundles=[entry, dict(entry, release='0.0.7')]))
         self.assertEqual(site_bundle.release_bundles('0.0.8', path), [dict(url='bundles/extra.json', sha256='a' * 64)])
         self.assertEqual(site_bundle.release_bundles('0.0.9', path), [])
+        # A tag names the bundle on its machines' cards, in place of its listing's.
+        tagged = self.catalog(dict(schema=1, bundles=[dict(entry, tag='Extra')]))
+        self.assertEqual(site_bundle.release_bundles('0.0.8', tagged),
+                         [dict(url='bundles/extra.json', sha256='a' * 64, tag='Extra')])
         for bad in (dict(entry, url='../x.json'), dict(entry, sha256='A' * 64), dict(entry, release='next'),
-                    dict(entry, extra=1)):
+                    dict(entry, extra=1), dict(entry, tag=''), dict(entry, tag='x' * 17), dict(entry, tag=7)):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Invalid bundle entry'):
                 site_bundle.release_bundles('0.0.8', self.catalog(dict(schema=1, bundles=[bad])))
 
