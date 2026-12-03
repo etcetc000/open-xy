@@ -62,7 +62,9 @@ def folder_fingerprint(folder):
     for top, directories, names in os.walk(folder, followlinks=True):  # bundles link folders, too
         directories.sort()  # the same bundle reaches a linked folder by the same path every time
         real = os.path.realpath(top)
-        if real in seen or not Path(real).is_relative_to(folder):  # a loop, a folder reached twice, or outside
+        # A folder linked from outside the bundle could change unseen: such a bundle is never reused.
+        require(Path(real).is_relative_to(folder), f'{top} links outside {folder}')
+        if real in seen:  # a link loop, or a folder reached twice
             directories[:] = []
             continue
         seen.add(real)
@@ -85,7 +87,8 @@ def suite_record(options):
         return dict(commit=git('rev-parse', 'HEAD'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler))
+                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
+                    host_cxx=options.host_cxx)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -117,6 +120,13 @@ def save_record(record):
             partial.unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def forget_record():
+    try:
+        RECORD.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def passed_before(record):
@@ -182,6 +192,8 @@ def main(argv=None, fresh_package=False, reuse=False):
             print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
             print('Host checks only: device timing, behavior and recovery are not covered.')
             return 0
+        if native:  # a run that fails must not leave an earlier pass standing for these inputs
+            forget_record()
         node_tests = sorted((ROOT / 'tests').glob('test_*.mjs'))
         if node_tests:
             run('Browser tests', ['node', '--test', *node_tests])

@@ -1,6 +1,7 @@
 import argparse
 import ast
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 import unittest
@@ -125,8 +126,34 @@ class FreshPackageTests(unittest.TestCase):
         status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
-        self.assertEqual(written, self.RECORD)  # the earlier record stays; nothing new is written
+        self.assertIsNone(written)
         self.assertFalse(passed_before(None))
+
+    def test_a_failed_run_removes_the_earlier_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            record = Path(temp) / 'native-suite.json'
+            record.write_text(json.dumps(self.RECORD), encoding='utf-8')
+            with patch.object(checks, 'RECORD', record), \
+                 patch('tooling.checks.resolve_toolchain', return_value=(Path('t'), Path('c'))), \
+                 patch('tooling.checks.fixture_environment', return_value=({}, True)), \
+                 patch('tooling.checks.require_release_host'), patch('builtins.print'), \
+                 patch('tooling.checks.suite_record', return_value=dict(self.RECORD, host_cxx='other')), \
+                 patch('tooling.checks.subprocess.run', side_effect=subprocess.CalledProcessError(1, 'suite')):
+                self.assertEqual(checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
+                                              '--toolchain', 't', '--compiler', 'c']), 1)
+            self.assertFalse(record.exists())
+
+    def test_a_tools_folder_linked_from_outside_is_never_reused(self):
+        # As os.walk(followlinks=True) reports a bundle whose lib/ links to a shared folder (no symbolic link
+        # needed: Windows hosts may not allow creating one).
+        with tempfile.TemporaryDirectory() as temp:
+            bundle, shared = Path(temp).resolve() / 'bundle', Path(temp).resolve() / 'shared'
+            walk = [(str(bundle), ['lib'], []), (str(bundle / 'lib'), [], ['cc1'])]
+            real = {str(bundle): str(bundle), str(bundle / 'lib'): str(shared)}
+            with patch('tooling.checks.os.walk', return_value=walk), \
+                 patch('tooling.checks.os.path.realpath', side_effect=real.get):
+                with self.assertRaises(ValueError):
+                    checks.folder_fingerprint(bundle)
 
     def test_fresh_package_needs_the_native_inputs(self):
         with patch('builtins.print'):

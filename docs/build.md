@@ -253,13 +253,14 @@ need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
-A passing run on a clean checkout records its commit, the stock files and the
-Blackfin toolchain and compiler in `local/checks/native-suite.json`, keeping
-only the latest pass. `sdk.py kit` (and so `sdk.py release`) checks the package
+A passing run on a clean checkout records its commit, the stock files, the
+Blackfin toolchain and compiler and the `--host-cxx` name in
+`local/checks/native-suite.json`, keeping only the latest pass; a run that
+fails removes it. `sdk.py kit` (and so `sdk.py release`) checks the package
 it has just built without `sdk.py verify`: `sdk.py build` already recompiles
 every package it writes and compares the result. It runs the whole fixture
 suite unless you pass `--reuse-check` and that record matches, in which case it
 runs only the package's own tests (`tests/test_native_package.py`). The record
-covers nothing else on the host, such as the host C++ compiler, CCES, Node,
+covers nothing else on the host, such as the host C++ compiler's files, CCES, Node,
 Clang or Python packages: pass `--reuse-check` only when none of those changed
 since the check.

@@ -354,9 +354,11 @@ beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
 behind. With `--deploy`, `--dry-run` does everything except publish; without
 `--deploy` it stops after the kit. `--toolchain` and `--compiler` name the
-pinned tools when they are not in `local/toolchain`. `--reuse-check` skips the
-fixture suite when this commit already passed it
-([release verification](build.md#release-verification)).
+pinned tools when they are not in `local/toolchain`. With `--reuse-check`, when
+`sdk.py check --native-package` last passed on this clean commit with the same
+stock files and Blackfin tools, the kit runs only the package's own tests
+instead of the whole fixture suite; see
+[release verification](build.md#release-verification) for what you vouch for.
 `--out` must be a new folder outside every checkout; the kit and the site are
 written inside it.
 
