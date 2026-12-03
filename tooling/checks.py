@@ -6,8 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from .formats import require
-from .pipeline import require_release_host, resolve_toolchain
+from .formats import require, sha
+from .pipeline import read, require_release_host, resolve_toolchain
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = {
@@ -15,6 +15,10 @@ FIXTURES = {
     'stock_content': ('OPXY_TEST_STOCK_CONTENT', 'op1_factory.json'),
     'native_package': ('OPXY_TEST_NATIVE_PACKAGE', 'analysis/module.elf'),
 }
+# The inputs of the last native suite that passed on a clean checkout. The suite tests the commit, the stock
+# files and the tools; only PACKAGE_TESTS test the package itself, so a kit's fresh package reuses the rest.
+RECORD = ROOT / 'local/checks/native-suite.json'
+PACKAGE_TESTS = 'test_native_package.py'
 
 
 def fixture_environment(options, inherited):
@@ -43,8 +47,33 @@ def fixture_environment(options, inherited):
     return env, True
 
 
-def run_suite(require_all=False):
-    suite = unittest.TestLoader().discover(str(ROOT / 'tests'))
+def suite_record(options):
+    """What a native suite's result depends on, or None when the checkout has local changes."""
+    def git(*arguments):
+        return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    try:
+        if git('status', '--porcelain'):
+            return None
+        commit = git('rev-parse', 'HEAD')
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return dict(commit=commit,
+                stock_os=sha(read(Path(options.stock_os))),
+                stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
+                toolchain=str(Path(options.toolchain).resolve()), compiler=str(Path(options.compiler).resolve()),
+                host_cxx=options.host_cxx)
+
+
+def passed_before(record):
+    """Whether the native suite last passed with exactly these inputs."""
+    try:
+        return record is not None and json.loads(RECORD.read_text(encoding='utf-8')) == record
+    except (OSError, ValueError):
+        return False
+
+
+def run_suite(require_all=False, pattern='test_*.py'):
+    suite = unittest.TestLoader().discover(str(ROOT / 'tests'), pattern=pattern)
     result = unittest.TextTestRunner(verbosity=1).run(suite)
     if require_all and result.skipped:
         print('FAIL: private qualification may not skip tests.', file=sys.stderr)
@@ -58,6 +87,10 @@ def main(argv=None):
         parser.add_argument('--' + name.replace('_', '-'), type=Path)
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--host-cxx', default='g++')
+    parser.add_argument('--fresh-package', action='store_true',
+                        help='the package was just built from this checkout (sdk.py kit): skip the independent '
+                             'rebuild, and if the native suite passed on this clean commit with the same stock '
+                             'files and tools, run only the package tests')
     args = parser.parse_args(argv)
     try:
         if any(getattr(args, key) for key in FIXTURES):  # tools default to the fetched toolchain
@@ -68,6 +101,8 @@ def main(argv=None):
             env['OPXY_TEST_HOST_CXX'] = args.host_cxx
         if args.compiler and not native:
             raise ValueError('Compiler arguments require all native qualification inputs')
+        if args.fresh_package and not native:
+            raise ValueError('--fresh-package requires all native qualification inputs')
         def run(label, command):
             print(f'\n{label}', flush=True)
             # A hang guard, not a budget: with every fixture the suite compiles and links
@@ -76,12 +111,21 @@ def main(argv=None):
             subprocess.run([str(x) for x in command], cwd=ROOT, env=env,
                            check=True, timeout=3600)
 
+        if native and not args.compiler:
+            raise ValueError('Native verification needs --compiler')
+        record = suite_record(args) if native else None
+        if args.fresh_package and passed_before(record):
+            print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
+                  f'({RECORD}): checking only the package.')
+            run('Package checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--require-all',
+                                   '--pattern', PACKAGE_TESTS])
+            print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
+            print('Host checks only: device timing, behavior and recovery are not covered.')
+            return 0
         node_tests = sorted((ROOT / 'tests').glob('test_*.mjs'))
         if node_tests:
             run('Browser tests', ['node', '--test', *node_tests])
-        if native:
-            if not args.compiler:
-                raise ValueError('Native verification needs --compiler')
+        if native and not args.fresh_package:  # a fresh package was just built from these same sources
             run('Independent native source rebuild and package verification',
                 [sys.executable, ROOT / 'sdk.py', 'verify', '--stock-os', args.stock_os.resolve(),
                  '--stock-content', args.stock_content.resolve(), '--package', args.native_package.resolve(),
@@ -89,7 +133,11 @@ def main(argv=None):
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
-        print('\nPASS: ' + ('native package verified; all fixture tests required.' if native else
+        if record and suite_record(args) == record:  # a later kit export of this commit reuses it
+            RECORD.parent.mkdir(parents=True, exist_ok=True)
+            RECORD.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+        print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
+                           'native package verified; all fixture tests required.' if native else
                            'public source checks; private tests explicitly skipped.'))
         print('Host checks only: device timing, behavior and recovery are not covered.')
         return 0
@@ -100,5 +148,9 @@ def main(argv=None):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['_suite']:
-        raise SystemExit(run_suite('--require-all' in sys.argv[2:]))
+        suite = argparse.ArgumentParser(prog='tooling.checks _suite')
+        suite.add_argument('--require-all', action='store_true')
+        suite.add_argument('--pattern', default='test_*.py')
+        options = suite.parse_args(sys.argv[2:])
+        raise SystemExit(run_suite(options.require_all, options.pattern))
     raise SystemExit(main())

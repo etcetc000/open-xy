@@ -1,10 +1,12 @@
 import argparse
 import ast
+import json
 import tempfile
 from pathlib import Path
 import unittest
 
-from tooling.checks import FIXTURES, fixture_environment, run_suite
+from tooling import checks
+from tooling.checks import FIXTURES, PACKAGE_TESTS, fixture_environment, passed_before, run_suite
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,3 +67,60 @@ class CheckRunnerTests(unittest.TestCase):
             result.skipped = [('case', 'missing input')]
             self.assertEqual(run_suite(require_all=True), 1)
             self.assertEqual(run_suite(require_all=False), 0)
+
+
+class FreshPackageTests(unittest.TestCase):
+    """sdk.py kit checks the package it just built with --fresh-package: no second rebuild, and the native
+    suite only when this commit has not passed it with the same inputs."""
+    RECORD = {'commit': 'c' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't', 'compiler': 'c',
+              'host_cxx': 'g++'}
+
+    def check(self, *extra, saved=None, current=RECORD):
+        with tempfile.TemporaryDirectory() as temp:
+            record = Path(temp) / 'native-suite.json'
+            if saved is not None:
+                record.write_text(json.dumps(saved), encoding='utf-8')
+            with patch.object(checks, 'RECORD', record), \
+                 patch('tooling.checks.resolve_toolchain', return_value=(Path('t'), Path('c'))), \
+                 patch('tooling.checks.fixture_environment', return_value=({}, True)), \
+                 patch('tooling.checks.require_release_host'), patch('builtins.print'), \
+                 patch('tooling.checks.suite_record', return_value=current), \
+                 patch('tooling.checks.subprocess.run') as run:
+                status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
+                                      '--toolchain', 't', '--compiler', 'c', *extra])
+                written = json.loads(record.read_text(encoding='utf-8')) if record.exists() else None
+        commands = [[str(part) for part in call.args[0]] for call in run.call_args_list]
+        return status, commands, written
+
+    def test_a_passing_suite_for_the_same_inputs_leaves_only_the_package_tests(self):
+        status, commands, _written = self.check('--fresh-package', saved=self.RECORD)
+        self.assertEqual(status, 0)
+        self.assertEqual(len(commands), 1)
+        self.assertEqual(commands[0][-4:], ['_suite', '--require-all', '--pattern', PACKAGE_TESTS])
+
+    def test_without_a_matching_pass_the_whole_suite_runs_without_a_second_rebuild(self):
+        for saved in (None, dict(self.RECORD, commit='d' * 40)):
+            with self.subTest(saved=saved):
+                status, commands, written = self.check('--fresh-package', saved=saved)
+                self.assertEqual(status, 0)
+                self.assertFalse(any('verify' in command for command in commands))
+                self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
+                self.assertEqual(written, self.RECORD)
+
+    def test_a_maintainers_check_still_rebuilds_and_never_reuses(self):
+        status, commands, written = self.check(saved=self.RECORD)
+        self.assertEqual(status, 0)
+        self.assertTrue(any('verify' in command for command in commands))
+        self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
+        self.assertEqual(written, self.RECORD)
+
+    def test_local_changes_are_neither_reused_nor_recorded(self):
+        status, commands, written = self.check('--fresh-package', saved=self.RECORD, current=None)
+        self.assertEqual(status, 0)
+        self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
+        self.assertEqual(written, self.RECORD)  # the earlier record stays; nothing new is written
+        self.assertFalse(passed_before(None))
+
+    def test_fresh_package_needs_the_native_inputs(self):
+        with patch('builtins.print'):
+            self.assertEqual(checks.main(['--fresh-package']), 1)

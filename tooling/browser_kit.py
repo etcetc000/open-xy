@@ -536,9 +536,9 @@ def main(argv=None):
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
-        if not args.personal:  # independent rebuild against the reference bytes
+        if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
             subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'check', '--native-package', str(package), *options,
-                            '--host-cxx', args.host_cxx], cwd=ROOT, check=True)
+                            '--host-cxx', args.host_cxx, '--fresh-package'], cwd=ROOT, check=True)
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.
