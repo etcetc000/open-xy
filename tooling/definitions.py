@@ -171,6 +171,13 @@ DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'paramet
 # tooling/native.py, the fixture (machine.json), tests/test_device_identity.py and
 # tests/machine_fixtures.py.
 DEVICE_IDENTITY_SDK = (1, 30)
+# SDK 1.32: the SDK smooths a synth's continuous controls before render, as stock's synth
+# engines smooth theirs (smoothing_shares, docs/api.md "Modulation and smoothing"), and a
+# control may name its rate with "smoothing". A renumber changes this line, SDK_VERSION and
+# its history (tooling/machines.py) and the "1.32" text in the docs and tests/test_smooth.py.
+SMOOTHING_SDK = (1, 32)
+# The share of the way a smoothed word moves each block (opxy/smooth.hpp), by name; 0 is raw.
+SMOOTHING = {'fast': 0x1999999a, 'medium': 0x0ccccccd, 'slow': 0x07ae147b, 'off': 0}
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
 EFFECT_BUFFER_LIMIT = 524288
@@ -680,6 +687,17 @@ def validate_extended(display, kind):
                 'audioWords, audioMode, audioReset and audioAccumulators need audioTransport')
 
 
+def smoothing_shares(definition, sdk):
+    """The share per block each of a synth's eight control words moves toward the host's
+    (opxy::smooth), or None when none is smoothed: from SDK 1.32 every continuous control
+    takes "fast" unless it names another rate; enum, division and absent slots stay raw."""
+    if sdk < SMOOTHING_SDK or 'voiceBytes' not in definition['resources'] or 'modelCount' in definition['resources']:
+        return None
+    shares = [0 if p.get('absent') or p['display'] in ('enum', 'division') else SMOOTHING[p.get('smoothing', 'fast')]
+              for p in definition['parameters'][:8]]
+    return shares if any(shares) else None
+
+
 def validate_parameter(parameter, alternate=False, required=True):
     if isinstance(parameter, dict) and parameter.get('absent') is not None:
         # An empty slot that keeps later parameters at their indices: no label, no
@@ -698,7 +716,11 @@ def validate_parameter(parameter, alternate=False, required=True):
     # A synth's or effect's parameters after the first four are alternates of one
     # control position, which a synth's must name.
     named = alternate and (required or 'control' in parameter)
-    keys(parameter, ('id', 'label', 'default', 'mapping', 'display', *(('control',) if named else ())), 'parameter')
+    keys(parameter, ('id', 'label', 'default', 'mapping', 'display', *(('control',) if named else ()),
+                     *(('smoothing',) if 'smoothing' in parameter else ())), 'parameter')
+    if 'smoothing' in parameter:
+        require(parameter['smoothing'] in SMOOTHING, 'smoothing is "fast", "medium", "slow" or "off"')
+        require(parameter['display'] not in ('enum', 'division'), 'An enum or division control is never smoothed')
     if named:
         require(type(parameter['control']) is int and 0 <= parameter['control'] < SYNTH_POSITIONS,
                 'An alternate parameter names its control position 0..3')

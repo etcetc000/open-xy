@@ -48,10 +48,10 @@ FLAGS = ['--target=wasm32', '-std=c++11', '-O2', '-ffreestanding', '-fno-excepti
 MEMORY = 2 * 1024 * 1024
 
 
-def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
+def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth', sdk=None):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
-    units = [generate_voice_preview(out, definition, kind=kind), *(root / s for s in sources),
+    units = [generate_voice_preview(out, definition, kind=kind, sdk=sdk), *(root / s for s in sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp']
     generate_display(out, definition=definition, kind=kind)
     display = definition.get('resources', {}).get('display', {})
@@ -170,7 +170,7 @@ def build(compiler, m, out, overwrite=False):
     if m.kind == 'player':
         compile_player_preview(compiler, m, out)
     else:
-        compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
+        compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind, sdk=m.sdk)
     (out / 'panel.svg').write_bytes((m.root / 'panel.svg.fragment').read_bytes())
     if m.grayscale:
         (out / 'panel.grayscale.svg').write_bytes((m.root / m.grayscale).read_bytes())

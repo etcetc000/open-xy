@@ -21,7 +21,7 @@
 #include "stock.hpp"
 #include "synth_controls.hpp"
 #include "voice_zero.hpp"
-#include <opxy/q31.hpp>
+#include <opxy/q31.hpp>@SMOOTH_INCLUDE@
 @AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
 void* @PREFIX@_factory(opxy::u32) __asm__("@PREFIX@_factory");
@@ -44,7 +44,7 @@ struct Handle { const void* const* vtable; opxy::u16 seen, asked; opxy::u8 slot,
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 // owner: a voice ID, or 0 when free. born: the block its note started in,
 // since: the tick. next: the voice ID of a note waiting while this one fades.
-struct Slot { @SLOT_VOICE@opxy::u32 owner, since, next; opxy::u16 born;@IDLE_SLOT@ };
+struct Slot { @SLOT_VOICE@opxy::u32 owner, since, next; opxy::u16 born;@IDLE_SLOT@@SMOOTH_SLOT@ };
 @IDLE_DEFINITIONS@static Handle handles[kVoiceIndices];
 // Stock sounds at most 27 notes at once, in its 27 voice slots (8d51c994), so
 // a larger pool would never be used. One voice beyond that or the capacity
@@ -99,7 +99,7 @@ static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
     handle->slot = static_cast<opxy::u8>(&slot - voices + 1);
     handle->wants = 0;
 @IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
-    @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);
+    @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);@SMOOTH_BEGIN@
 @RELEASE_PENDING@
 }
 // Ends a voice's note; a note waiting for the voice starts in it.
@@ -194,7 +194,7 @@ int @PREFIX@_start(void* self) {
         if (!slot->next) {
             slot->born = blocks;
             slot->since = now;
-@IDLE_START@            @NAMESPACE@::start(@VOICE_OF_HELD@, shared, owner(handle));
+@IDLE_START@            @NAMESPACE@::start(@VOICE_OF_HELD@, shared, owner(handle));@SMOOTH_RESTART@
             return 0;
         }
         release(*slot, now);  // its voice is fading for another note: find another
