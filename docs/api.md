@@ -73,7 +73,7 @@ saying the voices are in module memory with this option. The browser kit
 carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
 and so does a machine pack; a heap synth from a pack exported by an earlier
 release has none, so the option refuses it. `sdk.py build --memory expanded`
-does not build those units yet, so it refuses a selection with heap voices.
+builds those units the same way, so its module and OS equal the builder's.
 Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a

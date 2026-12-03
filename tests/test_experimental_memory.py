@@ -122,11 +122,12 @@ class ExperimentalMemory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'module region differs'):
             linker_text('MEMORY { }', self.profile, profile)
 
-    def test_heap_voices_are_refused_with_expanded_memory_as_the_builder_refuses_them(self):
+    def test_heap_voices_build_with_expanded_memory_as_the_builder_links_them(self):
+        # Both layouts take a heap synth: the larger one keeps its voices in module memory
+        # (test_voice_heap.py NativeLink builds it), as the builder's memoryKit links them.
         entries = read_collection(None, [FIXTURES / 'voiceheap'])
-        native.configuration(entries)  # standard memory takes them
-        with self.assertRaisesRegex(ValueError, 'stock heap, which the experimental memory makes smaller'):
-            native.configuration(entries, memory='expanded')
+        self.assertEqual(native.configuration(entries)[0], config())
+        self.assertEqual(native.configuration(entries, memory='expanded')[0], expanded_profile(self.profile))
         with self.assertRaisesRegex(ValueError, 'Memory must be one of'):
             native.configuration(entries, memory='large')
 
