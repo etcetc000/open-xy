@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from tooling import browser_kit, catalog, sealed_pack
@@ -202,6 +203,22 @@ class SealTests(unittest.TestCase):
             self.assertEqual(node(UNLOCK_SCRIPT, sealed, right), dict(error='This file does not unlock the pack.'))
 
 
+    def test_a_builder_title_is_listed_and_the_builder_shows_and_checks_it(self):
+        titled = kit()
+        titled['machines'][0]['title'] = 'Custom Title'
+        with tempfile.TemporaryDirectory() as directory:
+            plain = write(titled, directory).read_bytes()
+            sealed, right = Path(directory) / 'sealed.zip', Path(directory) / 'right'
+            sealed.write_bytes(sealed_pack.seal(plain, UNLOCK, 'your unlock file'))
+            right.write_bytes(UNLOCK)
+            unlocked = node(UNLOCK_SCRIPT, sealed, right)
+            self.assertEqual([m.get('title') for m in unlocked['listing']['machines']], ['Custom Title', None])
+            self.assertEqual(unlocked['pack']['machines'][0]['title'], 'Custom Title')
+        for title in ('', 'x' * 41, 'a\nb'):
+            with self.assertRaisesRegex(ValueError, 'machine title'):
+                sealed_pack.listing(dict(machines=[dict(titled['machines'][0], title=title)]))
+
+
 class ListingTests(unittest.TestCase):
     ENTRY = dict(url='packs/example.zip', sha256='a' * 64, release='0.0.2')
 
@@ -254,6 +271,16 @@ class CommandTests(unittest.TestCase):
                       ['--personal', '--seal-title', 't'], ['--personal', '--seal-salt', 'AAAA']):
             with self.assertRaises(SystemExit, msg=extra), contextlib.redirect_stderr(io.StringIO()):
                 browser_kit.main(base + extra)
+
+    def test_a_pack_of_more_than_64_machines_is_refused_before_the_build(self):
+        machines = [mock.Mock(id=f'probe{i}') for i in range(65)]
+        with tempfile.TemporaryDirectory() as directory,                 mock.patch.object(browser_kit, 'resolve_toolchain', return_value=('t', 'c')),                 mock.patch.object(browser_kit.native, 'selected_collection'),                 mock.patch.object(browser_kit.native, 'configuration', return_value=(None, machines)),                 mock.patch.object(browser_kit.native, 'extensions_of', return_value=[]),                 mock.patch.object(browser_kit, 'refuse_adapter_capabilities'),                 mock.patch.object(browser_kit, 'catalog_sources', return_value={}),                 mock.patch.object(browser_kit, 'extension_origins'),                 mock.patch.object(browser_kit, 'fresh_output', side_effect=AssertionError('built')),                 contextlib.redirect_stderr(io.StringIO()) as stderr:
+            unlock = Path(directory) / 'unlock'
+            unlock.write_bytes(UNLOCK)
+            with self.assertRaises(SystemExit):
+                browser_kit.main(['--stock-os', 'os.ldr', '--out', 'out', '--personal', '--machine-pack',
+                                  '--seal', str(unlock), '--seal-label', 'x'])
+        self.assertIn('lists 1 to 64 machines; this one has 65', stderr.getvalue())
 
 
 if __name__ == '__main__':

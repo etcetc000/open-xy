@@ -807,9 +807,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const row = node('article', undefined, 'machine locked');
       row.dataset.origin = 'sealed';
       const label = node('label'), input = node('input'); input.type = 'checkbox'; input.disabled = true;
-      input.setAttribute('aria-label', m.name + ' is locked'); label.append(input);
+      input.setAttribute('aria-label', (m.title ?? m.name) + ' is locked'); label.append(input);
       const info = node('div', undefined, 'machine-locked-info');
-      const name = node('span', m.name, 'machine-name');
+      const name = node('span', m.title ?? m.name, 'machine-name');
       if (m.author) name.append(' ', node('span', '(' + m.author + ')', 'machine-author'));
       info.append(name, node('span', m.description, 'machine-desc'));
       const meta = node('span', undefined, 'machine-meta');
@@ -1016,12 +1016,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     return packs.length ? core.importMachinePack(baseSource, core.combineMachinePacks(packs)) : baseKit;
   }
   const unlockedPacks = () => sealedPacks.filter(p => p.contents);
-  // The sealed packs unlocked in this browser (a key kept from that very pack, core.sealedKeyPack),
+  // The sealed packs unlocked in this browser (a key kept for that very pack, core.keptSealedKey),
   // each with Forget unlock: forgetting drops its kept key and, when it is imported, locks its
   // machines again; the others stay unlocked. Keys kept for packs not listed here (no longer on
   // the site, or imported on an earlier visit) can be forgotten together.
   function renderSealedPacks() {
-    const storage = unlockStorage(), kept = sealedPacks.filter(p => core.sealedKeyPack(storage, p.sealed) === p.id);
+    const storage = unlockStorage(), kept = sealedPacks.filter(p => core.keptSealedKey(storage, p.id));
     const others = core.otherSealedKeys(storage, sealedPacks.map(p => p.id));
     $('sealed-packs').hidden = kept.length === 0 && others === 0;
     const rows = kept.map(pack => {
@@ -1030,12 +1030,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         : ' stays unlocked in this browser and opens again on your next visit. '), 'sealed-pack');
       const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
       forget.onclick = async () => {
-        core.forgetSealedKey(unlockStorage(), pack.sealed, pack.id);
+        core.forgetSealedKey(unlockStorage(), pack.id);
+        // Locked at once: a reopen, import or unlock in flight is dropped, and one starting
+        // meanwhile leaves this pack out.
+        const current = ++packTicket, base = baseKit;
         renderSealedPacks();
         if (pack.contents) {
-          // Locked at once: an import or unlock starting meanwhile leaves this pack out.
           pack.contents = null;
-          const current = ++packTicket, base = baseKit;
           try {
             const candidate = await withPacks(importedPack, unlockedPacks());
             if (current !== packTicket || base !== baseKit) return;
@@ -1081,12 +1082,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (builderPreview || !core.hasSealedKey(unlockStorage(), sealed)) return;
     const current = ++packTicket, base = baseKit;
     try {
-      const unlocked = await core.reopenSealedPack(unlockStorage(), sealed);
-      if (!unlocked || current !== packTicket || base !== baseKit) return;
-      const candidate = await withPacks(importedPack, [...unlockedPacks(), pack], new Map([[pack, unlocked]]));
+      const reopened = await core.reopenSealedPack(unlockStorage(), sealed);
+      if (!reopened || current !== packTicket || base !== baseKit) return;
+      const candidate = await withPacks(importedPack, [...unlockedPacks(), pack], new Map([[pack, reopened.pack]]));
       if (current !== packTicket || base !== baseKit) return;
-      pack.contents = unlocked;
+      pack.contents = reopened.pack;
       useMachineCollection(candidate);
+      // Kept for this very pack once it imports (a key kept from an earlier one under its salt and label).
+      await core.rememberSealedKey(unlockStorage(), sealed, reopened.key);
       // The selection this browser saved with the pack's machines, which loading the site's own
       // collection could not keep.
       try {

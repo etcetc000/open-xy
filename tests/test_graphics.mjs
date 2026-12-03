@@ -844,3 +844,94 @@ test('machine graphics settings preserve selected master artwork and reject asse
   kit.machines[0].asset = 'processor.svg';
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}, ['processor']), /asset collision/i);
 });
+
+test('Forget unlock during a kept-key reopen drops the reopen: nothing imports and no key is kept', async t => {
+  class Element {
+    hidden = false; disabled = false; textContent = ''; dataset = {}; children = [];
+    setAttribute(key, value) { this[key] = value; }
+    removeAttribute(key) { delete this[key]; }
+    append(...children) { this.children.push(...children); }
+    replaceChildren(...children) { this.children = children; }
+    addEventListener() {}
+    showModal() {} close() {} focus() {}
+    style = {setProperty() {}};
+    classList = {add() {}, toggle() {}};
+    get parentElement() { return new Element(); }
+    cloneNode() { return new Element(); }
+    querySelector() { return new Element(); }
+    querySelectorAll() { return []; }
+    closest() { return new Element(); }
+    reportValidity() { return true; }
+  }
+  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
+  const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
+  const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset:{step:String(step)}}));
+  const pages = steps.map(el => Object.assign(new Element(), {dataset:{page:el.dataset.step}}));
+  const location = {hash:'', pathname:'/', search:''};
+  const globals = {
+    document:{getElementById:$, addEventListener() {}, createElement:() => new Element(),
+      querySelectorAll:selector => ({'[data-page]':pages, '.steps button':steps, '[data-step]':steps}[selector] ?? []),
+      querySelector:selector => {
+        const step = /data-step="(\d)"/.exec(selector);
+        if (step) return steps[Number(step[1]) - 1];
+        const page = /data-page="(\d)"/.exec(selector);
+        return page ? pages[Number(page[1]) - 1] : new Element();
+      }},
+    window:{addEventListener() {}}, location, history:{replaceState() {}},
+    localStorage:{getItem() { return null; }, setItem() {}},
+    matchMedia:() => ({matches:true}), requestAnimationFrame:() => 1, cancelAnimationFrame() {},
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {value, configurable:true});
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  const {kit, catalog} = await fixture();
+  const sealed = {title:'Locked pack', unlock:{label:'your file'}, machines:[{id:'locked', name:'Locked', kind:'synth', description:''}]};
+  // The kept key's reopen waits until the test lets it finish.
+  let finishReopen, kept = true;
+  const calls = {imports:0, remembered:0, forgotten:[]};
+  const fakeCore = {...Core,
+    openKit:async data => ({...data, objects:[], extensions:data.extensions ?? [],
+      machines:data.machines.map(machine => ({controls:[], identity:{}, ...machine}))}),
+    chosenByDefault:() => false, decode64:value => value ? Core.decode64(value) : catalog,
+    moduleBytes:() => 2048, offersExpandedMemory:() => false,
+    linkKit:() => ({segments:[], numbers:{}, sizes:{allocated:0, available:2048, initialized:0, working:0}}),
+    recoverFirmware:async () => ({stock:Uint8Array.of(1)}),
+    readPackFile:() => ({sealed}), sealedPackId:async () => 'a'.repeat(64), lockedMachines:() => [],
+    hasSealedKey:() => kept, keptSealedKey:() => kept, otherSealedKeys:() => 0,
+    forgetSealedKey:(storage, id) => { calls.forgotten.push(id); kept = false; return true; },
+    reopenSealedPack:() => new Promise(resolve => { finishReopen = resolve; }),
+    importMachinePack:async () => { calls.imports++; return {...kit, machines:[...kit.machines, sealed.machines[0]]}; },
+    rememberSealedKey:async () => { calls.remembered++; return true; },
+  };
+  const wizard = {invalidate() {}, navigate() {}, previewLink:() => false, clearSourceBackup() {}, setFirmwareState() {},
+    supportsQuickInstall:() => false};
+  let wizardOptions;
+  const started = createBuilder({core:fakeCore, wizardApi:{createWizard:options => { wizardOptions = options; return wizard; }},
+    visuals:{reveal() {}, icon:() => new Element(), bundle:() => new Element(),
+      graphicsExamples:() => ({elements:[], setGraphics() {}})}, supportsBrowser:() => true});
+  // The builder waits for the risk notice to be acknowledged.
+  for (let i = 0; i < 50 && !$('risk-form').onsubmit; i++) await new Promise(resolve => setImmediate(resolve));
+  $('risk-acknowledgement').checked = true;
+  $('risk-form').onsubmit({preventDefault() {}});
+  const builder = await started;
+  await builder.loadCollection(kit);
+  assert.equal(await wizardOptions.onFirmware({name:'Authored test input', size:1, arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
+  // A sealed ZIP whose key this browser keeps: its row shows, and the reopen is in flight.
+  const importing = $('machine-pack').onchange({target:{files:[{name:'pack.zip', size:1, arrayBuffer:async () => Uint8Array.of(1).buffer}], value:''}});
+  for (let i = 0; i < 50 && !finishReopen; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(finishReopen, 'the kept key is being tried');
+  const row = $('sealed-packs').children[0];
+  assert.match(row.textContent, /^Locked pack /);
+  await row.children.find(child => child.textContent === 'Forget unlock').onclick();
+  assert.deepEqual(calls.forgotten, ['a'.repeat(64)]);
+  finishReopen({pack:{machines:sealed.machines}, key:new Uint8Array(32)});
+  await importing;
+  assert.deepEqual(calls, {imports:0, remembered:0, forgotten:['a'.repeat(64)]});
+  assert.equal($('remove-machine-pack').hidden, true);
+  // The pack is listed, locked, as the file asks for.
+  assert.match($('machine-pack-result').textContent, /^1 sealed machine listed, locked[.]/);
+  assert.equal($('sealed-packs').hidden, true);
+});

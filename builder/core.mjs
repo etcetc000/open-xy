@@ -1760,7 +1760,8 @@ const sealedFile = 'sealed.json';
 // A listed pack's file, published beside the site (tooling.catalog.PACK_URL).
 const LISTED_PACK_URL = /^packs\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.zip$/;
 const SEALED_KEYS = ['cipher', 'format', 'iv', 'machines', 'payload', 'title', 'unlock'];
-const LISTED_KEYS = ['author', 'description', 'id', 'kind', 'name'];
+// A listed machine's builder title (SDK 1.32), where it has one, is listed too.
+const LISTED_KEYS = ['author', 'description', 'id', 'kind', 'name'], LISTED_TITLE = [...LISTED_KEYS, 'title'].sort();
 // Listing text as tooling.sealed_pack.text allows it, in code points: printable, with no lone
 // surrogate, so both sides' canonical JSON agree.
 const listingText = (s, limit, empty = false) => typeof s === 'string' && (empty || s.length > 0) &&
@@ -1791,8 +1792,8 @@ export function readSealedPack(bytes) {
     listingText(sealed.unlock.label, 160) && base64Bytes(sealed.unlock.salt, 16, 64) &&
     base64Bytes(sealed.iv, 12, 12) && base64Bytes(sealed.payload, 17, MACHINE_PACK_LIMIT), 'Unsupported sealed machine pack');
   check(Array.isArray(sealed.machines) && sealed.machines.length > 0 && sealed.machines.length <= 64 &&
-    sealed.machines.every(m => m && typeof m === 'object' && Object.keys(m).sort().join() === LISTED_KEYS.join() &&
-      MACHINE_ID.test(m.id) && Object.hasOwn(PACK_CONTROLS, m.kind) && listingText(m.name, 80) &&
+    sealed.machines.every(m => m && typeof m === 'object' && [LISTED_KEYS.join(), LISTED_TITLE.join()].includes(Object.keys(m).sort().join()) &&
+      (m.title === undefined || listingText(m.title, 40)) && MACHINE_ID.test(m.id) && Object.hasOwn(PACK_CONTROLS, m.kind) && listingText(m.name, 80) &&
       listingText(m.author, 80, true) && listingText(m.description, 160, true)) &&
     new Set(sealed.machines.map(m => m.id)).size === sealed.machines.length, 'Invalid sealed machine listing');
   return sealed;
@@ -1840,7 +1841,7 @@ export async function openSealedPack(sealed, key) {
   const pack = readMachinePack(plain);
   // The listing its author's exporter wrote from these machines.
   check(Array.isArray(pack.machines) && pack.machines.length === sealed.machines.length &&
-    pack.machines.every((m, i) => ['id', 'name', 'kind', 'description'].every(key => m?.[key] === sealed.machines[i][key])),
+    pack.machines.every((m, i) => ['id', 'name', 'kind', 'description', 'title'].every(key => m?.[key] === sealed.machines[i][key])),
     'This sealed pack’s listing does not match its machines.');
   return pack;
 }
@@ -1849,13 +1850,14 @@ export async function unlockSealedPack(sealed, file) {
   return openSealedPack(sealed, await sealedPackKey(sealed, file));
 }
 
-// Unlocks kept in this browser: each sealed pack's 32-byte key (never the unlock file or the
-// unlocked pack), by its salt and label, so a pack its author seals again with the same salt
-// and label (for a new release) opens without the file. Each key also names the pack it was
-// kept from (sealedPackId), and only that pack failing with it drops it: another pack with the
-// same salt and label (a crafted ZIP, or one sealed to another file) never forgets it. `storage`
-// is localStorage or null; any storage failure (an incognito window, blocked storage) only
-// means the file is asked for again.
+// Unlocks kept in this browser: each unlocked pack's 32-byte key (never the unlock file or the
+// unlocked pack), by the pack it was kept from (sealedPackId), with that pack's salt and label.
+// A pack opens with its own key, or else with a key kept from another pack under the same salt
+// and label, so a pack its author seals again with the same salt, label and file (for a new
+// release) opens without the file; the caller then keeps the key for it too, once it imports.
+// Only a pack's own key is ever dropped, when it fails that pack (damaged storage). `storage` is
+// localStorage or null; any storage failure (an incognito window, blocked storage) only means
+// the file is asked for again.
 export const SEALED_KEYS_STORAGE = 'open-xy-sealed-pack-keys';
 const sealedKeyId = sealed => sealed.unlock.salt + ' ' + sealed.unlock.label;
 // One sealed pack, whole: its listing, IV and payload.
@@ -1874,55 +1876,52 @@ function storeKeys(storage, keys) {
     return true;
   } catch { return false; }
 }
+const validKept = (id, kept) => /^[a-f0-9]{64}$/.test(id) && kept && typeof kept === 'object' &&
+  typeof kept.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(kept.key) && typeof kept.unlock === 'string';
+// Keeps this pack's key, beside the keys of every other pack.
 export async function rememberSealedKey(storage, sealed, key) {
   return storeKeys(storage, {...storedKeys(storage),
-    [sealedKeyId(sealed)]:{key:btoa(String.fromCharCode(...key)), pack:await sealedPackId(sealed)}});
+    [await sealedPackId(sealed)]:{key:btoa(String.fromCharCode(...key)), unlock:sealedKeyId(sealed)}});
 }
+// Whether any kept key may open this pack: its own, or one under its salt and label.
 export function hasSealedKey(storage, sealed) {
-  return Object.hasOwn(storedKeys(storage), sealedKeyId(sealed));
+  return Object.values(storedKeys(storage)).some(kept => kept?.unlock === sealedKeyId(sealed));
 }
-// The pack (sealedPackId) the key kept under this pack's salt and label was kept from, or null.
-// Only when it is this pack's own is the pack unlocked here: another pack under the same salt and
-// label (one sealed to another file) is not.
-export function sealedKeyPack(storage, sealed) {
-  const pack = storedKeys(storage)[sealedKeyId(sealed)]?.pack;
-  return typeof pack === 'string' ? pack : null;
+// Whether this browser keeps the key of this very pack (its sealedPackId).
+export function keptSealedKey(storage, pack) {
+  return Object.hasOwn(storedKeys(storage), pack);
 }
-// Forgets the key under this pack's salt and label; with `pack` (its sealedPackId), only when the
-// key was kept from that pack, so forgetting one pack never drops another's key.
-export function forgetSealedKey(storage, sealed, pack = null) {
-  const keys = storedKeys(storage), id = sealedKeyId(sealed);
-  if (pack !== null && keys[id]?.pack !== pack) return false;
-  delete keys[id];
+// Forgets this pack's key (its sealedPackId) only: other packs' keys stay.
+export function forgetSealedKey(storage, pack) {
+  const keys = storedKeys(storage);
+  delete keys[pack];
   return storeKeys(storage, keys);
 }
 // The unlocks this browser keeps for packs other than these (their sealedPackIds): packs the site
 // no longer lists, or ZIPs imported on an earlier visit. Forgetting them keeps these packs' keys.
-const otherKey = (packs, kept) => !(kept && typeof kept === 'object' && packs.includes(kept.pack));
 export function otherSealedKeys(storage, packs) {
-  return Object.values(storedKeys(storage)).filter(kept => otherKey(packs, kept)).length;
+  return Object.keys(storedKeys(storage)).filter(id => !packs.includes(id)).length;
 }
 export function forgetOtherSealedKeys(storage, packs) {
-  return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([, kept]) => !otherKey(packs, kept))));
+  return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([id]) => packs.includes(id))));
 }
-// The pack a kept key opens, or null: with no key kept, or one that no longer opens it. A key
-// that fails the very pack it was kept from (damaged storage) is forgotten, so the pack shows
-// locked; one that fails another pack stays for the pack it opens.
+// {pack, key}: the machine pack a kept key opens and that key, or null. It never keeps a key:
+// the caller keeps it for this pack (rememberSealedKey) once the pack imports. This pack's own
+// key, failing it, is forgotten, so the pack shows locked; others' keys are only tried.
 export async function reopenSealedPack(storage, sealed) {
-  const kept = storedKeys(storage)[sealedKeyId(sealed)];
-  if (kept === undefined) return null;
-  const valid = kept && typeof kept === 'object' && typeof kept.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(kept.key) &&
-    typeof kept.pack === 'string' && /^[a-f0-9]{64}$/.test(kept.pack);
-  try {
-    check(valid, 'This file does not unlock the pack.');
-    const key = decode64(kept.key), unlocked = await openSealedPack(sealed, key);
-    // A later pack sealed with the same salt, label and file: the key is now this pack's.
-    if (kept.pack !== await sealedPackId(sealed)) await rememberSealedKey(storage, sealed, key);
-    return unlocked;
-  } catch {
-    if (!valid || kept.pack === await sealedPackId(sealed)) forgetSealedKey(storage, sealed);
-    return null;
+  const keys = storedKeys(storage), id = await sealedPackId(sealed), unlock = sealedKeyId(sealed);
+  const candidates = [[id, keys[id]], ...Object.entries(keys).filter(([other, kept]) => other !== id && kept?.unlock === unlock)]
+    .filter(([, kept]) => kept !== undefined);
+  for (const [candidate, kept] of candidates) {
+    try {
+      check(validKept(candidate, kept) && kept.unlock === unlock, 'This file does not unlock the pack.');
+      const key = decode64(kept.key);
+      return {pack:await openSealedPack(sealed, key), key};
+    } catch {
+      if (candidate === id) forgetSealedKey(storage, id);
+    }
   }
+  return null;
 }
 
 // Machine packs imported together, as one (importMachinePack): each must come from the same

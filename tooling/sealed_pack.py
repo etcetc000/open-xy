@@ -36,7 +36,7 @@ FILE_NAME = 'sealed-machines.zip'
 MAX_SEALED_BYTES = 64 * 1024 * 1024
 MAX_UNLOCK_BYTES = 64 * 1024 * 1024
 # Listing text: a pack machine's name and description as core.mjs checkPackMachine allows them.
-TEXT_LIMITS = dict(title=80, label=160, name=80, author=80, description=160)
+TEXT_LIMITS = dict(title=80, label=160, name=80, author=80, description=160, machine_title=40)
 SALT_BYTES = 32
 # The most machines a sealed listing holds: the builder refuses a longer one (builder/core.mjs readSealedPack).
 LISTING_MACHINES = 64
@@ -247,16 +247,26 @@ def entry(data, name):
         return source.read(name)
 
 
+def listing_size(count):
+    """A sealed listing's machine count, which the builder bounds (builder/core.mjs readSealedPack)."""
+    require(0 < count <= LISTING_MACHINES,
+            f'A sealed pack lists 1 to {LISTING_MACHINES} machines; this one has {count}. Split it into several packs.')
+
+
+def listed(m, author):
+    """One machine as the listing shows it: its builder title (SDK 1.32) too, where it has one."""
+    row = dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), author=author, kind=m['kind'],
+               description=text(m['description'], TEXT_LIMITS['description'], 'machine description', empty=True))
+    if 'title' in m:
+        row['title'] = text(m['title'], TEXT_LIMITS['machine_title'], 'machine title')
+    return row
+
+
 def listing(pack, author=''):
     """The pack's machines as the sealed listing shows them before unlocking."""
     text(author, TEXT_LIMITS['author'], 'author', empty=True)
-    require(0 < len(pack['machines']) <= LISTING_MACHINES,
-            f"A sealed pack lists 1 to {LISTING_MACHINES} machines; this one has {len(pack['machines'])}. "
-            'Split it into several packs.')
-    return [dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), author=author,
-                 kind=m['kind'], description=text(m['description'], TEXT_LIMITS['description'], 'machine description',
-                                                  empty=True))
-            for m in pack['machines']]
+    listing_size(len(pack['machines']))
+    return [listed(m, author) for m in pack['machines']]
 
 
 def seal(pack_zip, unlock, label, title=None, author='', salt=None, iv=None):

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, readPackFile, readSealedPack, unlockSealedPack, lockedMachines, SEALED_PACK_FORMAT, sealedPackKey, openSealedPack, rememberSealedKey, hasSealedKey, forgetSealedKey, reopenSealedPack, SEALED_KEYS_STORAGE, sealedPackId, sealedKeyPack, otherSealedKeys, forgetOtherSealedKeys, combineMachinePacks, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, readPackFile, readSealedPack, unlockSealedPack, lockedMachines, SEALED_PACK_FORMAT, sealedPackKey, openSealedPack, rememberSealedKey, hasSealedKey, forgetSealedKey, reopenSealedPack, SEALED_KEYS_STORAGE, sealedPackId, keptSealedKey, otherSealedKeys, forgetOtherSealedKeys, combineMachinePacks, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes.
@@ -231,6 +231,10 @@ class MemoryStorage {
 }
 class RefusingStorage { getItem() { throw new Error('denied'); } setItem() { throw new Error('denied'); } removeItem() { throw new Error('denied'); } }
 
+// What a reopen opens: the machine pack, or null.
+const reopenPack = async (storage, sealed) => (await reopenSealedPack(storage, sealed))?.pack ?? null;
+const idOf = sealedPackId;
+
 test('an unlock is kept as its key and opens the pack again after a reload, also once sealed again with the same salt', async () => {
   const {base, pack} = await packFixture(), plain = packZip(pack), storage = new MemoryStorage();
   const sealed = readSealedPack(await sealPack(plain, UNLOCK));
@@ -239,44 +243,52 @@ test('an unlock is kept as its key and opens the pack again after a reload, also
   const key = await sealedPackKey(sealed, UNLOCK);
   assert.deepEqual(await openSealedPack(sealed, key), await unlockSealedPack(sealed, UNLOCK));
   assert.equal(await rememberSealedKey(storage, sealed, key), true);
+  assert.ok(keptSealedKey(storage, await idOf(sealed)));
   // A reload: the same listing read again opens without the file.
   const reloaded = readSealedPack(await sealPack(plain, UNLOCK));
   assert.ok(hasSealedKey(storage, reloaded));
-  assert.deepEqual(await reopenSealedPack(storage, reloaded), readMachinePack(plain));
-  await importMachinePack(base, await reopenSealedPack(storage, reloaded));
-  // The next release's pack, sealed with the same salt and label (a new IV and contents).
+  assert.deepEqual(await reopenSealedPack(storage, reloaded), {pack:readMachinePack(plain), key});
+  await importMachinePack(base, await reopenPack(storage, reloaded));
+  // The next release's pack, sealed with the same salt and label (a new IV and contents), opens with
+  // the earlier pack's key, which a reopen never keeps for it: the caller does, once it imports.
   const next = readSealedPack(await sealPack(packZip({...pack, notices:'Next release'}), UNLOCK,
     {iv:new Uint8Array(12).fill(3), title:'Pack 2'}));
-  assert.equal((await reopenSealedPack(storage, next)).notices, 'Next release');
+  const before = storage.getItem(SEALED_KEYS_STORAGE);
+  assert.equal((await reopenPack(storage, next)).notices, 'Next release');
+  assert.equal(storage.getItem(SEALED_KEYS_STORAGE), before);
+  assert.ok(!keptSealedKey(storage, await idOf(next)));
   // Another salt or label is another unlock.
   assert.equal(await reopenSealedPack(storage, readSealedPack(await sealPack(plain, UNLOCK, {salt:new Uint8Array(32).fill(1)}))), null);
   assert.equal(await reopenSealedPack(storage, readSealedPack(await sealPack(plain, UNLOCK, {label:'another file'}))), null);
+  // Kept for the next pack too, beside the earlier pack's.
+  await rememberSealedKey(storage, next, key);
+  assert.ok(keptSealedKey(storage, await idOf(sealed)) && keptSealedKey(storage, await idOf(next)));
   // What is kept is the 32-byte key: never the file, its digest or the pack.
-  const value = storage.getItem(SEALED_KEYS_STORAGE), kept = Object.values(JSON.parse(value));
-  // It names the pack it last opened: the next release's.
-  assert.deepEqual(kept, [{key:Buffer.from(key).toString('base64'), pack:await sealedPackId(next)}]);
+  const value = storage.getItem(SEALED_KEYS_STORAGE), unlock = sealed.unlock.salt + ' ' + sealed.unlock.label;
+  assert.deepEqual(JSON.parse(value), {[await idOf(sealed)]:{key:Buffer.from(key).toString('base64'), unlock},
+    [await idOf(next)]:{key:Buffer.from(key).toString('base64'), unlock}});
   for (const secret of [UNLOCK, new Uint8Array(await crypto.subtle.digest('SHA-256', UNLOCK)), plain]) {
     assert.ok(!value.includes(Buffer.from(secret).toString('base64')) && !value.includes(Buffer.from(secret).toString('hex')));
   }
   assert.ok(!value.includes(new TextDecoder().decode(UNLOCK)));
 });
 
-test('a kept key that no longer opens its pack is dropped, and the pack shows locked', async () => {
+test('a kept key that no longer opens its own pack is dropped, and the pack shows locked', async () => {
   const {base, pack} = await packFixture(), storage = new MemoryStorage();
   const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK));
-  // A key kept from this very pack that does not open it (damaged storage).
+  // A key kept for this very pack that does not open it (damaged storage).
   await rememberSealedKey(storage, sealed, await sealedPackKey(sealed, new TextEncoder().encode('another file')));
   assert.equal(await reopenSealedPack(storage, sealed), null);
   assert.equal(hasSealedKey(storage, sealed), false);
   assert.equal(storage.getItem(SEALED_KEYS_STORAGE), null);
   assert.deepEqual(lockedMachines([{sealed}], (await openKit(base)).machines).map(({m}) => m.id), ['another', 'custom']);
-  // A damaged entry is dropped too, and leaves the other packs' keys.
+  // A damaged entry of its own is dropped too, and leaves the other packs' keys.
   const other = readSealedPack(await sealPack(packZip(pack), UNLOCK, {salt:new Uint8Array(32).fill(1)}));
   await rememberSealedKey(storage, other, await sealedPackKey(other, UNLOCK));
   storage.setItem(SEALED_KEYS_STORAGE, JSON.stringify({...JSON.parse(storage.getItem(SEALED_KEYS_STORAGE)),
-    [sealed.unlock.salt + ' ' + sealed.unlock.label]:{key:'not a key', pack:await sealedPackId(sealed)}}));
+    [await idOf(sealed)]:{key:'not a key', unlock:sealed.unlock.salt + ' ' + sealed.unlock.label}}));
   assert.equal(await reopenSealedPack(storage, sealed), null);
-  assert.ok(!hasSealedKey(storage, sealed) && hasSealedKey(storage, other));
+  assert.ok(!keptSealedKey(storage, await idOf(sealed)) && keptSealedKey(storage, await idOf(other)));
   storage.setItem(SEALED_KEYS_STORAGE, '{not json');
   assert.equal(await reopenSealedPack(storage, other), null);
 });
@@ -284,51 +296,62 @@ test('a kept key that no longer opens its pack is dropped, and the pack shows lo
 test('without storage an unlock is not kept, and Forget unlock removes a kept one', async () => {
   const {pack} = await packFixture();
   const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK)), key = await sealedPackKey(sealed, UNLOCK);
+  const id = await idOf(sealed);
   for (const storage of [new RefusingStorage(), null]) {
     assert.equal(await rememberSealedKey(storage, sealed, key), false);
     assert.equal(hasSealedKey(storage, sealed), false);
+    assert.equal(keptSealedKey(storage, id), false);
     assert.equal(await reopenSealedPack(storage, sealed), null);
-    assert.equal(forgetSealedKey(storage, sealed), false);
+    assert.equal(forgetSealedKey(storage, id), false);
     // The file still unlocks it, as before.
     assert.deepEqual(await unlockSealedPack(sealed, UNLOCK), readMachinePack(packZip(pack)));
   }
   const storage = new MemoryStorage(), other = readSealedPack(await sealPack(packZip(pack), UNLOCK, {label:'another file'}));
   await rememberSealedKey(storage, sealed, key);
   await rememberSealedKey(storage, other, await sealedPackKey(other, UNLOCK));
-  assert.equal(forgetSealedKey(storage, sealed), true);
+  assert.equal(forgetSealedKey(storage, id), true);
   assert.ok(!hasSealedKey(storage, sealed) && hasSealedKey(storage, other));
   assert.equal(await reopenSealedPack(storage, sealed), null);
-  forgetSealedKey(storage, other);
+  forgetSealedKey(storage, await idOf(other));
   assert.equal(storage.getItem(SEALED_KEYS_STORAGE), null);
 });
 
-test('a kept key survives another pack with its salt and label that it does not open, and still opens its own', async () => {
-  const {pack} = await packFixture(), storage = new MemoryStorage();
-  const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK));
+test('each pack keeps its own key: another pack under its salt and label never takes, drops or forgets it', async () => {
+  const {pack} = await packFixture(), storage = new MemoryStorage(), otherFile = new TextEncoder().encode('another file');
+  const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK)), id = await idOf(sealed);
   assert.equal(await rememberSealedKey(storage, sealed, await sealedPackKey(sealed, UNLOCK)), true);
   const stored = storage.getItem(SEALED_KEYS_STORAGE);
   // A crafted ZIP (its title changed after sealing), and one sealed to another file, both under the same salt and label.
   const crafted = readSealedPack(await sealPack(packZip(pack), UNLOCK, {edit:s => ({...s, title:'Other'})}));
-  const resealed = readSealedPack(await sealPack(packZip(pack), new TextEncoder().encode('another file'), {iv:new Uint8Array(12).fill(5)}));
+  const resealed = readSealedPack(await sealPack(packZip(pack), otherFile, {iv:new Uint8Array(12).fill(5)}));
   for (const other of [crafted, resealed]) {
-    assert.notEqual(await sealedPackId(other), await sealedPackId(sealed));
+    assert.notEqual(await idOf(other), id);
     assert.equal(await reopenSealedPack(storage, other), null);
     assert.equal(storage.getItem(SEALED_KEYS_STORAGE), stored);
+    // It is not unlocked here, and forgetting it leaves the first pack's key.
+    assert.equal(keptSealedKey(storage, await idOf(other)), false);
+    forgetSealedKey(storage, await idOf(other));
+    assert.equal(storage.getItem(SEALED_KEYS_STORAGE), stored);
   }
-  assert.deepEqual(await reopenSealedPack(storage, sealed), readMachinePack(packZip(pack)));
-  // An entry in the earlier shape, or of no shape, names no pack: it is dropped.
-  for (const damaged of [Buffer.from(await sealedPackKey(sealed, UNLOCK)).toString('base64'), null, {key:1}]) {
-    storage.setItem(SEALED_KEYS_STORAGE, JSON.stringify({[sealed.unlock.salt + ' ' + sealed.unlock.label]:damaged}));
-    assert.equal(await reopenSealedPack(storage, resealed), null);
-    assert.equal(storage.getItem(SEALED_KEYS_STORAGE), null);
-  }
+  // Unlocking the one sealed to another file keeps its key beside the first's.
+  await rememberSealedKey(storage, resealed, await sealedPackKey(resealed, otherFile));
+  assert.ok(keptSealedKey(storage, id) && keptSealedKey(storage, await idOf(resealed)));
+  assert.deepEqual(await reopenPack(storage, sealed), readMachinePack(packZip(pack)));
+  assert.deepEqual(await reopenPack(storage, resealed), readMachinePack(packZip(pack)));
+  forgetSealedKey(storage, await idOf(resealed));
+  assert.equal(storage.getItem(SEALED_KEYS_STORAGE), stored);
+  // Another pack's damaged entry under the same salt and label is tried, not dropped.
+  const damaged = {...JSON.parse(stored), ['f'.repeat(64)]:{key:'not a key', unlock:sealed.unlock.salt + ' ' + sealed.unlock.label}};
+  storage.setItem(SEALED_KEYS_STORAGE, JSON.stringify(damaged));
+  assert.equal(await reopenSealedPack(storage, resealed), null);
+  assert.deepEqual(JSON.parse(storage.getItem(SEALED_KEYS_STORAGE)), damaged);
 });
 
 test('unlocks kept for packs not listed can be forgotten, keeping the listed packs\'', async () => {
   const {pack} = await packFixture(), storage = new MemoryStorage();
   const listed = readSealedPack(await sealPack(packZip(pack), UNLOCK));
   const gone = readSealedPack(await sealPack(packZip(pack), UNLOCK, {label:'an earlier file'}));
-  const id = await sealedPackId(listed);
+  const id = await idOf(listed);
   await rememberSealedKey(storage, listed, await sealedPackKey(listed, UNLOCK));
   assert.equal(otherSealedKeys(storage, [id]), 0);
   await rememberSealedKey(storage, gone, await sealedPackKey(gone, UNLOCK));
@@ -337,9 +360,9 @@ test('unlocks kept for packs not listed can be forgotten, keeping the listed pac
   assert.equal(forgetOtherSealedKeys(storage, [id]), true);
   assert.ok(hasSealedKey(storage, listed) && !hasSealedKey(storage, gone));
   assert.equal(otherSealedKeys(storage, [id]), 0);
-  // A key under a listed pack's salt and label, kept from another pack, is another pack's.
+  // A key under a listed pack's salt and label, kept for another pack, is another pack's.
   const resealed = readSealedPack(await sealPack(packZip(pack), new TextEncoder().encode('another file'), {iv:new Uint8Array(12).fill(5)}));
-  assert.equal(otherSealedKeys(storage, [await sealedPackId(resealed)]), 1);
+  assert.equal(otherSealedKeys(storage, [await idOf(resealed)]), 1);
   forgetOtherSealedKeys(storage, []);
   assert.equal(storage.getItem(SEALED_KEYS_STORAGE), null);
   for (const refusing of [new RefusingStorage(), null]) {
@@ -348,26 +371,31 @@ test('unlocks kept for packs not listed can be forgotten, keeping the listed pac
   }
 });
 
-test('only the pack a key was kept from shows unlocked, and forgetting another pack under its salt and label keeps it', async () => {
-  const {pack} = await packFixture(), storage = new MemoryStorage();
-  const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK)), id = await sealedPackId(sealed);
-  // The same salt and label, sealed to another file.
-  const resealed = readSealedPack(await sealPack(packZip(pack), new TextEncoder().encode('another file'), {iv:new Uint8Array(12).fill(5)}));
-  assert.equal(sealedKeyPack(storage, sealed), null);
-  await rememberSealedKey(storage, sealed, await sealedPackKey(sealed, UNLOCK));
-  assert.equal(sealedKeyPack(storage, sealed), id);
-  assert.equal(sealedKeyPack(storage, resealed), id);
-  assert.notEqual(sealedKeyPack(storage, resealed), await sealedPackId(resealed));
-  assert.equal(forgetSealedKey(storage, resealed, await sealedPackId(resealed)), false);
-  assert.equal(sealedKeyPack(storage, sealed), id);
-  assert.equal(forgetSealedKey(storage, sealed, id), true);
-  assert.equal(storage.getItem(SEALED_KEYS_STORAGE), null);
-  // A later pack sealed with the same salt, label and file opens with the key, which becomes its own.
-  await rememberSealedKey(storage, sealed, await sealedPackKey(sealed, UNLOCK));
-  const next = readSealedPack(await sealPack(packZip({...pack, notices:'Next release'}), UNLOCK, {iv:new Uint8Array(12).fill(3)}));
-  assert.equal((await reopenSealedPack(storage, next)).notices, 'Next release');
-  assert.equal(sealedKeyPack(storage, next), await sealedPackId(next));
-  assert.deepEqual(await reopenSealedPack(storage, sealed), readMachinePack(packZip(pack)));
+test('a machine\'s builder title is listed sealed, shown while locked, and must match once unlocked', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines.find(m => m.id === 'custom').title = 'Zz Custom Title';
+  const listing = pack.machines.map(m => ({id:m.id, name:m.name, author:'', kind:m.kind, description:m.description,
+    ...(m.title === undefined ? {} : {title:m.title})}));
+  const sealed = readSealedPack(await sealPack(packZip(pack), UNLOCK, {machines:listing}));
+  assert.equal(sealed.machines[0].title, 'Zz Custom Title');
+  assert.equal(sealed.machines[1].title, undefined);
+  // Locked rows sort and search by it, as the unlocked machines do.
+  const locked = lockedMachines([{sealed}], (await openKit(base)).machines, {sort:'name'}).map(({m}) => m.id);
+  assert.deepEqual(locked, ['another', 'custom']);
+  assert.deepEqual(lockedMachines([{sealed}], (await openKit(base)).machines, {query:'zz custom'}).map(({m}) => m.id), ['custom']);
+  const unlocked = await importMachinePack(base, await unlockSealedPack(sealed, UNLOCK));
+  assert.equal(unlocked.machines.find(m => m.id === 'custom').title, 'Zz Custom Title');
+  // A listing without the title, or with another, does not match its machines.
+  for (const title of [undefined, 'Other']) {
+    const changed = listing.map(m => m.id === 'custom' ? {...m, title} : m);
+    const other = readSealedPack(await sealPack(packZip(pack), UNLOCK, {machines:JSON.parse(JSON.stringify(changed))}));
+    await assert.rejects(unlockSealedPack(other, UNLOCK), /listing does not match its machines/);
+  }
+  // A listed title is printable and at most 40 characters.
+  for (const title of ['', 'x'.repeat(41), 'a\nb']) {
+    await assert.rejects(async () => readSealedPack(await sealPack(packZip(pack), UNLOCK,
+      {machines:listing.map(m => m.id === 'custom' ? {...m, title} : m)})), /Invalid sealed machine listing/);
+  }
 });
 
 // A second pack from the same release, of other machines.
@@ -399,7 +427,7 @@ test('two sealed packs unlock together, and both open again after a reload', asy
   // After a reload each kept key opens its own pack.
   await rememberSealedKey(storage, first, await sealedPackKey(first, UNLOCK));
   await rememberSealedKey(storage, second, await sealedPackKey(second, secondFile));
-  const reopened = [await reopenSealedPack(storage, first), await reopenSealedPack(storage, second)];
+  const reopened = [await reopenPack(storage, first), await reopenPack(storage, second)];
   assert.deepEqual(reopened, [a, b]);
   assert.deepEqual(await importMachinePack(base, combineMachinePacks(reopened)), both);
   // Packs from different releases, or naming the same machine, do not combine.

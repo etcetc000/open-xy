@@ -377,7 +377,7 @@ def write_builder(kit, output):
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
                'MACHINE_PACK_LIMIT readMachinePack importMachinePack readPackFile unlockSealedPack lockedMachines sealedPackKey openSealedPack '
                'rememberSealedKey hasSealedKey forgetSealedKey reopenSealedPack otherSealedKeys forgetOtherSealedKeys combineMachinePacks '
-               'sealedPackId sealedKeyPack').split()
+               'sealedPackId keptSealedKey').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
@@ -492,7 +492,7 @@ def main(argv=None):
         # Refuse an unreviewed machine before the long build, not after it.
         machines = native.configuration(native.selected_collection(args))[1]
         refuse_adapter_capabilities(native.extensions_of(machines))
-        catalog_sources(machines, args.personal)
+        sources = catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)
         # The unlock file and listing text, before the long build: only the file's digest is kept.
         seal = None
@@ -502,6 +502,8 @@ def main(argv=None):
                 if value is not None:
                     sealed_pack.text(value, sealed_pack.TEXT_LIMITS[what], what)
             sealed_pack.text(args.seal_author, sealed_pack.TEXT_LIMITS['author'], 'author', empty=True)
+            # The pack's machines are the kit's personal ones (machine_entry's origin).
+            sealed_pack.listing_size(sum(m.id not in sources for m in machines))
             seal = dict(unlock=sealed_pack.read_unlock(args.seal), label=args.seal_label, title=args.seal_title,
                         author=args.seal_author,
                         salt=None if args.seal_salt is None else sealed_pack.read_salt(args.seal_salt))

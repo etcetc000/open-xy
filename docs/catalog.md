@@ -244,7 +244,7 @@ The format is a single stored `sealed.json` entry in ZIP, identified as
 | Key | Meaning |
 |---|---|
 | `title` | The pack's name, up to 80 characters |
-| `machines` | Its machines' `id`, `name`, `author`, `kind` and `description`, which the builder lists before unlocking; they must match the pack's machines |
+| `machines` | Its machines' `id`, `name`, `author`, `kind` and `description`, and the builder `title` (SDK 1.32, up to 40 characters) of a machine that has one, which the builder lists before unlocking; they must match the pack's machines. At most 64 |
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters) and the key `salt` (base64) |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
@@ -280,20 +280,21 @@ kit whose list has no packs for its release is built exactly as before.
 
 **An unlock is kept in this browser.** After a successful unlock, the builder
 stores the pack's 32-byte key (never the unlock file, its digest or the
-unlocked machines) in this browser's local storage, under the pack's salt and
-label. On the next visit it opens the pack with that key, without asking for the
-file, as it does a later pack sealed with the same salt and label. Each kept
-key also names the pack it was kept from: if it no longer opens that pack, it
-is dropped and the pack shows locked again. Another pack under the same salt
-and label that the key does not open (one sealed to another file) shows locked
-and leaves the key; it is not listed as unlocked. A later pack the key does
-open becomes the pack it names. **Forget unlock**, listed for each kept pack
-under **Import machines ZIP**, removes that pack's key and locks its machines
-again; other unlocked packs stay. Keys kept for packs the page does not list (a pack
-the site no longer lists, or a ZIP imported on an earlier visit) are counted
-there too, with a button that forgets them. While a key is kept,
-anyone using this browser profile can build with the pack, without the unlock
-file. In an incognito window, or where the browser blocks storage, nothing is
+unlocked machines) in this browser's local storage, for that very pack (by the
+SHA-256 of its `sealed.json` content). On the next visit it opens the pack with
+that key, without asking for the file. A later pack sealed with the same salt,
+label and file opens with an earlier pack's key too, and once it imports, the
+key is kept for it as well. Each pack keeps its own key: another pack under the
+same salt and label never replaces, drops or forgets it, and unlocking a pack
+sealed to another file keeps a second key beside the first. A pack's own key
+that no longer opens it is dropped, and the pack shows locked again.
+**Forget unlock**, listed for each pack unlocked here under **Import machines
+ZIP**, removes that pack's key and locks its machines again; other unlocked
+packs stay. Keys kept for packs the page does not list (a pack the site no
+longer lists, or a ZIP imported on an earlier visit) are counted there too,
+with a button that forgets them. While a key is kept, anyone using this
+browser profile can build with the pack, without the unlock file. In an
+incognito window, or where the browser blocks storage, nothing is
 kept: drop the file again after each reload.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
