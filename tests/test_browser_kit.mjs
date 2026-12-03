@@ -1439,4 +1439,8 @@ test('a machine is named to people by its title, else its name, and by both titl
   k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
   k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
   await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
+  // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.
+  const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
+  assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
+    /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
 });

@@ -15,7 +15,7 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
   function createGraphicsOverride(machine, refresh) {
     const label = node('label', undefined, 'machine-graphics-control');
     label.append(node('span', 'Screen appearance'));
-    const select = node('select'); select.setAttribute('aria-label', machine.name + ' screen appearance');
+    const select = node('select'); select.setAttribute('aria-label', (machine.title ?? machine.name) + ' screen appearance');
     for (const [value, text] of [['grayscale', 'Enforce grayscale'], ['colorful', 'Keep original design']]) {
       const option = node('option', text); option.value = value; select.append(option);
     }

@@ -274,8 +274,9 @@ function withReserved(fixed, reserved, names) {
 }
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
 // none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
-// returns the layout after.
-export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
+// labels names machines to people in its errors (by ID where it has none); returns the layout after.
+export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
+  const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
   fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
@@ -283,8 +284,8 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
       if (!holders.has(key)) holders.set(key, name);
       const holder = holders.get(key);
       check(holder === name, holder.startsWith('#') || name.startsWith('#')
-        ? `${name} holds ${key}, which this site reserves for another machine`
-        : `${name} and ${holder} both hold ${key} in this layout`);
+        ? `${named(name)} holds ${key}, which this site reserves for another machine`
+        : `${named(name)} and ${named(holder)} both hold ${key} in this layout`);
     }
     numbers[name] = {...identity};
   };
@@ -306,7 +307,7 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
   const moved = [], released = new Map();
   for (const [name, identity] of Object.entries(layout ?? {})) {
     if (Object.hasOwn(numbers, name))
-      check(sameNumbers(numbers[name], identity), `${name} has fixed numbers; the layout gives it others`);
+      check(sameNumbers(numbers[name], identity), `${named(name)} has fixed numbers; the layout gives it others`);
     // An effect number later found unusable on stock is let go and numbered again.
     else if (Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
     // An engine number among the effect numbers, which earlier SDKs gave out (from the engine
@@ -315,7 +316,7 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
     else if (Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
       rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) {
       if (!released.has(identity.engine)) released.set(identity.engine, name);
-      check(released.get(identity.engine) === name, `${name} and ${released.get(identity.engine)} both hold engine ${identity.engine} in this layout`);
+      check(released.get(identity.engine) === name, `${named(name)} and ${named(released.get(identity.engine))} both hold engine ${identity.engine} in this layout`);
       moved.push(name);
     }
     else hold(name, identity);
@@ -324,10 +325,10 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
   // its own place, in ID order, before any machine new to the layout; a project saved with
   // its old number reopens through the project's companion.
   for (const [n, name] of released)
-    check(!holders.has('engine ' + n), `${name} and ${holders.get('engine ' + n)} both hold engine ${n} in this layout`);
+    check(!holders.has('engine ' + n), `${named(name)} and ${named(holders.get('engine ' + n))} both hold engine ${n} in this layout`);
   for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const n = preferred(pools.engine, name).find(n => free('engine', n));
-    check(n !== undefined, `No free engine number for ${name}: every one is held in this layout`);
+    check(n !== undefined, `No free engine number for ${named(name)}: every one is held in this layout`);
     hold(name, {...layout[name], engine: n});
   }
   const fresh = [];
@@ -338,14 +339,14 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
       // stopped: it keeps its number and is given a page, or gives its page up. Only a
       // sample engine forking the sampler draws.
       check(kind !== 'sample' || (ownPage ? numbers[name].page : requested.page) === 2,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
       for (const [key, holder] of [...holders]) if (holder === name && key.startsWith('page ')) holders.delete(key);
       if (ownPage) fresh.push([name, kind, {...numbers[name], page: null}, ['page']]);
       else numbers[name] = {...numbers[name], page: requested.page};
     } else if (Object.hasOwn(numbers, name)) {
-      check(validIdentity(rules, kind, numbers[name]), `${name}: the layout gives it numbers it cannot use`);
+      check(validIdentity(rules, kind, numbers[name]), `${named(name)}: the layout gives it numbers it cannot use`);
       check(kind !== 'sample' || ownPage || numbers[name].page === requested.page,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
     } else {
       const slot = kind === 'player' ? 'player' : kind === 'effect' ? 'effect' : 'engine';
       fresh.push([name, kind, {...requested}, ['synth', 'drum', 'player'].includes(kind) || ownPage ? [slot, 'page'] : [slot]]);
@@ -363,10 +364,10 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
     for (const slot of slots) {
       if (identity[slot] !== null) continue;
       const n = preferred(pools[slot], name).find(n => free(slot, n));
-      check(n !== undefined, `No free ${slot} number for ${name}: every one is held in this layout`);
+      check(n !== undefined, `No free ${slot} number for ${named(name)}: every one is held in this layout`);
       take(name, identity, slot, n);
     }
-    check(validIdentity(rules, kind, identity), `${name}: no valid numbers`);
+    check(validIdentity(rules, kind, identity), `${named(name)}: no valid numbers`);
     hold(name, identity);
   }
   return Object.fromEntries(Object.entries(numbers).filter(([name]) => !name.startsWith('#')));
@@ -414,7 +415,8 @@ export function readSelection(kit, saved) {
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),
-    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? []);
+    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? [],
+    Object.fromEntries(kit.machines.map(m => [m.id, machineLabel(m)])));
 }
 // Each machine's link-time numbers: its own when selected, else 0, which no
 // startup, catalog or control lookup matches.
@@ -1391,7 +1393,7 @@ export function audioSections(objects, machines) {
     const [o, section, value] = defined.get(table);
     for (const offset of slots) {
       const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
-      check(slot.length === 1, m.id + ': an audio slot is not a relocated word');
+      check(slot.length === 1, machineLabel(m) + ': an audio slot is not a relocated word');
       work.push(target(o, slot[0].symbol));
     }
   }
