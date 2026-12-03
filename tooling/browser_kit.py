@@ -112,6 +112,9 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
                  identity=requested, controls=[p['label'] for p in m.definition['parameters']],
                  positions=control_positions(m.definition), pages=paged(m.definition))
+    # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
+    if m.title and m.title != m.name:
+        entry['title'] = m.title
     entry['catalog'] = catalog_entry(m)
     # Where the machine comes from, for the builder to show (core.mjs validOrigin): a
     # catalog machine is Open-XY's own only when maintainers list it (catalog.OFFICIAL).
@@ -255,6 +258,10 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     object_dir.mkdir()
     objects = []
     extension_objects = {'sdk/extension_' + e.id + '.o': e.id for e in native.extensions_of(machines)}
+    active = native.active_services(profile, native.service_users(machines))
+    mixed_aux = {'aux', 'input_overlay'} <= active
+    aux_objects = {'sdk/aux_tracks.o', 'sdk/aux_hooks.o'} if mixed_aux else set()
+    plain_objects = native.plain_extension_variants(active)
     for name, owner in owners.items():
         data = read(child(package / 'analysis', name))
         destination = child(object_dir, name)
@@ -267,7 +274,27 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             entry['runtime'] = True
         if name in extension_objects:
             entry['extension'] = extension_objects[name]
-        objects.append(entry)
+        if name in aux_objects or name in plain_objects:
+            service = 'input_overlay' if name in aux_objects else plain_objects[name]
+            entry['requiresService'] = service
+            plain_name = (name.removesuffix('.o') + '_plain.o' if name in aux_objects
+                          else 'sdk/plain/' + Path(name).name)
+            plain = read(child(package / 'analysis', plain_name))
+            plain_file = child(object_dir, plain_name)
+            plain_file.parent.mkdir(parents=True, exist_ok=True)
+            plain_file.write_bytes(plain)
+            alternative = {key: value for key, value in entry.items() if key != 'requiresService'}
+            alternative.update(name=plain_name, unlessService=service,
+                               bytes=base64.b64encode(plain).decode('ascii'), sha256=sha(plain))
+            objects.extend((entry, alternative))
+        else:
+            objects.append(entry)
+        if name == 'sdk/input_monitor_stock.o':
+            absent_name = 'sdk/input_monitor_absent.o'
+            absent = read(child(package / 'analysis', absent_name))
+            child(object_dir, absent_name).write_bytes(absent)
+            objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
+                                bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit also
     # carries the stock calls the audio transport's hooks continue to, whether its collection
     # links them or not, so a machine pack's addresses equal its site's whatever either's
@@ -291,7 +318,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
     # which a machine pack's machines may not add to (core.mjs importMachinePack).
     kit['build'] = native.shared_build(profile, machines)
-    fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
+    services = native.active_services(profile, native.service_users(machines))
+    fallbacks = native.service_fallbacks(services,
                                          native.master_shared(machines))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
