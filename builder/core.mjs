@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '2335350523fa162bb0bbe15efe0ec8c87ff68ce8395d127931acc6d30c33e299';
+export const PROFILE_SHA256 = '5ac055ed1a0c948217ddf0ca4e3804cab320b659b30afd77b955cddb850fd793';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -482,7 +482,8 @@ export function keywordsByUse(machines) {
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
 const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
-const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true});
+// By the name the builder shows: a machine's title (SDK 1.32) or else its name.
+const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
   // Open-XY's own machines first, then the rest, each group by name.
   featured: (a, b) => (b.m.origin === 'official') - (a.m.origin === 'official') || byName(a.m, b.m) || a.index - b.index,
@@ -507,7 +508,7 @@ export function browseMachines(machines, {query = '', kind = 'all', keywords = [
     .filter(({m}) => keywords.every(keyword => m.keywords?.includes(keyword)))
     .filter(({m}) => {
       if (!words.length) return true;
-      const text = [m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
+      const text = [m.title ?? '', m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
         KIND_WORDS[m.kind] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
       return words.every(word => text.includes(word));
     })
@@ -574,7 +575,7 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
 // What an extension holds exclusively: its claims, stock Drumline's second page when
 // it supplies it, and each capability setting it chooses (both would write one site;
 // tooling.extensions.check_collection allows one of each).
-const exclusiveUses = e => [...(e.claims ?? []), ...(e.drumline_page ? ['drumline_page'] : []),
+const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
   ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
@@ -689,12 +690,13 @@ export async function openKit(kit) {
   check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
   check(!kit.objects.some(o => o.name === 'sdk/extension_collection.o') || Array.isArray(kit.extensions),
     'This kit predates extension selection. Export a new kit to choose extensions.');
+  check(extensions.filter(e => e?.live_input === true).length <= 1, 'Only one live input processor can be included');
   const extensionIds = new Set(), processorIds = new Set(), processorAssets = new Set();
   for (const e of extensions) {
     check(e && /^[a-z][a-z0-9_]{0,31}$/.test(e.id) && !extensionIds.has(e.id) &&
       Object.entries({name: 32, description: 140, note: 100}).every(([key, limit]) => key === 'note' && e[key] === undefined ||
         typeof e[key] === 'string' && e[key].length > 0 && e[key].length <= limit) &&
-      EXTENSION_ORIGINS.includes(e.origin) &&
+      EXTENSION_ORIGINS.includes(e.origin) && (e.motion === undefined || e.motion === true) && (e.live_input === undefined || e.live_input === true) &&
       e.claim_labels && typeof e.claim_labels === 'object' &&
       Object.keys(e.claim_labels).sort().join() === [...(e.claims ?? [])].sort().join() &&
       Object.values(e.claim_labels).every(l => typeof l === 'string' && l.length > 0 && l.length <= 40) &&
@@ -759,6 +761,21 @@ export async function openKit(kit) {
     check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
+    const inputVariant = o.requiresService ?? o.unlessService;
+    if (inputVariant !== undefined) {
+      const featureObject = o.extension ? 'extension_' + o.extension :
+        /^(startup|screen_order|extension_runtime|extension_collection|extension_stock)$/.test(o.name.split('/').at(-1).slice(0, -2))
+          ? o.name.split('/').at(-1).slice(0, -2) : null;
+      const validName = o.requiresService
+        ? /^sdk\/aux_(tracks|hooks)\.o$/.test(o.name) || (featureObject && o.name === 'sdk/' + featureObject + '.o')
+        : /^sdk\/aux_(tracks|hooks)_plain\.o$/.test(o.name) || (featureObject && o.name === 'sdk/plain/' + featureObject + '.o');
+      const absentMonitor = o.name === 'sdk/input_monitor_absent.o' &&
+        o.service === 'motion_runtime' && o.unlessService === 'input_monitor';
+      check(o.owner === null && (((inputVariant === 'input_overlay' ||
+        (inputVariant === 'motion_runtime' && ['extension_runtime','extension_collection','extension_stock'].includes(featureObject))) &&
+        validName) || absentMonitor) &&
+        !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
+    }
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
       /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid arithmetic runtime object');
     check(o.extension === undefined || (o.owner === null && o.service === undefined && extensionIds.has(o.extension)),
@@ -798,10 +815,24 @@ export async function openKit(kit) {
       check(owned.length === 0, 'A settings extension links no code: ' + id);
       continue;
     }
-    check(owned.length === 1 && owned[0].symbols.some(s => s.section && s.binding === 1 &&
-      s.name === 'sdk_extension_' + id + '_hooks'), 'Missing extension accessor: ' + id);
-    if(processorOf(extensions.find(e => e.id===id))) {
-      const has = suffix => owned[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
+    const primary = owned.filter(o => o.unlessService === undefined);
+    const alternatives = owned.filter(o => o.unlessService !== undefined);
+    const hasAccessor = o => o.symbols.some(s => s.section && s.binding === 1 &&
+      s.name === 'sdk_extension_' + id + '_hooks');
+    check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
+      (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
+        alternatives.length === 0), 'Missing extension accessor: ' + id);
+    const extension = extensions.find(e => e.id === id);
+    if (extension.motion) {
+      check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
+    }
+    if (extension.live_input) {
+      check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
+    }
+    if (processorOf(extension)) {
+      const has = suffix => primary[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
@@ -971,14 +1002,22 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // further their headroom is unknown, so the pair is refused (tooling/voice_heap.py).
   const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices);
   if (kit.experimental === true && heapSynths.length) {
-    const error = new Error(`${heapSynths.map(m => m.name).join(', ')} keep their voices in the stock heap, which ` +
+    const error = new Error(`${heapSynths.map(m => m.title ?? m.name).join(', ')} keep their voices in the stock heap, which ` +
       'the experimental memory makes smaller: build with standard memory.');
     error.heapVoices = true;
     throw error;
   }
+  const checkpoint = kit.extensions?.some(e => extensions.has(e.id) && e.actions?.includes('checkpoint'));
+  const control = kit.machines.some(m => selected.has(m.id) &&
+    (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
+    ...(checkpoint ? [{kind: 'checkpoint'}] : []),
+    ...(checkpoint && control ? [{kind: 'checkpointControl'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && processorOf(e)) ? [{kind: 'master_filter'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
@@ -990,6 +1029,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const units = unitSettings(kit, [...extensions], settings);
   const replaced = new Map(Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])));
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
+    (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
   // the same place): the SDK's machine tables and startup read it, so every SDK kit links it.
@@ -998,6 +1038,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  const extensionList = [...extensions];
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1039,7 +1080,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
   for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
-    for(const suffix of ['hooks', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
+    for(const suffix of ['hooks', ...(e.motion ? ['motion'] : []), ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
       kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
@@ -1079,7 +1120,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
+  return {module, globals, aliases, objects, segments, services, extensions: extensionList, numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
@@ -1739,7 +1780,7 @@ function safeArtwork(text) {
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
   'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
-  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices']);
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
 // Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
 // be absent, at no position (a synth's or a note player's).
 const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
@@ -1801,6 +1842,7 @@ function checkPackMachine(m, fixed = {}) {
     m.prefix === m.id && typeof m.kind === 'string' && Object.hasOwn(PACK_CONTROLS, m.kind) &&
     m.origin === 'personal' && m.source === undefined && m.cpu === undefined &&
     typeof m.name === 'string' && m.name.length > 0 && m.name.length <= 80 &&
+    (m.title === undefined || typeof m.title === 'string' && m.title.length > 0 && [...m.title].length <= 40) &&
     typeof m.description === 'string' && [...m.description].length <= 160,
     'Invalid custom machine metadata');
   const [fewest, absent] = PACK_CONTROLS[m.kind];
