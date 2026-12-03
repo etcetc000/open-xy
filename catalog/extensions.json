@@ -86,6 +86,12 @@
       "tag": "v1.0.0",
       "commit": "6729f2730817f2869b5f5040efbb554171e83be6",
       "path": "sample_studio"
+    },
+    {
+      "id": "variations",
+      "kind": "extension",
+      "maintainer": "codebrulee",
+      "status": "reserved"
     }
   ]
 }
