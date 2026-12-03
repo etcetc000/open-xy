@@ -1986,7 +1986,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.36 and builds 1.0 to 1.36 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.37 and builds 1.0 to 1.37 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2213,6 +2213,15 @@ ticks twice every five steps. `Controls.bpm_x10` is the audio clock's tempo
 word in tenths of a BPM (0 outside 20..300 BPM), for players with time in
 seconds. Whether it follows external MIDI sync, and how soon it follows a
 tempo edit, has not been checked.
+
+From SDK 1.37, a player that needs to keep time through a rest or after key-up can implement
+`bool clock_pending(const State&)` and `void clock_step(State&)`. Keep the
+predicate cheap and free of side effects. Set the pending state during a taken
+press or release. While it is true, the SDK calls `clock_step` once before the
+usual updates on each stock player step, even with no sounding chord. Clear
+the pending state when the work finishes, and in a custom reset. The SDK
+retires the silent clock record on reset and all-notes-off. The clock occupies
+no sounding voice and all eight root slots remain available to notes.
 
 For live changes to held chords, optionally implement
 `bool update(State&, const Controls&, Update&)`. After a taken press or any

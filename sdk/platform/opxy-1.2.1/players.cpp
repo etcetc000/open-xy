@@ -171,6 +171,11 @@ opxy::player::Controls player_controls(void* object) {
     return controls;
 }
 
+void player_clock_pending(void* object, bool pending) {
+    volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
+    player_clock_record(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held, pending);
+}
+
 void play_plan(void* object, u32 root, const Plan& plan) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root

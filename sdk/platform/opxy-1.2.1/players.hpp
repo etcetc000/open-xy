@@ -64,6 +64,8 @@ static inline opxy::player::Controls player_controls(void* object) { return sdk_
 #else
 opxy::player::Controls player_controls(void* object);
 #endif
+// Maintain or retire an empty stock record for an opted-in sequencer clock.
+void player_clock_pending(void* object, bool pending);
 // Appends one chord record that stock plays from the next step and releases
 // with the key `root`; drops the plan when the object already holds eight.
 void play_plan(void* object, u32 root, const opxy::player::Plan& plan);

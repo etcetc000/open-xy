@@ -2,6 +2,17 @@
 #pragma once
 #include "player_activity.hpp"
 namespace opxy { namespace platform {
+// A zero-tone record keeps Maestro stepping between notes. Stock compacts it
+// on the next step. A real plan can reuse the slot immediately, even for MIDI 0.
+inline void player_clock_record(PlayerChord* records, volatile u32& held, bool pending) {
+    if (pending && held == 0) {
+        records[0].count = 0;
+        records[0].root = 0;
+        held = 1;
+    } else if (!pending && held == 1 && records[0].count == 0) {
+        held = 0;
+    }
+}
 inline bool valid_player_plan(const player::Plan& plan) {
     if (plan.count > player::max_tones) return false;
     for (u32 i = 0; i < plan.count; ++i)

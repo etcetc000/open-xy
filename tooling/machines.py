@@ -115,7 +115,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
-SDK_VERSION = (1, 36)
+# 1.37 lets a player request sequencer steps through silent intervals.
+PLAYER_CLOCK_SDK = (1, 37)
+SDK_VERSION = PLAYER_CLOCK_SDK
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}

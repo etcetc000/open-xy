@@ -236,6 +236,38 @@ bool release(State& s, opxy::u32 note) {
 }
 }
 ''', encoding='utf-8')
+        self.compile_adapter('player_adapter.cpp')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_clock_survives_silence_and_stops_at_idle(self):
+        from tooling.machines import PLAYER_CLOCK_SDK
+        machine = replace(self.machine, display='stock', sdk=PLAYER_CLOCK_SDK)
+        adapters.generate_player_object(self.root, machine)
+        (self.root / 'player.cpp').write_text('''#include <opxy/player.hpp>
+namespace probeplayer {
+struct State { unsigned remaining, ticks; };
+bool press(State& s, const opxy::player::Controls&, opxy::u32 note,
+           opxy::u32 velocity, opxy::player::Plan& plan) {
+    if (note == 80) {
+        s.remaining = 3;
+        plan.count = 0;
+    } else {
+        plan.count = 1;
+        plan.tones[0] = {static_cast<opxy::u8>(note), static_cast<opxy::u8>(velocity), 0};
+    }
+    return true;
+}
+bool release(State&, opxy::u32 note) { return note == 80; }
+bool clock_pending(const State& s) { return s.remaining != 0; }
+void clock_step(State& s) { --s.remaining; ++s.ticks; }
+}
+''', encoding='utf-8')
+        self.compile_adapter('player_clock.cpp')
+        # An older machine may already use those names for its own functions.
+        adapters.generate_player_object(self.root, replace(self.machine, display='stock'))
+        self.compile_adapter('player_clock.cpp', '-DLEGACY_CLOCK_TEST')
+
+    def compile_adapter(self, fixture, *defines):
         (self.root / 'stock.hpp').write_text('''#include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
 namespace opxy { namespace platform {
@@ -246,7 +278,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
-                        str(ROOT/'tests/fixtures/player_adapter.cpp'), '-o', str(binary)],
+                        *defines, str(ROOT/'tests/fixtures'/fixture), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
 
@@ -439,7 +471,7 @@ class PlayerShiftRow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
-                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false',
+                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false', CLOCK_SDK='0',
                       PAGE=f'{m.prefix}_page_id', PAGE_READY=f'{m.prefix}_screen_ready')
         for key, value in values.items():
             before = before.replace('@' + key + '@', value)

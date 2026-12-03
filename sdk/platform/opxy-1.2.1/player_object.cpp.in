@@ -25,6 +25,19 @@ template<class S> auto next_update(S& s, const opxy::player::Controls& c,
 template<class S> bool next_update(S&, const opxy::player::Controls&, opxy::player::Update&, long) { return false; }
 template<class S> auto clear_state(S& s, int) -> decltype(reset(s), void()) { reset(s); }
 template<class S> void clear_state(S& s, long) { __builtin_memset(&s, 0, sizeof s); }
+// Both callbacks are opt-in. The fallback leaves existing players on stock timing.
+#if @CLOCK_SDK@
+template<class S> auto sync_clock(void* object, const S& s, bool running, int)
+        -> decltype(clock_pending(s), void()) {
+    opxy::platform::player_clock_pending(object, running && clock_pending(s));
+}
+template<class S> auto step_clock(S& s, int)
+        -> decltype(clock_pending(static_cast<const S&>(s)), void()) {
+    if (clock_pending(static_cast<const S&>(s))) clock_step(s);
+}
+#endif
+template<class S> void sync_clock(void*, const S&, bool, long) {}
+template<class S> void step_clock(S&, long) {}
 void apply_updates(void* object) {
     const auto controls = opxy::platform::player_controls(object);
     opxy::player::Update change;
@@ -47,6 +60,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     if (!@NAMESPACE@::press(state(object), opxy::platform::player_controls(object), note, velocity, plan)) return 0;
     opxy::platform::play_plan(object, note, plan);
     apply_updates(object);
+    sync_clock(object, state(object), true, 0);
     return 1;
 }
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
@@ -54,20 +68,25 @@ static void release(void* object, u32 note) {
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     apply_updates(object);
+    sync_clock(object, state(object), true, 0);
 }
 static void reset_player(void* object) {
+    sync_clock(object, state(object), false, 0);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 }
 static void all_off(void* object) {
+    sync_clock(object, state(object), false, 0);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
     clear_state(state(object), 0);
 }
 // Run control-driven edits on the same role as note input and stock stepping,
 // before sounding the next tones. The GUI never edits chord records or State.
 static void step_player(void* object) {
+    step_clock(state(object), 0);
     apply_updates(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
+    sync_clock(object, state(object), true, 0);
 }
 // Stock Maestro's method table with type, mode, note-on and note-off replaced.
 const void* const @PREFIX@_player_vtable[16] = {

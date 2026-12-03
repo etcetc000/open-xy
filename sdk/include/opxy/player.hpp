@@ -48,6 +48,8 @@ struct Plan {
     Tone tones[max_tones];
 };
 
+// Optional bool clock_pending(const State&) and void clock_step(State&) keep
+// sequencer steps running through silence until pending work completes. See docs/api.md.
 // Optional update(State&, const Controls&, Update&) yields changes to roots
 // already sounding after a press or release, and before every player step.
 // At most eight updates are drained per event/step, on the sequencer role.

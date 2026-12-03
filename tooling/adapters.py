@@ -1609,7 +1609,8 @@ def generate_player_object(directory, m):
     """A player's stock object methods around its press and release, and its own page: the SDK's
     dot page (screen_player.hpp), or the one its display draws (SDK 1.26, screen_player_drawing.hpp)."""
     from .native import player_header_ids, player_page_ids
-    values = dict(PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
+    from .machines import PLAYER_CLOCK_SDK
+    values = dict(CLOCK_SDK=int(m.sdk >= PLAYER_CLOCK_SDK), PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
                   PAGE='nullptr', PAGE_READY='nullptr', PAGE_DECLARATIONS='', PAGE_UNIT='',
                   PAGED='true' if paged(m.definition) else 'false',
                   CLICKS='true' if m.definition.get('press') == 'click' else 'false')
