@@ -300,35 +300,48 @@ test('packs refuse unknown kinds and malformed services or heap voices', async (
 test('a pack carries its heap synth\'s 4 MiB units, which the site links in module memory', async () => {
   const {base, pack} = await packFixture();
   pack.machines[0].heapVoices = 147567;
+  // The synth's voice and registration units, both shaped by the layout.
+  const registration = await capsuleOf('custom/registration.o', 'custom', 'custom_registered');
+  pack.objects.push(registration);
   const moved = await capsuleOf('custom/voice.o', 'custom', ['custom_record', 'custom_moved']);
-  pack.layoutObjects = {expanded:[moved]};
+  const reserved = await capsuleOf('custom/registration.o', 'custom', ['custom_registered', 'custom_unreserved']);
+  pack.layoutObjects = {expanded:[moved, reserved]};
   const candidate = await importMachinePack(base, pack);
   assert.deepEqual(candidate.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]),
-    [['custom/voice.o', 'custom', 'layouts/expanded/custom/voice.o']]);
+    [['custom/voice.o', 'custom', 'layouts/expanded/custom/voice.o'],
+      ['custom/registration.o', 'custom', 'layouts/expanded/custom/registration.o']]);
   // Standard memory links the pack's own unit; the 4 MiB layout its unit for that layout.
-  assert.ok(!linkKit(candidate, ['custom']).globals.has('custom_moved'));
+  const standard = linkKit(candidate, ['custom']);
+  assert.ok(!standard.globals.has('custom_moved') && !standard.globals.has('custom_unreserved'));
   const expanded = linkKit(memoryKit(candidate, true), ['custom', 'another']);
-  assert.ok(expanded.globals.has('custom_moved'));
+  assert.ok(expanded.globals.has('custom_moved') && expanded.globals.has('custom_unreserved'));
   assert.equal(expanded.objects.find(o => o.name === 'custom/voice.o').path, 'layouts/expanded/custom/voice.o');
+  assert.equal(expanded.objects.find(o => o.name === 'custom/registration.o').path, 'layouts/expanded/custom/registration.o');
   // A site that carries units of its own keeps them beside the pack's.
   const site = (await packFixture()).base;
   site.machines[0].heapVoices = 4096;
-  site.layoutObjects = {expanded:[await capsuleOf('a/voice.o', 'a', 'entry')]};
+  site.objects.splice(1, 0, await capsuleOf('a/registration.o', 'a', 'a_registered'));
+  site.layoutObjects = {expanded:[await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('a/registration.o', 'a', 'a_registered')]};
   const both = await importMachinePack(site, pack);
-  assert.deepEqual(both.layoutObjects.expanded.map(o => o.owner), ['a', 'custom']);
+  assert.deepEqual(both.layoutObjects.expanded.map(o => o.owner), ['a', 'a', 'custom', 'custom']);
   // Without them (an earlier pack), the heap synth is refused with that layout only.
   delete pack.layoutObjects;
   const earlier = await importMachinePack(base, pack);
   assert.ok(linkKit(earlier, ['custom']).module.length > 0);
   assert.throws(() => linkKit(memoryKit(earlier, true), ['custom']), e => e.heapVoices === true);
-  // Malformed: another layout, units of no pack machine or object, another shape, or a synth without heap voices.
+  // Malformed: another layout, units of no pack machine or object, another shape, a synth without
+  // heap voices, or one unit of the pair alone: a registration that reserves no heap beside the
+  // standard voice unit, which keeps its voices there, would leave the synth with no voices.
   for (const [why, layoutObjects, heapVoices = 147567] of [
-    ['empty', {expanded:[]}], ['another layout', {standard:[moved]}],
-    ['the site\'s machine', {expanded:[{...moved, owner:'a', name:'a/voice.o'}]}],
-    ['an object the pack lacks', {expanded:[{...moved, name:'custom/other.o'}]}],
-    ['another key', {expanded:[{...moved, service:'x'}]}],
-    ['no heap voices', {expanded:[moved]}, 0]]) {
+    ['empty', {expanded:[]}], ['another layout', {standard:[moved, reserved]}],
+    ['the site\'s machine', {expanded:[{...moved, owner:'a', name:'a/voice.o'}, reserved]}],
+    ['an object the pack lacks', {expanded:[{...moved, name:'custom/other.o'}, reserved]}],
+    ['another key', {expanded:[{...moved, service:'x'}, reserved]}],
+    ['no heap voices', {expanded:[moved, reserved]}, 0],
+    ['the voice unit alone', {expanded:[moved]}], ['the registration unit alone', {expanded:[reserved]}],
+    ['a unit twice', {expanded:[moved, reserved, moved]}]]) {
     const {base, pack} = await packFixture();
+    pack.objects.push(registration);
     if (heapVoices) pack.machines[0].heapVoices = heapVoices;
     pack.layoutObjects = layoutObjects;
     await assert.rejects(importMachinePack(base, pack), /Invalid machine objects|Invalid layout objects/, why);
@@ -1319,16 +1332,20 @@ test('a 4 MiB image of a kit too large to search is recovered from its heap synt
 test('a kit\'s layout objects replace a heap synth\'s own units, by name', async () => {
   const {base} = await packFixture();
   base.machines[0].heapVoices = 147567;
-  const own = await capsuleOf('a/voice.o', 'a', 'entry');
-  const opened = await openKit({...base, layoutObjects:{expanded:[own]}});
-  assert.deepEqual(opened.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]), [['a/voice.o', 'a', 'layouts/expanded/a/voice.o']]);
+  base.objects.splice(1, 0, await capsuleOf('a/registration.o', 'a', 'a_registered'));
+  const own = await capsuleOf('a/voice.o', 'a', 'entry'), registration = await capsuleOf('a/registration.o', 'a', 'a_registered');
+  const opened = await openKit({...base, layoutObjects:{expanded:[own, registration]}});
+  assert.deepEqual(opened.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]), [['a/voice.o', 'a', 'layouts/expanded/a/voice.o'],
+    ['a/registration.o', 'a', 'layouts/expanded/a/registration.o']]);
   assert.equal((await openKit(base)).layoutObjects, undefined);
   for (const [why, layoutObjects, machines] of [
-    ['no objects', {expanded:[]}], ['another layout', {standard:[own]}], ['another key', {expanded:[{...own, service:'x'}]}],
-    ['an object the kit lacks', {expanded:[{...own, name:'a/other.o'}]}],
-    ['another owner', {expanded:[{...own, owner:null}]}], ['twice', {expanded:[own, own]}],
-    ['a synth without heap voices', {expanded:[own]}, base.machines.map(m => ({...m, heapVoices:undefined}))],
-    ['another digest', {expanded:[{...own, sha256:'0'.repeat(64)}]}]])
+    ['no objects', {expanded:[]}], ['another layout', {standard:[own, registration]}],
+    ['another key', {expanded:[{...own, service:'x'}, registration]}],
+    ['an object the kit lacks', {expanded:[{...own, name:'a/other.o'}, registration]}],
+    ['another owner', {expanded:[{...own, owner:null}, registration]}], ['twice', {expanded:[own, own, registration]}],
+    ['the voice unit alone', {expanded:[own]}], ['the registration unit alone', {expanded:[registration]}],
+    ['a synth without heap voices', {expanded:[own, registration]}, base.machines.map(m => ({...m, heapVoices:undefined}))],
+    ['another digest', {expanded:[{...own, sha256:'0'.repeat(64)}, registration]}]])
     await assert.rejects(openKit({...base, layoutObjects, ...(machines ? {machines} : {})}), /Invalid layout objects|hash mismatch/, why);
 });
 

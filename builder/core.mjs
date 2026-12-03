@@ -669,6 +669,12 @@ export const memoryKit = (kit, expanded) => {
   return {...kit, profile: expandedProfile(kit.profile), experimental: true,
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
+// A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
+// the voice unit places its voices, the registration unit reserves stock heap for them or not. A
+// layout links both or neither of a synth's, or its voices would have no storage.
+const placedUnits = owner => ['voice', 'registration'].map(step => `${owner}/${step}.o`);
+const pairedUnits = entries => [...new Set(entries.map(o => o?.owner))].every(owner =>
+  sameValue(entries.filter(o => o?.owner === owner).map(o => o?.name).sort(), placedUnits(owner).sort()));
 const screenTemplateOk = async kit => typeof kit.screenTemplate === 'string' &&
   await sha256(utf8.encode(kit.screenTemplate)) === kit.profile.screen_template_sha256;
 export async function openKit(kit) {
@@ -799,7 +805,8 @@ export async function openKit(kit) {
     }
   }
   // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
-  // each replaces the kit object of its name, which a synth with heap voices owns.
+  // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
+  // registration units together (pairedUnits).
   let layoutObjects;
   if (kit.layoutObjects !== undefined) {
     const entries = kit.layoutObjects?.expanded;
@@ -808,7 +815,8 @@ export async function openKit(kit) {
       entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,owner,sha256' &&
         objects.some(base => base.name === o.name && base.owner === o.owner && base.service === undefined &&
           base.extension === undefined && !base.runtime) &&
-        kit.machines.some(m => m.id === o.owner && m.kind === 'synth' && m.heapVoices)), 'Invalid layout objects');
+        kit.machines.some(m => m.id === o.owner && m.kind === 'synth' && m.heapVoices)) && pairedUnits(entries),
+      'Invalid layout objects');
     layoutObjects = {expanded: []};
     for (const o of entries) {
       const bytes = decode64(o.bytes);
@@ -2141,14 +2149,15 @@ export async function importMachinePack(base, pack) {
     o.service === undefined && o.extension === undefined && o.runtime === undefined) &&
     added.every(m => pack.objects.some(o => o.owner === m.id)), 'Missing or unowned machine objects');
   check(typeof pack.notices === 'string' && pack.notices.length <= 1024 ** 2, 'Invalid machine notices');
-  // Each replaces one of the pack's own objects with the 4 MiB layout; openKit checks the rest (a
-  // synth with heap voices owns it, and the kit holds an object of its name).
+  // Each replaces one of the pack's own objects with the 4 MiB layout, a synth's voice and
+  // registration units together (pairedUnits); openKit checks the rest (a synth with heap voices
+  // owns them).
   const moved = pack.layoutObjects?.expanded;
   check(pack.layoutObjects === undefined || pack.layoutObjects && typeof pack.layoutObjects === 'object' &&
     Object.keys(pack.layoutObjects).join() === 'expanded' && Array.isArray(moved) && moved.length > 0 &&
     moved.length <= pack.objects.length && moved.every(o => o && sameValue(o, objectRecord(o)) &&
       Object.keys(o).sort().join() === 'bytes,name,owner,sha256' && addedIds.has(o.owner) &&
-      pack.objects.some(p => p.name === o.name && p.owner === o.owner)), 'Invalid machine objects');
+      pack.objects.some(p => p.name === o.name && p.owner === o.owner)) && pairedUnits(moved), 'Invalid machine objects');
   // Machine objects before the SDK's, as a native build of the site's collection with these
   // machines after its own links them (tooling/native.py plan).
   const first = site.objects.findIndex(o => o.owner === null), shared = first < 0 ? site.objects.length : first;
