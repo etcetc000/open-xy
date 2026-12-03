@@ -394,7 +394,7 @@ def each(pool, check, context, results):
 
 def verify_generated(directory, stock_file, content, jobs=None):
     """Independently compare the generated browser artifacts against GNU and Python."""
-    jobs = jobs or release_jobs()  # a bad OPXY_RELEASE_JOBS fails before the slow setup
+    jobs = jobs or release_jobs()  # called directly, a bad OPXY_RELEASE_JOBS fails before loading anything
     context = load_context(directory, stock_file, content)
     kit, stock, boot_label = context.kit, context.stock, context.boot_label
     machines_by_id, extension_sources = context.machines_by_id, context.extension_sources

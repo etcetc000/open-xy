@@ -1,5 +1,7 @@
 """The independent release checker honors selected extension services and settings."""
 import json
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -11,7 +13,27 @@ from tooling.pipeline import config
 from tools import check_browser_firmware as release
 
 
+def _divide(context, result):
+    """A check for the pool test: fails on 0."""
+    if result == 0:
+        raise ValueError('check failed')
+
+
+def _seed_worker():
+    release._worker['context'] = 2
+
+
 class BrowserFirmware(unittest.TestCase):
+    def test_selection_checks_run_in_spawned_workers_and_stop_at_a_failure(self):
+        # Spawn, as on Windows and macOS: the worker imports the check by name and gets its context from its own start.
+        with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context('spawn'), initializer=_seed_worker) as pool:
+            release.each(pool, _divide, None, [1, 2, 4])
+            with self.assertRaisesRegex(ValueError, 'check failed'):
+                release.each(pool, _divide, None, [1, 0, *[1] * 50])
+        release.each(None, _divide, 2, [1])
+        with self.assertRaisesRegex(ValueError, 'check failed'):
+            release.each(None, _divide, 2, [0])
+
     def test_drumline_services_apply_only_when_its_extension_is_selected(self):
         kit = {'profile': config(), 'machines': [{'id': 'synth', 'kind': 'synth'}],
                'extensions': [{'id': 'drumline_page', 'drumline_page': {'label': 'Drumline'}}]}
