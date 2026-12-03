@@ -5,6 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import struct
 import tempfile
 import unittest
 
@@ -16,13 +17,47 @@ UNLOCK = b'a file its user owns\x00\xff' * 3
 SALT, IV = bytes(range(32)), bytes(range(100, 112))
 
 
+def elf(*names):
+    """A tiny Blackfin relocatable object defining each global in `names` (as tests/test_browser_kit.mjs elf), base64."""
+    names = names or ('entry',)
+    symtab = 56
+    strtab = symtab + 16 * (len(names) + 1)
+    strings = b'\0' + b'\0'.join(n.encode() for n in names) + b'\0'
+    section_names = b'\0.text\0.symtab\0.strtab\0.shstrtab\0'
+    at = strtab + 1 + len(strings)
+    table = max(128, (at + len(section_names) - 1 + 3) & ~3)
+    data = bytearray(table + 5 * 40)
+    data[0:7] = bytes([127, 69, 76, 70, 1, 1, 1])
+    struct.pack_into('<HHI', data, 16, 1, 106, 1)
+    struct.pack_into('<I', data, 32, table)
+    struct.pack_into('<H', data, 40, 52)
+    struct.pack_into('<HHHH', data, 46, 40, 5, 4, 0)
+    struct.pack_into('<H', data, 50, 4)
+    data[52:56] = bytes([0, 96, 16, 0])
+    name = 1
+    for i, n in enumerate(names):
+        entry = symtab + 16 * (i + 1)
+        struct.pack_into('<IIIBBH', data, entry, name, 0, 4, 0x12, 0, 1)
+        name += len(n) + 1
+    data[strtab:strtab + len(strings)] = strings
+    data[at:at + len(section_names)] = section_names
+    for i, words in ((1, [1, 1, 6, 0, 52, 4, 0, 0, 4, 0]), (2, [7, 2, 0, 0, symtab, 16 * (len(names) + 1), 3, 1, 4, 16]),
+                      (3, [15, 3, 0, 0, strtab, len(strings), 0, 0, 1, 0]), (4, [23, 3, 0, 0, at, len(section_names), 0, 0, 1, 0])):
+        struct.pack_into('<10I', data, table + i * 40, *words)
+    return base64.b64encode(bytes(data)).decode()
+
+
 def site_kit():
     machines = [dict(id='pluck', prefix='pluck', name='Pluck', kind='synth', origin='official', description='A plucked string',
                      identity=dict(engine=None, page=None))]
-    return dict(format='opxy-browser-kit/1', version='0.0.8', sdk='c' * 64, fixed=FIXED_NUMBERS, linked=['pluck'],
+    # A service the site's machines turn on (control), and one only a bundle machine's feature does (wisp_service).
+    profile = dict(services=dict(control=['synth'], wisp_service=['wispFeature']))
+    return dict(format='opxy-browser-kit/1', version='0.0.8', profile=profile, fixed=FIXED_NUMBERS, linked=['pluck'],
                 machines=machines,
-                objects=[dict(name='pluck/voice.o', owner='pluck', bytes='AA==', sha256='0' * 64),
-                         dict(name='sdk/startup.o', owner=None, bytes='AQ==', sha256='1' * 64)],
+                objects=[dict(name='pluck/voice.o', owner='pluck', bytes=elf('pluck_voice'), sha256='0' * 64),
+                         dict(name='sdk/control.o', owner=None, service='control', bytes=elf('sdk_control'), sha256='6' * 64),
+                         dict(name='sdk/startup.o', owner=None, bytes=elf('sdk_startup'), sha256='1' * 64),
+                         dict(name='sdk/runtime/_divsi3.o', owner=None, runtime=True, bytes=elf('__divsi3'), sha256='7' * 64)],
                 notices='OP-XY SDK modules', definitions=dict(stock_startup=0x8d000000),
                 serviceFallbacks=dict(control={'sdk_control_kept_write': 'kit_absent'}), hotCode=dict(format='plan', regions=[1]),
                 l2=dict(plans=dict(pluck=dict(code=[['pluck/voice.o', '.text.a']])), left={},
@@ -32,23 +67,36 @@ def site_kit():
 def combined_kit(site=None):
     kit = copy.deepcopy(site or site_kit())
     kit['machines'] += [dict(id='wisp', prefix='wisp', name='Wisp é', kind='synth', origin='personal', description='',
-                             title='Wisp pad', identity=dict(engine=None, page=None)),
+                             title='Wisp pad', features=['wispFeature'], identity=dict(engine=None, page=None)),
                         dict(id='glint', prefix='glint', name='Glint', kind='effect', origin='personal', description='An effect',
                              identity=dict(effect=None, page=21))]
     at = site_bundle.first_shared(kit['objects'])
-    kit['objects'][at:at] = [dict(name='wisp/voice.o', owner='wisp', bytes='Ag==', sha256='2' * 64),
-                             dict(name='glint/fx.o', owner='glint', bytes='Aw==', sha256='3' * 64)]
+    kit['objects'][at:at] = [dict(name='wisp/voice.o', owner='wisp', bytes=elf('wisp_voice'), sha256='2' * 64),
+                             dict(name='glint/fx.o', owner='glint', bytes=elf('glint_fx'), sha256='3' * 64)]
     kit['l2']['plans']['wisp'] = dict(code=[['wisp/voice.o', '.text.b']])
     kit['l2']['left']['glint'] = 'not served'
     kit['l2']['verdicts']['wisp/voice.o .text.b 4'] = ''
     kit['notices'] += '\n\nWisp (LICENSE)\n\nMIT'
     kit['linked'] = ['pluck', 'wisp', 'glint']
     # What the SDK adds for them alone: a service unit and a runtime member, a stock address, a fallback.
-    kit['objects'][-1:-1] = [dict(name='sdk/wisp_service.o', owner=None, service='wisp_service', bytes='BA==', sha256='4' * 64)]
-    kit['objects'].append(dict(name='sdk/runtime/_mul_df.o', owner=None, runtime=True, bytes='BQ==', sha256='5' * 64))
+    kit['objects'][-2:-2] = [dict(name='sdk/wisp_service.o', owner=None, service='wisp_service', bytes=elf('sdk_wisp'),
+                                  sha256='4' * 64)]
+    kit['objects'].append(dict(name='sdk/runtime/_mul_df.o', owner=None, runtime=True, bytes=elf('__muldf3'), sha256='5' * 64))
     kit['definitions']['stock_wisp_call'] = 0x8d000010
     kit['serviceFallbacks'] = dict(kit['serviceFallbacks'], wisp_service={'sdk_wisp_begin': 'kit_absent'})
     return kit
+
+
+# Bundle SDK objects that would change what a selection of site machines alone links, each refused: a unit for a
+# service a site machine turns on (or the site already has a unit for), one placed among the machines' objects, and a
+# runtime member defining a symbol the site defines.
+SHADOWING = (
+    ('a unit for a site service', lambda p: p['shared'].__setitem__(0, dict(p['shared'][0], object=dict(
+        p['shared'][0]['object'], name='sdk/control_extra.o', service='control'))), 'objects'),
+    ('a unit before machine objects', lambda p: p['shared'].__setitem__(0, dict(p['shared'][0], at=0)), 'objects'),
+    ('a runtime member redefining the site', lambda p: p['shared'].__setitem__(1, dict(p['shared'][1], object=dict(
+        p['shared'][1]['object'], bytes=elf('__divsi3')))), 'objects'),
+)
 
 
 def node(script, *arguments):
@@ -133,7 +181,7 @@ class SealTests(unittest.TestCase):
                                              verdicts={'wisp/voice.o .text.b 4': ''}))
         self.assertEqual(payload['notices'], '\n\nWisp (LICENSE)\n\nMIT')
         self.assertEqual([(e['at'], e['object']['name']) for e in payload['shared']],
-                         [(3, 'sdk/wisp_service.o'), (5, 'sdk/runtime/_mul_df.o')])
+                         [(4, 'sdk/wisp_service.o'), (7, 'sdk/runtime/_mul_df.o')])
         self.assertEqual(payload['definitions'], dict(stock_wisp_call=0x8d000010))
         self.assertEqual(payload['serviceFallbacks'], dict(wisp_service={'sdk_wisp_begin': 'kit_absent'}))
         # The splice is the combined kit, less the machines its own package linked.
@@ -165,7 +213,7 @@ class SealTests(unittest.TestCase):
                 ('an SDK unit without a service', lambda k: k['objects'].insert(-1, dict(name='sdk/extra.o', owner=None)))):
             combined = combined_kit(site)
             change(combined)
-            with self.subTest(name), self.assertRaisesRegex(ValueError, 'not the site kit with these machines added'):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, 'not the site kit with these machines added|Unsupported site bundle'):
                 sealed(site, combined)
 
     def test_a_bundle_adds_machines_after_the_sites(self):
@@ -174,7 +222,7 @@ class SealTests(unittest.TestCase):
             sealed(site, copy.deepcopy(site))
         combined = combined_kit(site)
         combined['machines'] = combined['machines'][1:] + combined['machines'][:1]
-        with self.assertRaisesRegex(ValueError, 'not the site kit'):
+        with self.assertRaisesRegex(ValueError, 'already one of'):
             sealed(site, combined)
 
     def test_site_identity_leaves_out_the_identity_and_the_listed_bundles(self):
@@ -227,10 +275,15 @@ class BrowserTests(unittest.TestCase):
                  'objects'),
                 ('a site address', lambda p: p['definitions'].update(stock_startup=1), 'definitions'),
                 ('a site fallback', lambda p: p['serviceFallbacks'].update(control={'sdk_control_kept_write': 'x'}),
-                 'fallbacks')):
+                 'fallbacks'),
+                *SHADOWING):
             changed = copy.deepcopy(payload)
             change(changed)
             with self.subTest(name):
+                if name in dict((n, 0) for n, _c, _m in SHADOWING):
+                    # Python's splice refuses the same.
+                    with self.assertRaisesRegex(ValueError, 'Unsupported site bundle objects'):
+                        site_bundle.splice(site, changed)
                 result = node("""
 const [kit, payload] = process.argv.slice(1).map(text => JSON.parse(text));
 try { b.spliceBundle(kit, payload); console.log('{}'); } catch (error) { console.log(JSON.stringify({error: error.message})); }

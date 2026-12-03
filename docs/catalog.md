@@ -146,25 +146,6 @@ on-chip loader plan must be the site's own. A selection with bundle machines
 therefore links as a native build (`sdk.py build`) of the combined collection
 does.
 
-### Site features
-
-A few SDK features are built into shared units for a whole collection as soon as
-one machine uses them. A site builds those units for its bundles' machines by
-declaring the features in `catalog/bundles.json` `"features"`:
-
-| Feature | Shared units |
-|---|---|
-| `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
-| `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
-| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
-
-Each is a declared opt-in: in a selection without a machine using it, its calls
-resolve to the link-time stub (`kit_absent`), exactly as in a collection with
-such a machine. With an empty list a site builds as before, byte for byte. With
-a feature on, every image the site builds changes once, in GUI paths only (the
-drum units' edit and key handling, the GUI tick, a synth's control turn); that
-cost is unmeasured.
-
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
 lists each bundle for the one site release it was made for (at most 16 per
 release):
@@ -185,6 +166,38 @@ the same salt, label and file lets every browser that unlocked the earlier one
 open it without the file. `seal` reads the unlock file once to take its SHA-256
 and never copies the file or its digest. Sealing runs in Python without
 packages, at about half a megabyte a second.
+
+### Site features
+
+A few SDK features are built into shared units for a whole collection as soon as
+one machine uses them. A site builds those units for its bundles' machines by
+declaring the features in `catalog/bundles.json` `"features"`:
+
+| Feature | Shared units |
+|---|---|
+| `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
+| `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
+| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
+
+Each is a declared opt-in, and a selection without a machine using it behaves
+exactly as in a collection with such a machine:
+
+- `kit_controls`: the drum units' calls resolve to the link-time stub
+  (`kit_absent`), so they do what stock does.
+- `model_edit`: the shared drum editor looks a kit up in the table of model
+  editors, which is empty, so it edits as stock does.
+- `control_interaction`: `synth_controls` always records the last control
+  touched; nothing reads it without such a synth.
+
+With an empty list a site builds as before, byte for byte. With a feature on,
+every image the site builds changes once, in GUI paths only (the drum units'
+edit and key handling, the GUI tick, a synth's control turn); that cost is
+unmeasured.
+
+**The list applies to every build from this checkout**, not only the site's:
+`sdk.py build`, `compile` and personal kits all read `catalog/bundles.json`. That
+keeps a native build of a collection identical to the site's links of it. A fork
+that declares features changes its own builds in the same GUI paths.
 
 ### Reserved machine numbers
 
@@ -244,7 +257,10 @@ key (never the unlock file, its digest or the machines) in local storage, by its
 salt, and opens the bundle with it on the next visit; a later release's bundle
 sealed with the same salt opens with it too. At most 16 keys are kept. A kept
 key that no longer opens its bundle is dropped. **Forget unlock** removes the
-key and locks the machines again. While a key is kept, anyone using this
+key and locks the machines again. Keys are kept by salt, so it also removes the
+kept key of every other bundle sealed with the same salt: such a bundle stays
+unlocked until the page reloads, then shows locked until its file is dropped
+again. While a key is kept, anyone using this
 browser profile can build with the machines. In an incognito window, or where
 the browser blocks storage, nothing is kept: drop the file again after each
 reload.

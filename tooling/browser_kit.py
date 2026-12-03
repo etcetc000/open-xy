@@ -448,10 +448,10 @@ def write_builder(kit, output):
     bundled += read(ROOT / 'builder/browser.mjs').decode('utf-8').replace('export ', '') + '\n'
     # Encrypted site bundles (tooling/site_bundle.py): its own namespace, on the core's helpers.
     bundle_source = read(ROOT / 'builder/site-bundle.mjs').decode('utf-8')
-    bundle_import = "import {decode64, requireThat, sha256} from './core.mjs';\n"
+    bundle_import = "import {decode64, readObject, requireThat, sha256} from './core.mjs';\n"
     require(bundle_source.startswith(bundle_import), 'Unexpected browser imports: site-bundle.mjs')
     bundle_exports = re.findall(r'^export (?:async )?(?:function|const) ([A-Za-z0-9_]+)', bundle_source, re.M)
-    bundled += ('const Bundles = (() => {\nconst {decode64, requireThat, sha256} = Core;\n' +
+    bundled += ('const Bundles = (() => {\nconst {decode64, readObject, requireThat, sha256} = Core;\n' +
                 bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",

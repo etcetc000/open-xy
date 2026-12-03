@@ -1,4 +1,4 @@
-import {decode64, requireThat, sha256} from './core.mjs';
+import {decode64, readObject, requireThat, sha256} from './core.mjs';
 
 // Encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): machines a site lists
 // greyed out until the file that unlocks them is dropped, then spliced into the site's kit, so selection, link,
@@ -122,16 +122,32 @@ export function spliceBundle(kit, payload) {
       parts.every(p => Object.keys(payload.l2[p] ?? {}).every(k => !own(kit.l2[p], k))), 'Unsupported site bundle plans');
     spliced.l2 = Object.fromEntries(parts.map(p => [p, {...(kit.l2[p] ?? {}), ...(payload.l2[p] ?? {})}]));
   }
-  // The SDK's additions for these machines, never changes to the site's: service units and arithmetic runtime members
-  // at their place in the link order (linked only with a selected machine using the service, or calling the
-  // member), the stock addresses they name and the fallbacks for those services' entry points.
+  // The SDK's additions for these machines, never changes to the site's, so a selection of site machines alone links
+  // exactly as before the unlock: service units for services only bundle machines use (every kind or feature that
+  // turns the service on is a bundle machine's and no site machine's, so no site selection links them), and
+  // arithmetic runtime members defining nothing the site defines (one is linked only when a selected object calls
+  // it), each at its place among the SDK's objects, after every machine's; the stock addresses they name and the
+  // fallbacks for those services' entry points.
   if (payload.shared !== undefined) {
-    const objects = spliced.objects;
+    const traits = machines => new Set(machines.flatMap(m => [m.kind, ...(m.features ?? [])]));
+    const theirs = traits(payload.machines), site = traits(kit.machines);
+    const defined = new Set([...Object.keys(kit.definitions ?? {}), ...kit.objects.flatMap(o =>
+      readObject(decode64(o.bytes)).symbols.filter(s => s.section && s.binding === 1).map(s => s.name))]);
+    const additive = o => {
+      if (o.runtime === true)
+        return o.service === undefined && o.name.startsWith('sdk/runtime/') && readObject(decode64(o.bytes)).symbols
+          .every(s => !(s.section && s.binding === 1 && s.name) || !defined.has(s.name));
+      const users = kit.profile?.services?.[o.service];
+      return typeof o.service === 'string' && o.runtime === undefined && Array.isArray(users) && users.length > 0 &&
+        users.every(u => theirs.has(u) && !site.has(u)) && !kit.objects.some(x => x.service === o.service);
+    };
+    const objects = spliced.objects, first = objects.findIndex(o => o.owner === null);
     check(Array.isArray(payload.shared) && payload.shared.every((e, i) => plainObject(e) &&
-      Object.keys(e).sort().join() === 'at,object' && Number.isInteger(e.at) && e.at >= 0 &&
+      Object.keys(e).sort().join() === 'at,object' && Number.isInteger(e.at) &&
+      e.at >= (first < 0 ? objects.length : first) &&
       (i === 0 || e.at > payload.shared[i - 1].at) && plainObject(e.object) && e.object.owner === null &&
       typeof e.object.name === 'string' && e.object.name.startsWith('sdk/') && e.object.extension === undefined &&
-      (typeof e.object.service === 'string' || e.object.runtime === true) &&
+      typeof e.object.bytes === 'string' && additive(e.object) &&
       !objects.some(o => o.name === e.object.name)), 'Unsupported site bundle objects');
     spliced.objects = [...objects];
     for (const e of payload.shared) {

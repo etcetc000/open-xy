@@ -116,7 +116,7 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
   await builder.loadCollection(site);
   const file = bytes => ({name: 'file', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer});
   const lockedRows = () => $('machines').children.filter(row => row.dataset.origin === 'locked');
-  const page = {$, storage, held, gates, tick, opened,
+  const page = {$, storage, held, gates, tick, opened, builder, site,
     locked: () => lockedRows().map(row => row.children[2].children[0].textContent),
     listed: () => $('machines').children.filter(row => row.dataset.origin !== 'locked').map(row => row.children[2]?.dataset?.id),
     kept: () => Object.keys(JSON.parse(storage.get('opxy-site-bundle-keys') ?? '{}')),
@@ -183,6 +183,29 @@ test('unlocks and forgets run one at a time: Forget A while B is unlocking leave
   assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
   assert.deepEqual(page.lastKit().machines.map(m => m.id), ['probe', 'moss']);
   assert.equal(page.kept().length, 1);
+});
+
+test('an unlock or forget still waiting when another collection loads leaves that collection alone', async t => {
+  for (const action of ['unlock', 'forget']) {
+    const page = await bundlePage(t, {bundles: [A()]});
+    await page.tick(() => page.locked().length);
+    if (action === 'forget') await page.unlock('Bundle A', A().file);
+    page.$('bundle-result').textContent = '';
+    page.gates.open = true;
+    const pending = action === 'unlock' ? page.unlock('Bundle A', A().file) : page.forget('Bundle A');
+    await page.tick(() => page.held.open);
+    // Another collection, without bundles, loads while the splice is opened.
+    await page.builder.loadCollection({...page.site, site: undefined, bundles: [],
+      machines: [{...page.site.machines[0], id: 'other', prefix: 'other', name: 'Other'}],
+      objects: [{name: 'other/voice.o', owner: 'other'}, {name: 'sdk/startup.o', owner: null}]});
+    const firmware = page.$('firmware-result').textContent;
+    page.held.open();
+    await pending;
+    assert.deepEqual(page.listed(), ['other'], action);
+    assert.deepEqual(page.locked(), [], action);
+    assert.equal(page.result(), '', action);
+    assert.equal(page.$('firmware-result').textContent, firmware, action);
+  }
 });
 
 test('a bundle made for another site release, or changed since it was listed, stays out', async t => {

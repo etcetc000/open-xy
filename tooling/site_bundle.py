@@ -261,9 +261,40 @@ def first_shared(objects):
     return next((i for i, o in enumerate(objects) if o.get('owner') is None), len(objects))
 
 
+def additive(site, machines, entry, at):
+    """Whether one of a bundle's SDK objects only adds to the site, as builder/site-bundle.mjs spliceBundle requires:
+    a service unit for a service only bundle machines use (every kind or feature that turns it on is one of theirs and
+    no site machine's, and the site has no unit for it), or an arithmetic runtime member defining nothing the site
+    defines; placed among the SDK's objects, after every machine's. A selection of site machines alone then links
+    exactly as before the unlock."""
+    from .runtime import symbols
+    o = entry.get('object') if isinstance(entry, dict) and set(entry) == {'at', 'object'} else None
+    if not (isinstance(o, dict) and o.get('owner', 0) is None and isinstance(o.get('name'), str) and
+            o['name'].startswith('sdk/') and 'extension' not in o and isinstance(o.get('bytes'), str) and
+            isinstance(entry['at'], int) and not isinstance(entry['at'], bool) and entry['at'] >= at and
+            all(x['name'] != o['name'] for x in site['objects'])):
+        return False
+    traits = lambda ms: {t for m in ms for t in [m.get('kind'), *m.get('features', [])]}
+    if o.get('runtime') is True:
+        defined = set(site.get('definitions', {}))
+        for x in site['objects']:
+            defined |= symbols(base64.b64decode(x['bytes']))[0]
+        return 'service' not in o and o['name'].startswith('sdk/runtime/') and             not symbols(base64.b64decode(o['bytes']))[0] & defined
+    users = site.get('profile', {}).get('services', {}).get(o.get('service'))
+    return 'runtime' not in o and isinstance(o.get('service'), str) and isinstance(users, list) and bool(users) and         all(u in traits(machines) and u not in traits(site['machines']) for u in users) and         all(x.get('service') != o['service'] for x in site['objects'])
+
+
 def splice(site, payload):
-    """The site kit with a bundle's machines (its decrypted payload), as builder/core.mjs spliceBundle makes it."""
+    """The site kit with a bundle's machines (its decrypted payload), as builder/site-bundle.mjs spliceBundle makes
+    it, with the same refusals of anything that would change the site's own parts."""
     kit = copy.deepcopy(site)
+    ids = {m['id'] for m in payload['machines']}
+    require(all(x['id'] != m['id'] and x.get('prefix') != m.get('prefix') for m in payload['machines'] for x in kit['machines']),
+            "A bundle machine is already one of this site's machines.")
+    names = {o['name'] for o in kit['objects']}
+    require(all(o.get('owner') in ids and o['name'].startswith(o['owner'] + '/') and o['name'] not in names and
+                not {'service', 'extension', 'runtime'} & set(o) for o in payload['objects']),
+            'Unsupported site bundle objects')
     kit['machines'] = kit['machines'] + payload['machines']
     at = first_shared(kit['objects'])
     kit['objects'] = kit['objects'][:at] + payload['objects'] + kit['objects'][at:]
@@ -271,18 +302,26 @@ def splice(site, payload):
         kit['layoutObjects'] = dict(expanded=(kit.get('layoutObjects') or {}).get('expanded', []) + payload['layoutObjects'])
     if payload.get('l2'):
         require('l2' in kit, 'The bundle carries on-chip loader plans; this site kit has none')
+        require(all(k not in kit['l2'].get(part, {}) for part in ('plans', 'left', 'verdicts')
+                    for k in payload['l2'].get(part, {})), 'Unsupported site bundle plans')
         kit['l2'] = {part: dict(kit['l2'].get(part, {}), **payload['l2'].get(part, {})) for part in ('plans', 'left', 'verdicts')}
     kit['notices'] = kit['notices'] + payload['notices']
-    # The SDK's own additions for these machines: service units and arithmetic runtime members, each at its place in
-    # the combined kit's link order (a selection links them only with a machine using the service, or calling the
-    # member), the stock addresses they name, and the fallbacks for those services' entry points.
-    for entry in payload.get('shared', []):
+    # The SDK's additions for these machines (additive): service units and arithmetic runtime members at their place
+    # in the combined kit's link order, the stock addresses they name, the fallbacks for those services' entry points.
+    shared = payload.get('shared', [])
+    first = first_shared(kit['objects'])
+    require(all(additive(site, payload['machines'], e, first) for e in shared) and
+            all(a['at'] < b['at'] for a, b in zip(shared, shared[1:])), 'Unsupported site bundle objects')
+    for entry in shared:
+        require(entry['at'] <= len(kit['objects']), 'Unsupported site bundle objects')
         kit['objects'].insert(entry['at'], entry['object'])
     if payload.get('definitions'):
+        require(all(k not in kit['definitions'] for k in payload['definitions']), 'Unsupported site bundle definitions')
         kit['definitions'] = dict(kit['definitions'], **payload['definitions'])
     if payload.get('serviceFallbacks'):
         fallbacks = copy.deepcopy(kit.get('serviceFallbacks', {}))
         for service, entries in payload['serviceFallbacks'].items():
+            require(all(k not in fallbacks.get(service, {}) for k in entries), 'Unsupported site bundle fallbacks')
             fallbacks[service] = dict(fallbacks.get(service, {}), **entries)
         kit['serviceFallbacks'] = fallbacks
     return kit
@@ -373,7 +412,7 @@ def unseal(data, unlock):
     require(isinstance(document, dict) and
             set(document) == {'format', 'site', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'} and
             document['format'] == FORMAT and document['cipher'] == CIPHER and
-            document['unlock'].get('kind') == UNLOCK_KIND, 'Unsupported site bundle')
+            isinstance(document['unlock'], dict) and document['unlock'].get('kind') == UNLOCK_KIND, 'Unsupported site bundle')
     public = {k: v for k, v in document.items() if k not in ('iv', 'payload')}
     salt = base64.b64decode(document['unlock']['salt'], validate=True)
     plain = gcm_open(key(unlock, salt), base64.b64decode(document['iv'], validate=True),

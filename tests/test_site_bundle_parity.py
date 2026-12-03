@@ -70,7 +70,7 @@ class SiteBundleParity(unittest.TestCase):
         return folder
 
     def test_a_selection_with_bundle_machines_is_sdk_py_build_of_the_combined_collection(self):
-        # The bundle's machine uses only what the site's collection already builds (seal refuses otherwise).
+        # Without site features (the bundle's machine needs none); seal carries whatever SDK units it adds.
         site_machines = [FIXTURES / 'probesynth', FIXTURES / 'probefx', FIXTURES / 'probesample']
         bundle_machines = [FIXTURES / 'probesources']
         cpu = ROOT / 'extensions/cpu'

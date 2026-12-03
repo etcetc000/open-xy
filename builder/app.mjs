@@ -1227,26 +1227,37 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function unlockBundle(bundle, file) {
     $('bundle-result').textContent = 'Checking ' + file.name + '…';
     return queueBundles(async () => {
+      // A collection loaded during any wait below is left alone: this unlock was for the one before it.
+      const epoch = bundleEpoch;
       try {
-        const key = await Bundles.bundleKey(bundle, await readBounded(file, Bundles.UNLOCK_LIMIT));
-        bundle.payload = await Bundles.openBundle(bundle, key);
-        const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle];
-        useBundledKit(await bundledKit(unlocked), unlocked);
+        const contents = await readBounded(file, Bundles.UNLOCK_LIMIT);
+        if (epoch !== bundleEpoch) return;
+        const key = await Bundles.bundleKey(bundle, contents);
+        if (epoch !== bundleEpoch) return;
+        const payload = await Bundles.openBundle(bundle, key);
+        if (epoch !== bundleEpoch) return;
+        bundle.payload = payload;
+        const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle], value = await bundledKit(unlocked);
+        if (epoch !== bundleEpoch) return;
+        useBundledKit(value, unlocked);
         const kept = Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
         $('bundle-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the list. ` +
           (kept ? 'This browser keeps the unlock; Forget unlock removes it.' : 'This browser cannot keep the unlock: drop the file again after reloading.');
-      } catch (error) { $('bundle-result').textContent = error.message || String(error); }
+      } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
   }
   function forgetBundle(bundle) {
     // The key goes at once, so a reload never reopens the bundle, whatever is still queued.
     Bundles.forgetBundleKey(bundleStorage(), bundle);
     return queueBundles(async () => {
+      const epoch = bundleEpoch;
       try {
         const unlocked = unlockedBundles.filter(b => b !== bundle);
-        useBundledKit(unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource), unlocked);
+        const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
+        if (epoch !== bundleEpoch) return;
+        useBundledKit(value, unlocked);
         $('bundle-result').textContent = bundle.listing.title + ' is locked again. Saved machine numbers are kept.';
-      } catch (error) { $('bundle-result').textContent = error.message || String(error); }
+      } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
   }
   // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept: one whose kept key
@@ -1265,8 +1276,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       }
       if (epoch !== bundleEpoch) return;
       if (opened.length) {
-        try { useBundledKit(await bundledKit(opened), opened); return; }
-        catch (error) { $('bundle-result').textContent = error.message || String(error); }
+        try {
+          const value = await bundledKit(opened);
+          if (epoch !== bundleEpoch) return;
+          useBundledKit(value, opened); return;
+        } catch (error) { if (epoch !== bundleEpoch) return; $('bundle-result').textContent = error.message || String(error); }
       }
       renderMachines(); renderBundles();
     });
@@ -1305,9 +1319,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     catalog = core.decode64(kit.stockCatalog);
     $('notices').textContent = kit.notices;
     $('notices').closest('details').hidden = false;
-    sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(kit.machines[0].id); recalculate();
     // The bundles this site lists, unlocked again where this browser kept the key; a kit listing none fetches nothing.
+    // The previous collection's are gone before the list is drawn, and its unlocks and forgets still waiting stop.
     siteSource = data; siteBundles = []; unlockedBundles = []; ++bundleEpoch;
+    sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(kit.machines[0].id); recalculate();
     $('bundle-result').textContent = ''; renderBundles();
     if ((data.bundles ?? []).length) listBundles(data);
   }

@@ -909,11 +909,12 @@ def site_reserved(path=None):
 
 
 # SDK features a site may build its shared units for though none of its own machines asks (catalog/bundles.json
-# "features"): those an encrypted site bundle's machines use. Each is a declared opt-in whose calls resolve to the
-# link-time stub (kit_absent) in a selection without a machine using it, as they do in a collection with such a
-# machine: kit_controls (OPXY_KIT_CONTROLS, the drum-kit controls' calls in the shared drum units), model_edit
-# (OPXY_MODEL_EDIT, the shared drum editor's call into a kit's model editor) and control_interaction
-# (synth_controls with the last control touched captured). A site that declares none builds as before.
+# "features"): those an encrypted site bundle's machines use. Each is a declared opt-in, and a selection without a
+# machine using it runs as in a collection with such a machine: kit_controls (OPXY_KIT_CONTROLS: the shared drum
+# units' calls into the drum-kit controls resolve to the link-time stub, kit_absent), model_edit (OPXY_MODEL_EDIT:
+# the shared drum editor finds no kit in the empty table of model editors) and control_interaction (synth_controls
+# records the last control touched, which nothing then reads). Every build from the checkout reads the list, so
+# native builds match the site's links. A site that declares none builds as before.
 SITE_FEATURES = ('control_interaction', 'kit_controls', 'model_edit')
 
 
