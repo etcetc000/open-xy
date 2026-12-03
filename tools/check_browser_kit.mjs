@@ -44,14 +44,17 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   let linked;
   try { linked = linkKit(memory.kit, selected, numbering, extensions, settings); }
   catch (error) {
-    // Heap voices with experimental memory: refused before any link, by design.
+    // Heap voices with experimental memory and no units built for it (kit.layoutObjects: kits exported
+    // with heap synths carry them, but a collection with a synth from an earlier pack may not):
+    // refused before any link, by design.
     if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.
     if (error.capacity !== true || memory.suffix || layouts.length !== 2) throw error;
-    let expanded;
-    try { expanded = linkKit(layouts[1].kit, selected, numbering, extensions, settings); }
-    catch (refusal) { if (refusal.heapVoices === true) return; throw refusal; }
+    // The standard objects, laid out in the larger region so that they link: the 4 MiB layout's
+    // own units for a heap synth (memoryKit) keep its voices in module memory, which the standard
+    // build keeps in the stock heap, so GNU must reject what the standard build links.
+    const expanded = linkKit({...kit, profile: layouts[1].kit.profile}, selected, numbering, extensions, settings);
     const inputs = capacityInputs(expanded, layouts[1].kit.profile, kit.profile);
     const excess = expanded.sizes.allocated - moduleBytes(kit.profile);
     let rejection;
