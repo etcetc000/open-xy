@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -208,6 +208,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     if 'experimental_memory' not in profile or not moved:
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
+    offered = hot_code_offered(machines, profile)
     built = {}
     for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
         for m in moved:
@@ -217,8 +219,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
                 obj = child(Path(directory) / memory, name)
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 source = adapter_source(obj.parent, m, step, sweep, services, memory)
-                compile_cxx(gcc['cxx'], tools['as'], str(source), obj, includes(m), own_unit_defines(m))
-                obj.write_bytes(normalize_object(read(obj)))
+                compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+                obj.write_bytes(finish_machine_object(read(obj), m, step))
                 require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
                 if memory == voice_heap.STANDARD:
                     require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
@@ -254,6 +256,7 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)
     rom_float.check_profile(profile)
@@ -263,6 +266,10 @@ def configuration(entries=None, layout=None, memory=STANDARD):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
+    # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
+    require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
+            'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
+            'fast_memory moves where stock keeps it')
     # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
     # collection then offers it, hot_code_offered).
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
@@ -389,6 +396,29 @@ def own_unit_defines(m):
     player that reads its track instrument (adapters.player_instrument: one declaring
     resources.trackInstrument, or SDK 1.25 to 1.30), Controls.instrument; none otherwise."""
     return (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
+
+
+def compile_machine_cxx(gcc, tools, m, source, obj, offered):
+    """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
+    its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
+    one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
+    and layout_objects both compile machine units with it, so the 4 MiB layout's rebuild for standard memory
+    gives back the native build's object. Returns compile_cxx's result."""
+    return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+                       (hot_functions(m) or ()) if offered else None)
+
+
+def finish_machine_object(data, m, step):
+    """A machine unit's compiled object as every build keeps it: normalized (normalize_object), and for a
+    romFloat machine's compiled units with the ROM's entries as the targets of its float operations and maths
+    functions (rom_float.rename_imports): every object of it, audio code included, so its audio follows the
+    ROM's results (docs/api.md#rom-float, which states how they differ from a host's). Its native routines
+    keep libgcc's helpers and have no maths functions: nothing checks that they leave the argument area the
+    ROM's functions write. compile_collection and layout_objects both finish machine objects with it."""
+    data = normalize_object(data)
+    if rom_float.declares(m.definition) and not step.startswith('native:'):
+        data = rom_float.rename_imports(data)
+    return data
 
 
 def sdk_defines(machines):
@@ -794,9 +824,9 @@ def object_services(machines, profile=None):
 
 def data_symbols(profile, services):
     """The profile's data symbols (`data_symbols`): the names SDK code reads stock data through, defined in
-    every link at stock's address, so an object naming one is the same in every build. A capability that moves
-    stock data defines them where it moved it (builder/core.mjs dataSymbols)."""
-    return {name: int(address, 16) for name, address in profile.get('data_symbols', {}).items()}
+    every link, at stock's address, or where the fast_memory capability moves its blocks when `services` has it
+    (tooling/data_moves.py symbols, builder/core.mjs dataSymbols). An object naming one is the same in every build."""
+    return data_moves.symbols(profile, services)
 
 
 def runtime_objects(directory, gcc, units, definitions):
@@ -961,7 +991,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                                                 master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
-    # The data symbols SDK code names stock data through (data_symbols): every link defines them.
+    # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
+    # addresses or where fast_memory moves them.
     definitions = {**definitions, **absent_numbers(absent), **data_symbols(profile, used)}
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
@@ -1238,12 +1269,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
 
-    def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else own_unit_defines(m)
+    def cxx(source, obj, m):
         # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
-        hot = None if m is None or not offered else (hot_functions(m) or ())
-        found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
-        if hot:
+        found = compile_machine_cxx(gcc, tools, m, source, obj, offered)
+        if offered and hot_functions(m):
             names, functions = hot_found.setdefault(m.id, (set(), set()))
             names.update(found[0])
             functions.update(found[1])
@@ -1278,14 +1307,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
-        data = normalize_object(read(obj))
-        # A romFloat machine's compiled float operations and maths functions call the ROM's
-        # entries: every object of it, audio code included, so its audio follows the ROM's results
-        # (docs/api.md#rom-float, which states how they differ from a host's). Its native routines keep libgcc's helpers and have no maths functions: nothing
-        # checks that they leave the argument area the ROM's functions write.
-        if m is not None and rom_float.declares(m.definition) and not step.startswith('native:'):
-            data = rom_float.rename_imports(data)
-        obj.write_bytes(data)
+        obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
         if offered and hot_functions(m) is not None:

@@ -3,7 +3,8 @@ with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
 (CPU_CAPABILITIES: the ones extensions/cpu names and the deprecated idle) add: their registry entries (profiles/extensions.json), their firmware profile services and
-edits (profiles/opxy-1.2.1.json), the SDK units of their services and the sources a unit capability chooses, the
+edits (profiles/opxy-1.2.1.json; for fast_memory also its data_moves, but not the data symbols every build
+defines), the SDK units of their services and the sources a unit capability chooses, the
 template placeholders their code generation fills (@IDLE_*@), the places tooling/native.py names them
 (UNIT_SOURCES, the load governor's and the on-chip loader's profile checks) and the on-chip loader's entry in the
 shared background-service site (audio_tick). Each removal must find what it removes, so a change to the
@@ -52,7 +53,8 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
 # (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
 CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                    'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide')
+                    'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide',
+                    'fast_memory')
 # The capabilities a collection selects with a settings extension of its own: not in extensions/cpu.
 OUTSIDE_CPU_EXTENSION = ('idle',)
 
@@ -95,6 +97,11 @@ def without_capabilities(root, target):
         if names & set(p.get('symbols', {})):
             p['symbols'] = {s: v for s, v in p['symbols'].items() if s not in names}
             profile['services'][p['service']] = [u for u in profile['services'][p['service']] if u not in names]
+    if 'fast_memory' in names:
+        # Its blocks. The data symbols stay: every build defines them, at stock's addresses without it
+        # (tooling/data_moves.py).
+        if not profile.pop('data_moves', None):
+            raise AssertionError('without_capabilities: the profile has no data_moves')
     profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # The copy's reviewed digest is its own profile's (tooling/pipeline.py reads it from builder/core.mjs).
     core = target / 'builder/core.mjs'

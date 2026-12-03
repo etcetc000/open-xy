@@ -369,6 +369,21 @@ class Pin(unittest.TestCase):
             self.pin(H(0x4e11) + bytes(6) + H(0, 0, 0x0010, 0), H(0x4d19) + bytes(6) + H(0, 0, 0x0010, 0),
                      dict(edit, address=hex(self.site)))
 
+    def test_a_data_move_of_one_whole_instruction_is_taken(self):
+        # fast_memory's move (tooling/data_moves.py): the address immediate of one 8-byte load, here its first
+        # site's, P1 = 84ca9e24 becoming P1 = 11905e24, then NOP, RTS.
+        H = lambda *h: struct.pack('<%dH' % len(h), *h)
+        before, after = bytes.fromhex('09daca84249e0000'), bytes.fromhex('09da9011245e0000')
+        stock_code, built_code = bytes(8) + before + H(0, 0x0010), bytes(8) + after + H(0, 0x0010)
+        edit = dict(kind='move', service='fast_memory', move='mix_buses', address=hex(self.site + 8), length=8,
+                    before=before.hex(), after=after.hex(), name='m')
+        pinned, report = self.pin(stock_code, built_code, edit)
+        self.assertEqual(pinned['regions'][0]['sha256'], hashlib.sha256(built_code).hexdigest())
+        self.assertEqual([a['kind'] for a in pinned['regions'][0]['absorbed']], ['move'])
+        self.assertEqual(report, [dict(entry=hex(self.site), changed_bytes=3, edits=1)])
+        with self.assertRaisesRegex(ValueError, 'in an entry window'):
+            self.pin(before + bytes(8) + H(0, 0x0010), after + bytes(8) + H(0, 0x0010), dict(edit, address=hex(self.site)))
+
     def test_a_byte_no_edit_explains_is_refused(self):
         H = lambda *h: struct.pack('<%dH' % len(h), *h)
         stock_code = bytes(8) + H(0x4e11, 0, 0x0010, 0)
@@ -500,6 +515,21 @@ def smoother_plan(stock):
                          'stock_sha256': hashlib.sha256(view.read(SMOOTHER, end - SMOOTHER)).hexdigest()}]}
 
 
+# A routine of stock's audio loop (8d50f144..8d50f1ca, once a block) whose code names fast_memory's engine block at
+# six sites: a region of it holds six of the capability's moves.
+MOVE_REGION = (0x8d50f144, 0x8d50f1ca)
+
+
+def move_plan(stock):
+    """smoother_plan with a second region, MOVE_REGION, made here from the stock OS."""
+    plan = smoother_plan(stock)
+    view = l1_decode.View(stock, ldr)
+    entry, end = MOVE_REGION
+    plan['regions'].append({'entry': hex(entry), 'end': hex(end), 'subs': [],
+                            'stock_sha256': hashlib.sha256(view.read(entry, end - entry)).hexdigest()})
+    return plan
+
+
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class Build(unittest.TestCase):
@@ -599,6 +629,102 @@ class Build(unittest.TestCase):
         catalog = next(native.STOCK_CONTENT.glob('*_factory.json'))   # the repository's copy of stock's catalog
         native.verification(stock_os().read_bytes(), catalog.read_bytes(), on,
                             toolchain() / 'bin', toolchain(), require_record=False)
+
+    def test_with_fast_memory_each_alone_and_together(self):
+        # fast_memory's data moves and hot_code's step meet in the stock image (the step pins its regions to the
+        # build's edits, moves included, and adds its record beside the moves' fills). Each alone, both together,
+        # and hot_code off beside fast_memory, which leaves fast_memory's image byte for byte. The plan's second region
+        # holds six move sites: with fast_memory the step takes them as the build's fixed bytes and the clone keeps
+        # the moved addresses; without it the same region is stock's.
+        from tooling import data_moves
+        plan = move_plan(stock_os().read_bytes())
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
+                    pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], {'hot_code': 0}),
+                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 1}, plan),
+                    pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], {'hot_code': 1}, plan)]
+            moved, moved_off, hot, both = (job.result() for job in jobs)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((moved_off / name).read_bytes(), (moved / name).read_bytes(), name)
+        self.assertFalse((moved_off / 'analysis/hot-code.json').exists())
+        moves = data_moves.edits(config())
+        fills = data_moves.fill_records(config())
+        for package, with_moves in ((moved, True), (hot, False), (both, True)):
+            image = (package / 'candidate/os.ldr').read_bytes()
+            view = l1_decode.View(image, ldr)
+            with self.subTest(package=package.parent.name):
+                self.assertEqual([view.read(int(p['address'], 16), 8).hex() for p in moves],
+                                 [p['after' if with_moves else 'before'] for p in moves])
+                added = [(r['target'], r['count']) for r in ldr(image) if r['fill'] and (r['target'], r['count']) in fills]
+                self.assertEqual(added, fills if with_moves else [])
+        for package in (hot, both):
+            record = json.loads((package / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+            self.assertEqual(record['verification']['checks'], 'all passed')
+            self.assertEqual(record['verification']['regions'], 2)
+            sites = [p for p in moves if MOVE_REGION[0] <= int(p['address'], 16) < MOVE_REGION[1]]
+            self.assertEqual(len(sites), 6)
+            absorbed = [a for a in record['pinned']['regions'][1]['absorbed'] if a['kind'] == 'move']
+            self.assertEqual(sorted(int(a['at'], 16) for a in absorbed),
+                             sorted(int(p['address'], 16) for p in sites) if package is both else [])
+            # The clone in L1 holds each site's instruction as the build left it: moved with fast_memory.
+            clone = int(record['report']['regions'][1]['clone'], 16)
+            view = l1_decode.View((package / 'candidate/os.ldr').read_bytes(), ldr)
+            for p in sites:
+                at = clone + int(p['address'], 16) - MOVE_REGION[0]
+                self.assertEqual(view.read(at, 8).hex(), p['after' if package is both else 'before'], hex(at))
+        # Together, the step places the regions where it places them alone; only the move region's bytes (its
+        # sha256 of the build's bytes) differ, by the moves.
+        alone, together = (json.loads((p / 'analysis/hot-code.json').read_text(encoding='utf-8'))['report']
+                           for p in (hot, both))
+        drop = lambda regions: [{k: v for k, v in r.items() if k != 'sha256'} for r in regions]
+        self.assertEqual(drop(together['regions']), drop(alone['regions']))
+        self.assertEqual([a['sha256'] == b['sha256'] for a, b in zip(alone['regions'], together['regions'])],
+                         [True, False])
+
+    def test_with_the_on_chip_loader_fast_memory_each_alone_and_together(self):
+        # fast_memory and l2_loader share no stock site and no memory: the moves are in stock's audio code and its
+        # blocks go to L1 data bank B; the loader's edits are its ring sites and hooks, its ring goes to the module
+        # reservation's top and its arena is on-chip L2. They meet in one data symbol: the loader reads stock's voice
+        # wrappers (stock_voice_wrappers), which are in fast_memory's engine block, so with both the loader reads them
+        # where the move puts them. Each alone, both, and the loader at 0 beside fast_memory (fast_memory's image).
+        from tooling import data_moves, l2_loader
+        profile = config()
+        moves = data_moves.edits(profile)
+        loader_edits = [p for p in profile['patches'] if p.get('service') in (l2_loader.SERVICE, l2_loader.WIDE_SERVICE)]
+        spans = lambda edits: {a for p in edits for a in range(int(p['address'], 16), int(p['address'], 16) + p['length'])}
+        self.assertTrue(loader_edits)
+        self.assertFalse(spans(moves) & spans(loader_edits))
+        bank_b = [(b.to, b.to + b.end - b.start) for b in data_moves.enabled(profile)]
+        theirs = [*l2_loader.arena(True), (l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)]
+        self.assertFalse([(a, b) for a in bank_b for b in theirs if a[0] < b[1] and b[0] < a[1]])
+        caps = ['load_governor', 'fast_memory', 'l2_loader']
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
+                    pool.submit(self.build, caps, {'l2_loader': 0}),
+                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
+                    pool.submit(self.build, caps, {'l2_loader': 1})]
+            moved, moved_off, loader, both = (job.result() for job in jobs)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((moved_off / name).read_bytes(), (moved / name).read_bytes(), name)
+        report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+        self.assertNotIn('l2_loader', report(moved_off))
+        self.assertEqual(sorted(b['owner'] for b in report(both)['l2_loader']['blobs']),
+                         sorted(b['owner'] for b in report(loader)['l2_loader']['blobs']))
+        self.assertTrue(report(both)['l2_loader']['blobs'])
+        fills = data_moves.fill_records(profile)
+        wrappers = data_moves.SYMBOLS['stock_voice_wrappers']
+        for package, with_moves in ((moved, True), (loader, False), (both, True)):
+            image = (package / 'candidate/os.ldr').read_bytes()
+            view = l1_decode.View(image, ldr)
+            with self.subTest(package=package.parent.name):
+                self.assertEqual([view.read(int(p['address'], 16), 8).hex() for p in moves],
+                                 [p['after' if with_moves else 'before'] for p in moves])
+                self.assertEqual([(r['target'], r['count']) for r in ldr(image) if r['fill'] and
+                                  (r['target'], r['count']) in fills], fills if with_moves else [])
+                _data, _sections, symbols = off_path_code.read_elf(package / 'analysis/module.elf')
+                value = {s['name']: s['value'] for s in symbols}.get('stock_voice_wrappers')
+                if package is not moved:   # only the loader names it
+                    self.assertEqual(value, data_moves.ENGINE_STATE.moved(wrappers) if with_moves else wrappers)
 
 
     def test_with_the_on_chip_loader_each_works_alone_and_together(self):

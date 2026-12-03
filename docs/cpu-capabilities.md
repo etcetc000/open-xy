@@ -31,9 +31,9 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects nine:
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects ten:
 `boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
-`fast_helpers`, `hot_code`, `l2_loader` and `l2_wide`, the last four at their setting 0, off. It does not select
+`fast_helpers`, `hot_code`, `l2_loader` and `l2_wide`, the last four at their setting 0, off, and `fast_memory`. It does not select
 `idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
 same fast helpers and on-chip L2 settings and profiling. A collection that wants only some of the
@@ -58,6 +58,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `hot_code` (a setting, 0 off or 1 on; default 0) | none in the profile: at 1 a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
 | `l2_loader` (setting 1 only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
 | `l2_wide` (setting 1 only, with `l2_loader`) | four 8-byte entries of stock's page tables (`840af328`, `840af330`, `840af3a8`, `840af3b0`): the boot ROM as one 1 MB page, L2 `08040000`..`08080000` as a 256 KB page ([below](#l2_wide)) | none: the `l2_loader` unit compiled with its second range |
+| `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records | none |
 
 ## Budgets
 
@@ -82,6 +83,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
 | `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | about 11 KB (code and its records: 2,268 of records for five blobs; re-measured at the next full check); RAM 2,816 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
 | `l2_wide` | nothing: the loader's second range | not measured | a 4-byte larger loader state, its check and 8 more bytes of records; 256 KB of L2 above stock's, which stock does not use |
+| `fast_memory` | nothing of its own: stock's audio loop reads and writes its buses and engine state in L1 instead of through the data cache | none measured: the Functional-Sim has no cache, so it cannot show the saving; on a device it is not measured either ([fast_memory](#fast_memory)) | 0; RAM none in the module, 8,868 bytes of L1 data bank B |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 | `hot_code` | the plan's stock regions, from L1 code memory instead of through the code cache; stock Drumline's synthesis from DDR | the Functional-Sim has no cache, so it cannot show the gain: a few cycles more a block there (the entry jumps and bridges). On a device: not measured ([hot_code](#hot_code)) | 0; 12,304 bytes of the reservation's free tail for Drumline's code |
 
@@ -458,6 +460,83 @@ in a window, and a register check that refuses a helper which changes a
 callee-saved register. A link test shows a build at 0 links the plain objects and
 one at 1 the fast ones, with the sizes above.
 
+## fast_memory
+
+What it changes in stock ([Data moves](abi-1.2.1.md#data-moves)): two blocks of stock audio
+data move from cached DDR into L1 data bank B, which stock leaves unused above its own tables:
+the mix, send and master buses (`mix_buses`, 4,508 bytes) and the engine, tape and track state
+(`engine_state`, 4,360 bytes), 8,868 bytes in all. 193 audited stock instructions change only
+their address immediate (`tooling/data_moves.py`); the loader gains one zero-fill record per
+block after the module, so the new ranges are zero before any code runs, as stock's BSS fill
+left the old ones.
+
+SDK code names an address in either block through link-time data symbols
+(`sdk/platform/opxy-1.2.1/stock.hpp`; the firmware profile's `data_symbols`): every
+link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
+the same objects serve both, and the builder places them per selection as `sdk.py build`
+does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses
+`idle` together with `fast_memory`.
+
+Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
+symbols hold stock's addresses, and the capability links no code of its own. Proven in two
+parts: `tests/off_path_code.py` builds every test collection selecting no CPU capability and
+the same checkout with the capabilities taken out, and requires the same bytes; and
+`tests/test_cpu_capabilities.py` (`Switches`, `DataLayout`) shows that leaving `fast_memory`
+out of a selection applies none of its edits or fills and defines the data symbols at stock's
+addresses, as a build without the extension does.
+
+The data symbols are how the SDK reads this stock data in every build, with or without the
+capability. Introducing them changed code against the SDK before them, once and for all
+builds, in two places. The benchmark passes the engine through `stock_audio_engine`, which
+changes its register choice and order slightly; it is a diagnostic only the benchmark command
+runs. And a sample engine's render, which inlines `audio_bpm_x10` and now reads the tempo
+through `stock_audio_tempo`. Knowing that the symbol is not the voice's stack, the compiler
+zeroes the voice's parameter block from one word higher (60 bytes, not 64). The audio is
+bit-identical: the skipped word is the tempo the block holds, and on every path both versions
+store it before anything reads it (the computed BPM in range, 0 out of range), so every
+register and memory word is equal from that store on. Shown by reading the linked code, not
+by running it. Every other object links to the same bytes as before.
+
+The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
+1.2.1: no loader record writes it and no stock instruction or data word forms an address in
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 948
+bytes stay free: 508 below `mix_buses`, 92 between the blocks and 348 above. That is a static reading of the image: an address
+stock computes at run time could still reach it, and nothing in this repository has watched
+that range on a device.
+
+What it saves: the audio loop's bus and state accesses no longer miss the 16 KB data cache,
+and the lines they held are free for other data. **Not measured**: the Functional-Sim has no
+cache, so the saving is device-only, and no device benchmark from this repository has run
+with it.
+
+What it costs: no cycles and no module bytes of its own; 8,868 bytes of bank B, which nothing else in the SDK uses. A project whose audio data already stays in
+the cache gains nothing and pays only that memory.
+
+What it risks, bluntly: any reference to a moved address the audit missed reads or writes
+the old, unused range (the scan found none in stock; SDK source is checked for literal
+addresses in the blocks, a heuristic for the forms its docstring lists); a later stock patch
+site inside a moved instruction conflicts (the profile check refuses overlaps); and the
+static proof of free memory above. A mistake shows only on a device: a wrong mix or a halt.
+
+Tests: `test_data_moves.py`: each edit against its audited form and block, the blocks' layout
+and place, the data symbols with and without the capability, altered edits, records and
+symbols refused, and, with a stock OS image, every constant into the blocks being an audited
+site and nothing addressing the free range. `test_cpu_capabilities.py`: the fills follow the
+service, the link's data symbols follow the selection, idle is refused beside it.
+`test_browser_kit.mjs`: the builder places the symbols, adds the fills and recovers the
+selection from such an image.
+
+With `hot_code`: the two work together. The step takes a move inside a region as fixed bytes of
+the build (the clone keeps the moved address), adds its record beside the moves' fills, and
+leaves every move as it is; `hot_code` at 0 beside it leaves `fast_memory`'s image byte for byte.
+`tests/test_hot_code.py` builds each alone, both, and `hot_code` at 0 with `fast_memory`; its plan has a region
+holding six move sites, and `tests/test_browser_kit_export.py` builds that in the builder as `sdk.py build` does.
+
+With `l2_loader`: no shared stock site and no shared memory (the moves' blocks go to L1 data bank B; the loader's
+ring to the module reservation's top, its arena to on-chip L2). The loader reads stock's voice wrappers, which are
+in `engine_state`, through the data symbol `stock_voice_wrappers`, so with both it reads them where the move puts
+them. `tests/test_hot_code.py` builds each alone, both, and the loader at 0 beside `fast_memory`.
+
 ## pitch_constants
 
 What it changes in stock: stock's note-to-pitch routine (`8d5c09d6`), which stock's
@@ -558,7 +637,7 @@ cache lines it saves per byte. No plan is in this repository.
 Checks, each of which stops the build (`tooling/hot_code.py`, `tooling/l1_decode.py`):
 - the plan's regions hold stock's bytes, but for the build's own edits: a hook (one branch or call of the region,
   to its SDK function), or fixed bytes that are whole instructions (`load_governor`'s edits in the governor
-  routines), never in an entry's 8 bytes;
+  routines, `fast_memory`'s address immediates), never in an entry's 8 bytes;
 - every instruction reachable in a region decodes, none is PC-dependent (PC-relative indirect jumps, loop-register
   writes, return-address reads, returns from interrupts, exceptions, unknown encodings), no conditional branch or
   hardware loop leaves it, and it names no address of its own code;

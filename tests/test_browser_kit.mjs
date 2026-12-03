@@ -128,6 +128,36 @@ test('a settings extension links no code, applies only its capability edits and 
   assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, off, stock)), {stock, selected:['a'], extensions:[], memory:'standard'});
 });
 
+test('a data-move capability places the data symbols, adds its fills and is recovered from them', async () => {
+  // As fast_memory (tooling/data_moves.py): move edits at stock sites, a zero fill per block after the
+  // module, and the data symbols at the moved place, all only with the capability's service.
+  const {kit, stock} = await profilingFixture();
+  const before = Buffer.from(stock.subarray(56, 64)).toString('hex');
+  kit.profile.services = {...kit.profile.services, fast:['fast']};
+  kit.profile.patches.push({kind:'move', service:'fast', move:'block', address:0x1018, file_offset:56, length:8,
+    before, after:'09da004008300000'});
+  kit.profile.data_moves = [{name:'block', address:'0x3000', to:'0x4000', bytes:16, service:'fast'}];
+  kit.profile.data_symbols = {block_word:'0x3008', elsewhere:'0x5000'};
+  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast'], linked:false}];
+  const on = linkKit(kit, ['a'], null, ['faster']), off = linkKit(kit, ['a'], null, []);
+  assert.deepEqual([on.definitions.block_word, on.definitions.elsewhere], [0x4008, 0x5000]);
+  assert.deepEqual([off.definitions.block_word, off.definitions.elsewhere], [0x3008, 0x5000]);
+  const moved = await patchFirmware(kit, on, stock), plain = await patchFirmware(kit, off, stock);
+  const records = readLdr(moved);
+  assert.equal(records.length, readLdr(stock).length + 2);  // the module and one fill
+  assert.deepEqual([records.at(-2).fill, records.at(-2).target, records.at(-2).count, records.at(-2).argument],
+    [true, 0x4000, 16, 0]);
+  assert.equal(readLdr(plain).length, readLdr(stock).length + 1);
+  assert.equal(Buffer.from(moved.subarray(56, 64)).toString('hex'), '09da004008300000');
+  assert.deepEqual(await recoverFirmware(kit, moved), {stock, selected:['a'], extensions:['faster'], memory:'standard'});
+  assert.deepEqual(await recoverFirmware(kit, plain), {stock, selected:['a'], extensions:[], memory:'standard'});
+  // Fills that are not this profile's are not an open-xy OS made from it.
+  const altered = moved.slice(), at = records.at(-2).offset;
+  new DataView(altered.buffer).setUint32(at + 4, 0x4010, true);
+  altered[at + 2] = 0; altered[at + 2] = altered.subarray(at, at + 16).reduce((a, b) => a ^ b, 0);
+  await assert.rejects(recoverFirmware(kit, altered), /Only OP–XY OS 1.2.1 is supported/);
+});
+
 // A helper object as a unit capability's sources make them (tooling.native UNIT_SOURCES): the fixture
 // ELF defining `helpr` with its four code bytes.
 function helper(code) { const bytes = elf(); bytes.set(Buffer.from('helpr'), 89); bytes.set(code, 52); return bytes; }

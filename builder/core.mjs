@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '41d38f8f92e567276e09c1bed3ee70998b24b830afe3201c302c6f5443fc09f6';
+export const PROFILE_SHA256 = '5d05919e5c1e278876a594d7ad20200ee1d863f55461c2a337e0d026cd4d836d';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -871,7 +871,7 @@ export async function openKit(kit) {
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
 // whose edits are fixed bytes, at least one of them not stock's when it has no hooks (image edits,
-// load_governor's and pitch_constants' included); one whose hooks enter its own service's SDK
+// load_governor's and pitch_constants' included, and fast_memory's data moves); one whose hooks enter its own service's SDK
 // objects, which the kit holds (block_trims, output_slack); or one with no edit that chooses its
 // SDK units' sources (fast_helpers: kit.unitSources). A capability that changes every machine's
 // generated code (idle) has none of its objects in a kit, whose export refuses it: never carried.
@@ -882,7 +882,7 @@ function carriedCapability(kit, c) {
   const edits = kit.profile.patches.filter(edit => edit.service === c);
   // A step capability (hot_code) has no edits: the builder runs its step (builder/hot_code.mjs).
   if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c) || STEP_CAPABILITIES.includes(c) && kit.profile[c] !== undefined;
-  if (!edits.every(edit => ['limit', 'hook'].includes(edit.kind))) return false;
+  if (!edits.every(edit => ['limit', 'hook', 'move'].includes(edit.kind))) return false;
   return edits.some(edit => edit.kind === 'hook') ? kit.objects.some(o => o.service === c)
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
 }
@@ -1031,6 +1031,8 @@ export function dataSymbols(profile, services) {
     return [name, m ? address - Number(m.address) + Number(m.to) : address];
   }));
 }
+// The loader zero-fill records a build's data moves add after its module (tooling.data_moves.build_fills).
+const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => services.has(m.service));
 
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
@@ -1623,8 +1625,8 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
       covering[0].offset + 16 + site - covering[0].target === offset &&
       equal(stock.subarray(offset, offset + before.length), before), 'Patch preimage/mapping mismatch');
     let after;
-    // A service's hooks, text edits (the MTP allowlist) and limit edits (long samples) apply only with it.
-    check(edit.service === undefined || (['hook', 'text', 'limit'].includes(edit.kind) && Object.hasOwn(p.services ?? {}, edit.service)),
+    // A service's hooks, text edits (the MTP allowlist), limit edits (long samples) and data moves apply only with it.
+    check(edit.service === undefined || (['hook', 'text', 'limit', 'move'].includes(edit.kind) && Object.hasOwn(p.services ?? {}, edit.service)),
       'Undeclared service: ' + edit.service);
     check(edit.profiling === undefined || (edit.profiling === false && edit.kind === 'hook'),
       'Invalid profiling hook');
@@ -1636,7 +1638,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
       check(destination >= low && destination < low + linked.module.length, 'Hook destination outside module');
       after = redirect(edit, destination);
     } else {
-      check(['heap', 'table', 'limit', 'text'].includes(edit.kind), 'Unknown edit kind');
+      check(['heap', 'table', 'limit', 'text', 'move'].includes(edit.kind), 'Unknown edit kind');
       // A setting edit writes the reviewed bytes of its chosen value (tooling.extensions.capabilities).
       check(!edit.choices || values[edit.setting] === undefined || Object.hasOwn(edit.choices, String(values[edit.setting])),
         'Setting outside its range: ' + edit.setting);
@@ -1650,11 +1652,15 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
     applied.push({...edit, before: hex(before), after: hex(after)});
   }
   const at = final.offset;
-  const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, patched.subarray(at)]);
+  // Each data move zero-fills its new range after the module, with its service (tooling/firmware.py assemble).
+  const fills = join(dataFills(p, linked.services).map(m => header(0x104, Number(m.to), m.bytes, 0)));
+  const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, fills,
+    patched.subarray(at)]);
   candidate.set(header(0x5004, first.target, 0, candidate.length - 16));
   const result = readLdr(candidate);
-  check(result.length === blocks.length + 1 && equal(candidate.subarray(-16), stock.subarray(-16)), 'Loader entry changed');
-  const restored = join([candidate.subarray(0, at), candidate.subarray(at + 16 + linked.module.length)]);
+  check(result.length === blocks.length + 1 + fills.length / 16 && equal(candidate.subarray(-16), stock.subarray(-16)),
+    'Loader entry changed');
+  const restored = join([candidate.subarray(0, at), candidate.subarray(at + 16 + linked.module.length + fills.length)]);
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
@@ -1799,19 +1805,25 @@ export async function recoverFirmware(kit, input, layout = null) {
       stepped = true;
     }
   }
-  const blocks = readLdr(input), first = blocks[0], module = blocks.at(-2), final = blocks.at(-1);
-  check(blocks.length === p.stock_records + 1 && first.count === 0 &&
+  // Data-move zero fills follow the module: none, or every one of this profile's (patchFirmware).
+  const blocks = readLdr(input), moves = (p.data_moves ?? []).length && blocks.length === p.stock_records + 1 +
+    p.data_moves.length ? p.data_moves.length : 0;
+  const first = blocks[0], module = blocks.at(-2 - moves), final = blocks.at(-1);
+  check(blocks.length === p.stock_records + 1 + moves && first.count === 0 &&
+    blocks.slice(-1 - moves, -1).every((b, i) => b.fill && b.argument === 0 && b.target === Number(p.data_moves[i].to) &&
+      b.count === p.data_moves[i].bytes && b.offset === module.offset + 16 + module.count + 16 * i) &&
     (first.code & 0xffff) === 0x5004 && first.argument === input.length - 16 &&
     final.count === 0 && (final.code & 0xffff) === 0x8004 &&
     module.offset === p.stock_bytes - 16 && (module.code & 0xffff) === 4 &&
-    module.argument === 0 && module.count > 0 && input.length === p.stock_bytes + 16 + module.count, UNSUPPORTED);
+    module.argument === 0 && module.count > 0 && input.length === p.stock_bytes + 16 * (1 + moves) + module.count,
+    UNSUPPORTED);
   const stock = join([input.subarray(0, module.offset), input.subarray(final.offset)]);
   stock.set(header(0x5004, first.target, 0, stock.length - 16));
   // Every released profile's edits are among these (tests/test_profile_parity.py).
   for (const edit of p.patches) stock.set(unhex(edit.before), Number(edit.file_offset));
   check(await sha256(stock) === p.stock_sha256,
     'Only OP–XY OS 1.2.1 is supported. This open-xy OS was not made from OS 1.2.1. ' + UPDATE);
-  const payload = input.subarray(module.offset + 16, final.offset);
+  const payload = input.subarray(module.offset + 16, module.offset + 16 + module.count);  // not the fills after it
   // Each memory layout loads its module at its own base; the experimental larger
   // one is reported even when its selection cannot be rebuilt.
   // Its heap edits must write that layout's heap size, as patchFirmware does.
