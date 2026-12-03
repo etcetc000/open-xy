@@ -488,11 +488,17 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- checked machine selections fit with extensions off. The check compares each optional
-  extension choice against GNU ld, including symbols and BSS for choices that fit,
-  and capacity rejection for choices that exceed the selected memory layout.
+- checked machine selections fit with extensions off. The check compares links
+  against GNU ld, including symbols and BSS for choices that fit, and capacity
+  rejection for choices that exceed the selected memory layout, in both memory
+  layouts. The linked machines are linked with every extension choice. Every
+  other selection is linked with no extension, each extension alone and each
+  largest choice.
   A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it;
+  the largest extension choice that holds it. Links run one per CPU at once (by
+  default at most 16) and firmware checks in at most 8 workers, since each holds
+  the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
+  firmware workers up to 8;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {capacityInputs, requireCapacityRejection, settingChecks} from '../tools/browser_link_reference.mjs';
+import {capacityInputs, requireCapacityRejection, settingChecks, checkedChoices, inPool, releaseJobs, run} from '../tools/browser_link_reference.mjs';
 
 function rejection(excess=12) {
   return {status:1, signal:null, stdout:Buffer.alloc(0), stderr:Buffer.from(
@@ -40,4 +40,54 @@ test('hot_code 1 is checked only for a kit that carries a hot-code plan', () => 
   // An extension already at 1 adds no further hot_code check.
   const on = {...kit, hotCode: {regions: []}, extensions: [{...kit.extensions[0], settings: {hot_code: {value: 1}}}]};
   assert.deepEqual(values(settingChecks(on)), []);
+});
+
+test('the release check links every extension choice only with the linked selection', () => {
+  // replace shares capture's claim, so no choice holds both: the largest choices are observer+capture and observer+replace.
+  const kit = {extensions: [{id:'observer', claims:[]}, {id:'capture', claims:['record_double_tap']}, {id:'replace', claims:['record_double_tap']}]};
+  const named = ({all, checked}) => checked.map(i => all[i].join('+'));
+  assert.deepEqual(named(checkedChoices(kit)), ['', 'observer', 'capture', 'observer+capture', 'replace', 'observer+replace']);
+  const every = checkedChoices(kit, true);
+  assert.deepEqual(every.checked, [...every.all.keys()]);
+  // Without conflicts each extension adds one link per selection, not twice as many.
+  const many = {extensions: Array.from({length: 9}, (_, i) => ({id: 'e' + i, claims: []}))};
+  assert.deepEqual(named(checkedChoices(many)), ['', ...many.extensions.map(e => e.id), many.extensions.map(e => e.id).join('+')]);
+  assert.equal(checkedChoices(many, true).checked.length, 512);
+  assert.deepEqual(named(checkedChoices({})), ['']);
+});
+
+test('the release check runs its links side by side, in order, and stops at the first failure', async () => {
+  let running = 0, most = 0;
+  const task = (value, fail) => async () => {
+    most = Math.max(most, ++running);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    running--;
+    if (fail) throw new Error('link ' + value);
+    return value;
+  };
+  assert.deepEqual(await inPool([3, 1, 2, 5, 4].map(v => task(v)), 2), [3, 1, 2, 5, 4]);
+  assert.equal(most, 2);
+  assert.deepEqual(await inPool([], 4), []);
+  const started = [];
+  const tasks = Array.from({length: 20}, (_, i) => async () => { started.push(i); return task(i, i === 1)(); });
+  await assert.rejects(inPool(tasks, 2), /link 1/);
+  assert.ok(started.length < 20, 'kept starting links after a failure');
+  assert.equal(releaseJobs({OPXY_RELEASE_JOBS: '3'}), 3);
+  assert.ok(releaseJobs({}) >= 1);
+  assert.equal(releaseJobs({}, 1), 1);
+  assert.equal(releaseJobs({OPXY_RELEASE_JOBS: '12'}, 1), 12);
+  for (const jobs of ['0', 'two', '-1']) assert.throws(() => releaseJobs({OPXY_RELEASE_JOBS: jobs}), /OPXY_RELEASE_JOBS/);
+});
+
+test('a failed tool reports its status and output as requireCapacityRejection reads them', async () => {
+  await run(process.execPath, ['-e', '']);
+  const error = await run(process.execPath, ['-e', 'process.stderr.write("ld: no"); process.exit(1)']).then(() => null, e => e);
+  assert.equal(error.status, 1);
+  assert.equal(error.signal, null);
+  assert.equal(error.stdout.length, 0);
+  assert.equal(error.stderr.toString(), 'ld: no');
+  // A tool that could not run carries no status, so it is never taken for a capacity rejection.
+  const missing = await run('/nonexistent/ld', []).then(() => null, e => e);
+  assert.equal(missing.code, 'ENOENT');
+  assert.ok(!('status' in missing));
 });
