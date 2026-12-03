@@ -1,4 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
+import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -10,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '5ac055ed1a0c948217ddf0ca4e3804cab320b659b30afd77b955cddb850fd793';
+export const PROFILE_SHA256 = '41d38f8f92e567276e09c1bed3ee70998b24b830afe3201c302c6f5443fc09f6';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -731,7 +732,10 @@ export async function openKit(kit) {
       v.minimum <= v.value && v.value <= v.maximum && typeof v.label === 'string' && typeof v.unit === 'string' &&
       (kit.profile.patches.some(edit => edit.setting === c && Object.hasOwn(edit.choices ?? {}, String(v.value))) ||
         // A unit capability is off (0) or on (1), each value with the kit's objects.
-        v.minimum === 0 && v.maximum === 1 && ['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)))),
+        v.minimum === 0 && v.maximum === 1 && (['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)) ||
+          STEP_CAPABILITIES.includes(c)) ||
+        // A switch (l2_loader) is off (0) or on (1); on, the kit's machine plans place it (kit.l2).
+        v.minimum === 0 && v.maximum === 1 && (kit.switches ?? []).includes(c) && Boolean(kit.l2))),
       'Invalid extension settings');
     if(processorOf(e)) {
       check(!(e.master_processor && e.master_filter), 'Repeated master processor capability');
@@ -877,10 +881,13 @@ export async function openKit(kit) {
 // objects, which the kit holds (block_trims, output_slack); or one with no edit that chooses its
 // SDK units' sources (fast_helpers: kit.unitSources). A capability that changes every machine's
 // generated code (idle) has none of its objects in a kit, whose export refuses it: never carried.
+// The capabilities whose work is a step after the link (tooling/extensions.py step_capabilities): 0 off or 1 on.
+const STEP_CAPABILITIES = ['hot_code'];
 function carriedCapability(kit, c) {
   if (kit.profile.services?.[c]?.join() !== c) return false;
   const edits = kit.profile.patches.filter(edit => edit.service === c);
-  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c);
+  // A step capability (hot_code) has no edits: the builder runs its step (builder/hot_code.mjs).
+  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c) || STEP_CAPABILITIES.includes(c) && kit.profile[c] !== undefined;
   if (!edits.every(edit => ['limit', 'hook'].includes(edit.kind))) return false;
   return edits.some(edit => edit.kind === 'hook') ? kit.objects.some(o => o.service === c)
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
@@ -1021,14 +1028,314 @@ export function recordsObject(machines) {
   return bytes;
 }
 
+// The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
+// defines them, at stock's address, or where the data moves (data_moves) put it with their service.
+export function dataSymbols(profile, services) {
+  const moves = (profile.data_moves ?? []).filter(m => services.has(m.service));
+  return Object.fromEntries(Object.entries(profile.data_symbols ?? {}).map(([name, hex]) => {
+    const address = Number(hex), m = moves.find(m => address >= Number(m.address) && address < Number(m.address) + m.bytes);
+    return [name, m ? address - Number(m.address) + Number(m.to) : address];
+  }));
+}
+
 // Extensions are linked only when named: omitting them builds none. `settings` are capability
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
+// The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
+// tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
+// the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
+const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
+  veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table'};
+const ceilTo = (n, a) => Math.ceil(n / a) * a;
+const tupleCompare = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+};
+function l2Layout(segments) {
+  const merged = [];
+  for (const [address, size] of segments) {
+    if (merged.length && address - merged.at(-1)[1] <= L2.mergeGap) merged.at(-1)[1] = Math.max(merged.at(-1)[1], address + size);
+    else merged.push([address, address + size]);
+  }
+  const runs = []; let offset = 0;
+  for (const [start, end] of merged) {
+    offset = ceilTo(offset, L2.align) + start % L2.align;
+    runs.push([start, end, offset]);
+    offset += end - start;
+  }
+  return [runs, offset];
+}
+const l2BlobOffset = (runs, address) => {
+  for (const [start, end, offset] of runs) if (start <= address && address < end) return offset + address - start;
+  return null;
+};
+const l2Pcrel24 = (half0, displacement) => {
+  const span = (displacement >> 1) & 0xffffff;
+  return [(half0 & 0xff00) | span >>> 16, span & 0xffff];
+};
+function l2PlaceTables(tables, candidates, offset, capacity) {
+  const lay = order => {
+    let at = offset; const out = [], left = new Set();
+    for (const k of order) {
+      const [start, size] = tables[k];
+      const here = ceilTo(at, L2.align) + start % L2.align;
+      if (capacity !== null && ceilTo(here + size, L2.align) > capacity) { left.add(k); continue; }
+      out.push([k, here]); at = here + size;
+    }
+    return [out, left];
+  };
+  const [placed, left] = lay([...candidates]);
+  if (!left.size) return [placed, left];
+  return lay([...candidates].sort((a, b) => tupleCompare([tables[a][1], a], [tables[b][1], b])));
+}
+// One link as finalize reads it (tooling/l2_loader.py Link).
+function l2Link(kit, objects, placements, module, globals, aliases) {
+  const base = kit.profile.module_base, byName = new Map(objects.map(o => [o.name, o]));
+  const sectionOf = (obj, name) => {
+    const o = byName.get(obj), found = o ? o.sections.filter(s => s.name === name) : [];
+    return found.length === 1 ? found[0] : null;
+  };
+  const value = (o, sym) => {
+    if (sym.section === 0xfff1) return sym.value;
+    const at = placements.get(o.name + ':' + sym.section);
+    return at === undefined ? null : at + sym.value;
+  };
+  return {
+    section(obj, name) {
+      const s = sectionOf(obj, name), at = s && placements.get(obj + ':' + s.index);
+      return s && s.size && at !== undefined ? [at, s.size] : null;
+    },
+    placed() {
+      const out = [];
+      for (const o of objects) for (const s of o.sections)
+        if (s.group && s.size && placements.has(o.name + ':' + s.index)) out.push([o.name, s.name, placements.get(o.name + ':' + s.index), s.size]);
+      return out;
+    },
+    relocations(obj, name) {
+      const s = sectionOf(obj, name);
+      if (!s) return null;
+      const o = byName.get(obj);
+      return o.relocations.filter(r => r.section === s.index).map(r => {
+        const sym = o.symbols[r.symbol];
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ??
+          (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+        return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
+      });
+    },
+    half: address => { check(address >= base && address + 2 <= base + module.length, 'No linked bytes'); return view(module).getUint16(address - base, true); },
+    word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
+    symbol: name => globals.has(name) ? globals.get(name) : null,
+  };
+}
+const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
+// tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
+export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
+  const segments = [];
+  for (const [obj, name] of plan.code) {
+    const at = link.section(obj, name);
+    if (!at) return [null, `${obj} ${name}: not in the link`];
+    segments.push([at[0], at[1], obj, name]);
+  }
+  segments.sort(tupleCompare);
+  const [runs, codeBytes] = l2Layout(segments);
+  const covered = new Map(segments.map(s => [s.join('\u0000'), s]));
+  for (const [obj, name, address, size] of link.placed()) {
+    if (!runs.some(([start, end]) => start < address + size && address < end)) continue;
+    if (!runs.some(([start, end]) => start <= address && address + size <= end)) return [null, `${obj} ${name}: straddles a segment edge`];
+    const s = [address, size, obj, name];
+    covered.set(s.join('\u0000'), s);
+  }
+  const tables = plan.tables.map(([obj, name, value, size, label]) => {
+    const at = link.section(obj, name);
+    return at ? [at[0] + value, size, obj, label] : null;
+  });
+  const over = new Set(tables.flatMap((t, k) => t && t[1] > tableCap ? [k] : []));
+  const tableOf = target => { const k = tables.findIndex(t => t && target !== null && t[0] <= target && target < t[0] + t[1]); return k < 0 ? null : k; };
+  const own = new Set(plan.code.map(([o, n]) => o + '\u0000' + n));
+  const refs = tables.map(() => []), kept = new Set(), patches = [], veneers = new Set();
+  for (const [address, size, obj, name] of [...covered.values()].sort(tupleCompare)) {
+    const relocs = link.relocations(obj, name);
+    if (!relocs) return [null, `${obj} ${name}: copied with the blob but not one known section`];
+    for (const [off, kind, target] of relocs) {
+      if (target === null) return [null, `${obj}: a relocation in ${name} names nothing linked`];
+      const site = address + off, k = tableOf(target);
+      if (k !== null) {
+        if (over.has(k)) kept.add(k);
+        else if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
+            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(obj, name, off)]);
+        else kept.add(k);
+        continue;
+      }
+      if (L2.short.includes(kind)) {
+        if (!(address <= target && target < address + size)) return [null, `${obj}: a short relative branch leaves its section`];
+        continue;
+      }
+      if (!L2.calls.includes(kind)) continue;
+      const instruction = site - 2, h0 = link.half(instruction), h1 = link.half(instruction + 2);
+      check((h0 & 0xfe00) === 0xe200, `${obj}: no CALL/JUMP.L`);
+      let span = (h0 & 0xff) << 16 | h1;
+      if (span & 0x800000) span -= 0x1000000;
+      check(instruction + 2 * span === target, `${obj}: relocation and linked bytes disagree`);
+      const here = l2BlobOffset(runs, instruction), there = l2BlobOffset(runs, target);
+      if (there === null) { veneers.add(target); patches.push([here, h0, ['veneer', target]]); }
+      else if (there - here !== target - instruction) patches.push([here, h0, there - here]);
+    }
+  }
+  const veneerStart = ceilTo(codeBytes, 4);
+  const veneerAt = new Map([...veneers].sort((a, b) => a - b).map((t, n) => [t, veneerStart + L2.veneerBytes * n]));
+  for (let k = 0; k < tables.length; k++) {
+    if (kept.has(k) || !refs[k].length) continue;
+    for (const [, , , key] of [...refs[k]].sort(tupleCompare)) {
+      const why = Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
+      if (why) { kept.add(k); break; }
+    }
+  }
+  const live = tables.map(t => t ?? [0, 0, '', '']);
+  const [placed] = l2PlaceTables(live, tables.map((t, k) => k).filter(k => tables[k] && !kept.has(k) && refs[k].length),
+    veneerStart + L2.veneerBytes * veneers.size, capacity);
+  const end = Math.max(veneerStart + L2.veneerBytes * veneers.size, ...placed.map(([k, at]) => at + tables[k][1]));
+  const copied = [], addresses = [];
+  for (const [k, offset] of placed) {
+    const [start, size] = tables[k];
+    copied.push([start, size, offset]);
+    for (const [site, high, target] of refs[k]) addresses.push([l2BlobOffset(runs, site), high ? 1 : 0, offset + target - start]);
+  }
+  const halves = [];
+  for (const [here, h0, what] of patches) {
+    const displacement = Array.isArray(what) ? veneerAt.get(what[1]) - here : what;
+    const [a, b] = l2Pcrel24(h0, displacement);
+    halves.push([here, a], [here + 2, b]);
+  }
+  for (const [target, at] of veneerAt) L2.veneer.forEach((h, n) =>
+    halves.push([at + 2 * n, h !== null ? h : n === 1 ? Math.floor(target / 65536) : target & 0xffff]));
+  const total = ceilTo(end, L2.align);
+  check(new Set([...halves.map(h => h[0]), ...addresses.map(a => a[0])]).size === halves.length + addresses.length, 'Overlapping patches');
+  const [vobj, vname, vvalue, vtable] = plan.vtable, vat = link.section(vobj, vname);
+  if (!vat) return [null, `${vtable}: its section is not in the link`];
+  const entries = [];
+  for (const slot of plan.slots) {
+    const word = vat[0] + vvalue + slot, original = link.word(word), offset = l2BlobOffset(runs, original);
+    if (offset === null) return [null, `${vtable}+${slot} names a function outside the blob`];
+    entries.push([word, original, offset]);
+  }
+  const number = link.symbol(plan.number);
+  if (number === null) return [null, plan.number + ' is not in the linked module'];
+  if (total > capacity) return [null, `${total} bytes: larger than the arena (${capacity})`];
+  return [{owner: plan.owner, number, cls: plan.cls, bytes: total,
+    segments: [...runs.map(([s, e, off]) => [s, e - s, off]), ...copied],
+    entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
+}
+export function l2RecordsData(blobs, at) {
+  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 8 * b.segments.length +
+    12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length, 0);
+  const out = new Uint8Array(size), d = view(out);
+  let p = 0;
+  const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; }, u16 = v => { d.setUint16(p, v, true); p += 2; };
+  u32(blobs.length); u32(L2.arenaStart); u32(L2.arenaEnd - L2.arenaStart);
+  let offset = p + 4 * blobs.length;
+  const bodies = blobs.map(b => {
+    const here = offset;
+    offset += 44 + 8 * b.segments.length + 12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length;
+    return here;
+  });
+  for (const o of bodies) u32(at + o);
+  blobs.forEach((b, i) => {
+    const seg = bodies[i] + 44, ent = seg + 8 * b.segments.length, pat = ent + 12 * b.entries.length,
+      adr = pat + 4 * b.patches.length;
+    for (const v of [b.number, b.cls, b.bytes, b.segments.length, at + seg, b.entries.length, at + ent,
+      b.patches.length, at + pat, b.addresses.length, at + adr]) u32(v);
+    for (const [s, n, off] of b.segments) { u32(s); u16(n); u16(off); }
+    for (const [w, o, off] of b.entries) { u32(w); u32(o); u32(off); }
+    for (const [off, v] of b.patches) { u16(off); u16(v); }
+    for (const [off, high, target] of b.addresses) { u16(off); u16(high); u32(target); }
+  });
+  check(p === size, 'Records size');
+  return out;
+}
+// A machine's entries in a kit's on-chip loader data (kit.l2), by own key only: a machine ID such as `constructor`
+// must not find an Object.prototype member. plan: its plan; listed: the export named a reason it has none.
+export function l2Lookup(l2, id) {
+  const own = table => table !== null && typeof table === 'object' && Object.hasOwn(table, id) ? table[id] : undefined;
+  return {plan: own(l2.plans), listed: own(l2.left) !== undefined, reason: own(l2.left)};
+}
+// The records object a link with the capability places last (tooling/native.py links it last too).
+function l2RecordsObject(data) {
+  return {name: L2.records, owner: null, sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
+    {index: 1, name: '.data.l2_loader', group: 'data', type: 1, flags: 3, size: data.length, alignment: 4, data}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
+}
+
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
+// extension selects the capability with its setting at 1.
+function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
+
+// The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
+function audioSlots(m) {
+  const [table, slot] = {effect: ['_' + m.prefix + '_fx_vtable', 0x10], player: ['_' + m.prefix + '_player_vtable', 0x14],
+    drum: ['_' + m.prefix + '_vtable', 12]}[m.kind] ?? ['_' + m.prefix + '_vtable', 8];
+  return [table, m.kind === 'player' ? [0x14, 0x18, 0x1c, 0x28, 0x34] : [slot]];
+}
+
+// The .text sections holding the code each block's audio runs for `machines` (tooling/native.py audio_sections):
+// each section a machine's audio slot names, and each section a direct call or jump (a pcrel24 relocation) of a
+// reached section names, through the objects' own symbols, and each function a machine lists as hot (a
+// .text.hotlist. section, tooling/native.py hot_functions; its calls are not followed). Calls through pointers are not
+// followed.
+export function audioSections(objects, machines) {
+  const defined = new Map();
+  for (const o of objects) for (const s of o.symbols)
+    if (s.binding === 1 && s.section && s.section < 0xff00 && s.name) defined.set(s.name, [o, s.section, s.value]);
+  const target = (o, index) => {
+    const s = o.symbols[index];
+    if (s.section && s.section < 0xff00) return [o, s.section];
+    const found = defined.get(s.name);
+    return found ? [found[0], found[1]] : null;
+  };
+  const work = [];
+  for (const m of machines) {
+    const [table, slots] = audioSlots(m);
+    check(defined.has(table), 'No method table for ' + m.id);
+    const [o, section, value] = defined.get(table);
+    for (const offset of slots) {
+      const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
+      check(slot.length === 1, m.id + ': an audio slot is not a relocated word');
+      work.push(target(o, slot[0].symbol));
+    }
+  }
+  const reached = new Set();
+  while (work.length) {
+    const at = work.pop();
+    if (!at) continue;
+    const [o, index] = at, s = o.sections[index];
+    if (reached.has(s) || s.group !== 'text') continue;
+    reached.add(s);
+    for (const r of o.relocations) if (r.section === index && (r.type === 10 || r.type === 13)) work.push(target(o, r.symbol));
+  }
+  for (const o of objects) for (const s of o.sections) if (s.group === 'text' && s.name.startsWith('.text.hotlist.')) reached.add(s);
+  for (const o of objects) for (const s of o.sections) if (reached.has(s))
+    check(o.sections.filter(x => x.name === s.name).length === 1, o.name + ': two sections named ' + s.name);
+  return new Set([...reached].filter(s => s.size));
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
+  // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
+  const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
+  for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
+  // l2_wide (the on-chip loader's range above stock's 256 KB of L2) is sdk.py build's only for now: a kit carries no
+  // unit for it (docs/cpu-capabilities.md#l2_wide).
+  check(switched.l2_wide !== 1, 'On-chip L2 above 256 KB is not in the builder yet: build with sdk.py, or set it to 0.');
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
@@ -1054,10 +1361,15 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
-    ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
+    ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
+      .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
-  check(!services.has('sample_studio') || services.has('samples'),
-    'Sample Studio needs a sample engine or Drumline page 2 in the build.');
+  if (services.has('sample_studio') && !services.has('samples')) {
+    const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');
+    error.needsSamples = true;  // a selection refused by design (tools/check_browser_kit.mjs expects it)
+    throw error;
+  }
+  Object.assign(definitions, dataSymbols(kit.profile, services));
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES).
   const units = unitSettings(kit, [...extensions], settings);
@@ -1072,11 +1384,55 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
-  const extensionList = [...extensions];
+  // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
+  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+    ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
+  // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
+  // those objects come first in every later input order (every group's, not only .text), the rest after them in
+  // their own order (tooling/native.py placed_script; tools/browser_link_reference.mjs).
+  if (hot) {
+    const named = o => o.sections.some(s => hot.has(s));
+    objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
+  }
+  const place = all => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot);
+  const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
+    ...(Object.keys(units).length ? {units} : {}),
+    ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
+      .map(s => [o.path ?? o.name, s.name]))}} : {})});
+  if (!services.has('l2_loader')) return done(place(objects));
+  // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
+  // machine's blob from its plan and this link, then the same link with the records last.
+  check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0))]);
+  const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
+  const blobs = [], left = [];
+  for (const m of kit.machines.filter(m => selected.has(m.id))) {
+    const {plan, listed, reason: why} = l2Lookup(kit.l2, m.id);
+    if (!plan) {
+      // A machine the kit's export planned has a plan or a reason; one imported from a machine pack has neither,
+      // and sdk.py build would serve it: refused, so the builder never makes an image sdk.py build would not.
+      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind),
+        `On-chip L2 cannot place ${m.name ?? m.id}, added from a machine pack: turn On-chip L2 off, or build with sdk.py.`);
+      if (why) left.push({owner: m.id, reason: why});
+      continue;
+    }
+    const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
+    if (record) blobs.push(record); else left.push({owner: m.id, reason});
+  }
+  check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
+  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at))]);
+  check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
+    "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
+  return {...done(second), l2: {blobs, left, records: at}};
+}
+
+// One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
+function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
-    const all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    let all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    if (group === 'text' && hot) all = [...all.filter(x => hot.has(x.s)), ...all.filter(x => !hot.has(x.s))];
     cursor = align(cursor, Math.max(group === 'text' ? 1 : 4, ...all.map(({s}) => s.alignment)));
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
@@ -1133,6 +1489,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       aliases.set(symbol, globals.get(fallback));
     }
   }
+  // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
+  // gives them to tooling/hot_code.py (elf_functions): the hot_code step decodes module code from them.
+  const functions = new Set(objects.flatMap(o => o.symbols.filter(s => s.type === 2 && s.section).map(s => definedValue(o, s))));
   const module = new Uint8Array(initialized), out = view(module);
   for (const o of objects) {
     for (const s of o.sections) if (s.group && s.type !== 8 && s.size) {
@@ -1158,8 +1517,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: extensionList, numbers, definitions,
-    ...(Object.keys(units).length ? {units} : {}),
+  return {module, globals, aliases, functions, objects, segments, placements,
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
 
@@ -1179,7 +1537,7 @@ export function readLdr(bytes) {
   }
   throw new Error('Missing FINAL record');
 }
-function header(flags, target, count, argument) {
+export function header(flags, target, count, argument) {
   const bytes = new Uint8Array(16), d = view(bytes);
   [0xad000000 | flags, target, count, argument].forEach((v, i) => d.setUint32(i * 4, v, true));
   bytes[2] = bytes.reduce((a, b) => a ^ b, 0); return bytes;
@@ -1264,7 +1622,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
     overlaps[0].target <= low && overlaps[0].target + overlaps[0].count >= high,
     'Reservation is not covered by the unchanged stock zero-fill');
   check(linked.module.length > 0 && linked.sizes.allocated <= moduleBytes(p), 'Module exceeds its profile');
-  const patched = stock.slice(), touched = new Set();
+  const patched = stock.slice(), touched = new Set(), applied = [];
   for (const edit of p.patches) {
     const site = Number(edit.address), offset = Number(edit.file_offset), before = unhex(edit.before);
     const covering = blocks.filter(b => b.target < site + before.length && site < b.target + b.count);
@@ -1297,6 +1655,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
       check(!touched.has(offset + i), 'Overlapping patch intervals'); touched.add(offset + i);
     }
     patched.set(after, offset);
+    applied.push({...edit, before: hex(before), after: hex(after)});
   }
   const at = final.offset;
   const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, patched.subarray(at)]);
@@ -1307,7 +1666,17 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
-  return candidate;
+  if (!hotCodeOn(linked.services, values)) return candidate;
+  // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
+  // kit's collection supplied.
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
+    ['__extensions_reserved_end', low + moduleBytes(p)]]);
+  // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
+    linked.functions).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from
@@ -1377,7 +1746,9 @@ export function presentSelections(kit, present) {
 // A settings extension looks present when its capabilities are on in the image and one of them has
 // an edit that shows it (an extension of edit-less capabilities alone is tried, never guessed).
 const presentExtensions = (kit, payload, input) => (kit.extensions ?? [])
-  .filter(e => e.linked === false ? e.capabilities.every(c => capabilityApplied(kit.profile, c, input)) &&
+  // A switch (l2_loader) may be off at the extension's setting 0: its edits then hold stock's bytes.
+  .filter(e => e.linked === false ? e.capabilities.every(c => (kit.switches ?? []).includes(c) ||
+      capabilityApplied(kit.profile, c, input)) &&
       e.capabilities.some(c => kit.profile.patches.some(edit => edit.service === c))
     : holdsCode(kit.objects.filter(o => o.extension === e.id), payload)).map(e => e.id);
 // Whether an image has a capability on, as tooling.settings reads it. Its fixed edits (those
@@ -1399,6 +1770,8 @@ const capabilityApplied = (p, service, input) => {
 // its reviewed bytes, including a value whose bytes equal stock's.
 export function imageSettings(kit, input) {
   const found = {};
+  // A switch is on exactly when its edits are (its hooks differ from stock's).
+  for (const c of kit.switches ?? []) if (capabilityApplied(kit.profile, c, input)) found[c] = 1;
   for (const edit of kit.profile.patches.filter(e => e.choices && e.setting)) {
     if (!capabilityApplied(kit.profile, edit.service, input)) continue;
     const value = Object.entries(edit.choices).find(([, b]) => equal(siteBytes(input, edit), unhex(b)))?.[0];
@@ -1408,11 +1781,31 @@ export function imageSettings(kit, input) {
 }
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
+// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// no image site shows; recoverFirmware reports it beside the image's settings.
+export function stepSettings(kit, extensionIds, settings = {}) {
+  const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));
+  return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
     return {stock: input.slice(), selected: null};
+  }
+  // An OS built with hot_code at 1: the step undone with the kit's plan (builder/hot_code.mjs unplace) gives the image
+  // it started from, which holds stock and the selection as any other build; the rebuild is compared with the OS.
+  const original = input;
+  let stepped = false;
+  if (p.hot_code !== undefined) {
+    const last = readLdr(input).at(-2), slot = p.hot_code.slot.map(Number);
+    if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
+      check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
+        'OS file (os.ldr) instead.');
+      input = unplace(input, kit.hotCode, p, {readLdr, header});
+      stepped = true;
+    }
   }
   const blocks = readLdr(input), first = blocks[0], module = blocks.at(-2), final = blocks.at(-1);
   check(blocks.length === p.stock_records + 1 && first.count === 0 &&
@@ -1445,17 +1838,22 @@ export async function recoverFirmware(kit, input, layout = null) {
     // and the one that rebuilds the image is reported with the image's settings.
     let found = null;
     const rebuilds = async (selected, extensions) => {
+      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
+      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
+      if (stepped && steps.hot_code === undefined) return false;
       for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
         Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
         // A selection that does not fit is not this build, so the exhaustive search
         // below goes on; any other link or patch error is a real defect and reported.
+        // The link takes the image's switch settings too (l2_loader at 1 links its units and records).
+        const chosen = {...settings, ...units, ...steps};
         let linked;
-        try { linked = linkKit(built, selected, layout, extensions, units); }
+        try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
         if (!equal(linked.module, payload)) continue;
         for (const profiling of [true, false]) {
-          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: {...settings, ...units}}), input)) {
-            found = {...settings, ...units};
+          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
+            found = chosen;
             return true;
           }
         }
@@ -1798,8 +2196,10 @@ const codePoint = n => n <= 0x10ffff ? String.fromCodePoint(n) : '\\';
 const xmlValue = value => value.replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
   .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
   .replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({lt:'<', gt:'>', quot:'"', apos:"'", amp:'&'})[n]);
+// A machine's artwork and grayscale variant, as every path bounds them (tooling.svg_safety.ARTWORK_LIMIT).
+const ARTWORK_LIMIT = 128 * 1024;
 function safeArtwork(text) {
-  if (typeof text !== 'string' || text.length > 65536) return false;
+  if (typeof text !== 'string' || text.length > ARTWORK_LIMIT) return false;
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>|[^<]+/y;
   const attributes = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g;
   let at = 0, token;
@@ -1819,7 +2219,7 @@ function safeArtwork(text) {
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
   'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
-  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'title']);
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'hotFunctions', 'title']);
 // Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
 // be absent, at no position (a synth's or a note player's).
 const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
@@ -1948,6 +2348,7 @@ function checkPackMachine(m, fixed = {}) {
   check(m.grayscaleArtwork === undefined || typeof m.artwork === 'string', 'Invalid machine artwork');
   check(m.heapVoices === undefined || m.kind === 'synth' && Number.isInteger(m.heapVoices) && m.heapVoices > 0,
     'Invalid machine heap voices');
+  check(m.hotFunctions === undefined || m.hotFunctions === true, 'Invalid machine hot functions');
   // What it adds to its build's SDK objects beyond its services (tooling.native.machine_build):
   // only its kind's defines, the kit controls' exactly with that feature, and shared headers.
   const build = m.build ?? {defines:[], headers:[]};
@@ -1965,15 +2366,20 @@ function validBuild(build) {
     Object.keys(build).sort().join() === 'defines,headers,services' &&
     names(build.services) && names(build.defines) && names(build.headers);
 }
+// The define every SDK unit of a collection offering hot_code compiles with (tooling.native.HOT_CODE_DEFINE).
+const HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1';
 // The SDK unit defines in the order a build gives them (tooling.native.DEFINE_ORDER).
-const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1'];
+const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1', HOT_CODE_DEFINE];
 // The defines a kit's variants may carry (tooling.native.VARIANT_DEFINES); the master bus's comes
 // from the site's extensions alone.
 const VARIANT_DEFINES = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1'];
 const NO_VARIANTS = {services:[], defines:[], headers:[]};
 // What a site kit's variants may add besides those defines (tooling.native.VARIANT_SERVICES and
-// HEADER_SHAPES): services whose units they carry, and headers that reshape their units.
-const VARIANT_SERVICES = ['amp_envelope', 'kit_controls', 'played_pad', 'track_instrument'], VARIANT_HEADERS = ['control_interaction'];
+// HEADER_SHAPES): services whose units they carry, each with the service a site must link for its
+// kit to carry it (null: any site lacking it carries it), and headers that reshape their units.
+const VARIANT_SERVICES = {amp_envelope:'drums', kit_controls:'drums', played_pad:'drums', track_instrument:'players',
+  telemetry:null, audio_tick:null, track_stage:null, track_call:null, device_identity:null, parameter_receive:null};
+const VARIANT_HEADERS = ['control_interaction'];
 // What a site's SDK objects must have been built with for pack machines (tooling.machine_pack.variant_build):
 // a native build of the site's collection with them links exactly what the site then links.
 // `site` is its kit's build record (tooling.native.shared_build), `carried` what the site's variants
@@ -1997,6 +2403,16 @@ export function variantBuild(site, carried, machines) {
   return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
     headers:PACK_HEADERS.filter(h => headers.has(h))}};
 }
+// What each service a site kit's variants add brings to its fallbacks: {service: {service it
+// falls back from: {entry point: fallback}}}. A kit exported before a carried service could
+// bring another's kept only the service's own, flat ({service: {entry point: fallback}}); that
+// is the same as the service's own under its name, so such a kit opens and imports as it did.
+function variantFallbacks(v) {
+  const flat = added => Boolean(added) && typeof added === 'object' && !Array.isArray(added) &&
+    Object.keys(added).length > 0 && Object.values(added).every(x => typeof x === 'string');
+  return Object.fromEntries(Object.entries(v.serviceFallbacks).map(([service, added]) =>
+    [service, flat(added) ? {[service]:added} : added]));
+}
 // A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
 // and each something a pack machine may add (checkPackMachine); the link order of every SDK object
 // a build may link, the site's own in their order; the units each header-tied unit reshapes; the
@@ -2010,17 +2426,23 @@ function validVariants(kit) {
   if (!(plain(v) && Object.keys(v).sort().join() === 'build,objects,order,serviceFallbacks,shapes' && site !== undefined &&
     plain(v.build) && Object.keys(v.build).sort().join() === 'defines,headers,services' &&
     ['services', 'defines', 'headers'].every(key => names(v.build[key]) && v.build[key].every(x => !site[key].includes(x))) &&
-    v.build.services.every(x => VARIANT_SERVICES.includes(x) && Object.hasOwn(kit.profile.services ?? {}, x)) &&
+    v.build.services.every(x => Object.hasOwn(VARIANT_SERVICES, x) && Object.hasOwn(kit.profile.services ?? {}, x)) &&
     v.build.defines.every(x => VARIANT_DEFINES.includes(x)) && v.build.headers.every(x => VARIANT_HEADERS.includes(x)) &&
-    // Each service they add comes with a unit of its own.
-    v.build.services.every(x => v.objects?.some?.(o => o?.service === x)) &&
+    // Each service they add comes with a unit of its own, or only hooks whose handlers a service
+    // they add defines (the profile hook's symbols, hookSymbol).
+    v.build.services.every(x => v.objects?.some?.(o => o?.service === x) ||
+      (kit.profile.patches ?? []).some(e => e.service === x) && (kit.profile.patches ?? []).every(e => e.service !== x ||
+        e.kind === 'hook' && Object.keys(e.symbols ?? {}).some(s => s !== x && v.build.services.includes(s)))) &&
     names(v.order) && plain(v.shapes) && Object.entries(v.shapes).every(([h, units]) => VARIANT_HEADERS.includes(h) &&
       names(units) && units.every(name => v.order.includes(name))) &&
-    plain(v.serviceFallbacks) && Object.entries(v.serviceFallbacks).every(([service, fallbacks]) =>
-      v.build.services.includes(service) && plain(fallbacks) &&
-      Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0))) &&
+    // What each service they add brings to the kit's fallbacks (tooling.native.carried_fallbacks).
+    plain(v.serviceFallbacks) && Object.entries(variantFallbacks(v)).every(([service, added]) =>
+      v.build.services.includes(service) && plain(added) && Object.entries(added).every(([absent, fallbacks]) =>
+        Object.hasOwn(kit.profile.services ?? {}, absent) && plain(fallbacks) &&
+        Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0)))) &&
     Array.isArray(v.objects) && v.objects.length <= 4096)) return false;
-  const shared = kit.objects.filter(o => o.owner === null && !o.runtime).map(o => o.name);
+  // The on-chip loader's units (a switch's, linked only at its setting 1) are not in the variants' order.
+  const shared = kit.objects.filter(o => o.owner === null && !o.runtime && o.service !== 'l2_loader').map(o => o.name);
   if (!sameValue(v.order.filter(name => shared.includes(name)), shared)) return false;
   const keys = new Set();
   const unitSources = new Set(Object.values(kit.unitSources ?? {}).flatMap(values => Object.values(values).flat().map(o => o.name)));
@@ -2084,8 +2506,9 @@ function variantKit(base, target) {
     .sort((a, b) => v.order.indexOf(a.name) - v.order.indexOf(b.name));
   const runtime = [...objects.filter(o => o.runtime),
     ...v.objects.filter(o => o.runtime).map(o => ({name:o.name, owner:null, bytes:o.bytes, sha256:o.sha256, runtime:true}))];
-  const fallbacks = {...base.serviceFallbacks ?? {},
-    ...Object.fromEntries(Object.entries(v.serviceFallbacks).filter(([service]) => target.services.includes(service)))};
+  const fallbacks = structuredClone(base.serviceFallbacks ?? {});
+  for (const [service, added] of Object.entries(variantFallbacks(v))) if (target.services.includes(service))
+    for (const [absent, entries] of Object.entries(added)) fallbacks[absent] = {...fallbacks[absent] ?? {}, ...entries};
   const {variants, ...kit} = base;
   return {...kit, objects:[...objects.filter(o => o.owner !== null), ...shared, ...runtime], build:target,
     ...(Object.keys(fallbacks).length ? {serviceFallbacks:fallbacks} : {})};
@@ -2138,6 +2561,16 @@ export async function importMachinePack(base, pack) {
     check([...activeServices(base.profile, [m])].every(s => pack.build.services.includes(s)) &&
       own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
       'Invalid machine build');
+    // Every machine compiles its own C++ units one section per function exactly when its build offers hot_code
+    // (tooling.native.hot_code_offered, HOT_CODE_DEFINE in the build's defines), whether or not it lists hot
+    // functions: a native build of this site's collection with it compiles them as the site's build does, which the
+    // pack's must match.
+    const packHot = pack.build.defines.includes(HOT_CODE_DEFINE), siteHot = base.build.defines.includes(HOT_CODE_DEFINE);
+    check(packHot === siteHot,
+      `${m.id} comes from a pack exported from a collection that ` +
+      (packHot ? 'offers' : 'does not offer') + ' hot code, which this site ' + (siteHot ? 'offers' : 'does not') +
+      '. Ask its author for a pack exported from a collection that ' + (siteHot ? 'offers' : 'does not offer') +
+      ' hot code too.');
     if (m.catalog === '') return m;
     const entry = JSON.parse(m.catalog.trim().slice(1)), indent = '\n            ';
     const numbered = ['effect', 'player'].includes(m.kind);
@@ -2158,16 +2591,21 @@ export async function importMachinePack(base, pack) {
       define:`SDK objects built with ${name}, which this site's are not`,
       header:`SDK objects built for opxy/${name}.hpp, which this site's are not`}[what] +
       '. It can extend only a site whose collection already uses that' +
-      // A kit exported before kits carried variants: exported again, it carries a header's, and a
-      // service's or define's when the site links the service it goes with (tooling.native
-      // carried_variants: players for the track instrument, drums for the drum-kit items).
-      (base.variants === undefined && (VARIANT_HEADERS.includes(name) ||
-        (VARIANT_SERVICES.includes(name) || VARIANT_DEFINES.includes(name)) &&
-        base.build.services.includes(name === 'track_instrument' ? 'players' : 'drums'))
+      // A kit exported before kits carried variants, or before they carried this one (a feature
+      // service such as audio snapshots): exported again, it carries a header's, and a service's or
+      // define's when the site links the service it goes with, if any (tooling.native
+      // carried_variants: players for the track instrument, drums for the drum-kit items). A kit
+      // exported now carries all of these, so one it refuses is such an earlier kit.
+      ((VARIANT_HEADERS.includes(name) ||
+        Object.hasOwn(VARIANT_SERVICES, name) && (VARIANT_SERVICES[name] === null ||
+          base.build.services.includes(VARIANT_SERVICES[name])) ||
+        VARIANT_DEFINES.includes(name) && base.build.services.includes('drums'))
         ? ", or whose kit carries it built in: export the site's kit again." : '.'));
   }
-  // The site's kit as a native build of its collection with these machines exports it.
-  const site = chosen.target === base.build ? base : variantKit(base, chosen.target);
+  // The site's kit as a native build of its collection with these machines exports it, the
+  // arithmetic runtime members its variants carry included: a link takes one only when an object
+  // needs it (selectRuntime), as a native build does.
+  const site = base.variants === undefined ? base : variantKit(base, chosen.target);
   // A native build refuses a collection with more machines taking over an aux track than its
   // chooser lists (tooling.adapters.AUX_CHOICES, the stock role first).
   const auxMachines = [...base.machines, ...added].filter(m => (m.features ?? []).includes('auxTrack')).length;
@@ -2210,7 +2648,9 @@ export async function importMachinePack(base, pack) {
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.
-  const named = new Set([...candidate.objects.filter(o => o.owner === null)
+  // The arithmetic runtime members a link takes only when called (selectRuntime) aside, as a native
+  // build's runtime.select takes them.
+  const named = new Set([...candidate.objects.filter(o => o.owner === null && !o.runtime)
     .flatMap(o => o.symbols.filter(s => s.binding && !s.section && s.name).map(s => s.name)),
     ...Object.values(candidate.serviceFallbacks ?? {}).flatMap(f => Object.keys(f))]);
   // What every other machine defines: a native build refuses a collection in which two
@@ -2254,8 +2694,12 @@ export async function importMachinePack(base, pack) {
     } catch (error) {
       const missing = /^Unresolved import: (.+)$/.exec(error.message ?? '');
       if (!missing) throw error;
-      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. Rebuild it with ` +
-        'the matching SDK and catalog.');
+      // A compiler runtime name ('__' in C) from a site kit whose variants carry no arithmetic
+      // runtime members: one exported before kits carried them, which exported again carries them.
+      const earlierKit = missing[1].startsWith('___') && !(base.variants?.objects ?? []).some(o => o.runtime);
+      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. ` + (earlierKit ?
+        "Export the site's kit again: a kit exported now carries the arithmetic runtime." :
+        'Rebuild it with the matching SDK and catalog.'));
     }
   }
   // A native build numbers its whole collection: one with more players or effects than stock

@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -108,8 +108,11 @@ PLAYER_DRAWING_SDK = (1, 26)
 # where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
 # renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
 MACHINE_TITLE_SDK = (1, 32)
-# 1.33 lets an active AUX controller offer its registered screen on instrument frames.
-SDK_VERSION = (1, 33)
+# 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
+# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py). 1.33 is
+# left to open drafts that claim it.
+# 1.35 lets an active AUX controller offer its registered screen on instrument frames.
+SDK_VERSION = (1, 35)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -659,6 +662,8 @@ def machine_at(root, identity=None):
             require_sdk(version, AUDIO_SDK, "A track stage's audio snapshots (trackStage audio)")
     if 'deviceIdentity' in definition['resources']:
         require_sdk(version, DEVICE_IDENTITY_SDK, 'The device identity (deviceIdentity)')
+    if 'romFloat' in definition['resources']:
+        require_sdk(version, ROM_FLOAT_SDK, 'ROM float (romFloat)')
     if any(p['display'] == 'division' for p in definition['parameters']):
         require_sdk(version, (1, 2), 'A division control')
     if kind == 'sample' and definition['resources']['voiceCapacity'] < STOCK_VOICES:
@@ -798,7 +803,8 @@ def machine_at(root, identity=None):
                 'none loads ' + ', '.join(unused))
     if grayscale:
         path = root / grayscale
-        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= 65536,
+        from .svg_safety import ARTWORK_LIMIT
+        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, redirected or oversized grayscale artwork: ' + grayscale)
     title = value.get('title', definition['name'])
     if 'title' in value:
@@ -871,11 +877,9 @@ def occupied(rules, identity):
     return keys
 
 
-def read_layout(path, build=False):
+def read_layout(path):
     """A layout file's numbers by machine ID. The builder's saved selection is a layout too.
-
-    A build refuses a layout from the builder's experimental memory, which SDK
-    builds do not offer; companions need only the numbers."""
+    layout_memory reads its memory choice; companions need only the numbers."""
     value = json.loads(Path(path).read_text(encoding='utf-8'))
     profile = config()
     require(isinstance(value, dict) and value.get('format') == LAYOUT_FORMAT and isinstance(value.get('machines'), dict),
@@ -883,8 +887,7 @@ def read_layout(path, build=False):
     # Earlier profiles with the same identity rules number machines the same way.
     require(value.get('profile') in (profile['id'], *profile.get('layout_profiles', ())),
             f"{path} is a layout for {value.get('profile')}, not {profile['id']}")
-    # The builder's experimental 4 MiB memory (profile experimental_memory) is
-    # builder-only; an SDK build from its layout would quietly use 2 MiB.
+    # The builder's and sdk.py build's experimental 4 MiB memory (profile experimental_memory).
     # The same shape the builder accepts (builder/core.mjs readLayout): neither member, or both,
     # reserved_bytes read as JavaScript's JSON.parse reads it (a double, e.g. 4194304.0).
     reserved = value.get('reserved_bytes')
@@ -896,9 +899,22 @@ def read_layout(path, build=False):
             (value.get('memory') == 'expanded' and reserved is not None and reserved.is_integer() and
              reserved > 0 and reserved % (1024 * 1024) == 0),
             f'{path} has an invalid memory choice')
-    require(not build or 'memory' not in value, f"{path} is from a build with the builder's experimental memory; "
-            'sdk.py builds use standard memory. Remove "memory" and "reserved_bytes" from a copy to build with standard memory.')
     return check_layout_numbers(value['machines'], 'the layout')
+
+
+def layout_memory(path):
+    """The memory a layout's build used: 'expanded' for the experimental larger memory this
+    SDK offers, else 'standard'. A layout from an experimental size this SDK doesn't offer is
+    refused, so a build never quietly takes another size; --memory chooses one instead."""
+    read_layout(path)
+    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    if 'memory' not in value:
+        return 'standard'
+    offered = config().get('experimental_memory', {}).get('reserved_bytes')
+    require(offered is not None and value['reserved_bytes'] == offered,
+            f"{path} is from a build with {value['reserved_bytes'] / (1024 * 1024):g} MiB experimental memory, which this SDK "
+            'does not offer: pass --memory standard or --memory expanded to choose one')
+    return 'expanded'
 
 
 def check_layout_numbers(machines, where):
@@ -910,8 +926,13 @@ def check_layout_numbers(machines, where):
     return machines
 
 
-def layout_document(numbers):
-    return {'format': LAYOUT_FORMAT, 'profile': config()['id'], 'machines': dict(sorted(numbers.items()))}
+def layout_document(numbers, reserved_bytes=None):
+    """A layout of these numbers; with reserved_bytes, from a build with the experimental
+    larger memory of that size, as the builder records it."""
+    document = {'format': LAYOUT_FORMAT, 'profile': config()['id'], 'machines': dict(sorted(numbers.items()))}
+    if reserved_bytes is not None:
+        document.update(memory='expanded', reserved_bytes=reserved_bytes)
+    return document
 
 
 def owns_page(rules, kind, page):
@@ -1038,12 +1059,17 @@ def assign_numbers(machines, layout=None, fixed=None):
 def read_collection(path=None, extra=(), extensions=()):
     """A collection file's entries, resolved: each machine's absolute folder
     ({"path": ...}) and each extension's ({"extension": ...}), relative to the
-    file. Machine folders in `extra` and extension folders in `extensions` follow."""
+    file. Machine folders in `extra` and extension folders in `extensions` follow.
+
+    A collection may also name a file a build capability reads (COLLECTION_INPUTS,
+    docs/cpu-capabilities.md): {"hot_code": "<plan>"}, relative to it, which the build
+    reads only with that capability on."""
     entries = []
     if path is not None:
         path = Path(path)
         value = json.loads(path.read_text(encoding='utf-8'))
-        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <= {'schema', 'machines', 'extensions'}
+        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <=
+                {'schema', 'machines', 'extensions', *COLLECTION_INPUTS}
                 and value['schema'] == 1 and isinstance(value['machines'], list) and
                 isinstance(value.get('extensions', []), list), 'Unsupported collection file: ' + str(path))
         for kind, key in (('machines', 'path'), ('extensions', 'extension')):
@@ -1051,8 +1077,18 @@ def read_collection(path=None, extra=(), extensions=()):
                 require(isinstance(entry, dict) and set(entry) == {'path'} and isinstance(entry['path'], str),
                         'Collection entries are {"path": ...}, the SDK\'s own extensions (extensions/cpu) included')
                 entries.append({key: str((path.parent / entry['path']).resolve())})
+        for key in COLLECTION_INPUTS:
+            if key in value:
+                require(isinstance(value[key], str) and (path.parent / value[key]).is_file(),
+                        f'A collection names its {key} file beside it: {value[key]}')
+                entries.append({key: str((path.parent / value[key]).resolve())})
     return (entries + [{'path': str(Path(folder).resolve())} for folder in extra] +
             [{'extension': str(Path(folder).resolve())} for folder in extensions])
+
+
+# Files a collection names for a build capability: the hot-code plan (tooling/hot_code.py,
+# docs/cpu-capabilities.md#hot_code).
+COLLECTION_INPUTS = ('hot_code',)
 
 
 def collection(entries=None, layout=None):

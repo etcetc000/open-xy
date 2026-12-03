@@ -130,7 +130,7 @@ struct Overlay {
     // encoders: while it is in effect they edit nothing and arrive in
     // Input::turns instead.
     u32 own_turns;
-    // SDK 1.33: an AUX controller may offer its own registered display for
+    // SDK 1.35: an AUX controller may offer its own registered display for
     // instrument frames. Supply both functions every tick to stay registered.
     InstrumentScreen instrument_screen;
 };
