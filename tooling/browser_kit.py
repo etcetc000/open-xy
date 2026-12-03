@@ -21,7 +21,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, hot_code, native, preview, screen, voice_heap
+from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -392,8 +392,10 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # carries the stock calls the audio transport's hooks continue to, whether its collection
     # links them or not, so a machine pack's addresses equal its site's whatever either's
     # catalog holds (builder/core.mjs importMachinePack); a selection that links no transport
-    # names none of them.
-    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS}
+    # names none of them. A collection with a romFloat machine also carries the boot ROM's
+    # routines (rom_float.definitions).
+    rom = rom_float.definitions(profile)
+    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS or key in rom}
     stock.update(native.TELEMETRY_DEFINITIONS)
     # The machines the native package links, whose selection reproduces it.
     linked = document(package / 'analysis/compile-report.json')['linked']
@@ -592,7 +594,11 @@ def main(argv=None):
         # Refuse an unreviewed machine before the long build, not after it.
         machines = native.configuration(native.selected_collection(args))[1]
         refuse_adapter_capabilities(native.extensions_of(machines))
-        catalog_sources(machines, args.personal)
+        sources = catalog_sources(machines, args.personal)
+        if args.machine_pack:  # the pack's machines are the personal ones (machine_pack.write)
+            from .machine_pack import refuse_unsupported
+            refuse_unsupported([dict(id=m.id, features=native.service_users([m]))
+                                for m in machines if m.id not in sources])
         extension_origins(native.extensions_of(machines), args.personal)
     except ValueError as error:
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
