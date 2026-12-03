@@ -53,7 +53,9 @@ def selection_services(kit, result):
                            # kit.json names it master_processor; older kits, master_filter (core.mjs processorOf).
                            (['master_filter'] if any(e.get('master_processor') or e.get('master_filter') for e in chosen) else []) +
                            (['live_input'] if any(e.get('live_input') for e in chosen) else []) +
-                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []))
+                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []) +
+                           # A Sample Studio extension adds its editor and player (core.mjs linkKit: kind sampleStudio).
+                           (['sampleStudio'] if any(e.get('sample_studio') for e in chosen) else []))
 
 
 def source_selection_services(profile, result, machines_by_id, extension_sources):
@@ -155,6 +157,37 @@ def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_
             require(assembled(stock, module, symbols, reviewed, services, profiling, selection_settings(kit, result)) == prefix.with_suffix(suffix).read_bytes(),
                     'Python/browser firmware differs (experimental memory): ' + suffix)
     return len(selections)
+
+
+def extension_files(prefix, chosen, extension_sources):
+    """The files the chosen extensions add to a selection's directory, checked against their sources."""
+    files = {}
+    for identity in chosen:
+        extension = extension_sources[identity]
+        if extension.master_filter is not None:
+            path = extension.root / extension.master_filter['artwork']
+            name = 'content/display/' + path.name
+            art = extensions.validate_master_artwork(path)
+            require((prefix / name).read_bytes() == art, 'Extension artwork differs')
+            files[name] = art
+        if extension.sample_studio:
+            # The builder installs a Sample Studio extension's page artwork as it is.
+            name = 'content/display/' + extensions.SAMPLE_STUDIO_ARTWORK
+            art = (extension.root / extensions.SAMPLE_STUDIO_ARTWORK).read_bytes()
+            require((prefix / name).read_bytes() == art, 'Sample Studio artwork differs')
+            files[name] = art
+    return files
+
+
+def check_zip(prefix, expected_files):
+    """The selection's ZIP holds exactly the expected files, byte for byte."""
+    with zipfile.ZipFile(prefix.with_suffix('.zip')) as archive:
+        names = set(archive.namelist())
+        require(names == set(expected_files) and archive.testzip() is None,
+                f'Invalid ZIP file {prefix.name}.zip: extra {sorted(names - set(expected_files))}, '
+                f'missing {sorted(set(expected_files) - names)}')
+        for name, data in expected_files.items():
+            require(archive.read(name) == data, 'ZIP payload differs')
 
 
 def verify_generated(directory, stock_file, content):
@@ -265,18 +298,8 @@ def verify_generated(directory, stock_file, content):
                                      kit=machine['kind'] == 'drum')
                 require((prefix / name).read_bytes() == art, 'Browser artwork differs')
                 expected_files[name] = art
-        for identity in result['extensions']:
-            extension = extension_sources[identity]
-            if extension.master_filter is not None:
-                path = extension.root / extension.master_filter['artwork']
-                name = 'content/display/' + path.name
-                art = extensions.validate_master_artwork(path)
-                require((prefix / name).read_bytes() == art, 'Extension artwork differs')
-                expected_files[name] = art
-        with zipfile.ZipFile(prefix.with_suffix('.zip')) as archive:
-            require(set(archive.namelist()) == set(expected_files) and archive.testzip() is None, 'Invalid ZIP file')
-            for name, data in expected_files.items():
-                require(archive.read(name) == data, 'ZIP payload differs')
+        expected_files.update(extension_files(prefix, result['extensions'], extension_sources))
+        check_zip(prefix, expected_files)
     expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources)
     print('Independent GNU/Python verification passed for the checked selections (module, symbols, BSS, LDR, assets, ZIP)'
           + (f', and {expanded} at the experimental 4 MiB layout (module, symbols, BSS, LDR).' if expanded else '.'))

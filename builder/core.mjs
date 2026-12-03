@@ -1056,8 +1056,11 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
-  check(!services.has('sample_studio') || services.has('samples'),
-    'Sample Studio needs a sample engine or Drumline page 2 in the build.');
+  if (services.has('sample_studio') && !services.has('samples')) {
+    const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');
+    error.needsSamples = true;  // a selection refused by design (tools/check_browser_kit.mjs expects it)
+    throw error;
+  }
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES).
   const units = unitSettings(kit, [...extensions], settings);
