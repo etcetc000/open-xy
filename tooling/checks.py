@@ -50,11 +50,13 @@ def fixture_environment(options, inherited):
 
 
 def folder_fingerprint(folder):
-    """Every file's path, size and modification time under a tools folder: a refetched bundle differs."""
-    digest = hashlib.sha256()
-    for path in sorted(p for p in Path(folder).resolve().rglob('*') if p.is_file()):
-        status = path.stat()
-        digest.update(f'{path.as_posix()}\0{status.st_size}\0{status.st_mtime_ns}\n'.encode('utf-8'))
+    """A digest of every file's relative path and contents under a tools folder."""
+    folder, digest = Path(folder).resolve(), hashlib.sha256()
+    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+        digest.update(path.relative_to(folder).as_posix().encode('utf-8') + b'\0')
+        with path.open('rb') as data:
+            for block in iter(lambda: data.read(1 << 20), b''):
+                digest.update(block)
     return digest.hexdigest()
 
 
@@ -74,18 +76,29 @@ def suite_record(options):
     """What a native suite's result depends on, or None when the checkout has local changes."""
     def git(*arguments):
         return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    # Anything that cannot be read only means no reuse: the whole suite runs, as without a record.
     try:
         if git('status', '--porcelain'):
             return None
-        commit = git('rev-parse', 'HEAD')
-    except (OSError, subprocess.CalledProcessError):
+        return dict(commit=git('rev-parse', 'HEAD'),
+                    stock_os=sha(read(Path(options.stock_os))),
+                    stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
+                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
+                    host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
+                    # The WASM preview tests' compiler and linker (OPXY_WASM_CXX, else clang++ on PATH).
+                    wasm_cxx=tool_version(os.environ.get('OPXY_WASM_CXX', 'clang++'), '--version'),
+                    wasm_ld=tool_version('wasm-ld', '--version'),
+                    python=[str(Path(sys.executable).resolve()), sys.version])
+    except (OSError, subprocess.SubprocessError):
         return None
-    return dict(commit=commit,
-                stock_os=sha(read(Path(options.stock_os))),
-                stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
-                host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
-                python=[sys.executable, sys.version])
+
+
+def save_record(record):
+    """Replace the record in one step, so an interrupted or concurrent write never leaves half a file."""
+    RECORD.parent.mkdir(parents=True, exist_ok=True)
+    partial = RECORD.with_name(f'{RECORD.name}.{os.getpid()}.tmp')
+    partial.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+    os.replace(partial, RECORD)
 
 
 def passed_before(record):
@@ -137,6 +150,7 @@ def main(argv=None):
 
         if native and not args.compiler:
             raise ValueError('Native verification needs --compiler')
+        # Recorded only on a clean checkout; a kit reads it, any native check refreshes it.
         record = suite_record(args) if native else None
         if args.fresh_package and passed_before(record):
             print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
@@ -158,8 +172,7 @@ def main(argv=None):
         # python -O would run the same checks again.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
         if record and suite_record(args) == record:  # a later kit export of this commit reuses it
-            RECORD.parent.mkdir(parents=True, exist_ok=True)
-            RECORD.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+            save_record(record)
         print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
                            'native package verified; all fixture tests required.' if native else
                            'public source checks; private tests explicitly skipped.'))

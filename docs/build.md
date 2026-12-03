@@ -246,7 +246,7 @@ maintainer runs:
 python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/os.ldr --stock-content profiles/opxy-1.2.1/content
 ```
 
-It independently rebuilds the package (`sdk.py verify`) and runs the fixture
+It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
 fail. The sample-service fixtures
 need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
@@ -255,9 +255,9 @@ ignores inherited fixture variables. A personal build doesn't need this step.
 
 A passing run on a clean checkout records its commit, stock files, tools and interpreters in
 `local/checks/native-suite.json`. `sdk.py kit` (and so `sdk.py release`) checks
-the package it has just built with `--fresh-package`: it skips the independent
-rebuild, since the package was built from the same sources moments before, and
-when the suite already passed on this commit with the same inputs, it runs only
+the package it has just built, without `sdk.py verify`: `sdk.py build` already
+recompiles every package it writes and compares the result. When the suite
+already passed on this commit with the same inputs, the kit runs only
 the package's own tests (`tests/test_native_package.py`). Otherwise it runs the
 whole fixture suite and records the pass. Run the check once per commit before
 releasing, and each release of that commit reuses it.
