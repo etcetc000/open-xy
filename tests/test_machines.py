@@ -247,6 +247,11 @@ class Identity(unittest.TestCase):
         m = fixture('probesynth')
         self.assertEqual((m.native_name, m.prefix), ('probesynth', 'probesynth'))
 
+    def test_extension_only_collection_requires_a_selected_extension(self):
+        self.assertEqual(machines.collection([{'extension': '/example'}, {'hot_code': '/inputs'}]), [])
+        with self.assertRaisesRegex(ValueError, 'Collection needs machines'):
+            machines.collection([{'hot_code': '/inputs'}])
+
     def test_collection_rejects_conflicting_identities(self):
         # Fixed numbers belong to their own machines, so two may never share one.
         clash = dict(machines.FIXED_NUMBERS, copy=dict(engine=34, page=2))

@@ -1119,11 +1119,11 @@ COLLECTION_INPUTS = ('hot_code',)
 def collection(entries=None, layout=None):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection."""
-    entries = [e for e in ([] if entries is None else entries) if 'path' in e]
-    require(isinstance(entries, list) and entries,
-            'Collection needs machines: pass --machine <folder>, or --collection local/catalog/collection.json '
-            'after python sdk.py catalog fetch')
-    machines = [machine_at(e['path']) for e in entries]
+    entries = entries or []
+    require(any('path' in e or 'extension' in e for e in entries),
+            'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
+            'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
+    machines = [machine_at(e['path']) for e in entries if 'path' in e]
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
     machines, _numbers = assign_numbers(machines, layout)
