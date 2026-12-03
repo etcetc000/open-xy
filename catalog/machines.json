@@ -2763,6 +2763,12 @@
         "experimental",
         "chord"
       ]
+    },
+    {
+      "id": "hocket",
+      "kind": "player",
+      "maintainer": "erhenius",
+      "status": "reserved"
     }
   ]
 }
