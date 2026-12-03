@@ -246,6 +246,9 @@
     "l2_loader": [
       "l2_loader"
     ],
+    "l2_wide": [
+      "l2_wide"
+    ],
     "audio_tick": [
       "audioTransport",
       "l2_loader"
@@ -2994,6 +2997,50 @@
       "symbol": "sdk_l2_note_hook",
       "service": "l2_loader",
       "call": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af328",
+      "file_offset": "0x5d884",
+      "length": 8,
+      "before": "0000000485000400",
+      "after": "0000000485000500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: L2 0x08040000-0x0807FFFF, 256 KB, write-back L1 (the freed entry)",
+      "address": "0x840af330",
+      "file_offset": "0x5d88c",
+      "length": 8,
+      "before": "0000040485000400",
+      "after": "000004089d100400",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af3a8",
+      "file_offset": "0x5d904",
+      "length": 8,
+      "before": "0000000405300400",
+      "after": "0000000405300500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: L2 0x08040000-0x0807FFFF, 256 KB, L1-cacheable (the freed entry)",
+      "address": "0x840af3b0",
+      "file_offset": "0x5d90c",
+      "length": 8,
+      "before": "0000040405300400",
+      "after": "0000040805300400",
+      "service": "l2_wide",
+      "build": true
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

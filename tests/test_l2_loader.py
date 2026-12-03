@@ -14,7 +14,7 @@ import unittest
 
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
-from tooling import extensions, l2_loader, pipeline
+from tooling import extensions, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
 from tooling.pipeline import config, document
 
@@ -116,6 +116,30 @@ class Records(unittest.TestCase):
         kept, _ = l2_loader.finalize(FAKE['plan'], {}, FakeLink(FAKE), 0x08034c00 - 0x08025000)
         self.assertEqual((kept['tables'], kept['addresses']), ([], []))
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_table_over_the_cap_stays_in_ddr_without_wide(self):
+        # A table over TABLE_CAP (16 KiB) stays in DDR in both builders, as one the plan does not take; with l2_wide
+        # (cap l2_hot.TABLE_LIMIT, blob BLOB_LIMIT) it is copied.
+        big = copy.deepcopy(FAKE)
+        big['plan']['tables'] = [['m.o', '.rodata.t', 0, 20000, 'tab']]
+        big['sections'][3] = ['m.o', '.rodata.t', 0x8d002004, 20000]
+        blob, reason = l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual((blob['tables'], blob['addresses']), ([], []))
+        self.assertEqual(blob['tables_kept'][0]['reason'], 'over 16384 bytes')
+        plain, _ = l2_loader.finalize(FAKE['plan'], {}, FakeLink(FAKE), 0x08034c00 - 0x08025000)
+        self.assertEqual(l2_loader.records_data([blob], 0x8d0c0000), l2_loader.records_data([plain], 0x8d0c0000))
+        js = json.dumps({**big, 'halves': {str(k): v for k, v in big['halves'].items()},
+                         'words': {str(k): v for k, v in big['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+        wide, reason = l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big), l2_loader.BLOB_LIMIT,
+                                          l2_hot.TABLE_LIMIT)
+        self.assertIsNone(reason)
+        self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
+
     def test_map(self):
         found = l2_loader.input_sections(MAP)
         self.assertEqual(found[('sdk/startup.o', '.text')], (0x8d0d0380, 0x40))
@@ -195,6 +219,16 @@ class Records(unittest.TestCase):
         header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
         self.assertIn('struct Segment { u32 source; u16 bytes, offset; };', header)
         self.assertIn('const u32 kRanges = 1;', header)
+        self.assertIn('#ifdef OPXY_L2_WIDE' + chr(10) + '// The arena', header)
+        self.assertIn('const u32 kRanges = 2;', header)
+        # With l2_wide: a second range, the page above stock's L2, in the table and its size.
+        self.assertEqual(l2_loader.records_bytes([], True), 4 + 16)
+        self.assertIn(f'    .long {l2_loader.WIDE_START:#x}, {l2_loader.WIDE_END - l2_loader.WIDE_START}',
+                      l2_loader.records_text([], True))
+        self.assertNotIn(f'{l2_loader.WIDE_START:#x}', l2_loader.records_text([]))
+        self.assertEqual(l2_loader.records_data(blobs, 0x8d400000, True)[:20],
+                         struct.pack('<5I', 2, l2_loader.ARENA_START, l2_loader.ARENA_END - l2_loader.ARENA_START,
+                                     l2_loader.WIDE_START, l2_loader.WIDE_END - l2_loader.WIDE_START))
         with self.assertRaises(ValueError):
             l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 0x10000, 0)])])
         # bfin-elf-as reads `.align n` as n bytes: the records' words need 4.
@@ -281,7 +315,7 @@ class Profile(unittest.TestCase):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
         self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True, 'setting': {
             'label': 'On-chip L2', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}})
-        self.assertEqual(extensions.switch_capabilities(), ('l2_loader',))
+        self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide'))
         cpu = document(ROOT / 'extensions/cpu/extension.json')
         self.assertIn('l2_loader', cpu['capabilities'])
         self.assertEqual(cpu['settings']['l2_loader'], 0)
@@ -377,6 +411,32 @@ class Stock(unittest.TestCase):
         pages = l2_loader.check_pages(self.image)
         self.assertTrue(pages['data'] and pages['instruction'])
 
+    def test_wide_maps_the_page_above_stock_s_l2_on_both_sides(self):
+        # l2_wide: each table's two boot-ROM pages become one 1 MB page (the ROM keeps its attributes) and the freed
+        # entry maps 0x08040000-0x0807FFFF, L1-cacheable like stock's L2; no two entries overlap; the edits name
+        # exactly stock's entries; the first range is mapped as before.
+        pages = l2_loader.check_pages(self.image, wide=True)
+        for side in ('data', 'instruction'):
+            self.assertEqual(pages[side][-1]['start'], hex(l2_loader.WIDE_START))
+            self.assertEqual(pages[side][-1]['bytes'], l2_loader.WIDE_END - l2_loader.WIDE_START)
+            self.assertEqual(pages[side][:-1], l2_loader.check_pages(self.image)[side])
+        edited = l2_loader.wide_tables(self.image)
+        blocks = ldr(edited)
+        for name, at in (('data', l2_loader.DCPLB_TABLE), ('instruction', l2_loader.ICPLB_TABLE)):
+            before, after = l2_loader.page_table(self.image, ldr(self.image), at), l2_loader.page_table(edited, blocks, at)
+            self.assertEqual(len(before), len(after))
+            rom = [e for e in after if e[0] == 0x04000000]
+            self.assertEqual(len(rom), 1)
+            self.assertEqual(rom[0][1], 1 << 20)
+            self.assertEqual(rom[0][2] & 0xfff0ffff, [e for e in before if e[0] == 0x04000000][0][2] & 0xfff0ffff)
+            self.assertEqual([e for e in before if e[0] not in (0x04000000, 0x04040000)],
+                             [e for e in after if e[0] not in (0x04000000, l2_loader.WIDE_START)])
+        profile = config()
+        edits = [p for p in profile['patches'] if p.get('service') == l2_loader.WIDE_SERVICE]
+        self.assertEqual(len(edits), 4)
+        for p in edits:
+            self.assertEqual(self.bytes_at(int(p['address'], 16), 8).hex(), p['before'])
+
     def test_the_hooks_replace_stock_instructions(self):
         for p in config()['patches']:
             if p.get('service') == l2_loader.SERVICE and p['kind'] == 'hook':
@@ -388,17 +448,20 @@ class Loader(unittest.TestCase):
         # The loader's state-machine test: a missing compiler is a failure, not a skip.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX (the on-chip loader state '
                                   'machine test cannot run, and must not be reported as passed)')
-        with tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
-            binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(PLATFORM),
-                       str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            # About 35 s on the release host.
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertTrue(result.stdout.startswith('ok'), result.stdout)
-            self.assertIn('re-adoption ok:', result.stdout)
+        # Twice: as every build compiles it, and with l2_wide's second range (-DOPXY_L2_WIDE).
+        for defines in ((), ('-DOPXY_L2_WIDE=1',)):
+            with self.subTest(defines=defines), tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
+                binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
+                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
+                           str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                # About 35 s on the release host.
+                result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(result.stdout.startswith('ok'), result.stdout)
+                # With the second range every machine fits: loaded once, never evicted (the pressure cases run without).
+                self.assertIn('wide ok:' if defines else 're-adoption ok:', result.stdout)
 
 
 class Build(unittest.TestCase):

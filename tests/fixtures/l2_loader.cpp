@@ -28,6 +28,13 @@ u32 rng = 12345;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 const u32 kA0 = 0x08025000, kA0n = 0xfc00;   // tooling/l2_loader.py ARENA: one range
+#ifdef OPXY_L2_WIDE
+// With l2_wide (compiled a second time, -DOPXY_L2_WIDE): the second range, checked usable (State::wide 1).
+const u32 kA1 = 0x08040000, kA1n = 0x40000;
+#define WIDE_ON() (s.wide = 1)
+#else
+#define WIDE_ON() ((void)0)
+#endif
 const u32 kDdr = 0x8d100000, kVt = 0x8d300000;
 std::map<u32, u16> mem;                // halfwords by address (DDR and arena)
 u32 flagv = 0;
@@ -40,7 +47,13 @@ ll::State s;
 ll::Table* table;
 u32 writes_outside = 0, early_writes = 0;
 
-bool in_arena(u32 a) { return a >= kA0 && a < kA0 + kA0n; }
+bool in_range(u32 a, u32 bytes) {
+#ifdef OPXY_L2_WIDE
+    if (a >= kA1 && a + bytes <= kA1 + kA1n) return true;
+#endif
+    return a >= kA0 && a + bytes <= kA0 + kA0n;
+}
+bool in_arena(u32 a) { return in_range(a, 1); }
 std::map<u32, bool> dirty;            // arena halfwords written and not yet flushed
 u32 unflushed_stores = 0, flush_misaligned = 0;
 void check_write(u32 a) {
@@ -85,8 +98,7 @@ void invariants() {
         }
         if (!s.at[i]) continue;
         const u32 a = s.at[i];
-        require(a % 32 == 0 && a >= kA0 && a + b.bytes <= kA0 + kA0n,
-                "a blob outside the arena");
+        require(a % 32 == 0 && in_range(a, b.bytes), "a blob outside the arena");
         for (u32 j = i + 1; j < blobs.size(); ++j)
             if (s.at[j]) require(s.at[j] + blobs[j].bytes <= a || a + b.bytes <= s.at[j], "two blobs overlap");
         if (s.leaving[i]) continue;
@@ -144,6 +156,9 @@ void build(u32 count) {
     table = static_cast<ll::Table*>(std::malloc(sizeof(ll::Table) + count * sizeof(void*)));
     table->count = count;
     table->range[0] = {kA0, kA0n};
+#ifdef OPXY_L2_WIDE
+    table->range[1] = {kA1, kA1n};
+#endif
     for (u32 i = 0; i < count; ++i) table->blob[i] = &blobs[i];
 }
 
@@ -160,7 +175,7 @@ void live_check() {
 }
 // Fresh state: nothing loaded, every word on its DDR original, nothing alive.
 void reset() {
-    std::memset(&s, 0, sizeof s);
+    std::memset(&s, 0, sizeof s); WIDE_ON();
     for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
     for (u32 i = 0; i < blobs.size(); ++i) { f_store(ents[i][0].word, ents[i][0].original); since[i] = 0; }
     for (u32 m = 0; m < 256; ++m) alive[m] = false;
@@ -180,7 +195,7 @@ void job() {
 }
 
 int main() {
-    std::memset(&s, 0, sizeof s);
+    std::memset(&s, 0, sizeof s); WIDE_ON();
     for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
     const u32 count = 20;
     build(count);
@@ -217,6 +232,13 @@ int main() {
     }
     std::printf("ok %u changes, %u loads, %u evictions, %u misses (%u too big, %u fragmented)\n", changes,
                 s.count.loads, s.count.evictions, s.count.misses, s.count.too_big, s.count.fragmented);
+#ifdef OPXY_L2_WIDE
+    // With the second range every machine of the scenario fits at once: each is loaded once, none is evicted or
+    // missed, whatever the projects select (the rest of this test needs a full arena: it runs without l2_wide).
+    require(s.count.evictions == 0 && s.count.misses == 0 && s.count.loads == count, "a wide arena evicted or missed");
+    std::printf("wide ok: %u machines loaded once, nothing evicted\n", count);
+    return 0;
+#endif
     require(s.count.evictions > 0 && s.count.misses > 0 && s.count.too_big > 0, "the scenario did not overflow");
     // Ignored tracks and the request coalescing.
     std::memset(&s.count, 0, sizeof s.count);
@@ -399,7 +421,7 @@ int main() {
     // A machine on two tracks is loaded once; while a voice of it is alive, a newcomer cannot take its place even
     // after both tracks change away. An effect on a send likewise.
     {
-        std::memset(&s, 0, sizeof s);
+        std::memset(&s, 0, sizeof s); WIDE_ON();
         for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
         for (u32 i = 0; i < blobs.size(); ++i) { f_store(ents[i][0].word, ents[i][0].original); since[i] = 0; }
         ll::request(s, *table, 0, 41); ll::request(s, *table, 1, 41); ll::request(s, *table, 14, 72);
@@ -419,7 +441,7 @@ int main() {
     // Reconcile: stock's words differ from the selections. One tick sees a difference and does nothing (the
     // hook has recorded a change stock has not stored yet); a difference seen on two ticks in a row is requested, once.
     {
-        std::memset(&s, 0, sizeof s);
+        std::memset(&s, 0, sizeof s); WIDE_ON();
         for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
         for (u32 i = 0; i < blobs.size(); ++i) { f_store(ents[i][0].word, ents[i][0].original); since[i] = 0; }
         u32 stock[ll::kSlots];

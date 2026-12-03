@@ -10,7 +10,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'bb2d8aef0556f7ed1aac9719c788362786f27217b080e4b99f5e26353841184d';
+export const PROFILE_SHA256 = '8ac1b21063014e7f921b4ece17d473f2a54fa34086c6b84924c65d4b182f08ed';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -1066,7 +1066,8 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
   };
 }
 const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
-export function l2Finalize(plan, proven, link, capacity) {
+// tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
+export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
   const segments = [];
   for (const [obj, name] of plan.code) {
     const at = link.section(obj, name);
@@ -1086,6 +1087,7 @@ export function l2Finalize(plan, proven, link, capacity) {
     const at = link.section(obj, name);
     return at ? [at[0] + value, size, obj, label] : null;
   });
+  const over = new Set(tables.flatMap((t, k) => t && t[1] > tableCap ? [k] : []));
   const tableOf = target => { const k = tables.findIndex(t => t && target !== null && t[0] <= target && target < t[0] + t[1]); return k < 0 ? null : k; };
   const own = new Set(plan.code.map(([o, n]) => o + '\u0000' + n));
   const refs = tables.map(() => []), kept = new Set(), patches = [], veneers = new Set();
@@ -1096,7 +1098,8 @@ export function l2Finalize(plan, proven, link, capacity) {
       if (target === null) return [null, `${obj}: a relocation in ${name} names nothing linked`];
       const site = address + off, k = tableOf(target);
       if (k !== null) {
-        if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
+        if (over.has(k)) kept.add(k);
+        else if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
             link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(obj, name, off)]);
         else kept.add(k);
         continue;
@@ -1204,6 +1207,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
+  // l2_wide (the on-chip loader's range above stock's 256 KB of L2) is sdk.py build's only for now: a kit carries no
+  // unit for it (docs/cpu-capabilities.md#l2_wide).
+  check(switched.l2_wide !== 1, 'On-chip L2 above 256 KB is not in the builder yet: build with sdk.py, or set it to 0.');
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown, so the pair is refused (tooling/voice_heap.py).

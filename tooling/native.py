@@ -296,6 +296,8 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
+# The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
+L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
 
 
 def own_unit_defines(m):
@@ -1068,7 +1070,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     loader_on = l2_loader.SERVICE in data_services
     runtime_members = runtime_objects(directory, gcc, plan(machines, profile), definitions)
     if loader_on:
-        write_l2_records(directory, tools, [])   # the first link's empty table (l2_loader_step)
+        require(loader_on or l2_loader.WIDE_SERVICE not in data_services, 'l2_wide needs l2_loader')
+        write_l2_records(directory, tools, [], l2_wide_on(profile, machines))   # the first link's empty table
     linked = linked_machines(directory, tools, profile, machines, definitions, runtime_members)
     loader = l2_loader_step(directory, tools, profile, definitions, machines, linked, runtime_members) if loader_on else None
     module, sizes, patch_profile, hooks, stack, usage = check_module(directory, tools, profile, linked, profiling,
@@ -1102,12 +1105,17 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
-def write_l2_records(directory, tools, blobs):
+def l2_wide_on(profile, machines):
+    """Whether a build of `machines` has the l2_wide capability (the loader's second range)."""
+    return l2_loader.WIDE_SERVICE in active_services(profile, service_users(machines))
+
+
+def write_l2_records(directory, tools, blobs, wide=False):
     """The l2_loader capability's records unit (tooling/l2_loader.py records_text) for `blobs`, assembled."""
     directory = Path(directory)
     source = directory / 'sdk' / (l2_loader.RECORDS + '.s')
     source.parent.mkdir(exist_ok=True)
-    source.write_text(l2_loader.records_text(blobs), encoding='utf-8', newline='\n')
+    source.write_text(l2_loader.records_text(blobs, wide), encoding='utf-8', newline='\n')
     obj = directory / l2_loader.RECORDS_OBJECT
     execute([tools['as'], '-mcpu=bf707', '-o', obj, source])
     obj.write_bytes(normalize_object(read(obj)))
@@ -1144,7 +1152,7 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
     """The selection's blobs from the module linked last (l2_loader.finalize), and the records table's address."""
     _program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
-    blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked])
+    blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked], l2_wide_on(profile, linked))
     return blobs, left, symbols[l2_loader.TABLE]['value']
 
 
@@ -1157,9 +1165,10 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     first, _ = elf32(read(directory / 'module.elf'))
     found, left, proven = l2_loader_plans(directory, tools, profile, linked, runtime_members)
     blobs, left_now, at = l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven)
-    write_l2_records(directory, tools, blobs)
+    wide = l2_wide_on(profile, linked)
+    write_l2_records(directory, tools, blobs, wide)
     overflow = link(directory, tools, profile, definitions, machines, list(linked), runtime_members=runtime_members)
-    require(overflow is None, f"The on-chip loader's records ({l2_loader.records_bytes(blobs)} bytes) do not fit, " +
+    require(overflow is None, f"The on-chip loader's records ({l2_loader.records_bytes(blobs, wide)} bytes) do not fit, " +
             str(overflow))
     second, symbols = elf32(read(directory / 'module.elf'))
     for name in ('.text', '.rodata'):
@@ -1167,16 +1176,16 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
                 'The l2_loader second link moved ' + name)
     require(symbols[l2_loader.TABLE]['value'] == at and
             second['.data']['address'] == first['.data']['address'] and
-            at + l2_loader.records_bytes(blobs) == second['.data']['address'] + second['.data']['size'],
+            at + l2_loader.records_bytes(blobs, wide) == second['.data']['address'] + second['.data']['size'],
             'The l2_loader records moved or are not the last initialised data')
     again, left_again, at_again = l2_loader_records(directory, tools, profile, linked, runtime_members, found, left,
                                                     proven)
     require(again == blobs and left_again == left_now and at_again == at,
             'The l2_loader records differ when finalized from the second link')
     data = second['.data']
-    require(bytes(data['data'][at - data['address']:]) == l2_loader.records_data(blobs, at),
+    require(bytes(data['data'][at - data['address']:]) == l2_loader.records_data(blobs, at, wide),
             'The l2_loader records differ from records_data (the browser builder writes those bytes)')
-    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs), at)
+    record = l2_loader.report(blobs, left_now, l2_loader.records_bytes(blobs, wide), at, wide)
     save_json(directory / 'l2-loader-plan.json', record)
     return record
 
@@ -1262,6 +1271,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'startup':
             return cxx(generate_startup(folder, control='control' in services, aux='aux' in services,
                                         locks='drum_locks' in services, drumline='drumline' in services))
+        if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
+            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'

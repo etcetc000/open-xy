@@ -12,10 +12,12 @@
     "load_governor",
     "pitch_constants",
     "fast_helpers",
-    "l2_loader"
+    "l2_loader",
+    "l2_wide"
   ],
   "settings": {
     "fast_helpers": 0,
-    "l2_loader": 0
+    "l2_loader": 0,
+    "l2_wide": 0
   }
 }

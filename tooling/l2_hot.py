@@ -23,7 +23,8 @@ from pathlib import Path
 
 from .formats import elf_sections, require
 
-TABLE_LIMIT = 16384
+# The largest constant table a plan takes (tooling/l2_loader.py finalize copies one over TABLE_CAP only with l2_wide).
+TABLE_LIMIT = 49152
 # The audio entries of a machine by kind: its generated vtable and the slots stock calls each block
 # (native.audio_stack_bounds reads the same table).
 AUDIO_VTABLES = {'effect': ('_{}_fx_vtable', (0x10,)), 'player': ('_{}_player_vtable', (0x14, 0x18, 0x1c, 0x28, 0x34)),

@@ -17,6 +17,7 @@
     "output_slack": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"], "setting": {"label": "Fast helpers", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}},
     "pitch_constants": {"build": true},
-    "l2_loader": {"build": true, "switch": true, "setting": {"label": "On-chip L2", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}}
+    "l2_loader": {"build": true, "switch": true, "setting": {"label": "On-chip L2", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}},
+    "l2_wide": {"build": true, "switch": true, "setting": {"label": "On-chip L2 above 256 KB", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}}
   }
 }

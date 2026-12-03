@@ -83,7 +83,13 @@ struct Blob {
     // gap, 3 measured) | the collection's priority << 8.
     u32 saving, rank, info;
 };
+#ifdef OPXY_L2_WIDE
+// The arena: stock's debug-log ring's range, then (l2_wide) L2 above stock's 256 KB (tooling/l2_loader.py arena), used
+// only once l2_loader.cpp has checked it on this board (State::wide).
+const u32 kRanges = 2;
+#else
 const u32 kRanges = 1;   // the arena: stock's debug-log ring's range (tooling/l2_loader.py ARENA)
+#endif
 struct Range { u32 start, bytes; };
 // blob[] holds `count` pointers. A flexible array (GNU extension): with a declared bound of 1 the compiler may assume
 // every index is 0 and test only the first blob (it did: the inlined find in the benchmark status).
@@ -139,7 +145,15 @@ struct State {
                                    // only and may evict what the other slots select (they reload on the next job)
     u32 held[kMaxBlobs];           // the generation it was held in + 1 (0: never): its miss is "held: in use"
     u32 seen[kSlots], seen_ticks[kSlots];   // reconcile: the differing number last seen, and on how many ticks in a row
+#ifdef OPXY_L2_WIDE
+    u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (l2_loader.cpp wide_check)
+#endif
 };
+
+#ifdef OPXY_L2_WIDE
+// Whether range r may hold blobs: the first always, the second once checked usable on this board.
+inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }
+#endif
 
 inline u32 find(const Table& t, u32 number, u32 cls) {
     if (number == kNone) return kNone;
@@ -179,6 +193,9 @@ inline bool request(State& s, const Table& t, u32 track, u32 number) {
 // The first free place of `bytes` in the arena (32-byte aligned), blobs marked in `gone` treated as absent; 0: none.
 inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
     for (u32 r = 0; r < kRanges; ++r) {
+#ifdef OPXY_L2_WIDE
+        if (!usable(s, r)) continue;
+#endif
         u32 at = (t.range[r].start + kLine - 1) & ~(kLine - 1);
         for (;;) {
             if (at + bytes > t.range[r].start + t.range[r].bytes) break;
@@ -395,11 +412,19 @@ inline Result step(State& s, const Table& t, const Platform& p) {
                 continue;
             }
             u32 free = 0;
+#ifdef OPXY_L2_WIDE
+            for (u32 r = 0; r < kRanges; ++r) if (usable(s, r)) free += t.range[r].bytes;
+#else
             for (u32 r = 0; r < kRanges; ++r) free += t.range[r].bytes;
+#endif
             for (u32 j = 0; j < n; ++j)
                 if (s.at[j] && referenced[j]) free -= t.blob[j]->bytes;
             bool big = true;
+#ifdef OPXY_L2_WIDE
+            for (u32 r = 0; r < kRanges; ++r) big = big && (!usable(s, r) || bytes > t.range[r].bytes);
+#else
             for (u32 r = 0; r < kRanges; ++r) big = big && bytes > t.range[r].bytes;
+#endif
             if (big) ++s.count.too_big;
             else if (free >= bytes) ++s.count.fragmented;
             continue;
