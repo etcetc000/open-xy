@@ -3,12 +3,13 @@ import re
 import xml.etree.ElementTree as ET
 
 from .formats import require
+from .svg_safety import ARTWORK_LIMIT
 
 
 def validate_grayscale(m, original, variant):
     from .native import display_ids, validate_panel
     from .screen import compose
-    require(0 < len(variant) <= 65536 and not re.search(br'<!DOCTYPE|<!ENTITY', variant, re.I),
+    require(0 < len(variant) <= ARTWORK_LIMIT and not re.search(br'<!DOCTYPE|<!ENTITY', variant, re.I),
             'Invalid grayscale artwork size or declaration')
     validate_panel(m, variant)
     compose(variant)  # Also reject bindings that shadow the platform header.

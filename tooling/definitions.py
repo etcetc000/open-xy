@@ -171,6 +171,13 @@ DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'paramet
 # tooling/native.py, the fixture (machine.json), tests/test_device_identity.py and
 # tests/machine_fixtures.py.
 DEVICE_IDENTITY_SDK = (1, 30)
+# SDK 1.34: romFloat, 0 or 1, for a machine of any kind whose own single-precision float
+# operations and maths functions run in the chip's boot ROM (tooling/rom_float.py, the rom_float
+# service). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py), the
+# "1.34" text in the docs, the first lines of rom_float.s, rom_float.py, opxy/rom_float.hpp and
+# sdk/host/float_maths.cpp, preview.py's float_maths comment, tests/test_rom_float.py and the probefloat fixture's
+# machine.json.
+ROM_FLOAT_SDK = (1, 34)
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
 EFFECT_BUFFER_LIMIT = 524288
@@ -254,7 +261,7 @@ def validate_definition(value, kind):
     options = {'sample': SAMPLE_OPTIONS, 'effect': EFFECT_OPTIONS, 'drum': DRUM_OPTIONS,
                'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
     if kind != 'master':
-        options = (*options, 'deviceIdentity')
+        options = (*options, 'deviceIdentity', 'romFloat')
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
     keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
@@ -263,6 +270,7 @@ def validate_definition(value, kind):
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
+    require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if kind == 'synth':
         for flag in ('stereoOutput', 'releaseCallback'):
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')

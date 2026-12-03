@@ -12,6 +12,7 @@
 using opxy::i32;
 using opxy::u32;
 using opxy::platform::stock;
+using opxy::platform::stock_whole;
 
 extern "C" {
 void sdk_master_process(void* object, i32* left, i32* right) __asm__("sdk_master_process");
@@ -29,8 +30,8 @@ int kit_absent() __asm__("kit_absent");
 
 namespace {
 typedef opxy::platform::Address Address;
-// Stock's master EQ (8d511b80's own call) and the audio board's parameter setter.
-const u32 kStockEq = 0x11a02c10, kStockSet = 0x8d50eb8c;
+// The audio board's parameter setter (stock's master EQ, 8d511b80's own call, is in L1: loaded whole below).
+const u32 kStockSet = 0x8d50eb8c;
 // Whether a selection links the master processor. The empty asm keeps the compiler from
 // assuming two functions' addresses differ (as device_identity.cpp's forward).
 bool processor_linked() {
@@ -47,7 +48,7 @@ bool processor_linked() {
 // plays dry is not filtered; its send returns are on the bus already, as every track's are.
 void sdk_master_process(void* object, i32* left, i32* right) {
     if (processor_linked()) sdk_processor_process(object, left, right);
-    else stock<void(void*, i32*, i32*)>(kStockEq)(object, left, right);
+    else stock_whole<void(void*, i32*, i32*), 0x11a02c10>()(object, left, right);
     sdk_studio_master(left, right);
 }
 

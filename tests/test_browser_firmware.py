@@ -1,8 +1,10 @@
 """The independent release checker honors selected extension services and settings."""
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from tooling.pipeline import config
@@ -20,6 +22,42 @@ class BrowserFirmware(unittest.TestCase):
                          {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
+    def test_a_sample_studio_extension_adds_its_services(self):
+        # As the builder adds kind sampleStudio for a chosen Sample Studio extension (core.mjs linkKit).
+        kit = {'profile': config(), 'machines': [{'id': 'sampler', 'kind': 'sample'}],
+               'extensions': [{'id': 'studio', 'sample_studio': {'asset': 'sample_studio.svg'}}]}
+        result = {'selected': ['sampler'], 'extensions': []}
+        without = release.selection_services(kit, result)
+        result['extensions'] = ['studio']
+        services = release.selection_services(kit, result)
+        self.assertNotIn('sample_studio', without)
+        self.assertTrue({'sample_studio', 'extensions'} <= services)
+
+    def test_a_sample_studio_extension_page_artwork_must_be_in_the_selection_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root, prefix = Path(temp, 'studio'), Path(temp, 'reference/selection')
+            art = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+            name = 'content/display/sample_studio.svg'
+            (root).mkdir(parents=True)
+            (root / 'sample_studio.svg').write_bytes(art)
+            (prefix / 'content/display').mkdir(parents=True)
+            (prefix / name).write_bytes(art)
+            sources = {'studio': SimpleNamespace(root=root, master_filter=None, sample_studio={'label': 'Studio'})}
+            self.assertEqual(release.extension_files(prefix, [], sources), {})
+            files = release.extension_files(prefix, ['studio'], sources)
+            self.assertEqual(files, {name: art})
+            expected = {'os.ldr': b'ldr', **files}
+            with zipfile.ZipFile(prefix.with_suffix('.zip'), 'w') as archive:
+                archive.writestr('os.ldr', b'ldr')
+            with self.assertRaisesRegex(Exception, r"missing \['content/display/sample_studio.svg'\]"):
+                release.check_zip(prefix, expected)
+            with zipfile.ZipFile(prefix.with_suffix('.zip'), 'a') as archive:
+                archive.writestr(name, art)
+            release.check_zip(prefix, expected)
+            (prefix / name).write_bytes(art + b' ')
+            with self.assertRaisesRegex(Exception, 'Sample Studio artwork differs'):
+                release.extension_files(prefix, ['studio'], sources)
+
     def test_expanded_firmware_uses_selected_extension_settings_in_both_modes(self):
         kit = {'profile': config(), 'machines': [], 'extensions': [
             {'id': 'chosen', 'linked': False, 'settings': {'release_floor': {'value': 12}}},
@@ -30,15 +68,40 @@ class BrowserFirmware(unittest.TestCase):
             reference = directory / 'reference'
             reference.mkdir()
             (reference / 'selections-expanded.json').write_text(json.dumps([result]))
+            (reference / 'hot-code-refusals.json').write_text('[]')
             for suffix in ('.ldr', '.profiling-off.ldr'):
                 (reference / ('selection' + suffix)).write_bytes(b'fixture')
             with patch.object(release, 'check_module', return_value=(b'module', {})), \
                     patch.object(release, 'check_numbers'), \
                     patch.object(release, 'source_selection_services', return_value=set()), \
-                    patch.object(release, 'assembled', return_value=b'fixture') as assembled:
+                    patch.object(release, 'assembled', return_value=(b'fixture', {})) as assembled:
                 self.assertEqual(release.check_expanded(directory, kit, b'stock', b'label', {}, {}), 1)
             self.assertEqual([(call.args[5], call.args[6]) for call in assembled.call_args_list],
                              [(True, {'release_floor': 12}), (False, {'release_floor': 12})])
+
+    def test_a_hot_code_refusal_must_be_python_s_too(self):
+        # A selection the builder's hot_code step refused (check_browser_firmware.mjs lists it) passes only when
+        # Python's own step refuses it too; at hot_code 0 the step leaves the image as it is.
+        kit = {'profile': config(), 'machines': [], 'hotCode': {'regions': []}, 'extensions': [
+            {'id': 'cpu', 'linked': False, 'settings': {'hot_code': {'value': 1}}}]}
+        result = {'name': 'selection', 'selected': [], 'extensions': ['cpu']}
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            reference = directory / 'reference'
+            reference.mkdir()
+            (reference / 'selections-expanded.json').write_text(json.dumps([result]))
+            (reference / 'hot-code-refusals.json').write_text(json.dumps([{'name': 'selection', 'reason': 'test'}]))
+            with patch.object(release, 'check_module', return_value=(b'module', {})), \
+                    patch.object(release, 'check_numbers'), \
+                    patch.object(release, 'source_selection_services', return_value=set()), \
+                    patch.object(release, 'assembled', return_value=(b'image', {})):
+                with patch.object(release.hot_code, 'run', side_effect=ValueError('hot_code: refused')):
+                    self.assertEqual(release.check_expanded(directory, kit, b'stock', b'label', {}, {}), 1)
+                with patch.object(release.hot_code, 'run', return_value=(b'stepped', {})):
+                    with self.assertRaisesRegex(ValueError, 'refused hot_code here and Python did not'):
+                        release.check_expanded(directory, kit, b'stock', b'label', {}, {})
+        self.assertEqual(release.hot_stepped(kit, b'stock', b'image', Path('x'), config(), {}, set(),
+                                             {'hot_code': 0}), b'image')
 
     def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
         """A hook several services share enters the handler the builder links for the active one
