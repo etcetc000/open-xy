@@ -168,6 +168,26 @@ for (const expanded of [false, true]) {
 console.log(compared.standard, compared.expanded, (imported.layoutObjects?.expanded ?? []).map(o => o.name).join(','));
 """
 
+# Links the whole collection with every extension at each On-chip L2 setting and recovers the image: the builder
+# must find the same machines, extensions and setting (recoverFirmware), with the loader off and on.
+RECOVER_L2 = '''
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, patchFirmware, recoverFirmware} from './builder/core.mjs';
+const [kitFile, stockFile] = process.argv.slice(1);
+const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile));
+const ids = kit.machines.map(m => m.id), extensions = kit.extensions.map(e => e.id), out = [];
+for (const value of [0, 1]) {
+  const linked = linkKit(kit, ids, null, extensions, {l2_loader: value});
+  const image = await patchFirmware(kit, linked, stock, {profiling: false, settings: {l2_loader: value}});
+  const found = await recoverFirmware(kit, image);
+  out.push({selected: found.selected, extensions: found.extensions, l2: found.settings?.l2_loader ?? 0,
+            blobs: linked.l2?.blobs.length ?? 0});
+}
+console.log(JSON.stringify(out));
+'''
+
+
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class BrowserKitExport(unittest.TestCase):
@@ -269,6 +289,57 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
 
+        # The on-chip loader at 1 (a switch, kit.l2): the builder finalizes the same blobs and records from the
+        # kit's plans and its own link, so the OS is sdk.py build's with cpu at that setting.
+        self.assertEqual(kit['switches'], ['l2_loader'])
+        self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
+        self.assertEqual(sorted(o['name'] for o in kit['objects'] if o.get('service') == 'l2_loader'),
+                         ['sdk/l2_loader.o', 'sdk/l2_loader_hooks.o'])
+        loader = self.work() / 'cpu-l2'
+        loader.mkdir()
+        (loader / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
+        for profiling in ('on', 'off'):
+            built = self.build(*machines, extensions=[loader], profiling=profiling)
+            plan_ = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
+            self.assertEqual(sorted(b['owner'] for b in plan_['blobs']), ['probefx', 'probesynth'])
+            module, firmware = self.link(kit_dir, built, ['cpu'], {'l2_loader': 1}, profiling)
+            self.assertEqual(module, (built / 'analysis/module.bin').read_bytes(), profiling)
+            self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes(), profiling)
+
+    def test_recovery_finds_on_chip_l2_off_and_on_among_six_extensions(self):
+        # With more extensions than the builder tries every choice of, recovery must see cpu in an image whose
+        # On-chip L2 is 0 (its hooks then hold stock's bytes) and relink with the image's setting when it is 1.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        work = self.work()
+        extra = []
+        for n in range(5):
+            folder = work / f'probex{n}'
+            folder.mkdir()
+            (folder / 'extension.json').write_text(json.dumps({
+                'id': f'probex{n}', 'name': f'Probe {n}', 'description': 'Test fixture: a small linked extension.',
+                'claims': [], 'actions': []}), encoding='utf-8')
+            # Each carries code of its own: recovery finds a linked extension in a kit this size by its code
+            # (an extension without any is never guessed, so the export's own check could not recover it).
+            (folder / 'extension.cpp').write_text(
+                '#include <opxy/extension.hpp>\nnamespace opxy { namespace extensions { namespace probex%d {\n'
+                'u32 seen[3];\nnamespace { void activity() { seen[0] += %d; seen[1] ^= seen[0] * %d; '
+                'seen[2] = (seen[1] >> %d) + %d; } }\n'
+                'extern constexpr Hooks hooks = Hooks().with_input_activity(activity);\n}}}\n'
+                % (n, 1001 + n * 7, 37 + n * 2, n + 3, 501 + n * 11), encoding='utf-8')
+            extra.append(folder)
+        kit_dir = self.export(*machines, extensions=[ROOT / 'extensions/cpu', *extra])
+        result = subprocess.run(['node', '--input-type=module', '-e', RECOVER_L2, str(kit_dir / 'kit.json'),
+                                 str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        off, on = json.loads(result.stdout)
+        for found in (off, on):
+            self.assertEqual(sorted(found['selected']), ['probefx', 'probesynth'])
+            self.assertEqual(sorted(found['extensions']), sorted(['cpu'] + [f'probex{n}' for n in range(5)]))
+        self.assertEqual((off['l2'], on['l2']), (0, 1))
+        self.assertEqual((off['blobs'], on['blobs']), (0, 2))
+
     def hot_collection(self, setting, *machines, also=None, extensions=()):
         """A collection of these machines with a settings extension selecting load_governor and hot_code at
         `setting` (and the capabilities `also` names, at its settings), and the one-region hot-code plan
@@ -313,6 +384,33 @@ class BrowserKitExport(unittest.TestCase):
                 self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
                 self.assertNotEqual(firmware, (on / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_hot_code_and_on_chip_l2_together_build_as_sdk_py_build(self):
+        # A site offering hot_code with On-chip L2 declared: with both at 1 the builder places the audio code first and
+        # runs the loader's two links over that placed order, as sdk.py build's links reuse the placed script, and the
+        # moved log ring is a free-tail claim on both sides (Drumline's home goes below it). Each alone too.
+        from tooling import l2_loader
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        kit_dir = self.export(collection=self.hot_collection(0, *machines, also={'l2_loader': 0}))
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
+        self.assertEqual(kit['tailClaims']['l2_loader'],
+                         [[l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES]])
+        for hot, loader in ((1, 1), (1, 0), (0, 1)):
+            with self.subTest(hot_code=hot, l2_loader=loader):
+                built = self.build(collection=self.hot_collection(hot, *machines, also={'l2_loader': loader}),
+                                   profiling='off')
+                report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+                self.assertEqual('code_placement' in report, bool(hot))
+                self.assertEqual('l2_loader' in report, bool(loader))
+                if hot and loader:
+                    record = json.loads((built / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+                    home = int(record['report']['drumline']['moved_to'], 16)
+                    self.assertLessEqual(home + record['report']['drumline']['bytes'], l2_loader.RING_HOME)
+                module, firmware = self.link(kit_dir, built, ['hot_test'], {'hot_code': hot, 'l2_loader': loader},
+                                             'off')
+                self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
 
     def test_an_offering_site_with_a_drumline_page_builds_as_sdk_py_build_at_0_and_1(self):
         # A collection offering hot_code (every SDK unit with OPXY_HOT_CODE) with a kit, a Drumline page extension and

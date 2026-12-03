@@ -198,7 +198,7 @@ def ci_synth_folder(folder):
 
 # The services a machine of any kind may switch on by a feature alone (audio snapshots, a track
 # stage, the device identity), which every site kit lacking them carries (native.VARIANT_SERVICES).
-FEATURE_SERVICES = ['device_identity', 'parameter_receive', 'telemetry', 'track_call', 'track_stage']
+FEATURE_SERVICES = ['audio_tick', 'device_identity', 'parameter_receive', 'telemetry', 'track_call', 'track_stage']
 
 
 class KitVariants(unittest.TestCase):

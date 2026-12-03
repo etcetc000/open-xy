@@ -601,5 +601,44 @@ class Build(unittest.TestCase):
                             toolchain() / 'bin', toolchain(), require_record=False)
 
 
+    def test_with_the_on_chip_loader_each_works_alone_and_together(self):
+        # hot_code and l2_loader share no profile site; they share the module's link (the loader's records are
+        # finalized from the placed link and linked again with its script) and the reservation's free tail
+        # (Drumline's home goes below the loader's moved log ring, the ring is its free-tail claim, native.TAIL_CLAIMS). Each alone, both on,
+        # both off: every build passes sdk.py build's own verification, and both off is the image without either.
+        from tooling import l2_loader
+        plan = smoother_plan(stock_os().read_bytes())
+        caps = ['load_governor', 'hot_code', 'l2_loader']
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [pool.submit(self.build, ['load_governor']),
+                    pool.submit(self.build, caps, {'hot_code': 0, 'l2_loader': 0}),
+                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 1}, plan),
+                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
+                    pool.submit(self.build, caps, {'hot_code': 1, 'l2_loader': 1}, plan)]
+            without, off, hot, loader, both = (job.result() for job in jobs)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((off / name).read_bytes(), (without / name).read_bytes(), name)
+        report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+        record = lambda out: json.loads((out / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        home = lambda out: int(record(out)['report']['drumline']['moved_to'], 16)
+        facts = hot_code.Facts(config())
+        # hot_code alone: Drumline at the reservation's top; the loader alone: blobs, no placement, no step.
+        self.assertTrue(facts.module[1] - 32 < home(hot) + facts.home_bytes <= facts.module[1])
+        self.assertGreater(home(hot), l2_loader.RING_HOME)
+        self.assertNotIn('l2_loader', report(hot))
+        self.assertTrue(report(loader)['l2_loader']['blobs'])
+        self.assertNotIn('code_placement', report(loader))
+        self.assertFalse((loader / 'analysis/hot-code.json').exists())
+        # Both: the step verified, Drumline below the moved ring, the placement and the loader's blobs in one image.
+        self.assertEqual(record(both)['verification']['checks'], 'all passed')
+        self.assertLessEqual(home(both) + facts.home_bytes, l2_loader.RING_HOME)
+        self.assertGreaterEqual(home(both), int(record(both)['report']['drumline']['module_end'], 16))
+        self.assertGreater(report(both)['code_placement']['sections'], 0)
+        self.assertEqual(sorted(b['owner'] for b in report(both)['l2_loader']['blobs']),
+                         sorted(b['owner'] for b in report(loader)['l2_loader']['blobs']))
+        image = l1_decode.View((both / 'candidate/os.ldr').read_bytes(), ldr)
+        self.assertEqual(image.read(SMOOTHER, 8), l1_decode.jump_absolute(int(record(both)['report']['regions'][0]['clone'], 16)))
+
+
 if __name__ == '__main__':
     unittest.main()
