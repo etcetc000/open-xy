@@ -1200,6 +1200,13 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     const [start, size] = tables[k];
     copied.push([start, size, offset]);
     for (const [site, high, target] of refs[k]) addresses.push([l2BlobOffset(runs, site), high ? 1 : 0, offset + target - start]);
+    // A word of the table naming the copied code (a switch's case) names the copy; any other keeps naming DDR.
+    const [tobj, tname] = plan.tables[k], at = link.section(tobj, tname);
+    for (const [off, kind, target] of link.relocations(tobj, tname) ?? []) {
+      const word = at[0] + off, there = target === null ? null : l2BlobOffset(runs, target);
+      if (kind === 18 && start <= word && word < start + size && there !== null && link.word(word) === target)
+        addresses.push([offset + word - start, 0, there], [offset + word - start + 2, 1, there]);
+    }
   }
   const halves = [];
   for (const [here, h0, what] of patches) {

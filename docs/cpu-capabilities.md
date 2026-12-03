@@ -690,7 +690,18 @@ every use of the table's address stays a load base (no address is stored or retu
 one passed to a direct call is followed into the callee, which must keep it the same way;
 a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
 caller's own frame is never followed), writes the records and links again. A table that
-does not fit beside its blob's code in the arena stays in DDR. The second link must leave code, constant
+does not fit beside its blob's code in the arena stays in DDR.
+
+The hot set is found from the code alone: no machine lists its functions, and a machine needs no change to be served.
+A call out of the hot set (to a hand-written routine with writable data, say) is a long call through a veneer, also
+inside a loop: the callee runs from DDR as without the capability and the rest from the copy (the compile report lists
+such calls per blob, `loop_calls_out`). A call out of a hand-written object, or a short or conditional jump out, has
+no veneer: such a machine has no blob. A function holding a switch's jump table (the compiler's `.rodata` table of case
+addresses inside its body) is copied, and the table with it as one of its constant tables, located by its relocations;
+the proof then follows the dispatch's `JUMP (Pn)` to every case the table names (and refuses the address in R0-R2 at
+that jump, which may be an indirect tail call). Copied, the table's words name the copy's cases (two address records a
+word). Not proven, the table stays in DDR and the copy's dispatch enters the DDR original at the case: the same code,
+from DDR. A function that forms the address of one of its own code labels otherwise (a computed goto) is not copied. The second link must leave code, constant
 data and initialised data where the first put them, and the records computed from it must
 be the same. A machine whose code the analysis cannot follow, or whose blob is larger than
 the arena, has no blob and runs from DDR, as without the capability; the compile report
@@ -705,8 +716,9 @@ What it costs, on the build of the catalog machines above with only it on: about
 hooks and 2,268 bytes of records; re-measured at the next full check), 2,816 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
 get a blob (fm2op 3,488 bytes, timestretch 40,512, ringmod 2,592, karplus 6,976, pingpong 2,240, with 13 tables
-copied and none kept in DDR); macroosc has none (its render calls a function the hot set does not copy, inside a
-loop), and chords, a note player, is not served. In the background task, a switch costs a copy of the new blob.
+copied and none kept in DDR); macroosc had none then (its render's dispatch holds a jump table, and a call out sits
+inside a loop: both served now; its blob is re-measured at the next full check), and chords, a note player, is not
+served. In the background task, a switch costs a copy of the new blob.
 
 What it risks: the loader writes into the arena and stores vtable words while the project
 plays. A missing flush, or a word stored before its copy is complete, would run stale

@@ -108,6 +108,30 @@ class Escape(unittest.TestCase):
         self.assertIn('entered other than at its start', low(entered))
         self.assertIn('unclassified', low(module(('f', PAIR + ['FOO P2', 'RTS']))))
 
+    def test_a_switch_dispatch_follows_its_cases(self):
+        # The pair names a jump table; the dispatch `P2 = P1 + (P2 << 2); P2 = [P2]; JUMP (P2)` goes to the cases at
+        # +0x14 and +0x1c (Code.dispatch, tooling/l2_loader.py dispatch). Without them it fails closed.
+        def switch(case_a, case_b, before=()):
+            body = ['P1.H = 0x8d20', 'P1.L = 0x1000', *before, 'P2 = P1 + (P2 << 0x2)', 'P2 = [P2]', 'JUMP (P2)',
+                    *case_a, *case_b]
+            return module(('f', body)), F + 4 + 2
+        code, site = switch(['R0 = [P1]', 'RTS'], ['R0 = 0x0 (X)', 'RTS'])
+        self.assertIn('indirect jump', l2_escape.escapes(code, site))
+        code.dispatch[F] = {F + 0x14, F + 0x1c}
+        self.assertIsNone(l2_escape.escapes(code, site))
+        # A case that stores the address: followed into the case, it escapes.
+        code, site = switch(['R0 = [P1]', 'RTS'], ['[P5] = P1', 'RTS'])
+        code.dispatch[F] = {F + 0x14, F + 0x1c}
+        self.assertIn('stored', l2_escape.escapes(code, site))
+        # The address in an argument register at the jump (it may be an indirect tail call): refused.
+        code, site = switch(['RTS', 'RTS'], ['RTS', 'RTS'], before=['R0 = P1'])
+        code.dispatch[F] = {F + 0x18}
+        self.assertIn('argument register at an indirect jump', l2_escape.escapes(code, site))
+        # PC-relative: never followed.
+        code = module(('f', ['P1.H = 0x8d20', 'P1.L = 0x1000', 'R0 = [P1]', 'JUMP (PC + P2)', 'RTS']))
+        code.dispatch[F] = {F + 0x10}
+        self.assertIn('indirect jump', l2_escape.escapes(code, F + 4 + 2))
+
     def test_loop_back_to_before_the_store(self):
         # The store comes first in the text; the address reaches it only around the loop.
         code = module(('f', ['LSETUP(0x8d000004, 0x8d000010) LC0 = P0', '[P5] = R1'] + PAIR + ['R1 = P2', 'RTS']))

@@ -24,7 +24,8 @@ pointer (no relocation inside it), every reference the copied code makes to it i
 address each pair loads stays in registers of its function and is only used to read: those halves are rewritten at
 load time to the copy's address (Address records: the loader adds the blob's arena address). Any other reference, or
 any pair not proven, keeps the table in DDR, as does a table only code outside the blob reads: those read the DDR
-original, the same bytes.
+original, the same bytes. A switch's jump table (switch_tables) is the one table with pointers: its words name its
+function's cases, and copied, each word naming copied code gets two Address records (low and high half) for the copy.
 
 Every other patch is independent of where the blob lands, so the loader copies, patches, fixes the table addresses,
 flushes and only then re-points the vtable's audio words. The records also give each entry word's address, its DDR
@@ -422,6 +423,19 @@ def machine_plan(program, machine, nodes, where):
         if any(sec == i and value <= off < value + b.size for sec, off, _k, _s, _a in o.relocs_full):
             continue          # it holds an address: it stays in DDR
         tables.append([node[1], o.sections[i]['name'], value, b.size, b.name])
+    # A switch's jump tables (l2_hot._CASE): constant tables of words naming the function's own code. Copied like any
+    # table (its address pair proven, l2_escape dispatch), their words then name the copy (finalize).
+    switches = []
+    for node in sorted(nodes):
+        if node[0] != 'F' or not program.block(node).switches:
+            continue
+        found = switch_tables(program, node)
+        if found is None:
+            continue          # not located: the tables stay in DDR, and the copy's dispatch enters the DDR original
+        name = program.block(node).name
+        labels = [f'{name}:switch{k}' for k in range(len(found))]
+        tables += [[node[1], section, value, size, label] for (section, value, size), label in zip(found, labels)]
+        switches.append(labels)
     obj, slots = where
     o = program.objects[obj]
     vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
@@ -430,10 +444,70 @@ def machine_plan(program, machine, nodes, where):
         return None, f'{vtable}: not one definition'
     if not slots:
         return None, 'no audio entry'
-    return dict(owner=machine.id, cls=SERVED_KINDS[machine.kind], number=number_symbol(machine),
+    plan = dict(owner=machine.id, cls=SERVED_KINDS[machine.kind], number=number_symbol(machine),
                 code=sorted([list(k) for k in code]), tables=sorted(tables),
                 vtable=[obj, o.sections[found[0]['section']]['name'], found[0]['value'], vtable],
-                slots=sorted(slots)), None
+                slots=sorted(slots))
+    if switches:
+        plan['switches'] = sorted(switches)
+    return plan, None
+
+
+def switch_tables(program, node):
+    """A compiled function's jump tables in its object, [(section name, offset, bytes)] in offset order, or None when
+    they cannot all be located: each starts where an address pair of the function points into a .rodata section, and
+    runs over the consecutive data words (R_BFIN_BYTE4_DATA) naming the function's own code; their number and lengths
+    must be those its assembly shows."""
+    o = program.objects[node[1]]
+    b = program.block(node)
+    found = [s for s in o.symbols if s['name'] == b.name and o.defined(s['section'])]
+    if len(found) != 1 or not b.size:
+        return None
+    code, start = found[0]['section'], found[0]['value']
+    named = {t[2] for t in b.switches}
+    words = {}
+    for sec, off, kind, symbol, addend in o.relocs_full:
+        s = o.symbols[symbol]
+        if kind == 18 and s['section'] == code and start <= s['value'] + addend < start + b.size:
+            words[(sec, off)] = True
+    tables = set()
+    for sec, off, kind, symbol, addend in o.relocs_full:
+        if sec != code or not start <= off < start + b.size or kind not in (6, 7):
+            continue
+        s = o.symbols[symbol]
+        if s['type'] != 3 or not o.defined(s['section']):
+            continue              # an address pair naming a symbol, not a place in a section
+        i = s['section']
+        if o.sections[i]['name'] not in named or not l2_hot.is_table(o.sections[i]):
+            continue
+        at, n = s['value'] + addend, 0
+        while (i, at + 4 * n) in words:
+            n += 1
+        if n:
+            tables.add((o.sections[i]['name'], at, 4 * n))
+    tables = sorted(tables, key=lambda t: (t[1], t[0]))
+    if sorted(t[2] // 4 for t in tables) != sorted(len(t[1]) for t in b.switches):
+        return None
+    return tables
+
+
+def dispatch(plan, link, code):
+    """Tell the escape proof where each of the plan's switch dispatches may go (l2_escape.Code.dispatch): for each
+    function with jump tables, every word of all of them, as linked. The parser checked that the function forms no
+    address of its own code labels otherwise (l2_hot), so an indirect jump in it reaches one of these or leaves it."""
+    tables = {t[4]: t for t in plan['tables']}
+    for group in plan.get('switches', []):
+        targets = set()
+        for label in group:
+            obj, name, value, size, _label = tables[label]
+            at = link.section(obj, name)
+            if at is None:
+                targets = set()
+                break
+            targets.update(link.word(at[0] + value + j) for j in range(0, size, 4))
+        f = code.function_of(min(targets)) if targets else None
+        if f is not None and all(f[0] <= t <= f[1] for t in targets):
+            code.dispatch.setdefault(f[0], set()).update(targets)
 
 
 def _site_key(obj, name, offset):
@@ -463,6 +537,7 @@ def verdicts(plan, link, code):
     """Whether the address each of the plan's table pairs loads may escape its function (tooling/l2_escape.py, on
     the linked module's disassembly `code`): {site key: '' (proven) or the reason}. A pair's verdict does not
     depend on where the link put the code, so a kit carries those of its export's link."""
+    dispatch(plan, link, code)
     return {key: (l2_escape.escapes(code, site) or '') for key, site, _k in _table_refs(plan, link)}
 
 
@@ -559,6 +634,14 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
         copied.append((start, size, offset, obj, label))
         for site, high, target, _key in refs[k]:
             addresses.append((blob_offset(runs, site), int(high), offset + target - start))
+        # A word of the table naming the copied code (a switch's case): it names the copy instead. Any other word
+        # keeps naming DDR (the same bytes).
+        at = link.section(obj, plan['tables'][k][1])
+        for off, kind, target in link.relocations(obj, plan['tables'][k][1]) or []:
+            word = at[0] + off
+            there = blob_offset(runs, target) if target is not None else None
+            if kind == 18 and start <= word < start + size and there is not None and link.word(word) == target:
+                addresses += [(offset + word - start, 0, there), (offset + word - start + 2, 1, there)]
     halves = []
     for here, h0, what in patches:
         displacement = veneer_at[what[1]] - here if isinstance(what, tuple) else what
@@ -588,6 +671,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     if total > capacity:
         return None, f'{total} bytes: larger than the arena ({capacity})'
     relative = sum(1 for p in patches if not isinstance(p[2], tuple))
+    looped = plan.get('loop_calls_out')
     record = dict(owner=plan['owner'], number=number, cls=plan['cls'], bytes=total,
                   code_bytes=code_bytes, segments=[(s, e - s, off) for s, e, off in runs] +
                   [(s, n, off) for s, n, off, _o, _name in copied], entries=entries,
@@ -600,6 +684,8 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
                                for k in range(len(tables)) if k in kept or k in full or not refs[k]])
+    if looped:
+        record['loop_calls_out'] = looped
     return record, None
 
 
@@ -620,6 +706,9 @@ def plans(program, machines):
         if reason:
             left.append(dict(owner=m.id, reason=reason))
         else:
+            looped = l2_hot.loop_calls_out(program, out)
+            if looped:
+                plan_['loop_calls_out'] = [list(x) for x in looped]   # reported only (veneers inside loops)
             found[m.id] = plan_
     return found, left
 
@@ -736,6 +825,7 @@ def report(blobs, left, records_size, address, wide=False):
                             relative_patches=b['relative_patches'], veneers=b['veneers'],
                             addresses=len(b['addresses']), tables=b['tables'], tables_kept=b['tables_kept'],
                             tables_copied_bytes=sum(t['bytes'] for t in b['tables']),
-                            tables_kept_bytes=sum(t['bytes'] for t in b['tables_kept']))
+                            tables_kept_bytes=sum(t['bytes'] for t in b['tables_kept']),
+                            **({'loop_calls_out': b['loop_calls_out']} if b.get('loop_calls_out') else {}))
                        for b in blobs],
                 left=left)

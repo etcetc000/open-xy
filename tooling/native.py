@@ -1498,6 +1498,8 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
     program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
     found, left = l2_loader.plans(program, machines)
+    for p in found.values():
+        l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
     proven = {}
     for p in found.values():
         proven.update(l2_loader.verdicts(p, view, code))

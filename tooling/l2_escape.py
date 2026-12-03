@@ -25,7 +25,9 @@ reg`, pushes included); the base of a store (a write into the table); in R0-R2 a
 return; the target of an indirect call; moved into SP or a system register; or live at an unknown instruction, or at
 the end of a function that falls through its last instruction. The function FAILS CLOSED when it holds an
 instruction objdump cannot decode, an indirect jump (`JUMP (Px)`), a jump into the middle of another function, or is
-itself entered other than at its start.
+itself entered other than at its start. The one indirect jump followed is a switch's dispatch in a function whose jump
+tables the build located (`Code.dispatch`): its successors are every case its tables name, and it is refused as a
+tail jump is (the address in R0-R2) and when it jumps through the address itself.
 
 What it cannot see, and why that is safe: values that leave through memory (every store of a tainted register is an
 escape, except a spill to the function's own frame under the rules in docs/cpu-capabilities.md); a callee's own saves
@@ -144,6 +146,9 @@ class Code:
         self.starts = {f[0] for f in self.funcs}
         self._first = [f[0] for f in self.funcs]
         self._entered = None
+        # A switch's dispatch: function start -> every address its jump tables name (tooling/l2_loader.py dispatch).
+        # In such a function an absolute `JUMP (Pn)` goes to one of them or, as an indirect tail jump, out of it.
+        self.dispatch = {}
 
     def function_of(self, address):
         k = bisect.bisect_right(self._first, address) - 1
@@ -587,7 +592,17 @@ def step(text, tainted, ctx, at=None):
     sp_moved = False
     for o, conditional in ops:
         if o.kind == 'ijump':
-            return 'an indirect jump'
+            if start not in code.dispatch or re.search(r'\(\s*PC\b', t):
+                return 'an indirect jump'
+            # A switch's dispatch (its targets are the flow's successors), or an indirect tail jump: refused as a
+            # tail jump is, and never through the address itself.
+            if o.reads & tainted:
+                return f'an indirect jump through a tainted register: {text}'
+            if tainted & ARGS:
+                return f'in an argument register at an indirect jump: {sorted(tainted & ARGS)}'
+            if tainted & RESULT:
+                return f'in a result register at an indirect jump: {sorted(tainted & RESULT)}'
+            continue
         if o.kind == 'icall' and o.reads & tainted:
             return f'an indirect call through a tainted register: {text}'
         if o.kind in ('call', 'icall'):
@@ -701,6 +716,8 @@ def successors(code, a, start, last):
     nxt = body_next if body_next is not None and body_next <= last else None
     outs = []
     t = jump_target(code.insn[a])
+    if start in code.dispatch and re.match(r'^JUMP(\.[SLX])?\s*\(\s*P[0-5]\s*\)', text):
+        return sorted(x for x in code.dispatch[start] if start <= x <= last)
     if terminal(text):
         if t is not None and start <= t <= last:
             outs.append(t)
@@ -772,7 +789,8 @@ def checked(code, start, last):
         u = code.insn[a].upper()
         if 'ILLEGAL' in u or u.startswith('.WORD'):
             return 'an instruction objdump cannot decode'
-        if re.search(r'\bJUMP(\.[SLX])?\s*\(\s*(PC\s*\+\s*)?P[0-5]\s*\)', u):
+        m = re.search(r'\bJUMP(\.[SLX])?\s*\(\s*(PC\s*\+\s*)?P[0-5]\s*\)', u)
+        if m and (m.group(2) or start not in code.dispatch):
             return 'an indirect jump in its function'
     return None
 

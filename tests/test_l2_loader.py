@@ -527,6 +527,149 @@ class Build(unittest.TestCase):
             self.assertLessEqual(end, l2_loader.RING_HOME)
 
 
+# ----------------------------------------------------------------------------------------- callees no list names
+CALLEES = ROOT / 'tests/fixtures/l2_callees'
+
+
+def build_callees(work):
+    """tests/fixtures/l2_callees compiled with the build's flags and linked at a module address: (program, link,
+    disassembly text). Objects are named as a build names them (`<machine>/<unit>.o`)."""
+    from types import SimpleNamespace
+    from tooling import native
+    compiler = blackfin_compiler()
+    tools = compiler.parent
+    (work / 'callee').mkdir()
+    asm = work / 'callee/voice.s'
+    subprocess.run([str(compiler), *native.CXX_FLAGS, '-S', str(CALLEES / 'voice.cpp'), '-o', str(asm)], check=True,
+                   **HIDDEN)
+    assembler = tools / ('bfin-elf-as.exe' if os.name == 'nt' else 'bfin-elf-as')
+    for source, obj in ((asm, 'voice'), (CALLEES / 'native_count.s', 'native_count'),
+                        (CALLEES / 'native_out.s', 'native_out')):
+        subprocess.run([str(assembler), '-mcpu=bf707', str(source), '-o', str(work / 'callee' / (obj + '.o'))],
+                       check=True, **HIDDEN)
+    names = ['callee/voice.o', 'callee/native_count.o', 'callee/native_out.o']
+    ld = tools / ('bfin-elf-ld.exe' if os.name == 'nt' else 'bfin-elf-ld')
+    subprocess.run([str(ld), '-e', '0', '-Ttext', f'{MODULE:#x}', '-Map', 'module.map', '-o', 'module.elf', *names],
+                   cwd=work, check=True, **HIDDEN)
+    objdump = tools / ('bfin-elf-objdump.exe' if os.name == 'nt' else 'bfin-elf-objdump')
+    text = subprocess.run([str(objdump), '-d', 'module.elf'], cwd=work, check=True, capture_output=True, text=True,
+                          **HIDDEN).stdout
+    objects = l2_hot.read_objects(work, names, ())
+    program = l2_hot.Program(objects, {'callee/voice.o': asm}, (), ())
+    sections, symbols = elf32((work / 'module.elf').read_bytes())
+    link = l2_loader.Link(objects, l2_loader.input_sections((work / 'module.map').read_text(encoding='utf-8')),
+                          l2_loader.Image(sections), symbols)
+    machines = [SimpleNamespace(id=m, prefix=m, kind='synth') for m in ('callee', 'outcall')]
+    return program, link, text, machines, sections
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class Callees(unittest.TestCase):
+    """A render loop calling the machine's own functions, none of them listed anywhere: the planner follows the calls
+    itself, copies a callee holding a switch with its jump table, and calls one that cannot be copied through a
+    veneer; a call out of a fixed object is still refused."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory(prefix='l2-callees-')
+        cls.program, cls.link, cls.text, cls.machines, cls.sections = build_callees(Path(cls.work.name))
+        cls.found, cls.left = l2_loader.plans(cls.program, cls.machines)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.work.cleanup()
+
+    def test_the_switch_callee_is_copied_and_the_fixed_one_is_a_long_call(self):
+        plan = self.found['callee']
+        switch = [t for t in plan['tables'] if t[4].endswith(':switch0')]
+        self.assertEqual(len(switch), 1)
+        self.assertEqual(switch[0][3], 8 * 4)                 # eight cases
+        self.assertEqual(plan['switches'], [[switch[0][4]]])
+        self.assertEqual([t for _f, t in plan['loop_calls_out']], ['_native_count'])
+
+    def test_a_call_out_of_a_fixed_object_is_still_refused(self):
+        self.assertEqual([x['owner'] for x in self.left], ['outcall'])
+        self.assertIn('no veneer in a fixed object', self.left[0]['reason'])
+
+    def blob(self, code):
+        plan = self.found['callee']
+        proven = l2_loader.verdicts(plan, self.link, code)
+        blob, reason = l2_loader.finalize(plan, proven, self.link, l2_loader.ARENA_END - l2_loader.ARENA_START)
+        self.assertIsNone(reason)
+        return plan, blob
+
+    def case_words(self, plan, blob, at):
+        """The copied jump table's words for arena address `at`, and its DDR words, or None when it stayed in DDR."""
+        label = plan['switches'][0][0]
+        obj, name, value, size, _ = next(t for t in plan['tables'] if t[4] == label)
+        ddr = self.link.section(obj, name)[0] + value
+        segments = [self.link.image.read(start, n) for start, n, _off in blob['segments']]
+        image = l2_loader.apply(segments, blob, at)
+        copy = next((off for start, n, off in blob['segments'] if start == ddr), None)
+        words = lambda data, o: list(struct.unpack_from(f'<{size // 4}I', data, o))
+        return (None if copy is None else words(image, copy)), [self.link.word(ddr + j) for j in range(0, size, 4)]
+
+    def test_the_jump_table_names_the_copy_when_proven(self):
+        from tooling import l2_escape
+        plan, blob = self.blob(l2_escape.Code(self.text))
+        self.assertIn(plan['switches'][0][0], [t['name'] for t in blob['tables']])
+        at = l2_loader.ARENA_START
+        copied, ddr = self.case_words(plan, blob, at)
+        runs = [(s, s + n, off) for s, n, off in blob['segments'][:len(blob['segments']) - len(blob['tables'])]]
+        self.assertEqual(copied, [at + l2_loader.blob_offset(runs, w) for w in ddr])
+
+    def test_without_the_proof_the_table_and_its_words_stay_in_ddr(self):
+        # The escape proof without the switch's targets fails closed (an indirect jump): the table is not copied, so
+        # the copy's dispatch reads the DDR table and enters the DDR original, the same code.
+        from tooling import l2_escape
+        code = l2_escape.Code(self.text)
+        code.dispatch = type('NoDispatch', (dict,), {'setdefault': lambda self, k, v: v})()
+        plan, blob = self.blob(code)
+        self.assertNotIn(plan['switches'][0][0], [t['name'] for t in blob['tables']])
+        kept = next(t for t in blob['tables_kept'] if t['name'] == plan['switches'][0][0])
+        self.assertIn('indirect jump', kept['reason'])
+        copied, _ddr = self.case_words(plan, blob, l2_loader.ARENA_START)
+        self.assertIsNone(copied)
+
+    def test_a_table_inside_a_body_with_anything_else_keeps_it_in_ddr(self):
+        text = '\n'.join(['.text;', '.align 4', '.global _f;', '.type _f, STT_FUNC;', '_f:', '\tP0.H = .L4;',
+                          '\tP0.L = .L4;', '\tP2 = [P0];', '\tjump (P2);', '\t.section\t.rodata', '.L4:',
+                          '\t.dd\t.L5;', '\t.long\t7;', '.text;', '.L5:', '\trts;', '\t.size\t_f, .-_f'])
+        unit = l2_hot.Unit('x.o', text)
+        self.assertEqual(unit.blocks['_f'].problem, 'switches section inside its body')
+        good = unit.lines[:12] + unit.lines[13:]
+        self.assertIsNone(l2_hot.Unit('x.o', '\n'.join(good)).blocks['_f'].problem)
+        # A code label whose address the body forms itself (a computed goto) is not a switch.
+        goto = good[:7] + ['\tP1.H = .L5;', '\tP1.L = .L5;'] + good[7:]
+        self.assertEqual(l2_hot.Unit('x.o', '\n'.join(goto)).blocks['_f'].problem, 'a code label of its body is addressed')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_builders_agree_on_the_jump_table(self):
+        from tooling import l2_escape
+        plan, blob = self.blob(l2_escape.Code(self.text))
+        proven = l2_loader.verdicts(plan, self.link, l2_escape.Code(self.text))
+        self.assertTrue(blob['tables'])
+        keys = {(o, n) for o, n in plan['code']} | {(t[0], t[1]) for t in plan['tables']} | {tuple(plan['vtable'][:2])}
+        sections = [[o, n, a, s] for (o, n), (a, s) in ((k, self.link.section(*k)) for k in keys)]
+        for o, n, a, s in self.link.placed():
+            if [o, n, a, s] not in sections and a >= MODULE:
+                sections.append([o, n, a, s])
+        relocations = {f'{o}|{n}': [list(r) for r in self.link.relocations(o, n) or []] for o, n, _a, _s in sections}
+        halves, words = {}, {}
+        for o, n, a, s in sections:
+            data = self.link.image.read(a, s) if s else b''
+            for j in range(0, s - 1, 2):
+                halves[str(a + j)] = struct.unpack_from('<H', data, j)[0]
+            for j in range(0, s - 3, 2):
+                words[str(a + j)] = struct.unpack_from('<I', data, j)[0]
+        fake = dict(plan=plan, sections=sections, relocations=relocations, halves=halves, words=words,
+                    symbols={plan['number']: self.link.symbol(plan['number'])}, verdicts=proven)
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, json.dumps(fake)], cwd=ROOT,
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+
 # ------------------------------------------------------------------------------------------------- the simulator
 MACHINES = (('blob_a', 40, 0), ('blob_b', 41, 0), ('blob_e', 72, 1), ('blob_c', 42, 0), ('blob_d', 43, 0))
 VALUES = {'blob_a': 0x1234, 'blob_b': 0x0100, 'blob_e': 0x0777, 'blob_c': 0x0c00, 'blob_d': 0x0d00}
