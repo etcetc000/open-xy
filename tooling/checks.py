@@ -77,7 +77,7 @@ def folder_fingerprint(folder):
 
 
 def suite_record(options):
-    """The commit, stock files and Blackfin tools a native suite ran with, or None when the checkout has
+    """The commit, stock files, Blackfin tools and --host-cxx a native suite ran with, or None when the checkout has
     local changes or an input cannot be read. Host tools are not recorded: reusing a pass is the
     maintainer's call (sdk.py kit --reuse-check)."""
     def git(*arguments):
@@ -153,7 +153,7 @@ def run_suite(require_all=False, pattern='test_*.py'):
 def main(argv=None, fresh_package=False, reuse=False):
     """fresh_package: only sdk.py kit, whose package it has just built from this checkout, passes it. It skips
     the independent rebuild (sdk.py build recompiled and compared the package). reuse (kit --reuse-check): when
-    the native suite passed on this clean commit with the same stock files and Blackfin tools, run only the
+    the native suite passed on this clean commit with the same stock files, Blackfin tools and --host-cxx, run only the
     package tests (docs/build.md#release-verification)."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in (*FIXTURES, 'toolchain'):
@@ -189,8 +189,9 @@ def main(argv=None, fresh_package=False, reuse=False):
         record = suite_record(args) if native else None
         reused = reuse and passed_before(record)
         if reuse and not reused:
-            print('No passing native check on this clean commit with these stock files and tools '
-                  f'({RECORD}): running the whole suite.')
+            print(('No passing native check on this commit with these stock files, tools and --host-cxx '
+                   f'({RECORD})' if record else 'No native pass can be reused (above)') +
+                  ': running the whole suite.')
         if reused:
             print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
                   f'({RECORD}): checking only the package.')
@@ -199,7 +200,7 @@ def main(argv=None, fresh_package=False, reuse=False):
             print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
             print('Host checks only: device timing, behavior and recovery are not covered.')
             return 0
-        if record:  # a run that fails must not leave an earlier pass on this commit standing
+        if native:  # only a passing run on a clean checkout records; any other leaves no earlier pass standing
             forget_record()
         node_tests = sorted((ROOT / 'tests').glob('test_*.mjs'))
         if node_tests:
@@ -212,7 +213,9 @@ def main(argv=None, fresh_package=False, reuse=False):
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
-        if record and still_at(record):  # a later kit export of this commit reuses it
+        if record and not still_at(record):
+            print('The checkout changed during the run: the pass is not recorded.')
+        elif record:  # a later kit export of this commit reuses it
             save_record(record)
         print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
                            'native package verified; all fixture tests required.' if native else

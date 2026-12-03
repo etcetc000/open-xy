@@ -127,7 +127,7 @@ class FreshPackageTests(unittest.TestCase):
         status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
-        self.assertEqual(written, self.RECORD)  # the clean commit's pass stays for when the edit is undone
+        self.assertIsNone(written)  # only a passing run on a clean checkout records
         self.assertFalse(passed_before(None))
 
     def test_a_failed_run_removes_the_earlier_pass(self):
@@ -228,3 +228,9 @@ class KitCheckTests(unittest.TestCase):
         status, main = self.kit(0, personal=True)
         self.assertEqual(status, 0)
         main.assert_not_called()
+
+    def test_reuse_check_is_refused_for_a_personal_kit(self):
+        from tooling import browser_kit
+        with patch('sys.stderr'), self.assertRaises(SystemExit) as refused:
+            browser_kit.main(['--stock-os', 's', '--out', 'o', '--personal', '--reuse-check'])
+        self.assertEqual(refused.exception.code, 2)

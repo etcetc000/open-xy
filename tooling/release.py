@@ -67,7 +67,8 @@ def main(argv=None):
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--reuse-check', action='store_true',
-                        help="reuse this commit's passing sdk.py check --native-package (sdk.py kit --reuse-check)")
+                        help="reuse this commit's passing native check with the same stock files, tools and --host-cxx "
+                             '(sdk.py kit --reuse-check)')
     parser.add_argument('--bundles', type=Path,
                         help='the folder holding the site bundles catalog/bundles.json lists for this release')
     args = parser.parse_args(argv)

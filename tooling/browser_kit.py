@@ -510,13 +510,15 @@ def main(argv=None):
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
     parser.add_argument('--reuse-check', action='store_true',
-                        help='if sdk.py check --native-package passed on this clean commit with the same stock files '
-                             'and Blackfin tools, run only the package tests; you vouch that nothing else the tests '
-                             'use on this host has changed since')
+                        help='if the native check last passed on this clean commit with the same stock files, '
+                             'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
+                             'else the tests use on this host has changed since (not with --personal)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
+    if args.personal and args.reuse_check:
+        parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
     try:
         if not args.personal:
             require_release_host()
