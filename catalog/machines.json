@@ -2722,6 +2722,20 @@
       "keywords": [
         "ambient"
       ]
+    },
+    {
+      "id": "chained_arp",
+      "kind": "player",
+      "maintainer": "yfukami",
+      "status": "published",
+      "repository": "https://github.com/yfukami/op-xy-chain-arp",
+      "tag": "v1.0.0",
+      "commit": "5b8c82f748b6e3a35639d7223a35f66d03780778",
+      "path": "machines/chained_arp",
+      "keywords": [
+        "experimental",
+        "chord"
+      ]
     }
   ]
 }
