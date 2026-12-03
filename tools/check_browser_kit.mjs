@@ -3,7 +3,7 @@ import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused} from './browser_link_reference.mjs';
+import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks} from './browser_link_reference.mjs';
 import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
@@ -27,24 +27,8 @@ if (offersExpandedMemory(kit.profile)) {
   writeFileSync(script, reviewed.replace(memoryLine(kit.profile), memoryLine(expanded.profile)));
   layouts.push({suffix: '-expanded', kit: expanded, script, results: [], file: 'selections-expanded.json'});
 }
-// A unit capability's other values (kit.unitSources: fast_helpers 1 where the extension's own is 0)
-// link other objects in place of the native build's. Each is checked with its extension alone and
-// with the largest extension choice that holds it, for every checked machine selection.
-const unitChecks = [];
-for (const e of kit.extensions ?? []) for (const c of Object.keys(kit.unitSources ?? {})) {
-  if (!(e.capabilities ?? []).includes(c)) continue;
-  const largest = extensionChoices(kit).filter(choice => choice.includes(e.id)).sort((a, b) => b.length - a.length)[0];
-  for (const value of Object.keys(kit.unitSources[c]).map(Number)) if (value !== (e.settings?.[c]?.value ?? 0))
-    for (const extensions of [[e.id], largest]) if (!unitChecks.some(u => u.extensions.join() === extensions.join() && u.settings[c] === value))
-      unitChecks.push({extensions, settings: {[c]: value}});
-}
-// hot_code at 1 places the audio code first (core.mjs audioSections): checked the same way, against GNU ld
-// with sdk.py build's placed script (browser_link_reference.mjs).
-for (const e of kit.extensions ?? []) if ((e.capabilities ?? []).includes('hot_code') && (e.settings?.hot_code?.value ?? 0) !== 1) {
-  const largest = extensionChoices(kit).filter(choice => choice.includes(e.id)).sort((a, b) => b.length - a.length)[0];
-  for (const extensions of [[e.id], largest]) if (!unitChecks.some(u => u.extensions.join() === extensions.join() && u.settings.hot_code === 1))
-    unitChecks.push({extensions, settings: {hot_code: 1}});
-}
+// The capability settings checked beyond each extension choice's own (browser_link_reference.mjs settingChecks).
+const unitChecks = settingChecks(kit);
 // Links one selection in the browser and with GNU ld and requires identical modules.
 async function parity(memory, mask, selected, extensions, numbering, name, settings = {}) {
   const prefix = resolve(destination, name);

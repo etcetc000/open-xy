@@ -268,6 +268,12 @@ class BrowserKitExport(unittest.TestCase):
                          ['block_trims'] * 2 + ['output_slack'] * 4)
         self.assertEqual({c: sorted(o['name'] for o in v['1']) for c, v in kit['unitSources'].items()},
                          {'fast_helpers': ['sdk/divide.o', 'sdk/memory.o']})
+        # cpu declares hot_code, but this collection names no hot-code plan, so the kit offers only 0 (the builder
+        # refuses 1): the export's own check passed and linked cpu at its own 0 alone, never at 1.
+        self.assertNotIn('hotCode', kit)
+        checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
+        self.assertTrue(any('cpu' in r['extensions'] for r in checked), 'cpu never checked')
+        self.assertFalse(any('hot_code' in r.get('settings', {}) for r in checked), 'hot_code checked without a plan')
 
         # Without the extension: the same OS as sdk.py build of the machines alone, so a kit that offers
         # cpu costs a build that leaves it out nothing.
@@ -371,6 +377,8 @@ class BrowserKitExport(unittest.TestCase):
         # their modules were the same: a placed link orders every group's objects as GNU ld reads the script.
         checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
         self.assertTrue(any(r.get('settings', {}).get('hot_code') == 1 for r in checked), 'no selection checked at 1')
+        self.assertTrue(any('hot_test' in r['extensions'] and 'hot_code' not in r.get('settings', {}) for r in checked),
+                        'no selection checked at 0')
         off = self.build(collection=self.hot_collection(0, *machines))
         module, firmware = self.link(kit_dir, off, ['hot_test'], {'hot_code': 0})
         self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())
