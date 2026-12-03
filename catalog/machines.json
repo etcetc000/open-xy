@@ -2769,6 +2769,12 @@
       "kind": "player",
       "maintainer": "erhenius",
       "status": "reserved"
+    },
+    {
+      "id": "kiln",
+      "kind": "effect",
+      "maintainer": "erhenius",
+      "status": "reserved"
     }
   ]
 }
