@@ -1,6 +1,5 @@
 """Contributor checks. Public mode needs no firmware and never uses private fixtures."""
 import argparse
-import io
 import json
 import os
 from pathlib import Path
@@ -116,17 +115,20 @@ def module_process(start, name, out):
 
     threading.Thread(target=watch, daemon=True).start()
     began = time.monotonic()
-    stream = io.StringIO()
-    unittest.TestLoader().discover(str(start))
+    # Each test's name and outcome as it runs, flushed per line: if the process dies, the suite shows how far it got.
+    stream = open(out + '.log', 'w', encoding='utf-8', buffering=1)
     try:
+        unittest.TestLoader().discover(str(start))
         suite = unittest.TestLoader().discover(str(start), pattern=name)
-        result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
+        result = unittest.TextTestRunner(stream=stream, verbosity=2).run(suite)
         ok, run, skipped = result.wasSuccessful(), result.testsRun, [f'{t.id()}: {why}' for t, why in result.skipped]
     except BaseException as error:  # SystemExit from a module fixture too: the module fails and is reported
         ok, run, skipped = False, 0, []
         stream.write(f'{name}: {type(error).__name__}: {error}\n')
+    stream.close()
     Path(out).write_text(json.dumps(dict(name=name, ok=ok, run=run, skipped=skipped,
-                                         seconds=time.monotonic() - began, report=stream.getvalue())),
+                                         seconds=time.monotonic() - began,
+                                         report=Path(out + '.log').read_text(encoding='utf-8'))),
                          encoding='utf-8')
     return 0
 
@@ -147,6 +149,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
 
     def failed(name, why, report=''):
+        if report and not report.endswith('\n'):
+            report += '\n'
         return dict(name=name, ok=False, run=0, skipped=[], seconds=0.0, report=f'{report}{name}: {why}\n')
 
     def run(name):
@@ -170,10 +174,16 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             result = json.loads(out.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             result = None
-        if process in ended:
-            return failed(name, f'still running when the suite stopped after {timeout}s')
         if result is None:
-            return failed(name, f'its process ended with code {code} before reporting (a crash or exit)')
+            try:  # how far it got
+                progress = ''.join(Path(str(out) + '.log').read_text(encoding='utf-8').splitlines(True)[-20:])
+            except OSError:
+                progress = ''
+            if process in ended:
+                return failed(name, f'still running when the suite stopped after {timeout}s', progress)
+            return failed(name, f'its process ended with code {code} before reporting (a crash or exit)', progress)
+        if process in ended:  # it had finished its tests when the suite ended it
+            return result
         if code:
             return dict(result, ok=False, report=result['report'] + f'{name}: its process exited with code {code} '
                                                                        'after its tests (an exit or crash at exit)\n')
@@ -197,7 +207,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         with lock:
             stop.set()
             running = list(live)
-            ended.update(p for p in running if p.poll() is None)  # a process that already exited keeps its result
+            ended.update(running)
         for process in running:
             end_tree(process)
 

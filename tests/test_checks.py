@@ -151,6 +151,7 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(run, 3)  # the other modules still ran and passed
         self.assertIn('test_crash.py: its process ended with code 3 before reporting', out)
+        self.assertIn('test_a (test_crash.T', out)  # how far it got: the test that was running
         self.assertIn('FAILED: test_crash.py', out)
 
     def test_a_module_ending_the_process_at_import_fails_the_suite(self):
