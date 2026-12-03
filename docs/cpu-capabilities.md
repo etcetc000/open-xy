@@ -524,11 +524,14 @@ extension ships it at 0). The collection names its plan beside it: `{"hot_code":
 collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
 
 A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
-`OPXY_HOT_CODE` and every machine C++ unit with `-ffunction-sections`, at 0 as at 1, so one set of objects serves
-both settings (`tests/test_hot_code.py` compiles both and compares every object). Only the relink that places audio
-code and the step run at 1. Its image at 0 therefore differs from the one without the capability (whole loads in
-place of halves, one function per section); a collection without a plan compiles exactly as without it. A browser
-kit does not carry an offering collection yet (`sdk.py kit` refuses one).
+`OPXY_HOT_CODE`, every machine C++ unit with `-ffunction-sections` and the SDK's audio snapshot transport one
+section per function, at 0 as at 1, so one set of objects serves both settings (`tests/test_hot_code.py` compiles
+both and compares every object). Only the relink that places audio code and the step run at 1. Its image at 0
+therefore differs from the one without the capability (whole loads in place of halves, one function per section); a
+collection without a plan compiles exactly as without it. A browser kit of an offering collection carries those
+objects, its build record lists `OPXY_HOT_CODE` among its defines (so do the variants it carries for pack machines),
+and the builder offers 1 from them: it runs the same placement and step (`builder/hot_code.mjs`), so its OS file at 0
+and at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
 - moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
@@ -538,12 +541,14 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   whatever the project. The DDR original stays as it is but for an 8-byte jump to the copy at its entry, so every
   caller, hook return and table works unchanged. In a copy, a PC-relative call or jump that leaves the region goes
   through an 8-byte absolute bridge (or straight to another copy);
-- links each machine's audio code first: every machine C++ unit compiles with `-ffunction-sections` (in an offering
-  collection, at 0 too), and the module
-  is linked again with the code its audio entries reach by direct calls (each machine's render, an effect's
-  process, a player's audio calls, and what they call directly, SDK and arithmetic helpers included) ahead of all
-  other code, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a
-  machine or a function: the order comes from the first link. Calls through pointers are not followed.
+- links each machine's audio code first: the module is linked again with the code sections its audio slots reach
+  by direct calls (each machine's render, an effect's process, a player's audio calls, and the sections their
+  pcrel24 call and jump relocations name, SDK and arithmetic helpers included) ahead of all other code, in link
+  order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
+  a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
+  builder computes the same order. Calls through pointers and calls to stock are not followed;
+- puts the moved group at the top of the free tail, below any range another active capability keeps there at run
+  time (`native.TAIL_CLAIMS`, which a kit carries as `tailClaims`), and above the module.
 
 The plan (format `opxy-hot-code/1`): the firmware (`opxy-1.2.1`), then each region's `entry`, `end`, optional
 `subs` (more entries inside it) and the sha256 of **stock's** bytes there, so one plan serves every build of a
@@ -613,7 +618,37 @@ and on: without it byte-identical to the branch's base tree, off byte-identical 
 one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
 pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
 gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
-`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`.
+`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
+compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export.py` (an offering
+site's kit at 0 and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).
+
+### Hot functions
+
+A machine may list the functions of its own C++ units that run while it plays, in `hot-functions.json` in its
+folder: `{"schema": 1, "functions": ["<symbol>", ...]}`, each the function's symbol as the compiler writes it (C++
+names mangled), without the leading underscore the C ABI adds. The list takes effect only in a collection that offers
+`hot_code`: an extension selecting it and the collection naming its plan, at 0 or at 1 alike (a site kit exported at
+0 offers 1 with the same objects). There, where every machine C++ unit compiles one code section per function, each
+listed function's section (of the machine's own units: its sources and its generated adapter units; never the SDK's,
+never its native routines) is named `.text.hotlist.<symbol>`. Then:
+
+- with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
+  in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
+  the head of the module's code instead of spread through whole units;
+- such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
+  linked with any machine declaring `audioTransport`) one section per function, whether or not a machine lists
+  anything, so the placement takes only the transport functions a machine's audio reaches rather than the whole
+  units. Its kit's and its machine packs' build record says so (`OPXY_HOT_CODE` among its defines), and since every
+  machine's own units compile one section per function in such a collection, listed or not, the builder imports a
+  pack's machines only into a site built the same way (both offering `hot_code`, or neither);
+- the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
+  cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
+  everywhere or removed. A stale list never places nothing silently.
+
+The file is the machine's: a kit and a machine pack carry the objects it shaped, so the builder places the same
+sections. A collection without a plan compiles, links and places exactly as if no machine had the file, byte for byte
+(`tests/test_hot_functions.py`).
+
 
 ## l2_loader
 
@@ -628,10 +663,9 @@ does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with t
 records last.
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
-(`8d4bc354`..`8d4cc364`), and the module must end below it. Any other capability that
-places something in the reservation's free tail takes that tail's top from
-`tooling/l2_loader.py` `free_tail_top` (the ring's home when `l2_loader` is on), whichever
-was added first.
+(`8d4bc354`..`8d4cc364`), and the module must end below it. The ring is the loader's claim
+on the free tail (`tooling/native.py` `TAIL_CLAIMS`, carried to the builder as `kit.tailClaims`):
+anything another capability places there at run time goes around it, in both builders.
 
 What it does: copies the audio code (and small constant tables) of the machines the
 current project uses from DDR into a 63 KiB arena of on-chip L2 while the project plays,
@@ -787,12 +821,15 @@ other). They share three things, each settled one way:
 - The module's link. With both at 1, `hot_code`'s placement relinks the module with its placed script first; the
   loader's two links (empty records, then the records last) then use that script, so the blobs name the code where
   the placed link put it and the second link still leaves code where the first did (`tooling/native.py`
-  `l2_loader_step`, `script`).
-- The reservation's free tail. The loader's moved log ring owns its top 64 KiB; `hot_code` puts Drumline's home below
-  it (`tooling/l2_loader.py` `free_tail_top`, `tooling/hot_code.py` `place` and `verify`), so a collection needs
+  `l2_loader_step`, `script`). The builder does the same: `linkKit` orders the objects as the placed script does
+  before both of the loader's links.
+- The reservation's free tail. The loader's moved log ring is its claim there (`TAIL_CLAIMS`), so `hot_code`'s home
+  search puts Drumline below it in both builders (`tooling/hot_code.py` `home_address`, `builder/hot_code.mjs`
+  `homeAddress`), and each step's `verify` refuses a home overlapping any claim it was given; a collection needs
   64 KiB more room with both than with `hot_code` alone.
-- Stock code. A plan region that holds one of the loader's ring sites is refused by the step (each ring edit changes
-  only an immediate, not a whole instruction); the background service's tick hook, a call to an SDK function, is
-  accepted as any hook is.
+- Stock code. Each ring edit is one whole 8-byte instruction (`R0/R1 = imm32` with the new address), so a plan region
+  holding a ring site takes it as any whole-instruction edit: the clone copies the edited instruction and keeps the
+  new address. Only an edit inside an entry window is refused. The background service's tick hook, a call to an SDK
+  function, is accepted as any hook is.
 At 0 each is off exactly as alone: `tests/test_hot_code.py` builds a fixture collection with each alone, both on, and
 both off.

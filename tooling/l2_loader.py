@@ -157,14 +157,6 @@ def ring_limit():
     return RING_HOME
 
 
-def free_tail_top(reserved_end, active):
-    """The top of the module reservation's free tail that any other capability may place something in, below the
-    module's end: `reserved_end` (the reservation's top), or the moved log ring's home when l2_loader is among the
-    `active` capabilities, since the ring owns the top 64 KiB then. A capability placing data in the free tail
-    takes its top from here, whichever of the two capabilities was added first."""
-    return RING_HOME if SERVICE in active else reserved_end
-
-
 def scan(image, ranges):
     """Every constant in the loaded image naming an address in one of the ranges: aligned data words (W), the
     high/low halfword pairs of 64-bit forms (Q) and .H/.L halves of one register within 8 bytes (S).
