@@ -518,18 +518,21 @@ the lowest free voice, else one whose index has missed two blocks of renders
 (blocks are counted from the renders themselves), or, once nothing of the
 machine has rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20
 ms), any whose note did not just start. Ended voices are released once per
-counted block, and at a note start after such a pause. A note that finds a free
-voice takes it without first asking the owned voices before it, which those
-checks have already settled; the pool keeps a bit per owned voice, so the lowest
-free one is found in one step. A counted block asks only the owned voices whose
-indices did not render since the last one, unless a note waits for a voice: a
-voice that rendered is still sounding, so asking it would free nothing. A render
-whose index holds its voice skips the waiting steps. Each of these chooses what
-the full scan and sweep would (`tests/test_voice_pick.py` compares the two
-adapters on random call streams). When a whole chord of `voiceCapacity` notes
-changes at once on new indices, the spare covers one note and the rest start
-about two blocks late, until their old notes have missed two blocks; a capacity
-above the chord size avoids that delay. A factory call for an index
+counted block, and at a note start after such a pause. Three shortcuts choose
+what the full scan and sweep would (`tests/test_voice_pick.py` compares the two
+adapters on random call streams), each only for a pool large enough that it is
+never slower on the BF707 simulator: a smaller pool compiles to the code without
+it. From a capacity of 8, a render whose index holds its voice skips the waiting
+steps, and a taken note's fade runs out of line. From 16, the pool keeps a bit
+per owned voice: a note that finds a free voice takes the lowest at once,
+without first asking the owned voices before it, which those checks have already
+settled; and a counted block asks only the owned voices whose indices did not
+render since the last one, as a voice that rendered is still sounding and has no
+waiting note to forget, so asking it would free nothing. When a whole chord of
+`voiceCapacity` notes changes at once on new indices, the spare covers one note
+and the rest start about two blocks late, until their old notes have missed two
+blocks; a capacity above the chord size avoids that delay. A factory call for an
+index
 frees the voice it held, so a voice stock takes keeps its place for the
 restarted note. The spare covers a note that ended just before another starts.
 Only with more notes sounding than that (a capacity below 8, or the machine on

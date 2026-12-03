@@ -1,11 +1,12 @@
 """The synth voice adapter, taking the lowest free voice in one step, sweeping at a counted block only the voices
-it could free (none when every owned voice rendered since the last one and no note waits) and leaving a render that
-holds its voice the waiting steps, chooses what the full scan and sweep chose: every engine callback (which voice,
+it could free (none when every owned voice rendered since the last one) and leaving a render that holds its voice
+the waiting steps (each only for a pool large enough that it is never slower), chooses what the full scan and sweep chose: every engine callback (which voice,
 which owner), the adapter's whole shared state after every call (voices, handles, block count) and every rendered
 word of the adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter
 without that step (tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and
 moving voice indices with releases, restarts, takes and clock pauses, and calls in any order
-(tests/fixtures/voice_pick.cpp). Capacities 1 to 256, with and without the release callback."""
+(tests/fixtures/voice_pick.cpp). Capacities 1 to 256 (with and without the shortcuts), with and without the release
+callback."""
 import copy
 import os
 from pathlib import Path
@@ -129,9 +130,10 @@ class VoicePick(unittest.TestCase):
         # could free, and leaves a render that holds its voice the waiting steps; the reference does none of these.
         text = (ROOT / 'sdk/platform/opxy-1.2.1/voice.cpp.in').read_text(encoding='utf-8')
         reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
-        for line in ('    if (const opxy::u32 free_bits = ~owned_bits & (0xffffffffu >> (32 - kVoices))) {\n',
+        for line in ('    if (const opxy::u32 free_bits = kBits ? ~owned_bits & (0xffffffffu >> (32 - kVoices)) : 0) {\n',
                      '        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);\n',
-                     '    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);\n'):
+                     '        if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);\n',
+                     'const bool kLean = kVoices > 8;\n', 'const bool kBits = kVoices > 16;\n'):
             self.assertIn(line, text)
             self.assertNotIn(line, reference)
 
