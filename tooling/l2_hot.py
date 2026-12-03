@@ -538,7 +538,8 @@ ABSOLUTE = ('call.abs', 'jump.abs')
 
 def loop_calls_out(program, out):
     """The calls out of a hot set made inside a loop of their function: [(function, target)]. Each goes through a
-    veneer (three instructions more per call than from DDR) to a callee that runs from DDR."""
+    veneer (three instructions, 3 cycles on the BF707 Functional-Sim, more per call than from DDR) to a callee that
+    runs from DDR (docs/cpu-capabilities.md#l2_loader)."""
     found = []
     for n, line, _instruction, target in out:
         if n[0] == 'F' and any(lo <= line <= hi for lo, hi in program.units[n[1]].loops(program.block(n))):
