@@ -97,6 +97,13 @@
       "carried": {"services": ["amp_envelope", "kit_controls", "played_pad"], "defines": [], "headers": []},
       "machines": [{"kind": "synth", "services": ["telemetry"], "defines": [], "headers": []}],
       "expected": {"refused": [0, "service", "telemetry"]}
+    },
+    {
+      "name": "a site offering hot code keeps its hot-code define in the build it becomes",
+      "site": {"services": ["drums", "hot_code", "octaves", "players", "samples"], "defines": ["-DOPXY_HOT_CODE=1"], "headers": []},
+      "carried": {"services": ["track_instrument"], "defines": [], "headers": ["control_interaction"]},
+      "machines": [{"kind": "player", "services": ["octaves", "players", "track_instrument"], "defines": [], "headers": []}],
+      "expected": {"target": {"services": ["drums", "hot_code", "octaves", "players", "samples", "track_instrument"], "defines": ["-DOPXY_HOT_CODE=1"], "headers": []}}
     }
   ]
 }

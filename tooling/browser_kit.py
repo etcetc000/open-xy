@@ -20,7 +20,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, native, preview, rom_float, screen, voice_heap
+from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -135,6 +135,11 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     build = native.machine_build(profile, m)
     if any(build.values()):
         entry['build'] = build
+    # A machine listing hot functions (native.hot_functions), for the record: every machine's own objects depend on
+    # whether its build offered hot_code (native.hot_code_offered, OPXY_HOT_CODE in the build's defines), so any
+    # machine pack's machine extends only a site built the same way (core.mjs importMachinePack).
+    if native.hot_functions(m) is not None:
+        entry['hotFunctions'] = True
     entry['presetDefaults'] = m.preset_defaults
     # A machine that takes over aux tracks: its preset files, which the builder installs as they are.
     aux_presets = aux_preset_files(m)
@@ -214,20 +219,6 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
-    # A step capability (hot_code) is a step of sdk.py build after the link, which the builder does not have:
-    # at 0 (off) a kit carries its extension without it; at 1 it is refused.
-    steps = sorted({c for e in extensions_ for c in e.capabilities if c in extensions.step_capabilities() and
-                    e.settings.get(c, 0) == 1})
-    require(not steps, 'These capabilities run a step of sdk.py build after the link, which the builder does not '
-                       'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
-
-
-def refuse_hot_code_plan(profile, machines):
-    """A collection that names a hot-code plan offers hot_code (native.hot_code_offered): its units compile for it,
-    at 0 as at 1. A kit does not carry that yet; a collection without a plan makes one, with hot_code at 0."""
-    require(not native.hot_code_offered(machines, profile),
-            'This collection names a hot-code plan, which a browser kit cannot carry yet; build with sdk.py build, '
-            'or leave the plan out of the collection')
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):
@@ -285,7 +276,6 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
-    refuse_hot_code_plan(profile, machines)
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
@@ -361,6 +351,21 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
     # which a machine pack's machines may not add to (core.mjs importMachinePack).
     kit['build'] = native.shared_build(profile, machines)
+    # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
+    # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
+    # and the builder refuses 1).
+    plan = native.collection_inputs(machines).get(hot_code.SERVICE)
+    if plan is not None:
+        kit['hotCode'] = hot_code.read_plan(plan, profile)
+        # What each capability keeps in the free tail at run time, which the step's home avoids while it is active.
+        claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
+        if claims:
+            kit['tailClaims'] = claims
+    else:
+        for row in kit['extensions']:
+            row.get('settings', {}).pop(hot_code.SERVICE, None)
+            if row.get('settings') == {}:
+                del row['settings']
     services = native.active_services(profile, native.service_users(machines))
     fallbacks = native.service_fallbacks(services,
                                          native.master_shared(machines))
@@ -404,8 +409,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
+    hot_import = "import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
+    require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
-        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace('export ', '')
+        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
+        hot_import, 'const {hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -418,12 +426,14 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
-               'patchFirmware recoverFirmware extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
                'MACHINE_PACK_LIMIT readMachinePack importMachinePack').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
+    bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
+        'export ', '') + '\nreturn {hotCodeStep, sha256Sync, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
     bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'
@@ -511,9 +521,8 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     try:
         # Refuse an unreviewed machine before the long build, not after it.
-        profile, machines, _definitions = native.configuration(native.selected_collection(args))
+        machines = native.configuration(native.selected_collection(args))[1]
         refuse_adapter_capabilities(native.extensions_of(machines))
-        refuse_hot_code_plan(profile, machines)
         sources = catalog_sources(machines, args.personal)
         if args.machine_pack:  # the pack's machines are the personal ones (machine_pack.write)
             from .machine_pack import refuse_unsupported
