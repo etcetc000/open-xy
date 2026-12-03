@@ -1,9 +1,8 @@
 // Private release check: the checked selections link identically with GNU ld.
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
-import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks} from './browser_link_reference.mjs';
+import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
 import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
@@ -29,7 +28,9 @@ if (offersExpandedMemory(kit.profile)) {
 }
 // The capability settings checked beyond each extension choice's own (browser_link_reference.mjs settingChecks).
 const unitChecks = settingChecks(kit);
-// Links one selection in the browser and with GNU ld and requires identical modules.
+// Links one selection in the browser and with GNU ld and requires identical modules. Resolves with what to record:
+// {memory, result} for a module GNU reproduced, {rejection} for a capacity rejection both agree on, or null for a
+// selection the builder refuses by design.
 async function parity(memory, mask, selected, extensions, numbering, name, settings = {}) {
   const prefix = resolve(destination, name);
   let linked;
@@ -37,9 +38,9 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   catch (error) {
     // Heap voices with experimental memory and no units built for it (kit.layoutObjects, which kits
     // exported with heap synths carry): refused before any link, by design.
-    if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
+    if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return null; }
     // Sample Studio without a sample engine or Drumline page 2: refused before any link, by design.
-    if (error.needsSamples === true) { console.log('Sample Studio refused without a sample engine:', selected.join(' + ')); return; }
+    if (error.needsSamples === true) { console.log('Sample Studio refused without a sample engine:', selected.join(' + ')); return null; }
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.
     if (error.capacity !== true || memory.suffix || layouts.length !== 2) throw error;
@@ -50,16 +51,15 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
     const inputs = capacityInputs(expanded, layouts[1].kit.profile, kit.profile);
     const excess = expanded.sizes.allocated - moduleBytes(kit.profile);
     let rejection;
-    try { referenceLink(ld, memory.script, prefix, inputs, objectDir); }
+    try { await referenceLink(ld, memory.script, prefix, inputs, objectDir); }
     catch (failure) { rejection = failure; }
     assert.ok(rejection, 'GNU accepted a selection the browser rejected');
     requireCapacityRejection(rejection, excess);
-    rejections.push({name, selected, extensions, layout:numbering, excess, ...(Object.keys(settings).length ? {settings} : {})});
     console.log('GNU capacity rejection:', selected.join(' + '), 'extensions:', extensions.join(','), excess, 'bytes over');
-    return;
+    return {rejection: {name, selected, extensions, layout:numbering, excess, ...(Object.keys(settings).length ? {settings} : {})}};
   }
-  referenceLink(ld, memory.script, prefix, linked, objectDir);
-  execFileSync(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin'], {stdio: 'pipe', windowsHide: true});
+  await referenceLink(ld, memory.script, prefix, linked, objectDir);
+  await run(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin']);
   const actual = readFileSync(prefix + '.bin');
   // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
   // minutes and exhausts memory instead of failing. The first differing offset says where to look.
@@ -74,22 +74,45 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   // Export exact symbol addresses for independent Python LDR assembly too.
   const result = {name, mask: mask.toString(), selected, extensions, layout: numbering, sizes: linked.sizes, globals: Object.fromEntries(linked.globals),
     module_sha256: await sha256(linked.module), ...(Object.keys(settings).length ? {settings} : {})};
-  writeFileSync(prefix + '.json', JSON.stringify(result)); memory.results.push(result);
+  writeFileSync(prefix + '.json', JSON.stringify(result));
   console.log('GNU link parity' + (memory.suffix && ' (experimental memory)') + ':', selected.join(' + '),
     'extensions:', extensions.join(',') || 'none', ...(Object.keys(settings).length ? ['settings:', JSON.stringify(settings)] : []),
     linked.sizes.allocated, 'bytes');
+  return {memory, result};
 }
+// Records what a check resolved with, in the order the checks were listed.
+const record = done => {
+  if (done?.result) done.memory.results.push(done.result);
+  if (done?.rejection) rejections.push(done.rejection);
+};
+// Each check links in the browser and runs GNU ld, objcopy and the comparison; GNU's links run side by side
+// (OPXY_RELEASE_JOBS, by default one per CPU). The extension choices each selection is linked with: checkedChoices.
+const checks = [];
 for (const mask of checkedSelections(kit.machines, kit.linked)) {
   const selected = kit.machines.filter((_, i) => mask & selectionBit(i)).map(m => m.id);
   // A mask runs to 78 digits: a short digest names the selection stably and keeps paths short.
   const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
-  for (const [choice, extensions] of extensionChoices(kit).entries())
+  // Each choice keeps its index in the full list (extensionChoices) in names, as before the list was capped.
+  const {all, standard, expanded} = checkedChoices(kit, mask === linkedMask);
+  for (const choice of standard)
   for (const numbering of mask === linkedMask ? [null, native] : [null])
-  for (const memory of layouts) await parity(memory, mask, selected, extensions, numbering,
-    `${digest}-${choice}` + (numbering ? '-native' : '') + memory.suffix);
+    checks.push(async () => {
+      const name = `${digest}-${choice}` + (numbering ? '-native' : '');
+      const done = [await parity(layouts[0], mask, selected, all[choice], numbering, name)];
+      // At 4 MiB: the choices checked there, and any choice standard memory refused for capacity, which must link there.
+      if (layouts.length > 1 && (expanded.includes(choice) || done[0]?.rejection))
+        done.push(await parity(layouts[1], mask, selected, all[choice], numbering, name + layouts[1].suffix));
+      return done;
+    });
   for (const [i, {extensions, settings}] of unitChecks.entries())
-  for (const memory of layouts) await parity(memory, mask, selected, extensions, null, `${digest}-unit${i}` + memory.suffix, settings);
+    checks.push(async () => {
+      const done = [];
+      for (const memory of layouts) done.push(await parity(memory, mask, selected, extensions, null, `${digest}-unit${i}` + memory.suffix, settings));
+      return done;
+    });
 }
+console.log(`GNU link parity: ${checks.length} checks, ${releaseJobs()} at once`);
+for (const done of await inPool(checks, releaseJobs())) done.forEach(record);
 // Also check the whole collection, with the largest valid
 // extension choice, is checked at it whenever it needs more than standard memory
 // and fits the larger.
@@ -108,7 +131,7 @@ if (layouts.length > 1) {
     'and fits the larger - no module beyond standard memory is checked.');
   else {
     const mask = kit.machines.reduce((m, _, i) => m | selectionBit(i), 0n);
-    await parity(layouts[1], mask, all, beyond.c, null, 'collection-expanded');
+    record(await parity(layouts[1], mask, all, beyond.c, null, 'collection-expanded'));
   }
 }
 for (const memory of layouts) writeFileSync(resolve(destination, memory.file), JSON.stringify(memory.results, null, 2));

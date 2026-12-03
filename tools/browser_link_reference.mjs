@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
+import {availableParallelism} from 'node:os';
 import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
 
 // The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
 // sections first, as tooling/native.py placed_script writes it.
 const PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n';
 
-export function referenceLink(ld, script, prefix, linked, objectDir) {
+export async function referenceLink(ld, script, prefix, linked, objectDir) {
   // A placed link names its sections by object path, as sdk.py build's does: GNU ld runs in the object
   // folder with relative object names.
   const placed = linked.codePlacement;
@@ -33,7 +34,57 @@ export function referenceLink(ld, script, prefix, linked, objectDir) {
   // The catalog can exceed Windows' command-line limit even with short output paths.
   const response = prefix + '.args';
   writeFileSync(response, args.map(arg => '"' + arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"').join('\n'));
-  execFileSync(ld, ['@' + response], {stdio:'pipe', windowsHide:true, ...(placed ? {cwd: objectDir} : {})});
+  await run(ld, ['@' + response], placed ? {cwd: objectDir} : {});
+}
+
+// Runs a tool and resolves when it succeeds. A failure carries status, signal, stdout and stderr as Buffers, as
+// execFileSync's would, for requireCapacityRejection.
+export function run(file, args, options = {}) {
+  return new Promise((resolve, reject) => execFile(file, args, {encoding: 'buffer', windowsHide: true, maxBuffer: 64 * 1024 ** 2, ...options},
+    (error, stdout, stderr) => {
+      if (!error) return resolve();
+      reject(Object.assign(error, {status: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, stdout, stderr}));
+    }));
+}
+
+// How many links the release check runs at once: OPXY_RELEASE_JOBS, or one per CPU.
+export function releaseJobs(env = process.env) {
+  const jobs = env.OPXY_RELEASE_JOBS;
+  assert.ok(jobs === undefined || /^[1-9][0-9]*$/.test(jobs), 'OPXY_RELEASE_JOBS is a whole number, at least 1');
+  return jobs ? Number(jobs) : availableParallelism();
+}
+
+// Runs each task (an async function) with at most `limit` running at once, and resolves with their results in
+// task order. The first failure rejects once the running tasks settle, and starts no further task.
+export async function inPool(tasks, limit) {
+  const results = new Array(tasks.length);
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (!failure && next < tasks.length) {
+      const i = next++;
+      try { results[i] = await tasks[i](); }
+      catch (error) { failure ??= {error}; }
+    }
+  };
+  await Promise.all(Array.from({length: Math.max(1, Math.min(limit, tasks.length))}, worker));
+  if (failure) throw failure.error;
+  return results;
+}
+
+// The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
+// share a claim). The linked selection, whose native build holds every extension, is linked with every choice in
+// both memory layouts: it checks how extensions combine. Every other selection is linked with no extension, each
+// extension alone and each largest choice (one no other choice holds) at standard memory, and with no extension and
+// each largest choice at 4 MiB: it checks the selection's own layout and how each extension lands in it. So each
+// new extension adds a link per selection rather than doubling them. A choice standard memory refuses for capacity
+// is linked at 4 MiB as well (check_browser_kit.mjs).
+// Returns the full choice list, with the indexes (into it) of the choices checked in each layout.
+export function checkedChoices(kit, every = false) {
+  const all = extensionChoices(kit);
+  const indexes = keep => all.flatMap((choice, i) => keep(choice) ? [i] : []);
+  if (every) return {all, standard: indexes(() => true), expanded: indexes(() => true)};
+  const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
+  return {all, standard: indexes(c => c.length <= 1 || largest(c)), expanded: indexes(c => !c.length || largest(c))};
 }
 
 export function capacityInputs(linked, expanded, standard) {
