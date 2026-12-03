@@ -481,8 +481,9 @@ The export checks that:
   largest choice at standard memory, and with no extension and each largest
   choice at 4 MiB. A choice that standard memory refuses is linked at 4 MiB too.
   A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it. Links and firmware checks run one
-  per CPU at once; set `OPXY_RELEASE_JOBS` to change that;
+  the largest extension choice that holds it. Links run one per CPU at once and
+  firmware checks up to 8, since each holds the whole kit; set
+  `OPXY_RELEASE_JOBS` to change both;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

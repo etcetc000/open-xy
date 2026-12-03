@@ -47,11 +47,12 @@ export function run(file, args, options = {}) {
     }));
 }
 
-// How many links the release check runs at once: OPXY_RELEASE_JOBS, or one per CPU.
-export function releaseJobs(env = process.env) {
+// How many checks the release check runs at once: OPXY_RELEASE_JOBS, or one per CPU the process may use, at most
+// `most` (a check that holds the whole kit in each worker caps its default to bound memory).
+export function releaseJobs(env = process.env, most = Infinity) {
   const jobs = env.OPXY_RELEASE_JOBS;
   assert.ok(jobs === undefined || /^[1-9][0-9]*$/.test(jobs), 'OPXY_RELEASE_JOBS is a whole number, at least 1');
-  return jobs ? Number(jobs) : availableParallelism();
+  return jobs ? Number(jobs) : Math.min(availableParallelism(), most);
 }
 
 // Runs each task (an async function) with at most `limit` running at once, and resolves with their results in

@@ -19,12 +19,15 @@ const kit = await openKit(JSON.parse(readFileSync(resolve(directory, 'kit.json')
 const stock = new Uint8Array(readFileSync(stockFile));
 const catalog = new Uint8Array(readFileSync(resolve(content, 'op1_factory.json')));
 const selections = JSON.parse(readFileSync(resolve(directory, 'reference/selections.json')));
-// The checks of each selection run side by side in worker threads (OPXY_RELEASE_JOBS, by default one per CPU),
+// The checks of each selection run side by side in worker threads (OPXY_RELEASE_JOBS, by default one per CPU up to 8),
 // each taking every jobs-th selection; the main thread runs the checks of the whole kit and gathers the refusals.
 const shard = isMainThread ? null : workerData;
-const jobs = shard ? 1 : Math.max(1, Math.min(releaseJobs(), selections.length));
+// Each worker opens the whole kit, so the default stops at 8 to bound memory.
+const jobs = shard ? 1 : Math.max(1, Math.min(releaseJobs(process.env, 8), selections.length));
 const share = list => shard ? list.filter((_, i) => i % shard.count === shard.index) : jobs > 1 ? [] : list;
 const threads = [];
+// Each settles with {refusals} or {error}, so a worker that fails while the main thread is still checking is reported
+// below, after the other workers are stopped, rather than as an unhandled rejection.
 const workers = Array.from({length: jobs > 1 ? jobs : 0}, (_, index) => new Promise((done, fail) => {
   const worker = new Worker(new URL(import.meta.url), {argv: process.argv.slice(2), workerData: {index, count: jobs}});
   threads.push(worker);
@@ -32,7 +35,7 @@ const workers = Array.from({length: jobs > 1 ? jobs : 0}, (_, index) => new Prom
   worker.on('message', message => { refusals = message; });
   worker.on('error', fail);
   worker.on('exit', code => refusals && code === 0 ? done(refusals) : fail(new Error(`Firmware check worker ${index} stopped (${code})`)));
-}));
+}).then(refusals => ({refusals}), error => ({error})));
 if (!shard) assert.deepEqual(await recoverFirmware(kit, stock), {stock, selected:null});
 const rejected = JSON.parse(readFileSync(resolve(directory, 'reference/capacity-rejections.json')));
 if (!shard && rejected.length) {
@@ -136,8 +139,12 @@ if (offersExpandedMemory(kit.profile)) {
 }
 if (shard) parentPort.postMessage(hotRefusals);
 else {
-  try { for (const refusals of await Promise.all(workers)) hotRefusals.push(...refusals); }
+  // The first worker to fail stops the others.
+  const failed = new Promise((_, fail) => workers.forEach(worker => worker.then(settled => settled.error && fail(settled.error))));
+  let settled;
+  try { settled = await Promise.race([Promise.all(workers), failed]); }
   catch (error) { await Promise.all(threads.map(worker => worker.terminate())); throw error; }
+  for (const {refusals} of settled) hotRefusals.push(...refusals);
   hotRefusals.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   // Relinking does not depend on checkbox order or mutate the object capsules.
   const all = kit.linked ?? kit.machines.map(m => m.id);

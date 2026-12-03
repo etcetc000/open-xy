@@ -81,6 +81,8 @@ test('the release check runs its links side by side, in order, and stops at the 
   assert.ok(started.length < 20, 'kept starting links after a failure');
   assert.equal(releaseJobs({OPXY_RELEASE_JOBS: '3'}), 3);
   assert.ok(releaseJobs({}) >= 1);
+  assert.equal(releaseJobs({}, 1), 1);
+  assert.equal(releaseJobs({OPXY_RELEASE_JOBS: '12'}, 1), 12);
   for (const jobs of ['0', 'two', '-1']) assert.throws(() => releaseJobs({OPXY_RELEASE_JOBS: jobs}), /OPXY_RELEASE_JOBS/);
 });
 

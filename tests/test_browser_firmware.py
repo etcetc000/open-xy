@@ -103,6 +103,14 @@ class BrowserFirmware(unittest.TestCase):
         self.assertEqual(release.hot_stepped(kit, b'stock', b'image', Path('x'), config(), {}, set(),
                                              {'hot_code': 0}), b'image')
 
+    def test_release_jobs_are_bounded_and_validated(self):
+        self.assertTrue(1 <= release.release_jobs({}) <= 8)
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '12'}), 12)
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '64'}), 61)  # the Windows pool limit
+        for jobs in ('0', 'two', '-1', '\u00b2', ''):
+            with self.assertRaisesRegex(Exception, 'OPXY_RELEASE_JOBS'):
+                release.release_jobs({'OPXY_RELEASE_JOBS': jobs})
+
     def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
         """A hook several services share enters the handler the builder links for the active one
         (tooling.firmware.hook_symbol), not always its default `symbol`: the track call hook of a

@@ -7,6 +7,7 @@ from itertools import repeat
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import zipfile
@@ -327,11 +328,14 @@ def check_selection(context, result):
     check_zip(prefix, expected_files)
 
 
-def release_jobs():
-    """Worker processes for the per-selection checks: OPXY_RELEASE_JOBS, or one per CPU (Windows caps a pool at 61)."""
-    jobs = os.environ.get('OPXY_RELEASE_JOBS')
-    require(jobs is None or jobs.isdigit() and int(jobs) >= 1, 'OPXY_RELEASE_JOBS is a whole number, at least 1')
-    return int(jobs) if jobs else min(os.cpu_count() or 1, 61)
+def release_jobs(env=os.environ):
+    """Worker processes for the per-selection checks: OPXY_RELEASE_JOBS, or one per CPU this process may use up to 8,
+    since each worker loads the whole kit. Windows caps a pool at 61."""
+    jobs = env.get('OPXY_RELEASE_JOBS')
+    require(jobs is None or re.fullmatch('[1-9][0-9]*', jobs) is not None, 'OPXY_RELEASE_JOBS is a whole number, at least 1')
+    usable = os.process_cpu_count() if hasattr(os, 'process_cpu_count') else (
+        len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())
+    return min(int(jobs) if jobs else min(usable or 1, 8), 61)
 
 
 def load_context(directory, stock_file, content):
