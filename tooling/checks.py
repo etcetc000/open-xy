@@ -66,39 +66,68 @@ def tool_version(*command):
     if not executable:
         return None
     try:
-        result = subprocess.run([executable, *command[1:]], capture_output=True, text=True, timeout=60)
+        result = subprocess.run([executable, *command[1:]], capture_output=True, text=True, errors='replace',
+                                timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     return [str(Path(executable).resolve()), result.stdout.strip()]
 
 
+def wasm_tools():
+    """Every WASM preview compiler the tests may pick (OPXY_WASM_CXX, clang++ on PATH, the Windows LLVM
+    default) and the wasm-ld beside each one or on PATH."""
+    compilers = [os.environ.get('OPXY_WASM_CXX'), 'clang++', 'C:/Program Files/LLVM/bin/clang++.exe']
+    found = {}
+    for name in filter(None, compilers):
+        version = tool_version(name, '--version')
+        if version:
+            found[version[0]] = version
+            linker = Path(version[0]).with_name('wasm-ld' + Path(version[0]).suffix)
+            found[str(linker)] = tool_version(str(linker), '--version')
+    found['wasm-ld'] = tool_version('wasm-ld', '--version')
+    return found
+
+
 def suite_record(options):
     """What a native suite's result depends on, or None when the checkout has local changes."""
     def git(*arguments):
-        return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+        return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, errors='replace',
+                              check=True).stdout.strip()
     # Anything that cannot be read only means no reuse: the whole suite runs, as without a record.
     try:
         if git('status', '--porcelain'):
             return None
+        compiler = Path(options.compiler).resolve()
         return dict(commit=git('rev-parse', 'HEAD'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
+                    # The default toolchain (local/toolchain/bin) lies inside the compiler bundle: hashed once.
+                    toolchain=(Path(options.toolchain).resolve().relative_to(compiler).as_posix()
+                               if compiler in Path(options.toolchain).resolve().parents
+                               else folder_fingerprint(options.toolchain)),
+                    compiler=folder_fingerprint(compiler),
                     host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
-                    # The WASM preview tests' compiler and linker (OPXY_WASM_CXX, else clang++ on PATH).
-                    wasm_cxx=tool_version(os.environ.get('OPXY_WASM_CXX', 'clang++'), '--version'),
-                    wasm_ld=tool_version('wasm-ld', '--version'),
+                    wasm=wasm_tools(),
                     python=[str(Path(sys.executable).resolve()), sys.version])
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
 def save_record(record):
-    """Replace the record in one step, so an interrupted or concurrent write never leaves half a file."""
-    RECORD.parent.mkdir(parents=True, exist_ok=True)
+    """Replace the record in one step, so an interrupted or concurrent write never leaves half a file. A
+    record that cannot be written only means the next kit runs the whole suite again."""
     partial = RECORD.with_name(f'{RECORD.name}.{os.getpid()}.tmp')
-    partial.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
-    os.replace(partial, RECORD)
+    try:
+        RECORD.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+        os.replace(partial, RECORD)
+    except OSError as error:
+        print(f'Warning: the pass was not recorded ({error}); a kit of this commit runs the whole suite.',
+              file=sys.stderr)
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def passed_before(record):
@@ -118,17 +147,18 @@ def run_suite(require_all=False, pattern='test_*.py'):
     return 0 if result.wasSuccessful() else 1
 
 
-def main(argv=None):
+def main(argv=None, fresh_package=False):
+    """fresh_package: only sdk.py kit, whose package it has just built from this checkout, passes it. It skips
+    the independent rebuild (sdk.py build recompiled and compared the package), and when the native suite
+    passed on this clean commit with the same inputs, runs only the package tests
+    (docs/build.md#release-verification)."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in (*FIXTURES, 'toolchain'):
         parser.add_argument('--' + name.replace('_', '-'), type=Path)
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--host-cxx', default='g++')
-    # Internal to sdk.py kit, whose package was just built from this checkout: skip the independent
-    # rebuild, and if the native suite passed on this clean commit with the same inputs, run only the
-    # package tests (docs/build.md#release-verification).
-    parser.add_argument('--fresh-package', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    args.fresh_package = fresh_package
     try:
         if any(getattr(args, key) for key in FIXTURES):  # tools default to the fetched toolchain
             args.toolchain, args.compiler = resolve_toolchain(args.toolchain, args.compiler)
@@ -139,7 +169,7 @@ def main(argv=None):
         if args.compiler and not native:
             raise ValueError('Compiler arguments require all native qualification inputs')
         if args.fresh_package and not native:
-            raise ValueError('--fresh-package requires all native qualification inputs')
+            raise ValueError('A fresh package check requires all native qualification inputs')
         def run(label, command):
             print(f'\n{label}', flush=True)
             # A hang guard, not a budget: with every fixture the suite compiles and links

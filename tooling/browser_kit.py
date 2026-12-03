@@ -21,7 +21,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, hot_code, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -537,8 +537,8 @@ def main(argv=None):
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
         if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
-            subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'check', '--native-package', str(package), *options,
-                            '--host-cxx', args.host_cxx, '--fresh-package'], cwd=ROOT, check=True)
+            require(checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
+                                fresh_package=True) == 0, 'The release checks failed (above)')
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.

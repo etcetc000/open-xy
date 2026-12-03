@@ -70,12 +70,12 @@ class CheckRunnerTests(unittest.TestCase):
 
 
 class FreshPackageTests(unittest.TestCase):
-    """sdk.py kit checks the package it just built with --fresh-package: no second rebuild, and the native
+    """sdk.py kit checks the package it just built (fresh_package): no second rebuild, and the native
     suite only when this commit has not passed it with the same inputs."""
     RECORD = {'commit': 'c' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't', 'compiler': 'c',
               'host_cxx': 'g++'}
 
-    def check(self, *extra, saved=None, current=RECORD):
+    def check(self, fresh_package=True, saved=None, current=RECORD):
         with tempfile.TemporaryDirectory() as temp:
             record = Path(temp) / 'native-suite.json'
             if saved is not None:
@@ -87,13 +87,13 @@ class FreshPackageTests(unittest.TestCase):
                  patch('tooling.checks.suite_record', return_value=current), \
                  patch('tooling.checks.subprocess.run') as run:
                 status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
-                                      '--toolchain', 't', '--compiler', 'c', *extra])
+                                      '--toolchain', 't', '--compiler', 'c'], fresh_package=fresh_package)
                 written = json.loads(record.read_text(encoding='utf-8')) if record.exists() else None
         commands = [[str(part) for part in call.args[0]] for call in run.call_args_list]
         return status, commands, written
 
     def test_a_passing_suite_for_the_same_inputs_leaves_only_the_package_tests(self):
-        status, commands, _written = self.check('--fresh-package', saved=self.RECORD)
+        status, commands, _written = self.check(saved=self.RECORD)
         self.assertEqual(status, 0)
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0][-4:], ['_suite', '--require-all', '--pattern', PACKAGE_TESTS])
@@ -101,21 +101,21 @@ class FreshPackageTests(unittest.TestCase):
     def test_without_a_matching_pass_the_whole_suite_runs_without_a_second_rebuild(self):
         for saved in (None, dict(self.RECORD, commit='d' * 40)):
             with self.subTest(saved=saved):
-                status, commands, written = self.check('--fresh-package', saved=saved)
+                status, commands, written = self.check(saved=saved)
                 self.assertEqual(status, 0)
                 self.assertFalse(any('verify' in command for command in commands))
                 self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
                 self.assertEqual(written, self.RECORD)
 
     def test_a_maintainers_check_still_rebuilds_and_never_reuses(self):
-        status, commands, written = self.check(saved=self.RECORD)
+        status, commands, written = self.check(False, saved=self.RECORD)
         self.assertEqual(status, 0)
         self.assertTrue(any('verify' in command for command in commands))
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
         self.assertEqual(written, self.RECORD)
 
     def test_local_changes_are_neither_reused_nor_recorded(self):
-        status, commands, written = self.check('--fresh-package', saved=self.RECORD, current=None)
+        status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
         self.assertEqual(written, self.RECORD)  # the earlier record stays; nothing new is written
@@ -123,4 +123,22 @@ class FreshPackageTests(unittest.TestCase):
 
     def test_fresh_package_needs_the_native_inputs(self):
         with patch('builtins.print'):
-            self.assertEqual(checks.main(['--fresh-package']), 1)
+            self.assertEqual(checks.main([], fresh_package=True), 1)
+
+
+class RecordTests(unittest.TestCase):
+    def test_an_unwritable_record_warns_and_leaves_no_partial_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            blocker = Path(temp) / 'file'
+            blocker.write_text('not a folder', encoding='utf-8')
+            with patch.object(checks, 'RECORD', blocker / 'native-suite.json'), patch('builtins.print') as shown:
+                checks.save_record({'commit': 'c'})
+            self.assertIn('not recorded', shown.call_args.args[0])
+            self.assertEqual([p.name for p in Path(temp).iterdir()], ['file'])
+
+    def test_a_record_reads_back_only_for_the_same_inputs(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(checks, 'RECORD', Path(temp) / 'r.json'):
+            checks.save_record({'commit': 'c'})
+            self.assertTrue(passed_before({'commit': 'c'}))
+            self.assertFalse(passed_before({'commit': 'd'}))
+            self.assertEqual([p.name for p in Path(temp).iterdir()], ['r.json'])

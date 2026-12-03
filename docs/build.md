@@ -259,5 +259,5 @@ the package it has just built, without `sdk.py verify`: `sdk.py build` already
 recompiles every package it writes and compares the result. When the suite
 already passed on this commit with the same inputs, the kit runs only
 the package's own tests (`tests/test_native_package.py`). Otherwise it runs the
-whole fixture suite and records the pass. Run the check once per commit before
-releasing, and each release of that commit reuses it.
+whole fixture suite and records the pass. Only the latest pass is kept, so run
+the check on the commit you release last, before releasing it.
