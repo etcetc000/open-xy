@@ -1429,29 +1429,38 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
   }
-  // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept: one whose kept key
-  // no longer opens it has that key dropped and stays locked.
+  // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept. A kept key that no
+  // longer opens its bundle (the cipher refuses it) is dropped, and the bundle stays locked; any other failure keeps
+  // the key for the next load. Either is said.
   function listBundles(data) {
     return queueBundles(async () => {
       const epoch = bundleEpoch, listed = await Bundles.fetchBundles(data);
       if (epoch !== bundleEpoch) return;
       siteBundles = listed;
-      const opened = [];
+      const opened = [], notes = [];
       for (const bundle of listed.filter(b => b.listing)) {
         const key = Bundles.keptBundleKey(bundleStorage(), bundle);
         if (!key) continue;
         try { bundle.payload = await Bundles.openBundle(bundle, key); opened.push(bundle); }
-        catch { Bundles.forgetBundleKey(bundleStorage(), bundle); }
+        catch (error) {
+          if (error.wrongKey === true) {
+            Bundles.forgetBundleKey(bundleStorage(), bundle);
+            notes.push(`This browser's kept unlock no longer opens ${bundle.listing.title}. Drop ` +
+              `${bundle.listing.unlock.label} again.`);
+          } else notes.push(`${bundle.listing.title} could not be opened with this browser's kept unlock, which is ` +
+            `kept: ${error.message || String(error)}`);
+        }
       }
       if (epoch !== bundleEpoch) return;
+      const say = () => { $('bundle-result').textContent = notes.join(' '); };
       if (opened.length) {
         try {
           const value = await bundledKit(opened);
           if (epoch !== bundleEpoch) return;
-          useBundledKit(value, opened); return;
-        } catch (error) { if (epoch !== bundleEpoch) return; $('bundle-result').textContent = error.message || String(error); }
+          useBundledKit(value, opened); say(); return;
+        } catch (error) { if (epoch !== bundleEpoch) return; notes.push(error.message || String(error)); }
       }
-      renderMachines(); renderBundles();
+      say(); renderMachines(); renderBundles();
     });
   }
   async function loadCollectionData(data) {

@@ -77,14 +77,15 @@ export async function bundleKey(bundle, unlock) {
 }
 
 // The bundle's payload under a key, checked against its listing; a wrong key, a changed payload and a changed
-// listing all fail the tag.
+// listing all fail the tag, and only that failure is marked wrongKey: a payload that opens but cannot be read is
+// another error, which says nothing about the key.
 export async function openBundle(bundle, keyBytes) {
   let plain;
   try {
     const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
     plain = new Uint8Array(await crypto.subtle.decrypt(
       {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
-  } catch { throw new Error(NOT_UNLOCKED); }
+  } catch { throw Object.assign(new Error(NOT_UNLOCKED), {wrongKey: true}); }
   const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&

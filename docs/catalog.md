@@ -269,7 +269,11 @@ checks the whole kit as it checks any site kit.
 key (never the unlock file, its digest or the machines) in local storage, by its
 salt, and opens the bundle with it on the next visit; a later release's bundle
 sealed with the same salt opens with it too. At most 16 keys are kept. A kept
-key that no longer opens its bundle is dropped. **Forget unlock** removes the
+key the cipher refuses (the bundle was sealed again to another file with the
+same salt) is dropped, and the builder says to drop the file again. Any other
+failure to open the bundle (a payload this builder cannot read) keeps the key
+and shows the error; a bundle file that cannot be fetched is listed as left
+out, and its key is kept too. **Forget unlock** removes the
 key and locks the machines again. Keys are kept by salt, so it also removes the
 kept key of every other bundle sealed with the same salt: such a bundle stays
 unlocked until the page reloads, then shows locked until its file is dropped

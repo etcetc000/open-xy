@@ -12,8 +12,8 @@ const utf8 = new TextEncoder();
 const b64 = bytes => btoa(String.fromCharCode(...bytes));
 const SITE = 'a'.repeat(64);
 
-// A bundle sealed to `file` (bytes): its JSON bytes.
-async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag}) {
+// A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
+async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, plain}) {
   const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt)}};
@@ -24,7 +24,7 @@ async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site =
   const iv = new Uint8Array(12).fill(3);
   const cipher = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(Bundles.canonicalJson(listing))},
-    cipher, utf8.encode(JSON.stringify(payload))));
+    cipher, plain ?? utf8.encode(JSON.stringify(payload))));
   return utf8.encode(JSON.stringify({...listing, iv: b64(iv), payload: b64(sealed)}));
 }
 
@@ -61,7 +61,7 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
   for (const b of bundles) {
     b.bytes = await seal(b);
     b.sha256 = await Core.sha256(b.bytes);
-    files.set(b.url, b);
+    if (!b.missing) files.set(b.url, b);
   }
   const globals = {
     document: {getElementById: $, addEventListener() {}, createElement: () => new Element(), baseURI: 'https://site.test/',
@@ -230,6 +230,29 @@ test('a kept key reopens its bundle on load; one that no longer opens it is drop
   await other.tick(() => other.locked().length);
   assert.deepEqual(other.locked(), ['WISP', 'GLINT']);
   assert.deepEqual(other.kept(), []);
+  assert.equal(other.result(), "This browser's kept unlock no longer opens Bundle A. Drop Bundle A file again.");
+});
+
+test('a kept key stays when its bundle opens but cannot be read, or cannot be fetched, and the page says why', async t => {
+  const first = await bundlePage(t, {bundles: [A()]});
+  await first.tick(() => first.locked().length);
+  await first.unlock('Bundle A', A().file);
+  const stored = Object.fromEntries(first.storage), kept = first.kept();
+  assert.equal(kept.length, 1);
+  // The right key, a payload that is not JSON, then one this builder cannot read.
+  for (const [plain, reason] of [[utf8.encode('not json'), /JSON/], [utf8.encode('{"machines":[]}'), /Unsupported site bundle/]]) {
+    const page = await bundlePage(t, {bundles: [{...A(), plain}], stored});
+    await page.tick(() => page.result());
+    assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+    assert.deepEqual(page.kept(), kept);
+    assert.match(page.result(), /^Bundle A could not be opened with this browser's kept unlock, which is kept: /);
+    assert.match(page.result(), reason);
+  }
+  // The bundle file is not there: listed as left out, the key kept.
+  const page = await bundlePage(t, {bundles: [{...A(), missing: true}], stored});
+  await page.tick(() => !page.$('site-bundles').hidden);
+  assert.deepEqual(page.kept(), kept);
+  assert.match(page.$('site-bundles').children[0].textContent, /could not be loaded and is left out: not found/);
 });
 
 test('unlocks and forgets run one at a time: Forget A while B is unlocking leaves A locked and B unlocked', async t => {
