@@ -355,7 +355,7 @@ checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
 behind. With `--deploy`, `--dry-run` does everything except publish; without
 `--deploy` it stops after the kit. `--toolchain` and `--compiler` name the
 pinned tools when they are not in `local/toolchain`. With `--reuse-check`, when
-`sdk.py check --native-package` last passed on this clean commit with the same
+the native check (`sdk.py check --native-package`, or a kit's own) last passed on this clean commit with the same
 stock files and Blackfin tools, the kit runs only the package's own tests
 instead of the whole fixture suite; see
 [release verification](build.md#release-verification) for what you vouch for.

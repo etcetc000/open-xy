@@ -59,7 +59,9 @@ def file_digest(path):
 def folder_fingerprint(folder):
     """A digest of every file's relative path and contents under a tools folder."""
     folder, digest, files, seen = Path(folder).resolve(), hashlib.sha256(), [], set()
-    for top, directories, names in os.walk(folder, followlinks=True):  # bundles link folders, too
+    def unreadable(error):  # a folder left out could change unseen
+        raise error
+    for top, directories, names in os.walk(folder, onerror=unreadable, followlinks=True):  # bundles link folders
         directories.sort()  # the same bundle reaches a linked folder by the same path every time
         real = os.path.realpath(top)
         # A folder linked from outside the bundle could change unseen: such a bundle is never reused.
@@ -83,13 +85,15 @@ def suite_record(options):
                               check=True).stdout.strip()
     try:
         if git('status', '--porcelain'):
+            print('This checkout has local changes: a native pass is neither reused nor recorded.')
             return None
         return dict(commit=git('rev-parse', 'HEAD'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
                     toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
                     host_cxx=options.host_cxx)
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f'A native pass is neither reused nor recorded: {error}')
         return None
 
 
@@ -169,6 +173,8 @@ def main(argv=None, fresh_package=False, reuse=False):
             raise ValueError('Compiler arguments require all native qualification inputs')
         if (fresh_package or reuse) and not native:
             raise ValueError('A fresh package check requires all native qualification inputs')
+        # Only a package just built and compared (sdk.py build) may skip the independent rebuild.
+        require(fresh_package or not reuse, 'Reusing a native pass needs a freshly built package')
         def run(label, command):
             print(f'\n{label}', flush=True)
             # A hang guard, not a budget: with every fixture the suite compiles and links
@@ -181,10 +187,11 @@ def main(argv=None, fresh_package=False, reuse=False):
             raise ValueError('Native verification needs --compiler')
         # Recorded only on a clean checkout; a kit reads it, any native check refreshes it.
         record = suite_record(args) if native else None
-        if reuse and not passed_before(record):
+        reused = reuse and passed_before(record)
+        if reuse and not reused:
             print('No passing native check on this clean commit with these stock files and tools '
                   f'({RECORD}): running the whole suite.')
-        if reuse and passed_before(record):
+        if reused:
             print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
                   f'({RECORD}): checking only the package.')
             run('Package checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--require-all',
@@ -192,7 +199,7 @@ def main(argv=None, fresh_package=False, reuse=False):
             print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
             print('Host checks only: device timing, behavior and recovery are not covered.')
             return 0
-        if native:  # a run that fails must not leave an earlier pass standing for these inputs
+        if record:  # a run that fails must not leave an earlier pass on this commit standing
             forget_record()
         node_tests = sorted((ROOT / 'tests').glob('test_*.mjs'))
         if node_tests:

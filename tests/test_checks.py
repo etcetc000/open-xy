@@ -1,6 +1,7 @@
 import argparse
 import ast
 import json
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -89,7 +90,7 @@ class FreshPackageTests(unittest.TestCase):
                  patch('tooling.checks.subprocess.run') as run:
                 status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
                                       '--toolchain', 't', '--compiler', 'c'], fresh_package=fresh_package,
-                                     reuse=reuse and fresh_package)
+                                     reuse=reuse)
                 written = json.loads(record.read_text(encoding='utf-8')) if record.exists() else None
         commands = [[str(part) for part in call.args[0]] for call in run.call_args_list]
         return status, commands, written
@@ -116,7 +117,7 @@ class FreshPackageTests(unittest.TestCase):
                 self.assertEqual(written, self.RECORD)
 
     def test_a_maintainers_check_still_rebuilds_and_never_reuses(self):
-        status, commands, written = self.check(False, saved=self.RECORD)
+        status, commands, written = self.check(False, saved=self.RECORD, reuse=False)
         self.assertEqual(status, 0)
         self.assertTrue(any('verify' in command for command in commands))
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
@@ -126,7 +127,7 @@ class FreshPackageTests(unittest.TestCase):
         status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
         self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
-        self.assertIsNone(written)
+        self.assertEqual(written, self.RECORD)  # the clean commit's pass stays for when the edit is undone
         self.assertFalse(passed_before(None))
 
     def test_a_failed_run_removes_the_earlier_pass(self):
@@ -150,10 +151,17 @@ class FreshPackageTests(unittest.TestCase):
             bundle, shared = Path(temp).resolve() / 'bundle', Path(temp).resolve() / 'shared'
             walk = [(str(bundle), ['lib'], []), (str(bundle / 'lib'), [], ['cc1'])]
             real = {str(bundle): str(bundle), str(bundle / 'lib'): str(shared)}
+            realpath = os.path.realpath
             with patch('tooling.checks.os.walk', return_value=walk), \
-                 patch('tooling.checks.os.path.realpath', side_effect=real.get):
+                 patch('tooling.checks.os.path.realpath', side_effect=lambda path, **o: real.get(str(path)) or
+                       realpath(path, **o)):
                 with self.assertRaises(ValueError):
                     checks.folder_fingerprint(bundle)
+
+    def test_reuse_needs_a_fresh_package(self):
+        status, commands, _written = self.check(False, saved=self.RECORD, reuse=True)
+        self.assertEqual(status, 1)
+        self.assertEqual(commands, [])
 
     def test_fresh_package_needs_the_native_inputs(self):
         with patch('builtins.print'):
