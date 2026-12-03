@@ -192,8 +192,10 @@ exactly as in a collection with such a machine:
   touched; nothing reads it without such a synth.
 
 The repository's tests compile each feature's units in their "on" form but do
-not link them; that a selection without such a machine links is checked when
-the site is exported, by the all-selections link check every kit gets.
+not link them. The site export's link check covers it in part: it links every
+subset of the site's official machines, each other machine added to them all,
+and the package's own selection. If every official machine uses a feature, no
+selection it checks lacks a user of that feature.
 
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
