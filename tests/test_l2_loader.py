@@ -672,6 +672,26 @@ class Callees(unittest.TestCase):
         looped = l2_loader.loop_calls(self.program, self.machines)
         self.assertEqual({k: [t for _f, t in v] for k, v in looped.items()}, {'callee': ['_native_count']})
 
+    def test_a_switch_table_whose_length_differs_from_the_assembly_is_not_taken(self):
+        # switch_tables locates each table from the relocations; when their number or lengths are not the ones the
+        # assembly shows, it takes none: the plan has no `switches`, so the copy's dispatch enters the DDR original.
+        unit = self.program.units['callee/voice.o']
+        block = next(b for b in unit.blocks.values() if b.switches)
+        node = ('F', 'callee/voice.o', block.name)
+        self.assertEqual([t[2] for t in l2_loader.switch_tables(self.program, node)], [8 * 4])
+        kept = list(block.switches)
+        try:
+            label, entries, section = kept[0]
+            block.switches = [(label, entries[:-1], section)]          # one case fewer than the relocations
+            self.assertIsNone(l2_loader.switch_tables(self.program, node))
+            block.switches = kept + [kept[0]]                          # one table more than the relocations
+            self.assertIsNone(l2_loader.switch_tables(self.program, node))
+            found, _left = l2_loader.plans(self.program, self.machines)
+            self.assertNotIn('switches', found['callee'])
+            self.assertFalse([t for t in found['callee']['tables'] if 'jump table' in t[4]])
+        finally:
+            block.switches = kept
+
     def test_a_call_out_of_a_fixed_object_is_still_refused(self):
         self.assertEqual([x['owner'] for x in self.left], ['outcall'])
         self.assertIn('no veneer in a fixed object', self.left[0]['reason'])

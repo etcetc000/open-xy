@@ -127,6 +127,10 @@ class Escape(unittest.TestCase):
         code, site = switch(['RTS', 'RTS'], ['RTS', 'RTS'], before=['R0 = P1'])
         code.dispatch[F] = {F + 0x18}
         self.assertIn('argument register at an indirect jump', l2_escape.escapes(code, site))
+        # A jump through the table's address itself (into the table, not through one of its words): refused.
+        code = module(('f', ['P1.H = 0x8d20', 'P1.L = 0x1000', 'JUMP (P1)', 'RTS', 'RTS']))
+        code.dispatch[F] = {F + 0xc, F + 0x10}
+        self.assertIn('indirect jump through a tainted register', l2_escape.escapes(code, F + 4 + 2))
         # PC-relative: never followed.
         code = module(('f', ['P1.H = 0x8d20', 'P1.L = 0x1000', 'R0 = [P1]', 'JUMP (PC + P2)', 'RTS']))
         code.dispatch[F] = {F + 0x10}

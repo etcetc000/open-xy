@@ -747,11 +747,13 @@ outside this repository; its figures are not reported here. A device A/B (the sa
 with and without it, profiling on) is the measurement.
 
 What it costs, on the build of the catalog machines above with only it on: about 11 KB of module (the loader, its
-hooks and 2,268 bytes of records; re-measured at the next full check), 2,816 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
+hooks and 4,008 bytes of records, 32-bit offsets; the module total is re-measured at the next full check), 2,816 bytes
+of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
-get a blob (fm2op 3,488 bytes, timestretch 40,512, ringmod 2,592, karplus 6,976, pingpong 2,240, with 13 tables
-copied and none kept in DDR); macroosc had none then (its render's dispatch holds a jump table, and a call out sits
-inside a loop: both served now; its blob is re-measured at the next full check), and chords, a note player, is not
+get a blob (fm2op 7,616 bytes, timestretch 40,576, ringmod 2,592, karplus 7,040, pingpong 2,240, with 14 tables
+copied and none kept in DDR; `sdk.py compile` of the seven with an extension setting `l2_loader` to 1). macroosc is
+planned (its render's dispatch holds a jump table, and a call out sits inside a loop) but its blob, 65,504 bytes, is
+larger than the 64,512-byte arena: it gets one with `l2_wide`. chords, a note player, is not
 served. In the background task, a switch costs a copy of the new blob.
 
 What it risks: the loader writes into the arena and stores vtable words while the project
