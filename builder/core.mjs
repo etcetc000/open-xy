@@ -1253,6 +1253,12 @@ export function l2RecordsData(blobs, at) {
   check(p === size, 'Records size');
   return out;
 }
+// A machine's entries in a kit's on-chip loader data (kit.l2), by own key only: a machine ID such as `constructor`
+// must not find an Object.prototype member. plan: its plan; listed: the export named a reason it has none.
+export function l2Lookup(l2, id) {
+  const own = table => table !== null && typeof table === 'object' && Object.hasOwn(table, id) ? table[id] : undefined;
+  return {plan: own(l2.plans), listed: own(l2.left) !== undefined, reason: own(l2.left)};
+}
 // The records object a link with the capability places last (tooling/native.py links it last too).
 function l2RecordsObject(data) {
   return {name: L2.records, owner: null, sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
@@ -1332,13 +1338,13 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
-    const plan = kit.l2.plans[m.id];
+    const {plan, listed, reason: why} = l2Lookup(kit.l2, m.id);
     if (!plan) {
       // A machine the kit's export planned has a plan or a reason; one imported from a machine pack has neither,
       // and sdk.py build would serve it: refused, so the builder never makes an image sdk.py build would not.
-      check(Object.hasOwn(kit.l2.left ?? {}, m.id) || !['synth', 'drum', 'sample', 'effect'].includes(m.kind),
+      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind),
         `On-chip L2 cannot place ${m.name ?? m.id}, added from a machine pack: turn On-chip L2 off, or build with sdk.py.`);
-      if (kit.l2.left?.[m.id]) left.push({owner: m.id, reason: kit.l2.left[m.id]});
+      if (why) left.push({owner: m.id, reason: why});
       continue;
     }
     const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);

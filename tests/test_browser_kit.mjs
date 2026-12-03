@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
+import {l2Lookup} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -2232,4 +2233,14 @@ test("a kit's keys, models and header read as the device's adapter reads them", 
   bytes.fill(65, 200);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 200}, kit, 0), /Unterminated kit text/);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 4096}, kit, 0), /Invalid kit text/);
+});
+
+test("the on-chip loader's kit data is read by own key, so a machine ID like constructor finds nothing inherited", () => {
+  const l2 = JSON.parse('{"plans":{"a":{"owner":"a"}},"left":{"b":"no audio entry found"},"verdicts":{}}');
+  for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
+    assert.deepEqual(l2Lookup(l2, id), {plan: undefined, listed: false, reason: undefined}, id);
+  assert.deepEqual(l2Lookup(l2, 'a'), {plan: {owner: 'a'}, listed: false, reason: undefined});
+  assert.deepEqual(l2Lookup(l2, 'b'), {plan: undefined, listed: true, reason: 'no audio entry found'});
+  const own = JSON.parse('{"plans":{"constructor":{"owner":"constructor"}},"left":{},"verdicts":{}}');
+  assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
 });
