@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild, KIT_SWITCHES, validL2, importPlans} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes.
@@ -1946,4 +1946,90 @@ test("a kit's keys, models and header read as the device's adapter reads them", 
   bytes.fill(65, 200);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 200}, kit, 0), /Unterminated kit text/);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 4096}, kit, 0), /Invalid kit text/);
+});
+
+// On-chip loader plans (kit.l2, pack.l2): a plan of `id` placing its code from `code` and a table from `table`
+// (tooling/l2_loader.py machine_plan).
+function l2Plan(id, code = id + '/voice.o', table = code) {
+  return {cls:0, code:[[code, '.text']], number:id + '_number', owner:id, slots:[0],
+    tables:[[table, '.text', 0, 4, id + '_table']], vtable:[id + '/voice.o', '.text', 0, id + '_vtable']};
+}
+const NO_L2 = () => ({left:{}, plans:{}, verdicts:{}});
+
+test('a kit opens with every switch the registry lists, and no other', async () => {
+  // profiles/extensions.json's switches (tooling/extensions.py switch_capabilities) are the ones a kit may carry.
+  const registry = JSON.parse(readFileSync(new URL('../profiles/extensions.json', import.meta.url))).capabilities;
+  for (const [name, c] of Object.entries(registry)) if (c.switch) assert.ok(KIT_SWITCHES.includes(name), name);
+  const {base} = await packFixture();
+  await openKit({...base, switches:['l2_loader', 'l2_wide'], l2:NO_L2()});
+  await openKit({...base, switches:['l2_wide'], l2:NO_L2()});
+  for (const switches of [['l2_other'], ['l2_loader', 'l2_loader'], 'l2_loader'])
+    await assert.rejects(openKit({...base, switches, l2:NO_L2()}), /Unsupported curated kit switches/, String(switches));
+});
+
+test('on-chip loader plans are checked for shape', () => {
+  const kit = {...NO_L2(), plans:{a:l2Plan('a')}, left:{b:'too large'}, verdicts:{'a/voice.o|.text|0':'proven'}};
+  assert.ok(validL2(kit));
+  assert.ok(validL2({...kit, refused:{c:'a reason'}}));
+  assert.ok(validL2({...kit, objects:{'sdk/memory.o':'a'.repeat(64)}}, true));
+  for (const bad of [{...kit, plans:{b:l2Plan('a')}}, {...kit, plans:{a:{...l2Plan('a'), slots:[2]}}},
+    {...kit, plans:{a:{...l2Plan('a'), code:[]}}}, {...kit, verdicts:{'a/voice.o|0':'proven'}}, {...kit, extra:1},
+    {...kit, left:{b:7}}, {...kit, refused:{c:1}}])
+    assert.equal(validL2(bad), false, JSON.stringify(bad));
+  // A pack's names the SHA-256 of each object of the site's its plans name, and nothing else is refused.
+  assert.equal(validL2(kit, true), false);
+  assert.equal(validL2({...kit, objects:{'sdk/memory.o':'0'}}, true), false);
+  assert.equal(validL2({...kit, refused:{}, objects:{}}, true), false);
+});
+
+test('a pack machine takes its plan only with the SDK objects its pack linked', async () => {
+  const {base, pack} = await packFixture();
+  base.l2 = NO_L2();
+  const memory = base.objects.find(o => o.name === 'sdk/memory.o').sha256;
+  const plans = {custom:l2Plan('custom', 'custom/voice.o', 'sdk/memory.o'), another:l2Plan('another')};
+  pack.l2 = {left:{}, plans, verdicts:{'custom/voice.o|.text|0':'proven', 'gone/voice.o|.text|0':'proven'},
+    objects:{'sdk/memory.o':memory}};
+  const taken = (await importMachinePack(base, pack)).l2;
+  assert.deepEqual(taken.plans, plans);
+  assert.deepEqual(taken.verdicts, {'custom/voice.o|.text|0':'proven'});
+  assert.equal(taken.refused, undefined);
+  // The site's object built otherwise than the pack's build linked it: refused, naming it.
+  const differs = (await importMachinePack(base, {...pack, l2:{...pack.l2, objects:{'sdk/memory.o':'0'.repeat(64)}}})).l2;
+  assert.deepEqual(Object.keys(differs.plans), ['another']);
+  assert.match(differs.refused.custom, /made with sdk\/memory\.o as its pack's build linked it, and this site's differs/);
+  // An object of its own its pack does not carry.
+  const missing = (await importMachinePack(base, {...pack, l2:{...pack.l2,
+    plans:{...plans, another:l2Plan('another', 'another/gone.o')}}})).l2;
+  assert.match(missing.refused.another, /names an object its pack does not carry/);
+  assert.ok(missing.plans.custom);
+  // A pack without plans gives its machines none (linkKit refuses them with On-chip L2 on).
+  const {l2, ...older} = pack;
+  const none = (await importMachinePack(base, older)).l2;
+  assert.deepEqual(none, NO_L2());
+  // Malformed plans do not stop the import (On-chip L2 off reads none): each machine is refused with it on.
+  for (const bad of [{...pack.l2, objects:undefined}, {...pack.l2, plans:{custom:l2Plan('another')}}, 'plans']) {
+    const kit = await importMachinePack(base, {...pack, l2:bad});
+    assert.deepEqual(Object.keys(kit.l2.refused), ['custom', 'another']);
+    assert.match(kit.l2.refused.custom, /machine pack's on-chip loader plans are malformed/);
+    assert.ok(linkKit(kit, ['a', 'custom', 'another']).globals.has('custom_record'));
+  }
+  // A site without the loader ignores a pack's plans.
+  const {l2: _, ...plain} = base;
+  assert.equal((await importMachinePack(plain, {...pack, l2:'plans'})).l2, undefined);
+});
+
+test("a site machine's plan holds only for the SDK objects the site's own link holds", () => {
+  const site = [{name:'a/voice.o', sha256:'1'.repeat(64)}, {name:'sdk/memory.o', sha256:'2'.repeat(64)},
+    {name:'sdk/startup.o', sha256:'3'.repeat(64)}];
+  const l2 = {...NO_L2(), plans:{a:l2Plan('a', 'a/voice.o', 'sdk/memory.o'), b:l2Plan('b')}};
+  // The import links the site's own objects: every plan holds.
+  assert.deepEqual(importPlans(l2, {}, [], site, site), l2);
+  // It links a variant of an object a site plan names (variantKit): that machine is refused, naming the object;
+  // a variant of one no plan names changes nothing.
+  const variant = site.map(o => o.name === 'sdk/memory.o' ? {...o, sha256:'4'.repeat(64)} : o);
+  const moved = importPlans(l2, {}, [], variant, site);
+  assert.deepEqual(Object.keys(moved.plans), ['b']);
+  assert.match(moved.refused.a, /made with this site's sdk\/memory\.o, and this pack's machines need it built differently/);
+  const other = site.map(o => o.name === 'sdk/startup.o' ? {...o, sha256:'4'.repeat(64)} : o);
+  assert.deepEqual(importPlans(l2, {}, [], other, site), l2);
 });

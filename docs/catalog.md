@@ -209,9 +209,12 @@ or why it has none, the verdicts on its tables' addresses, and the SHA-256 of
 every SDK object a plan names; `tooling/machine_pack.py` `loader_part`), so a site
 offering On-chip L2 ([`l2_loader`](cpu-capabilities.md#l2_loader)) places them as
 `sdk.py build` of the same selection does. With On-chip L2 on, the builder
-refuses a machine from a pack without plans (an earlier release's) or whose plan
-names an SDK object the site holds built differently, naming the reason; with it
-off, such a machine links as before.
+refuses, naming the reason, a machine from a pack without plans (an earlier
+release's) or with malformed ones, a pack machine whose plan names an SDK object
+the site holds built differently, and a site machine whose plan names an SDK
+object the import links built differently (a variant the pack's machines need);
+with it off, every such machine links as before, and a site without On-chip L2
+ignores a pack's plans.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is

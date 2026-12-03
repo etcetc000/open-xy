@@ -352,6 +352,7 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())
         self.assertEqual(out.with_suffix('.ldr').read_bytes(), (built / 'candidate/os.ldr').read_bytes())
         self.assertIn('comes from an earlier Open-XY release', outcome['earlier'])
+        # These probe machines' plans may name no SDK object; tests/test_browser_kit.mjs covers that refusal.
         if outcome['shared']:
             self.assertIn("this site's differs", outcome['differs'])
 

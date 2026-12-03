@@ -663,13 +663,19 @@ export const memoryKit = (kit, expanded) => {
   // experimental marks the kit (not the profile, which matches the release check's) for linkKit.
   return expanded ? {...kit, profile: expandedProfile(kit.profile), experimental: true} : kit;
 };
+// The registry's switches (profiles/extensions.json, tooling/extensions.py switch_capabilities), each a build
+// capability on only at its setting 1: the on-chip loader and its range above stock's 256 KB of L2. The builder
+// links l2_loader; l2_wide is sdk.py build's for now (linkKit refuses it at 1). tests/test_browser_kit.mjs
+// checks every registry switch is here.
+export const KIT_SWITCHES = ['l2_loader', 'l2_wide'];
 const screenTemplateOk = async kit => typeof kit.screenTemplate === 'string' &&
   await sha256(utf8.encode(kit.screenTemplate)) === kit.profile.screen_template_sha256;
 export async function openKit(kit) {
   check(kit.format === 'opxy-browser-kit/1', 'Unsupported curated kit');
-  // The on-chip loader (a switch): its plans, checked here so a link never reads a malformed one.
-  check(kit.switches === undefined || Array.isArray(kit.switches) && kit.switches.every(c => c === 'l2_loader'),
-    'Unsupported curated kit switches');
+  // The registry's switches (profiles/extensions.json `"switch": true`) a kit may carry, and the on-chip loader's
+  // plans, checked here so a link never reads a malformed one.
+  check(kit.switches === undefined || Array.isArray(kit.switches) && new Set(kit.switches).size === kit.switches.length &&
+    kit.switches.every(c => KIT_SWITCHES.includes(c)), 'Unsupported curated kit switches');
   check(kit.l2 === undefined || validL2(kit.l2), 'Invalid on-chip loader plans: export the kit again with this SDK');
   // The release version, which every build's boot label shows (tooling.startup_label).
   check(typeof kit.version === 'string' && /^\d+\.\d+\.\d+$/.test(kit.version), 'Unsupported curated kit version');
@@ -993,7 +999,7 @@ function validL2Plan(id, p) {
     L2_INT(p.vtable[2], 2 ** 20) && L2_NAME(p.vtable[3]) &&
     Array.isArray(p.slots) && p.slots.length > 0 && p.slots.length <= 64 && p.slots.every(s => L2_INT(s, 4096) && s % 4 === 0);
 }
-function validL2(l2, pack = false) {
+export function validL2(l2, pack = false) {
   const keys = pack ? 'left,objects,plans,verdicts' : 'left,plans,verdicts';
   return L2_PLAIN(l2) && Object.keys(l2).filter(k => pack || k !== 'refused').sort().join() === keys &&
     L2_PLAIN(l2.plans) && Object.entries(l2.plans).every(([id, p]) => validL2Plan(id, p)) &&
@@ -1283,7 +1289,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
     const plan = kit.l2.plans[m.id];
-    // A pack machine whose plan names objects of the site's that differ from its pack's build (importPlans).
+    // A machine whose plan names objects built otherwise than this link's, or whose pack's plans are malformed
+    // (importPlans).
     check(!Object.hasOwn(kit.l2.refused ?? {}, m.id), `On-chip L2 cannot place ${m.name ?? m.id}: ` +
       `${kit.l2.refused?.[m.id]}. Turn On-chip L2 off, or build with sdk.py.`);
     if (!plan) {
@@ -2348,7 +2355,6 @@ export async function importMachinePack(base, pack) {
     'exported with this release.');
   // l2: its machines' on-chip loader plans (tooling/machine_pack.py loader_part), in a pack of this release.
   check(Object.keys(pack).filter(key => key !== 'l2').sort().join() === keys.sort().join(), 'Unsupported machine pack');
-  check(pack.l2 === undefined || validL2(pack.l2, true), 'Invalid on-chip loader plans in the machine pack');
   check(pack.version === base.version && typeof base.sdk === 'string' && pack.sdk === base.sdk &&
     pack.profileSha256 === await sha256(decode64(base.profileSource)) &&
     sameValue(pack.definitions, base.definitions) && sameValue(pack.fixed, base.fixed),
@@ -2431,7 +2437,7 @@ export async function importMachinePack(base, pack) {
   const first = site.objects.findIndex(o => o.owner === null), shared = first < 0 ? site.objects.length : first;
   const objects = [...site.objects.slice(0, shared), ...pack.objects, ...site.objects.slice(shared)];
   const candidate = await openKit({...site, linked:undefined, variants:undefined, machines:[...base.machines, ...added], objects,
-    ...(site.l2 ? {l2: importPlans(site.l2, pack, added, objects)} : {}),
+    ...(site.l2 ? {l2: importPlans(site.l2, pack, added, objects, base.objects)} : {}),
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.
@@ -2491,18 +2497,36 @@ export async function importMachinePack(base, pack) {
   return candidate;
 }
 
-// The site's on-chip loader plans with the pack's machines' (kit.l2). A pack machine's plan is taken only when
-// every object of the site's it names is the one the pack's build linked (same SHA-256): its blob is then the one
-// sdk.py build of the same selection makes. Otherwise it is refused, naming the object (linkKit); a pack without
-// plans gives its machines none, which linkKit refuses too.
-function importPlans(l2, pack, added, objects) {
+// The site's on-chip loader plans with the pack's machines' (kit.l2). Each plan places its machine's code and tables
+// by offsets within the objects it names, so it holds only for those objects' bytes:
+// - A pack machine's plan is taken only when every object of the site's it names is the one the pack's build linked
+//   (same SHA-256): its blob is then the one sdk.py build of the same selection makes.
+// - A site machine's plan was made from the site's own link (`siteObjects`, the kit as exported): when the import
+//   links variants of the SDK's objects (variantKit), a plan naming one that differs no longer holds.
+// Otherwise the machine is refused, naming the object (linkKit, with On-chip L2 on only). A pack without plans gives
+// its machines none, which linkKit refuses too; a pack whose plans are malformed, a reason. With On-chip L2 off,
+// neither is read.
+export function importPlans(l2, pack, added, objects, siteObjects) {
   const out = {plans: {...l2.plans}, left: {...l2.left}, verdicts: {...l2.verdicts}, refused: {...(l2.refused ?? {})}};
-  const sha = new Map(objects.map(o => [o.name, o.sha256]));
+  const sha = new Map(objects.map(o => [o.name, o.sha256])), siteSha = new Map(siteObjects.map(o => [o.name, o.sha256]));
+  const namedBy = plan => [...plan.code.map(c => c[0]), ...plan.tables.map(x => x[0]), plan.vtable[0]];
+  for (const [id, plan] of Object.entries(l2.plans)) {
+    const moved = namedBy(plan).find(o => siteSha.get(o) !== sha.get(o));
+    if (moved === undefined) continue;
+    delete out.plans[id];
+    out.refused[id] = `its loader plan was made with this site's ${moved}, and this pack's machines need it built ` +
+      'differently';
+  }
+  const valid = pack.l2 === undefined || validL2(pack.l2, true);
   for (const m of added) {
+    if (!valid) {
+      out.refused[m.id] = "its machine pack's on-chip loader plans are malformed";
+      continue;
+    }
     const plan = pack.l2?.plans[m.id];
     if (Object.hasOwn(pack.l2?.left ?? {}, m.id)) out.left[m.id] = pack.l2.left[m.id];
     if (!plan) continue;
-    const named = [...plan.code.map(c => c[0]), ...plan.tables.map(x => x[0]), plan.vtable[0]];
+    const named = namedBy(plan);
     if (named.some(o => o.startsWith(m.id + '/') && !sha.has(o))) {
       out.refused[m.id] = 'its loader plan names an object its pack does not carry';
       continue;
