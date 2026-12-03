@@ -1886,7 +1886,11 @@ export async function recoverFirmware(kit, input, layout = null) {
         let linked;
         try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
-        if (!equal(linked.module, payload)) continue;
+        // Undoing hot code restores stock, but leaves the module's whole loads of
+        // the moved Drumline renderer pointed at its relocated address. Its raw
+        // payload is therefore not a valid rejection filter for a stepped image.
+        // The complete rebuilt firmware below must still match every input byte.
+        if (linked.module.length !== payload.length || (!stepped && !equal(linked.module, payload))) continue;
         for (const profiling of [true, false]) {
           if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
             found = chosen;
