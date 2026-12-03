@@ -2864,7 +2864,10 @@ maps the ROM. Stock's
 instruction and data page tables map the ROM (two 256 KB pages at
 `0x04000000`, read-only), so a call needs no page-table change. This was read
 from the start-up code in stock's OS image, not established for each
-processor separately, and the routines have not yet been run on a device.
+processor separately. The routines have run on a device in a test image in
+which many machines declared the key, through a benchmark of every machine and a
+listening run, with no faults; their edge-case results
+([ROM float](api.md#rom-float)) were measured only in the simulator.
 
 **Stack.** The audio stack bound counts an entry as its routine's
 `stack_bytes` and follows nothing further from it. That is the deepest stack

@@ -1130,7 +1130,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         data = normalize_object(read(obj))
         # A romFloat machine's compiled float operations and maths functions call the ROM's
-        # entries. Its native routines keep libgcc's helpers and have no maths functions: nothing
+        # entries: every object of it, audio code included, so its audio follows the ROM's results
+        # (docs/api.md#rom-float, which states how they differ from a host's). Its native routines keep libgcc's helpers and have no maths functions: nothing
         # checks that they leave the argument area the ROM's functions write.
         if m is not None and rom_float.declares(m.definition) and not step.startswith('native:'):
             data = rom_float.rename_imports(data)

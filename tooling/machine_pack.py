@@ -9,6 +9,19 @@ from .formats import require, sha
 
 MAX_PACK_BYTES = 64 * 1024 * 1024
 FORMAT = 'opxy-machine-pack/2'
+# Features a native build supports but a site cannot import from a pack yet (builder/core.mjs
+# PACK_FEATURES), each with why: refused at export, not by the site's generic message.
+UNSUPPORTED = {'romFloat': 'a site links the boot ROM entries and addresses only for its own '
+                           'catalog machines (docs/api.md#rom-float)'}
+
+
+def refuse_unsupported(machines):
+    """Refuses a pack machine (a kit entry, with its `id` and `features`) that uses a feature
+    the builder cannot import from a pack, naming the feature."""
+    for m in machines:
+        for feature in m.get('features') or ():
+            require(feature not in UNSUPPORTED,
+                    f"{m.get('id')} declares {feature}, which a machine pack cannot carry yet: {UNSUPPORTED.get(feature)}")
 
 
 def write(kit, output, notices=None):
@@ -29,6 +42,7 @@ def write(kit, output, notices=None):
     for m in machines:
         require(m.get('kind') in ('synth', 'drum', 'sample', 'effect', 'player'),
                 f"{m.get('id')} is a {m.get('kind')} machine, which a machine pack cannot carry")
+    refuse_unsupported(machines)
     owners = {m['id'] for m in machines}
     # Every kind a native build makes. `build` is what shaped the objects (native.shared_build):
     # the site links them in a build its kit's variants make (core.mjs importMachinePack, variantKit).

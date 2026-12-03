@@ -121,8 +121,9 @@ host does fast and the Blackfin does not:
   quotient by a divisor below 32768, such as a sub-sample edge position,
   [`divide.hpp`](../sdk/include/opxy/divide.hpp)'s `quotient16` is exact and
   inline: 17 single-cycle divide steps on the device.
-- **Floating point** has no hardware either. Keep audio in integers (a screen
-  that needs float can run it in the chip's [boot ROM](#rom-float));
+- **Floating point** has no hardware either. Keep audio in integers, or let a
+  machine that needs float, audio included, run it in the chip's
+  [boot ROM](#rom-float), whose results it then follows;
   [`q31.hpp`](../sdk/include/opxy/q31.hpp) has the fixed-point helpers: a
   saturating multiply, (SDK 1.7) a saturating add and (SDK 1.16) a saturating
   left shift, `shift_left`, one instruction each on the device. Use it rather
@@ -779,7 +780,10 @@ maths functions that only ROM float provides, declared by
 const float x = 320.0f + 200.0f * sinf(angle);
 ```
 
-Only the declaring machine's compiled objects change (its own units and the
+The key covers all of the machine's own C++, its audio callbacks as much as
+its screen: declaring it is the machine's choice that **its audio follows the
+ROM routines' results** on the device, with the differences below, in return
+for their speed. Only the declaring machine's compiled objects change (its own units and the
 adapter code the SDK generates for it): other machines in the same firmware
 keep libgcc's helpers, and a firmware without such a machine is unchanged. A
 call to one of the four functions without the key fails the native link with
@@ -800,12 +804,12 @@ includes there); the browser preview
 uses wasm's float and the SDK's own maths functions
 ([`float_maths.cpp`](../sdk/host/float_maths.cpp): `sqrtf` exact,
 the others within one unit in the last place). **Results can differ** between
-the three, and the ROM's differ from libgcc's: measured in the vendor's BF707
-simulator over 18,000 to 24,000 operands per routine (a separate run from
+the three, and the ROM's differ from libgcc's. The table was measured only in
+the vendor's BF707 simulator, not on a device, over 18,000 to 24,000 operands per routine (a separate run from
 the register and stack checks in the [firmware ABI](abi-1.2.1.md#boot-rom-float-routines)), including subnormals, infinities, NaNs and rounding ties, against
 libgcc for the operations and correctly rounded results for the functions:
 
-| Routine | ROM against libgcc or the correctly rounded result |
+| Routine | ROM against libgcc or the correctly rounded result (simulator-measured) |
 | --- | --- |
 | add, subtract, multiply | Identical, except NaN payloads (multiply returns `0xffffffff` for every invalid product); the ROM multiply is right in 4 subnormal cases where libgcc is not |
 | divide | Subnormal dividends are treated as 0 and subnormal quotients flushed to 0 (970 of 20,000 cases); a subnormal divisor gives the largest finite value, not infinity; NaN payloads differ |
@@ -818,10 +822,34 @@ libgcc for the operations and correctly rounded results for the functions:
 `fmodf` is not served: the ROM's is slower than software and wrong once the
 quotient passes 4096.
 
-A machine whose audio must be bit-exact between host and device should keep
-its audio in integers, as the [CPU](#cpu) notes advise anyway, and use ROM
-float where results that differ (in edge cases by more than the last bit,
-above) do no harm, such as a screen.
+**Host tests of a declaring machine.** The host does not emulate the ROM: its
+tests run the host's float and `<math.h>`. For ordinary operands (normal
+numbers, results in range, `sinf` below 100,000) the ROM's add, subtract,
+multiply, divide and conversions give libgcc's correctly rounded results,
+which a host's float also gives unless its compiler fuses a multiply and an
+add (as compilers may on an Arm host), and the four functions are within the units
+above. Beyond those operands the device differs, by more than the last bit:
+
+- **Subnormals flush.** A divide treats a subnormal dividend as 0 and flushes a
+  subnormal quotient to 0, and a subnormal divisor gives the largest finite
+  value; `sqrtf` of a subnormal gives 0. A filter or envelope decaying through
+  the subnormal range reaches 0 sooner on the device.
+- **NaN differs.** NaN payloads differ; a negative `logf` or `log10f` operand
+  gives -infinity, not NaN; a negative subnormal `sqrtf` gives -0; `float` to
+  integer of NaN or out of range differs.
+- **Large `sinf` arguments.** From about 120,000 up, and for infinity and NaN,
+  `sinf` returns 0: keep a phase wrapped.
+
+So a host test of a declaring machine either compares exactly over ordinary
+operands only, or compares within a tolerance it states.
+[`opxy/rom_float.hpp`](../sdk/include/opxy/rom_float.hpp) gives each
+function's bound in units in the last place against the correctly rounded
+result (`opxy::rom_float::sinf_ulps` and so on) and `ulps_apart(a, b)`, the
+distance between two floats: allow the ROM's bound plus the host library's own
+(commonly 1) for one call, and more where later arithmetic carries the
+difference on. A machine whose audio must be bit-exact between host and device
+keeps its audio in integers, as the [CPU](#cpu) notes advise, and does not
+declare the key.
 
 Cycles per call in the same simulator, ROM against the software a build
 would otherwise link (libgcc for the operations, musl 1.2.5 compiled with the
@@ -848,8 +876,10 @@ calls leave the build. A screen spends most of its float time in these calls:
 the SDK's test fixture's screen (probefloat) took 22,435 cycles a frame with
 software float and 4,790 (79 % less) with the key, drawing the same frames (no catalog machine's screen uses float yet). Each call counts its routine's
 measured stack in the [audio stack bound](abi-1.2.1.md#boot-rom-float-routines).
-A machine pack cannot add a machine declaring `"romFloat": 1` to a site yet: the
-builder's list of features a pack machine may use does not include it.
+A machine pack cannot add a machine declaring `"romFloat": 1` to a site yet:
+`sdk.py` refuses to export such a pack (`--machine-pack`), naming the key,
+since a site links the ROM's entries and addresses only for its own catalog's
+machines.
 
 ## Track control
 

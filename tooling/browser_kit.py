@@ -465,7 +465,11 @@ def main(argv=None):
         # Refuse an unreviewed machine before the long build, not after it.
         machines = native.configuration(native.selected_collection(args))[1]
         refuse_adapter_capabilities(native.extensions_of(machines))
-        catalog_sources(machines, args.personal)
+        sources = catalog_sources(machines, args.personal)
+        if args.machine_pack:  # the pack's machines are the personal ones (machine_pack.write)
+            from .machine_pack import refuse_unsupported
+            refuse_unsupported([dict(id=m.id, features=native.service_users([m]))
+                                for m in machines if m.id not in sources])
         extension_origins(native.extensions_of(machines), args.personal)
     except ValueError as error:
         parser.exit(1, 'ERROR: ' + str(error) + '\n')

@@ -240,6 +240,38 @@ int main() {
         self.assertEqual(lines[2].split(), ['3f317218', '00000000', 'ff800000', '7fc00000', 'c2ce8ed0'])
         self.assertEqual(lines[3].split(), ['40400000', 'c1f00000', 'be9a209b', '7f800000'])
 
+    def test_a_host_test_compares_within_the_stated_bounds(self):
+        """opxy/rom_float.hpp on the host, as a declaring machine's host test includes it: the
+        host's <math.h>, the ROM functions' simulator-measured bounds as the docs state them,
+        and ulps_apart's distances across zero, signs and the exponent boundary."""
+        probe = r'''
+#include <opxy/rom_float.hpp>
+#include <stdio.h>
+int main() {
+    using namespace opxy::rom_float;
+    printf("%u %u %u %u\n", sqrtf_ulps, sinf_ulps, logf_ulps, log10f_ulps);
+    printf("%u %u %u %u %u\n", ulps_apart(1.0f, 1.0f), ulps_apart(0.0f, -0.0f), ulps_apart(1.0f, 1.00000012f),
+           ulps_apart(-1.00000012f, -1.0f), ulps_apart(1.99999988f, 2.0f));
+    printf("%u %u\n", ulps_apart(1.4e-45f, -1.4e-45f), ulps_apart(sinf(1.0f), 0.84147098f) <= sinf_ulps + 1);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='rom-float-host-') as folder:
+            source, binary = Path(folder) / 'probe.cpp', Path(folder) / ('probe.exe' if os.name == 'nt' else 'probe')
+            source.write_text(probe, encoding='utf-8')
+            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                                    str(source), '-o', str(binary)], capture_output=True, text=True, timeout=120, **HIDDEN)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            lines = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN).stdout.split('\n')
+        self.assertEqual(lines[0].split(), ['1', '2', '2', '3'])
+        self.assertEqual(lines[1].split(), ['0', '0', '1', '1', '1'])
+        self.assertEqual(lines[2].split(), ['2', '1'])
+        # The bounds in the header are the ones the docs' table states.
+        docs = (ROOT / 'docs/api.md').read_text(encoding='utf-8')
+        self.assertIn('| `sqrtf` | Within 1 unit in the last place', docs)
+        self.assertIn('| `sinf` | Within 2 units', docs)
+        self.assertIn('Within 2 (`logf`) and 3 (`log10f`) units', docs)
+
 
 @unittest.skipUnless(HAS_TOOLS, 'No Blackfin toolchain in local/toolchain (python sdk.py toolchain fetch, or set OPXY_TEST_COMPILER)')
 class Links(unittest.TestCase):
