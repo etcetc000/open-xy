@@ -106,8 +106,11 @@ class Compile(unittest.TestCase):
     def test_every_compile_of_a_machine_unit_passes_its_list_only_when_hot_code_is_offered(self):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
         self.assertIn("offered = hot_code_offered(machines, profile)", source)
-        self.assertIn("hot = None if m is None or not offered else (hot_functions(m) or ())", source)
-        self.assertIn("compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)", source)
+        self.assertIn("(hot_functions(m) or ()) if offered else None)", source)
+        # Every build of a machine unit takes that form: the native build's and the 4 MiB layout's rebuild.
+        self.assertIn("found = compile_machine_cxx(gcc, tools, m, source, obj, offered)", source)
+        self.assertIn("compile_machine_cxx(gcc, tools, m, str(source), obj, offered)", source)
+        self.assertEqual(source.count('includes(m), own_unit_defines(m)'), 1)
         self.assertIn('if offered and hot_functions(m) is not None:\n'
                       '            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
 

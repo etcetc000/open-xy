@@ -594,6 +594,89 @@ class NativeLink(unittest.TestCase):
                 with self.subTest(object=name):
                     self.assertEqual((expanded / name).read_bytes(), built.get(name, objects[name]))
 
+    def layout_matches_the_native_builds(self, folder, machines_, hot_plan=None):
+        """sdk.py compile of probesynth and `machines_` (heap synth folders) at both layouts, with hot_code
+        offered when `hot_plan` is given: native.layout_objects takes the standard build's objects back and
+        gives sdk.py compile --memory expanded's. Returns both builds' objects by layout."""
+        from test_hot_code import settings_extension
+        from tooling import native
+        from tooling.machines import read_collection
+        from tooling.pipeline import tool_paths
+        data = {'schema': 1, 'machines': [{'path': str(m)} for m in (FOLDER / 'probesynth', *machines_)]}
+        if hot_plan is not None:
+            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code'], {'hot_code': 0}))}]
+            (Path(folder) / 'plan.json').write_text(json.dumps(hot_plan), encoding='utf-8')
+            data['hot_code'] = 'plan.json'
+        collection = Path(folder) / 'collection.json'
+        collection.write_text(json.dumps(data), encoding='utf-8')
+        builds = {}
+        for memory in ('standard', 'expanded'):
+            out = Path(folder) / memory
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--collection', str(collection),
+                                     '--memory', memory, '--toolchain', str(TOOLS), '--compiler', str(TOOLS.parent),
+                                     '--out', str(out)], capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            builds[memory] = {name: (out / name).read_bytes() for name in report['objects']}
+        profile, collection_, _definitions = native.configuration(read_collection(collection))
+        self.assertEqual(native.hot_code_offered(collection_, profile), hot_plan is not None)
+        built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, collection_,
+                                      builds['standard'], report.get('benchmark_sweep', False))
+        self.assertEqual(sorted(built), sorted(f'{Path(m).name}/{s}.o' for m in machines_ for s in voice_heap.PLACED_STEPS))
+        for name, data in built.items():
+            with self.subTest(object=name):
+                self.assertEqual(data, builds['expanded'][name])
+        return builds
+
+    def heap_synth_copy(self, folder, name, resources=None, engine=''):
+        """The voiceheap fixture as machine `name`, its resources updated with `resources` and `engine`
+        appended to its engine."""
+        copy_ = Path(folder) / name
+        shutil.copytree(FOLDER / 'voiceheap', copy_)
+        for file in ('definition.json', 'core.h', 'engine.cpp', 'display.h', 'display.cpp', 'panel.svg.fragment'):
+            path = copy_ / file
+            path.write_text(path.read_text(encoding='utf-8').replace('voiceheap', name), encoding='utf-8')
+        if resources:
+            data = json.loads((copy_ / 'definition.json').read_text(encoding='utf-8'))
+            data['resources'].update(resources)
+            (copy_ / 'definition.json').write_text(json.dumps(data), encoding='utf-8')
+        with (copy_ / 'engine.cpp').open('a', encoding='utf-8') as f:
+            f.write(engine)
+        return copy_
+
+    def test_the_4_mib_layout_rebuilds_a_collection_offering_hot_code(self):
+        # A collection offering hot_code compiles each machine's own units with one section per function, its
+        # listed hot functions' renamed (native.compile_machine_cxx): the 4 MiB layout's rebuild does too, or a
+        # kit of the collection is refused.
+        from test_hot_code import PLAN
+        from tooling import native
+        hot = 'voiceheaph_hot_probe'
+        with tempfile.TemporaryDirectory(prefix='voice-layout-hot-') as folder:
+            synth = self.heap_synth_copy(folder, 'voiceheaph',
+                                         engine=f'\nextern "C" int {hot}(int x) {{ return x * 3 + 1; }}\n')
+            (synth / native.HOT_FUNCTIONS).write_text(json.dumps({'schema': 1, 'functions': [hot]}), encoding='utf-8')
+            builds = self.layout_matches_the_native_builds(folder, [synth], PLAN)
+            objdump = TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
+            probe = Path(folder) / 'probe.o'
+            for memory, objects in builds.items():
+                probe.write_bytes(objects['voiceheaph/voice.o'])
+                headers = subprocess.run([str(objdump), '-h', str(probe)], capture_output=True, text=True,
+                                         **HIDDEN).stdout
+                self.assertIn(native.HOT_SECTION + hot, headers, memory)
+
+    def test_the_4_mib_layout_rebuilds_a_rom_float_heap_synth(self):
+        # A romFloat machine's objects call the ROM's float entries (native.finish_machine_object): the 4 MiB
+        # layout's rebuilt ones do too.
+        with tempfile.TemporaryDirectory(prefix='voice-layout-float-') as folder:
+            synth = self.heap_synth_copy(folder, 'voiceheapf', {'romFloat': 1}, (
+                '\nextern "C" int voiceheapf_scale(int x) { return static_cast<int>(static_cast<float>(x) * 0.5f); }\n'))
+            (synth / 'machine.json').write_text(json.dumps({'schema': 1, 'sdk': '1.34', 'kind': 'synth',
+                                                            'description': 'Test: a heap synth with ROM float.'}),
+                                                encoding='utf-8')
+            builds = self.layout_matches_the_native_builds(folder, [synth])
+            for memory, objects in builds.items():
+                self.assertIn(b'opxy_rom_mulsf3', objects['voiceheapf/voice.o'], memory)
+
 
 if __name__ == '__main__':
     unittest.main()
