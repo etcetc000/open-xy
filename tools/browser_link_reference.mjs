@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {moduleBytes} from '../builder/core.mjs';
+import {linkKit, moduleBytes} from '../builder/core.mjs';
 
 // The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
 // sections first, as tooling/native.py placed_script writes it.
@@ -57,4 +57,12 @@ export function requireCapacityRejection(error, excess) {
   const sizes = lines.map(line => line.match(overflow)).filter(Boolean);
   assert.equal(sizes.length, 1, 'Missing or ambiguous GNU overflow size');
   assert.equal(Number(sizes[0][1]), excess, 'Browser and GNU disagree on the overflow size');
+}
+
+// The allocated bytes of `ids` linked with `extensions`, or null when the builder refuses the
+// selection by design: it does not fit (capacity), heap voices with experimental memory, or a
+// Sample Studio extension without a sample engine or Drumline page 2. Any other error is a defect.
+export function allocatedOrRefused(kit, ids, extensions) {
+  try { return linkKit(kit, ids, null, extensions).sizes.allocated; }
+  catch (error) { if (error.capacity === true || error.heapVoices === true || error.needsSamples === true) return null; throw error; }
 }
