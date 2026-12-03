@@ -957,13 +957,29 @@ test('a sealed pack imports only into a site that offers hot code exactly when i
     const refused = new RegExp(`^Error: custom comes from a pack exported from a collection that ` +
       `${author ? 'offers' : 'does not offer'} hot code, which this site ${site ? 'offers' : 'does not'}`);
     await assert.rejects(importMachinePack(base, unlocked), refused);
-    // Unlocked alone or with a pack built as the site is, as the builder joins them.
-    assert.throws(() => combineMachinePacks([unlocked], base), refused);
+    // Alone it is left to importMachinePack's own checks; joined with a pack built as the site is, it is refused by name.
+    assert.equal(combineMachinePacks([unlocked], base), unlocked);
     const matching = {...other, build:{...other.build, defines:other.build.defines.filter(d => d !== HOT).concat(site ? [HOT] : [])}};
     assert.throws(() => combineMachinePacks([matching, unlocked], base), refused);
     // Joined without the site, packs built differently are refused rather than hidden in one build.
     assert.throws(() => combineMachinePacks([matching, unlocked]), /differ in hot code/);
     await importMachinePack(base, combineMachinePacks([matching], base));
+  }
+  // A pack from another release that also differs in hot code gets the release's message first, as on its own
+  // (plain or sealed) and joined.
+  {
+    const {base, pack} = await packFixture(), other = await secondPack(pack);
+    const earlier = {...pack, version:'0.0.1', build:{...pack.build, defines:[...pack.build.defines, HOT]}};
+    const release = /^Error: This pack targets a different Open-XY release or SDK revision/;
+    await assert.rejects(importMachinePack(base, combineMachinePacks([earlier], base)), release);
+    const sealedEarlier = await unlockSealedPack(readSealedPack(await sealPack(packZip(earlier), UNLOCK)), UNLOCK);
+    await assert.rejects(importMachinePack(base, combineMachinePacks([sealedEarlier], base)), release);
+    const otherEarlier = {...other, version:'0.0.1', build:earlier.build};
+    assert.throws(() => combineMachinePacks([earlier, otherEarlier], base), release);
+    // Joined, a first machine that is no machine ID is never named.
+    const unnamed = {...other, machines:[{...other.machines[0], id:undefined}, other.machines[1]],
+      build:{...other.build, defines:[...other.build.defines, HOT]}};
+    assert.throws(() => combineMachinePacks([pack, unnamed], base), /^Error: Invalid custom machines$/);
   }
   // Built as the site is, it imports.
   const {base, pack} = await packFixture();

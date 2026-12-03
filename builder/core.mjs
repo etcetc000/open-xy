@@ -2080,19 +2080,31 @@ export async function reopenSealedPack(storage, sealed, id = null) {
 }
 
 // Machine packs imported together, as one (importMachinePack): each must come from the same
-// release and SDK revision, and their machines, objects and builds are joined in this order.
-// With `base`, the site's kit as exported, each pack is first checked against the site's hot code
-// (checkHotCode), as importMachinePack checks one pack: joined, the packs' builds would hide one
-// built otherwise. Without it, packs built differently there are refused together.
+// release and SDK revision, and their machines, objects and builds are joined in this order. One
+// pack is returned as it is, for importMachinePack's own checks. Joined, the packs' builds would
+// hide a pack built otherwise than the site: with `base`, the site's kit as exported, each pack is
+// then checked against the site's hot code (checkHotCode), after the release and SDK revision, in
+// importMachinePack's order. Without it, packs built differently are refused together.
 export function combineMachinePacks(packs, base = null) {
   check(Array.isArray(packs) && packs.length > 0, 'Invalid machine packs');
-  if (base && validBuild(base.build)) for (const p of packs) if (validBuild(p?.build) && Array.isArray(p.machines) && p.machines.length)
-    checkHotCode(base, p.build, p.machines[0]?.id);
   if (packs.length === 1) return packs[0];
   const [first] = packs, same = ['format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed'];
   check(packs.every(p => p && typeof p === 'object' && same.every(key => sameValue(p[key], first[key])) &&
     validBuild(p.build) && Array.isArray(p.machines) && Array.isArray(p.objects) && typeof p.notices === 'string'),
     'These machine packs target different Open-XY releases or SDK revisions. Ask their authors for matching packs.');
+  if (base) {
+    check(first.format === MACHINE_PACK_FORMAT, 'This pack comes from a different Open-XY release. Ask its author for one ' +
+      'exported with this release.');
+    check(first.version === base.version && typeof base.sdk === 'string' && first.sdk === base.sdk &&
+      sameValue(first.definitions, base.definitions) && sameValue(first.fixed, base.fixed),
+      'This pack targets a different Open-XY release or SDK revision. Ask its author for a matching pack.');
+    check(validBuild(base.build), 'This site predates machine packs of every kind. Export its kit again.');
+    for (const p of packs) {
+      check(p.machines.length > 0 && typeof p.machines[0]?.id === 'string' && MACHINE_ID.test(p.machines[0].id),
+        'Invalid custom machines');
+      checkHotCode(base, p.build, p.machines[0].id);
+    }
+  }
   check(packs.every(p => p.build.defines.includes(HOT_CODE_DEFINE) === first.build.defines.includes(HOT_CODE_DEFINE)),
     'These machine packs were exported from collections that differ in hot code. Ask their authors for matching packs.');
   const union = key => [...new Set(packs.flatMap(p => p.build[key]))];
