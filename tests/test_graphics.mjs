@@ -1056,7 +1056,7 @@ test('kept unlocks for packs not listed are offered only once the site\'s packs 
   assert.deepEqual(page.locked(), []);
 });
 
-test('leaving a preview opens the packs this browser keeps unlocked', async t => {
+test('kept unlocks open only once the notice is acknowledged: not in a preview, nor on leaving it unacknowledged', async t => {
   const packs = [sealedFixture('Pack A', 1, ['a1'])];
   const stored = {[Core.SEALED_KEYS_STORAGE]:JSON.stringify(keptKey(packs[0], 1))};
   const page = await sealedPage(t, {packs, stored, hash:'#preview/machines', listed:[{url:'packs/a.zip', release:'0.0.2', pack:0}]});
@@ -1065,9 +1065,40 @@ test('leaving a preview opens the packs this browser keeps unlocked', async t =>
   await page.tick();
   assert.deepEqual(page.locked(), ['a1']);
   assert.match(page.rows()[0].textContent, /stays unlocked in this browser/);
+  // Leaving it lands on the notice: nothing is imported behind it.
   globalThis.location.hash = '';
   page.listeners.hashchange();
+  await page.tick();
+  assert.equal(page.$('risk-gate').hidden, false);
+  assert.deepEqual(page.locked(), ['a1']);
+  assert.equal(page.imported(), false);
+  // Acknowledging it opens the pack.
+  page.$('risk-acknowledgement').checked = true;
+  page.$('risk-form').onsubmit({preventDefault() {}});
   await page.tick(() => page.locked().length === 0);
   assert.deepEqual(page.locked(), []);
   assert.match(page.rows()[0].textContent, /^Pack A is unlocked in this browser/);
+});
+
+test('a pack removed with the imported machines stays locked after a preview, until its file is dropped again', async t => {
+  const packs = [sealedFixture('Pack A', 1, ['a1'])];
+  const page = await sealedPage(t, {packs});
+  await page.importZip(0);
+  await page.unlock(0, 1);
+  assert.deepEqual(page.locked(), []);
+  await page.$('remove-machine-pack').onclick();
+  assert.deepEqual(page.locked(), ['a1']);
+  // A preview link and back.
+  globalThis.location.hash = '#preview/machines';
+  page.listeners.hashchange();
+  await page.tick();
+  globalThis.location.hash = '';
+  page.listeners.hashchange();
+  await page.tick();
+  assert.deepEqual(page.locked(), ['a1']);
+  assert.equal(page.imported(), false);
+  assert.match(page.rows()[0].textContent, /stays unlocked in this browser and opens again on your next visit/);
+  // Its file unlocks it again.
+  await page.unlock(0, 1);
+  assert.deepEqual(page.locked(), []);
 });

@@ -268,6 +268,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('builder-workspace').inert = false;
       navigate(expertMode ? 5 : 1);
       if (kit) ready();
+      // Packs listed in a preview before the notice was acknowledged open now (reopenPack).
+      reopenKeptPacks();
       resolve();
     };
   });
@@ -1064,7 +1066,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           try { useMachineCollection(await withPacks(importedPack, unlockedPacks())); }
           catch (error) {
             // The other packs, which imported together with it, cannot import without it.
-            importedPack = null; sealedPacks.forEach(p => { p.contents = null; });
+            importedPack = null; sealedPacks.forEach(p => { if (p.contents) p.removed = true; p.contents = null; });
             useMachineCollection(baseKit);
             throw new Error((error.message || String(error)) + ' Imported machines removed.');
           }
@@ -1099,11 +1101,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // In a queued operation: a listed, locked pack opened with a key this browser kept
   // (core.reopenSealedPack), joining the packs already imported; the key is then kept for it.
-  // Not in a preview, which leaves the collection as the site has it: leaving one reopens them
-  // (reopenKeptPacks).
+  // Not in a preview, which leaves the collection as the site has it, nor before the notice is
+  // acknowledged (imported code only after it): leaving the preview, or acknowledging, reopens them
+  // (reopenKeptPacks). Nor a pack removed this visit (Remove imported machines): it stays locked
+  // until the next visit, or until its file is dropped again.
   async function reopenPack(pack) {
     const {sealed, id} = pack;
-    if (builderPreview || pack.contents || !core.hasSealedKey(unlockStorage(), sealed)) return;
+    if (builderPreview || !acknowledged || pack.removed || pack.contents || !core.hasSealedKey(unlockStorage(), sealed)) return;
     try {
       const reopened = await core.reopenSealedPack(unlockStorage(), sealed, id);
       if (!reopened) return;
@@ -1124,7 +1128,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       console.warn('open-xy: ' + sealed.title + ' did not open: ' + (error.message || error));
     } finally { renderSealedPacks(); renderMachines(); }
   }
-  // Leaving a preview: the listed packs this browser keeps unlocked open, in the queue.
+  // Leaving a preview, or acknowledging the notice: the listed packs this browser keeps unlocked
+  // open, in the queue.
   function reopenKeptPacks() {
     const base = baseKit;
     return serially(async () => {
@@ -1161,7 +1166,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const key = await core.sealedPackKey(pack.sealed, await readBounded(file, core.MACHINE_PACK_LIMIT));
       const contents = await core.openSealedPack(pack.sealed, key);
       const candidate = await withPacks(importedPack, [...unlockedPacks(), pack], new Map([[pack, contents]]));
-      pack.contents = contents;
+      pack.contents = contents; pack.removed = false;
       useMachineCollection(candidate);
       // Its key, not the file, so this browser opens the pack again after a reload.
       const kept = core.rememberSealedKey(unlockStorage(), pack.sealed, key, pack.id);
@@ -1193,7 +1198,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     });
   };
   $('remove-machine-pack').onclick = () => packOperation(() => {
-    importedPack = null; sealedPacks.forEach(p => { p.contents = null; });
+    importedPack = null; sealedPacks.forEach(p => { if (p.contents) p.removed = true; p.contents = null; });
     useMachineCollection(baseKit);
     $('machine-pack-result').textContent = 'Imported machines removed. Saved machine numbers are kept.' + (stock ? ' Choose your OS file again if it was built with other machines, so its selection is recognized.' : '');
   });
