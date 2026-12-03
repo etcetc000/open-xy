@@ -387,14 +387,16 @@ def each(pool, check, context, results):
         for _ in pool.map(_check_in_worker, repeat(check), results):
             pass
     except BaseException:
-        # The checks still queued would only delay the failure; one per worker may still be running.
+        # Queued checks are cancelled; the one each worker is running finishes before the failure is raised.
         pool.shutdown(wait=False, cancel_futures=True)
         raise
 
 
 def verify_generated(directory, stock_file, content, jobs=None):
     """Independently compare the generated browser artifacts against GNU and Python."""
-    jobs = jobs or release_jobs()  # called directly, a bad OPXY_RELEASE_JOBS fails before loading anything
+    # Checked first: called directly, a bad OPXY_RELEASE_JOBS fails before loading anything.
+    require(jobs is None or jobs >= 1, 'jobs is at least 1')
+    jobs = release_jobs() if jobs is None else min(jobs, 8)
     context = load_context(directory, stock_file, content)
     kit, stock, boot_label = context.kit, context.stock, context.boot_label
     machines_by_id, extension_sources = context.machines_by_id, context.extension_sources
