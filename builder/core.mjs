@@ -1,5 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
-import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
+import {hotCodeStep, sha256Sync, unplace, matchesUnplacedModule} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -1827,7 +1827,7 @@ export async function recoverFirmware(kit, input, layout = null) {
   // An OS built with hot_code at 1: the step undone with the kit's plan (builder/hot_code.mjs unplace) gives the image
   // it started from, which holds stock and the selection as any other build; the rebuild is compared with the OS.
   const original = input;
-  let stepped = false;
+  let stepped = false, hotHome = null;
   if (p.hot_code !== undefined) {
     const last = readLdr(input).at(-2), slot = p.hot_code.slot.map(Number);
     if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
@@ -1835,6 +1835,7 @@ export async function recoverFirmware(kit, input, layout = null) {
         'OS file (os.ldr) instead.');
       input = unplace(input, kit.hotCode, p, {readLdr, header});
       stepped = true;
+      hotHome = last.target;
     }
   }
   // Data-move zero fills follow the module: none, or every one of this profile's (patchFirmware).
@@ -1886,11 +1887,11 @@ export async function recoverFirmware(kit, input, layout = null) {
         let linked;
         try { linked = linkKit(built, selected, layout, extensions, chosen); }
         catch (error) { if (error.capacity === true) continue; throw error; }
-        // Undoing hot code restores stock, but leaves the module's whole loads of
-        // the moved Drumline renderer pointed at its relocated address. Its raw
-        // payload is therefore not a valid rejection filter for a stepped image.
-        // The complete rebuilt firmware below must still match every input byte.
-        if (linked.module.length !== payload.length || (!stepped && !equal(linked.module, payload))) continue;
+        // Undoing placement restores stock but retains relocated module loads.
+        // Filter using the candidate's own decoded loads; full reconstruction
+        // below still has to match every byte of the original firmware.
+        if (!(stepped ? matchesUnplacedModule(linked.module, payload, linked.functions, built.profile, hotHome)
+          : equal(linked.module, payload))) continue;
         for (const profiling of [true, false]) {
           if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
             found = chosen;
