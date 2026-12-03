@@ -1921,6 +1921,16 @@ export function variantBuild(site, carried, machines) {
   return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
     headers:PACK_HEADERS.filter(h => headers.has(h))}};
 }
+// What each service a site kit's variants add brings to its fallbacks: {service: {service it
+// falls back from: {entry point: fallback}}}. A kit exported before a carried service could
+// bring another's kept only the service's own, flat ({service: {entry point: fallback}}); that
+// is the same as the service's own under its name, so such a kit opens and imports as it did.
+function variantFallbacks(v) {
+  const flat = added => Boolean(added) && typeof added === 'object' && !Array.isArray(added) &&
+    Object.keys(added).length > 0 && Object.values(added).every(x => typeof x === 'string');
+  return Object.fromEntries(Object.entries(v.serviceFallbacks).map(([service, added]) =>
+    [service, flat(added) ? {[service]:added} : added]));
+}
 // A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
 // and each something a pack machine may add (checkPackMachine); the link order of every SDK object
 // a build may link, the site's own in their order; the units each header-tied unit reshapes; the
@@ -1944,7 +1954,7 @@ function validVariants(kit) {
     names(v.order) && plain(v.shapes) && Object.entries(v.shapes).every(([h, units]) => VARIANT_HEADERS.includes(h) &&
       names(units) && units.every(name => v.order.includes(name))) &&
     // What each service they add brings to the kit's fallbacks (tooling.native.carried_fallbacks).
-    plain(v.serviceFallbacks) && Object.entries(v.serviceFallbacks).every(([service, added]) =>
+    plain(v.serviceFallbacks) && Object.entries(variantFallbacks(v)).every(([service, added]) =>
       v.build.services.includes(service) && plain(added) && Object.entries(added).every(([absent, fallbacks]) =>
         Object.hasOwn(kit.profile.services ?? {}, absent) && plain(fallbacks) &&
         Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0)))) &&
@@ -2014,7 +2024,7 @@ function variantKit(base, target) {
   const runtime = [...objects.filter(o => o.runtime),
     ...v.objects.filter(o => o.runtime).map(o => ({name:o.name, owner:null, bytes:o.bytes, sha256:o.sha256, runtime:true}))];
   const fallbacks = structuredClone(base.serviceFallbacks ?? {});
-  for (const [service, added] of Object.entries(v.serviceFallbacks)) if (target.services.includes(service))
+  for (const [service, added] of Object.entries(variantFallbacks(v))) if (target.services.includes(service))
     for (const [absent, entries] of Object.entries(added)) fallbacks[absent] = {...fallbacks[absent] ?? {}, ...entries};
   const {variants, ...kit} = base;
   return {...kit, objects:[...objects.filter(o => o.owner !== null), ...shared, ...runtime], build:target,

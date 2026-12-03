@@ -246,7 +246,9 @@ class BrowserKitExport(unittest.TestCase):
         # imports: every selection then links as a kit exported with all of them does. Without the
         # pack, the site's own build is unchanged; a kit carrying less refuses what it lacks.
         from test_machine_pack import FEATURE_SERVICES
-        from tooling import machine_pack
+        import base64
+        from tooling import machine_pack, native
+        from tooling.formats import elf_sections
         work = self.work()
         float_synth_folder(work / 'probediv')
         site = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
@@ -263,6 +265,12 @@ class BrowserKitExport(unittest.TestCase):
                           'sdk/telemetry_registry.o', 'sdk/track_call.o', 'sdk/track_stage.o', 'sdk/device_identity.o',
                           'sdk/device_identity_hooks.o'})
         self.assertIn('sdk/runtime/_div_sf.o', {o['name'] for o in carried if o.get('runtime')})
+        # Every reviewed runtime member, carried without the debug information no link places
+        # (runtime.strip_metadata): the images below link them and equal the native build's.
+        members = [base64.b64decode(o['bytes']) for o in carried if o.get('runtime')]
+        self.assertEqual(len(members), len(native.runtime.MEMBERS))
+        self.assertTrue(all(h[5] == 0 for data in members for _at, h in elf_sections(data) if h[1] == 1 and not h[2] & 2))
+        self.assertLess(sum(len(data) for data in members), 128 * 1024)
         self.assertEqual(kit['variants']['serviceFallbacks'],
                          {'track_stage': {'mixer': {'sdk_mixer_begin': 'kit_absent'}},
                           'device_identity': {'master_bus': {'sdk_master_receive': 'kit_absent'}}})

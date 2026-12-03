@@ -548,11 +548,13 @@ def carried_runtime(gcc, objects):
     without that archive. A site kit carries them so a pack machine's own floating-point or
     64-bit arithmetic links as a native build of the site's collection with it links it: the
     link takes a member only when an object needs it (runtime.select, builder/core.mjs
-    selectRuntime), so a selection that needs none links none of them."""
+    selectRuntime), so a selection that needs none links none of them. Each is carried without its
+    debug information (runtime.strip_metadata), which no link places."""
     if gcc['runtime'] is None:
         return {}
     archive = runtime.archive_members(read(gcc['runtime']))
-    return {runtime.object_name(name): runtime.normalize_member(data) for name, data in sorted(archive.items())
+    return {runtime.object_name(name): runtime.strip_metadata(runtime.normalize_member(data))
+            for name, data in sorted(archive.items())
             if name.endswith('.o') and name[:-2] in runtime.MEMBERS and runtime.object_name(name) not in objects}
 
 

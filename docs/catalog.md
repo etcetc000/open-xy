@@ -144,8 +144,10 @@ any of them, the builder links them for every build while the pack is imported,
 as a native build of the site's collection with the pack's machines would: a
 service's units are added, and objects built with a define or a header replace
 the site's. Builds without such a pack link the site's objects, unchanged. The
-carried objects add to the site's download: about 680 KB (215 KB compressed)
-for a catalog of a hundred machines, as measured on the public catalog.
+carried objects add to the site's download: about 280 KB (90 KB compressed)
+for a catalog of a hundred machines, estimated on the public catalog. The
+runtime members are carried without their debug information, which no link
+places, so images are unchanged.
 A machine published to the catalog after the site's release is exported as
 a catalog machine, not a custom one, and cannot be imported. A pack that imports
 replaces the previous one, so export the desired custom machines together; a

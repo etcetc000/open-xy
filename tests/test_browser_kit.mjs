@@ -739,6 +739,19 @@ test('a pack the site has everything for, or not enough, links its kit as it is'
   await assert.rejects(importMachinePack(without, player), /another needs the track_instrument service, which this site does not link/);
 });
 
+test("a site kit exported before carried services brought others' fallbacks opens and imports as before", async () => {
+  // Its variants kept each carried service's own fallbacks flat.
+  const {base, pack} = await variantFixture(), {base:old} = await variantFixture();
+  old.variants.serviceFallbacks = {kit_controls:{sdk_drum_kit_unpack:'kit_absent'}};
+  const before = structuredClone(old);
+  await openKit(old);
+  kitControls(pack.machines[0]);
+  const candidate = await importMachinePack(old, pack);
+  assert.deepEqual(old, before);
+  assert.deepEqual(candidate, await importMachinePack(base, pack));
+  assert.deepEqual(candidate.serviceFallbacks, {kit_controls:{sdk_drum_kit_unpack:'kit_absent'}});
+});
+
 test('a kit with malformed variants is refused', async () => {
   for (const change of [
     v => { v.extra = 1; }, v => { delete v.shapes; }, v => { v.build.services.push('drums'); },
@@ -747,7 +760,8 @@ test('a kit with malformed variants is refused', async () => {
     v => { v.shapes.other = ['sdk/startup.o']; }, v => { v.shapes[CI] = ['sdk/elsewhere.o']; },
     v => { v.serviceFallbacks.drums = {x:'kit_absent'}; }, v => { v.serviceFallbacks.kit_controls.x = 1; },
     v => { v.serviceFallbacks.kit_controls.kit_controls.x = 1; }, v => { v.serviceFallbacks.kit_controls.unknown = {x:'kit_absent'}; },
-    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:'kit_absent'}; },
+    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:''}; },
+    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:'kit_absent', x:{}}; },
     v => { v.objects[0].sha256 = '0'.repeat(64); }, v => { v.objects[0].bytes = v.objects[1].bytes; },
     v => { v.objects[0].builds = []; }, v => { v.objects[0].builds[0].defines = ['-DOTHER=1']; },
     v => { v.objects[0].builds[0].extra = 1; }, v => { v.objects[0].owner = 'a'; },
