@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from tooling import catalog, extensions, native
+from tooling import catalog, extensions, native, records
 from tooling.machines import read_collection
 from tooling.pipeline import ROOT, config, document
 
@@ -46,6 +46,15 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_extension_only_link_has_an_empty_machine_record_table(self):
+        _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
+        selected = native.subset(machines, [])
+        assembly = records.assembly(selected)
+        self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
+        self.assertIn('sdk_machine_records:\n.section .bss', assembly)
+        self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
+        self.assertIn(f'sdk_machine_record_space:\n    .space {records.RECORD_TABLE_BYTES}\n', assembly)
+
     def test_an_extension_cannot_read_the_device_identity(self):
         with Folder() as folder:
             source = folder.root / 'extension.cpp'
