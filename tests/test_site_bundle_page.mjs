@@ -11,6 +11,8 @@ import {createBuilder} from '../builder/app.mjs';
 const utf8 = new TextEncoder();
 const b64 = bytes => btoa(String.fromCharCode(...bytes));
 const SITE = 'a'.repeat(64);
+// The element last given focus.
+let focused = null;
 
 // A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
 async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, plain}) {
@@ -35,7 +37,8 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   addEventListener() {}
-  showModal() {} close() {} focus() {} click() {}
+  showModal() {} close() {} focus() { focused = this; } click() {}
+  get isConnected() { return true; }
   style = {setProperty() {}};
   classes = new Set();
   classList = {add: name => this.classes.add(name), remove: name => this.classes.delete(name),
@@ -132,7 +135,7 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
   const cards = () => below($('machines')).filter(e => e.dataset.card);
   const section = title => ofClass($('machines'), 'machine-section')
     .find(s => ofClass(s, 'section-title')[0].textContent === title);
-  const page = {$, storage, held, gates, tick, opened, builder, site, cards, section, ofClass,
+  const page = {$, storage, held, gates, tick, opened, builder, site, cards, section, ofClass, steps,
     locked: () => cards().filter(c => c.dataset.origin === 'locked').map(c => ofClass(c, 'card-name')[0].textContent),
     listed: () => cards().filter(c => c.dataset.origin !== 'locked').map(c => c.dataset.card),
     card: id => cards().find(c => c.dataset.card === id),
@@ -165,14 +168,37 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
   const choose = () => page.ofClass(page.section('Bundle A'), 'section-select')[0];
   assert.equal(choose().textContent, 'Select all 2');
+  // On the machines page; a search that shows one of the bundle's machines, then none: Select all still takes the
+  // whole bundle, and the section, with Forget unlock, stays.
+  page.steps[1].onclick();
+  const search = query => page.$('machine-search').oninput({target: {value: query}});
+  search('wisp');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '1 of 2 machines shown');
+  search('nothing like it');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-forget').length, 1);
+  assert.equal(choose().textContent, 'Select all 2');
   choose().onclick();
+  search('');
   assert.deepEqual(['wisp', 'glint'].map(id => page.ofClass(page.card(id), 'card-check')[0].checked), [true, true]);
   assert.equal(page.$('selection-count').textContent, '2 selected');
+  // Said beside the memory bar, not again at the top of the page; announced once, as the selection stops fitting.
   assert.match(page.$('selection-warning').textContent, /need more memory/);
+  assert.equal(page.$('status').textContent, '');
+  const announced = page.$('selection-announcement').textContent;
+  assert.match(announced, /does not fit/);
+  page.$('selection-announcement').textContent = 'heard';
+  page.ofClass(page.card('probe'), 'card-check')[0].checked = true;
+  page.ofClass(page.card('probe'), 'card-check')[0].onchange();
+  assert.equal(page.$('selection-count').textContent, '3 selected');
+  assert.equal(page.$('selection-announcement').textContent, 'heard');
+  page.ofClass(page.card('probe'), 'card-check')[0].checked = false;
+  page.ofClass(page.card('probe'), 'card-check')[0].onchange();
   assert.equal(choose().textContent, 'Deselect all');
   choose().onclick();
   assert.equal(page.$('selection-count').textContent, '0 selected');
   assert.equal(page.$('selection-warning').textContent, '');
+  assert.equal(page.$('selection-announcement').textContent, '');
   // An unlocked machine: shown in the panel, whose button selects it.
   page.ofClass(page.card('glint'), 'card-open')[0].onclick();
   assert.equal(page.$('inspect-select').hidden, false);
@@ -180,6 +206,27 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   page.$('inspect-select').onclick();
   assert.equal(page.ofClass(page.card('glint'), 'card-check')[0].checked, true);
   assert.equal(page.$('inspect-select').textContent, 'Remove from selection');
+});
+
+test('on a narrow screen a card opens the panel as a dialog, and closing it returns focus to the card', async t => {
+  // This page's matchMedia matches every query, as a narrow screen does.
+  const page = await bundlePage(t, {bundles: [A()]});
+  await page.tick(() => page.locked().length);
+  const drawer = page.$('machine-inspector');
+  for (const [id, part] of [['probe', 'card-open'], ['probe', 'card-info'], ['wisp', 'card-open']]) {
+    const opener = page.ofClass(page.card(id), part)[0];
+    opener.onclick();
+    assert.equal(drawer.dataset.open, 'true', id + ' ' + part);
+    assert.equal(drawer.role, 'dialog');
+    assert.equal(drawer['aria-modal'], 'true');
+    assert.equal(drawer['aria-labelledby'], 'detail-name');
+    assert.equal(focused, page.$('inspector-close'));
+    page.$('inspector-close').onclick();
+    assert.equal(drawer.dataset.open, 'false');
+    assert.equal(drawer.role, undefined);
+    assert.equal(drawer['aria-modal'], undefined);
+    assert.equal(focused, opener);
+  }
 });
 
 test("a bundle's machines carry its tag: the site's for it, else its listing's, else its title", async t => {

@@ -336,6 +336,49 @@ console.log(JSON.stringify(paths.map((path, i) =>
                 self.assertEqual(unlock_in_browser(site, json.dumps(dict(document, tag=tag)).encode()),
                                  dict(error='Unsupported site bundle'))
 
+    def test_the_builder_and_the_tooling_take_the_same_listing_text(self):
+        # The shared table: a title, unlock label or tag the tooling seals is one the builder reads, and the other way.
+        cases = json.loads((ROOT / 'tests/fixtures/site_bundle_text.json').read_text(encoding='utf-8'))['cases']
+        limits = dict(title=site_bundle.TEXT_LIMITS['title'], label=site_bundle.TEXT_LIMITS['label'],
+                      tag=site_bundle.TEXT_LIMITS['tag'])
+
+        def sealed_by_tooling(part, value):
+            try:
+                return bool(site_bundle.text(value, limits[part], part))
+            except ValueError:
+                return False
+
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        document = json.loads(sealed(site))
+        listings = []
+        for case in cases:
+            for part in limits:
+                changed = json.loads(json.dumps(document))
+                if part == 'label':
+                    changed['unlock']['label'] = case['text']
+                else:
+                    changed[part] = case['text']
+                listings.append(changed)
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listings.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps(listings), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+console.log(JSON.stringify(JSON.parse(readFileSync(listed, 'utf8')).map(listing => {
+  try { b.readBundle(site, new TextEncoder().encode(JSON.stringify(listing))); return true; }
+  catch (error) { if (error.message !== 'Unsupported site bundle') throw error; return false; }
+})));''', kit, listed)
+        self.assertEqual(len(read), len(cases) * len(limits))
+        answers = iter(read)
+        for case in cases:
+            for part in limits:
+                builder = next(answers)
+                with self.subTest(part=part, text=case['text']):
+                    self.assertEqual(sealed_by_tooling(part, case['text']), case['ok'][part])
+                    self.assertEqual(builder, case['ok'][part])
+
     def test_kept_keys_are_by_salt_bounded_and_forgotten(self):
         result = node("""
 const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};

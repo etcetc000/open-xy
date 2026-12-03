@@ -18,6 +18,8 @@ const utf8 = new TextEncoder();
 const encode64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const own = (value, key) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+// Listing text: no control characters, and no surrogates, so nothing outside the Basic Multilingual Plane, which
+// tooling.site_bundle.text refuses as well (tests/fixtures/site_bundle_text.json).
 const printable = (value, limit, empty = false) => typeof value === 'string' && (empty || value.length > 0) &&
   value.length <= limit && !/[\u0000-\u001f\u007f\ud800-\udfff]/.test(value);
 

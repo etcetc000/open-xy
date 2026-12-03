@@ -156,7 +156,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (!acknowledged) { showEntryGate(); return; }
     }
     wizard.navigate(step);
-    $('machine-inspector').dataset.open = 'false';
+    closeDrawer(false);
     if ([2, 3].includes(step)) $(step === 2 ? 'machine-capacity-host' : 'extension-capacity-host').append($('selection-capacity'));
     document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== step);
     document.querySelectorAll('.steps button').forEach(b => {
@@ -817,7 +817,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function infoButton(m, show) {
     const info = node('button', 'i', 'card-info'); info.type = 'button';
     info.setAttribute('aria-label', 'Details for ' + (m.title ?? m.name));
-    info.onclick = () => { show(); openDrawer(); };
+    info.onclick = () => { show(); openDrawer(info); };
     return info;
   }
   function machineCard(m, index) {
@@ -825,7 +825,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     card.dataset.card = m.id; card.dataset.origin = m.origin;
     card.style.setProperty('--machine', colors[index % colors.length]);
     const face = cardFace(m, {bundle, size: kib(ownSizes.get(m.id) ?? 0)});
-    face.onclick = () => inspect(m.id);
+    face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
     const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
     check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
     check.onchange = () => setSelected([m.id], check.checked);
@@ -848,23 +848,26 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const card = node('article', undefined, 'machine-card locked');
     card.dataset.card = m.id; card.dataset.origin = 'locked';
     const face = cardFace(m, {bundle, locked: true}), show = () => inspectLocked(bundle, m);
-    face.onclick = show;
+    face.onclick = () => { show(); if (narrow()) openDrawer(face); };
     card.append(face, infoButton(m, show));
     lockedCards.set(bundle.id + '/' + m.id, {card, face});
     return card;
   }
   // One source's section: its heading and count; for a locked bundle one unlock banner, the whole section taking
-  // the dropped file; for an unlocked one, Select all and Forget unlock.
+  // the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
   function machineSection(source, rows, closed) {
-    const bundle = sourceBundle(source), count = rows.length + closed.length;
+    const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
+    // An unlocked bundle's machines, all of them, as Select all takes them.
+    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    const count = rows.length + closed.length;
     const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
     const head = node('div', undefined, 'section-head');
     head.append(node('h2', bundle ? bundle.listing.title : SOURCE_NAMES[source], 'section-title'),
-      node('span', plural(count, 'machine') + (closed.length ? ' · locked' : ''), 'section-count'));
+      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
+        : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
     section.append(head);
-    if (bundle && unlockedBundles.includes(bundle)) {
-      // Every machine the section shows, whatever memory they need: the memory warning says when they do not fit.
-      const ids = rows.map(({m}) => m.id);
+    if (unlocked) {
+      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
       const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
       choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
       const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
@@ -940,15 +943,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
       plural(kit.machines.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
     cards = new Map(); lockedCards = new Map(); sectionSelects = [];
+    // An unlocked bundle's section stays, so its Forget unlock does, when the filters show none of its machines.
     const sections = sourceOrder().map(source => [source, rows.filter(({m}) => sourceOf(m) === source),
-      locked.filter(m => 'bundle:' + m.bundle.id === source)]).filter(([, own, closed]) => own.length || closed.length)
+      locked.filter(m => 'bundle:' + m.bundle.id === source)]).filter(([source, own, closed]) => own.length ||
+        closed.length || unlockedBundles.includes(sourceBundle(source)))
       .map(([source, own, closed]) => machineSection(source, own, closed));
-    if (!sections.length) {
+    if (!rows.length && !locked.length) {
       const empty = node('p', browsing.favoritesOnly && !favorites.size ? 'No favorites yet. Star a machine to keep it here.'
         : 'No machines match.', 'machine-empty');
       const clear = node('button', 'Clear filters', 'text-button'); clear.type = 'button';
       clear.onclick = () => { clearBrowsing(); $('machine-search').focus(); };
-      empty.append(' ', clear); sections.push(empty);
+      empty.append(' ', clear); sections.unshift(empty);
     }
     $('machines').replaceChildren(...sections);
     showInspected();
@@ -992,10 +997,48 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('preview-controls-panel').hidden = $('machine-details').hidden = true;
     showInspected();
   }
-  function openDrawer() { $('machine-inspector').dataset.open = 'true'; $('inspector-close').focus(); }
-  const closeDrawer = () => $('machine-inspector').dataset.open = 'false';
-  $('inspector-close').onclick = closeDrawer;
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeDrawer(); });
+  // Below 1000 px (style.css) the side panel is a drawer: a modal dialog, named by the machine it shows, opened from a
+  // card. Tab stays inside it; Escape or Close closes it and gives focus back to what opened it.
+  const narrow = () => typeof matchMedia === 'function' && matchMedia('(max-width: 999px)').matches;
+  let drawerOpener = null;
+  function drawerOpen() { return $('machine-inspector').dataset.open === 'true'; }
+  function openDrawer(opener) {
+    const drawer = $('machine-inspector');
+    drawerOpener = opener;
+    drawer.dataset.open = 'true';
+    drawer.setAttribute('role', 'dialog'); drawer.setAttribute('aria-modal', 'true');
+    drawer.setAttribute('aria-labelledby', 'detail-name');
+    $('inspector-close').focus();
+  }
+  function closeDrawer(returnFocus = true) {
+    const drawer = $('machine-inspector');
+    if (!drawerOpen()) return;
+    drawer.dataset.open = 'false';
+    drawer.removeAttribute('role'); drawer.removeAttribute('aria-modal'); drawer.removeAttribute('aria-labelledby');
+    const opener = drawerOpener;
+    drawerOpener = null;
+    if (returnFocus && opener?.isConnected) opener.focus();
+  }
+  // What Tab can reach in the drawer, in order: its visible controls.
+  const drawerStops = () => [...$('machine-inspector').querySelectorAll(
+    'button, [href], input, select, summary, [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && el.getClientRects().length);
+  $('inspector-close').onclick = () => closeDrawer();
+  document.addEventListener('keydown', event => {
+    if (!drawerOpen()) return;
+    if (event.key === 'Escape') { closeDrawer(); return; }
+    if (event.key !== 'Tab') return;
+    const stops = drawerStops();
+    if (!stops.length) return;
+    const first = stops[0], last = stops.at(-1), inside = $('machine-inspector').contains(document.activeElement);
+    if (event.shiftKey ? !inside || document.activeElement === first : !inside || document.activeElement === last) {
+      event.preventDefault(); (event.shiftKey ? last : first).focus();
+    }
+  });
+  // Focus that leaves the open drawer some other way (a click outside it) closes it.
+  document.addEventListener('focusin', event => {
+    if (drawerOpen() && !$('machine-inspector').contains(event.target)) closeDrawer(false);
+  });
   function selectionNames() {
     return [...kit.machines.filter(m => selected.includes(m.id)),
       ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id))].map(item => item.name);
@@ -1068,14 +1111,25 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-settings').hidden = !extension.settings;
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
   }
+  // Why the selection cannot be built, beside the memory bar, which stays in view as the gallery scrolls. A screen
+  // reader hears it once, when the selection stops fitting, not again as each machine changes the list.
+  let overLimit = false;
+  function warnSelection() {
+    const warning = $('selection-warning');
+    if (warning.textContent !== selectionError) warning.textContent = warning.title = selectionError;
+    if (Boolean(selectionError) !== overLimit) {
+      overLimit = Boolean(selectionError);
+      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; why is shown beside the memory bar.' : '';
+    }
+  }
   function recalculate() {
-    selectionError = ''; $('selection-warning').textContent = '';
+    selectionError = '';
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selected.length + ' selected';
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
     try {
-      if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); ready(); return; }
+      if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       linked = core.linkKit(memory, selected, numbers, selectedExtensions, capabilitySettings(selectedExtensions));
       const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: m.name,
@@ -1100,10 +1154,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (error.capacity === true && !expandedMemory())
         error.message = roomHint(error.message, 'to make room', selected, numbers, selectedExtensions);
       selectionError = error.message;
-      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = error.message; fail(error);
+      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = error.message;
+      // On the machines page, not fitting is said beside the memory bar alone, not again at the top.
+      if (error.capacity === true && !document.querySelector('[data-page="2"]').hidden) status(); else fail(error);
     }
-    // Beside the memory bar too, which stays in view as the gallery scrolls.
-    $('selection-warning').textContent = $('selection-warning').title = selectionError;
+    warnSelection();
     ready();
   }
   async function build(showOutput = true) {

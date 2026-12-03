@@ -61,9 +61,11 @@ IGNORED_KEYS = ('linked',)
 
 
 def text(value, limit, what, empty=False):
-    """Plain listing text: no control characters, so its canonical JSON is the browser's."""
+    """Plain listing text, as builder/site-bundle.mjs printable() takes it (tests/fixtures/site_bundle_text.json): no
+    control characters, and none outside the Basic Multilingual Plane, which the browser holds as surrogate pairs and
+    refuses, so its canonical JSON and its length are the browser's."""
     require(isinstance(value, str) and (empty or value) and len(value) <= limit and
-            not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff for c in value),
+            not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff or ord(c) > 0xffff for c in value),
             f'The bundle {what} must be 1 to {limit} printable characters' if not empty else
             f'The bundle {what} must be at most {limit} printable characters')
     return value
