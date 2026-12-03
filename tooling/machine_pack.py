@@ -11,8 +11,8 @@ MAX_PACK_BYTES = 64 * 1024 * 1024
 FORMAT = 'opxy-machine-pack/2'
 # Features a native build supports but a site cannot import from a pack yet (builder/core.mjs
 # PACK_FEATURES), each with why: refused at export, not by the site's generic message.
-UNSUPPORTED = {'romFloat': 'a site links the boot ROM entries and addresses only for its own '
-                           'catalog machines (docs/api.md#rom-float)'}
+UNSUPPORTED = {'romFloat': 'site kits do not carry the boot ROM entries and addresses for pack '
+                           'machines yet (docs/api.md#rom-float)'}
 
 
 def refuse_unsupported(machines):

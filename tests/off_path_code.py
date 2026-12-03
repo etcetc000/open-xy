@@ -51,7 +51,7 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
 # (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
 CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                    'fast_helpers')
+                    'fast_helpers', 'hot_code')
 
 
 def cpu_capabilities(root):
@@ -85,6 +85,8 @@ def without_capabilities(root, target):
     profile['patches'] = [p for p in profile['patches'] if p.get('service') not in names]
     for name in names:
         del profile['services'][name]
+    if 'hot_code' in names:
+        del profile['hot_code']   # its firmware facts (tooling/hot_code.py Facts)
     profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # The copy's reviewed digest is its own profile's (tooling/pipeline.py reads it from builder/core.mjs).
     core = target / 'builder/core.mjs'

@@ -241,7 +241,10 @@ used (a stock OS keeps the current choice), and so does restoring a `layout.json
 that lists machines. A layout from an experimental size this site doesn't offer
 keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
-`sdk.py build` uses only the standard layout and refuses a 4 MiB `layout.json`;
+`sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
+([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
+`layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
@@ -415,6 +418,10 @@ by what each needs:
   for every machine. A kit's objects serve every selection, so `sdk.py kit`
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
+- **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
+  runs on the built image, which the builder does not do yet. A kit carries an
+  extension that has it at 0 (the `cpu` extension) without it, so nothing of it
+  is in the site's builds; `sdk.py kit` refuses one that sets it to 1.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with

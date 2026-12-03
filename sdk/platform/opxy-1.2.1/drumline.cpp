@@ -215,7 +215,7 @@ u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32*
     const u32 index = dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)));
     if (index >= kDboxVoices || !region) {
         if (index < kDboxVoices) sdk_drum_send_dbox[index] = 0;
-        return stock<Render>(0x11a06d28)(self, out, region, parameters);
+        return stock_whole<Render, 0x11a06d28>()(self, out, region, parameters);
     }
     Voice& v = voices[index];
     const DrumlinePage& page = page_of();
@@ -230,7 +230,7 @@ u32 sdk_dbox_render(unsigned char* self, i32* out, const i32* region, const i32*
         if (v.processed && processor->start) processor->start(v.state, v.choices);
     }
     sdk_drum_send_dbox[index] = static_cast<opxy::u16>(v.pair);
-    const u32 result = stock<Render>(0x11a06d28)(self, out, v.payload, parameters);
+    const u32 result = stock_whole<Render, 0x11a06d28>()(self, out, v.payload, parameters);
     if (v.processed && processor->process) processor->process(v.state, v.choices, out);
     return result;
 }

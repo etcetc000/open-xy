@@ -38,7 +38,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
 firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers)). There
+with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+`sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
@@ -71,7 +72,8 @@ the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
 carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
 and so does a machine pack; a heap synth from a pack exported by an earlier
-release has none, so the option refuses it.
+release has none, so the option refuses it. `sdk.py build --memory expanded`
+builds those units the same way, so its module and OS equal the builder's.
 Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a
@@ -445,7 +447,7 @@ object and adds one to `<prefix>_voice_refusals`, an exported per-engine word
 that nothing in the SDK reads: a debugger, a simulator or a build's own code may. It also declares the
 optional [sample services](#sample-engines) it uses. An effect requires no resources (`{}`). Any kind may
 also declare `deviceIdentity` (SDK 1.30) to read the [device identity](#device-identity), and
-`romFloat` (SDK 1.36) to run its float maths in the chip's [boot ROM](#rom-float).
+`romFloat` (SDK 1.34) to run its float maths in the chip's [boot ROM](#rom-float).
 A synth declares:
 
 | Field | Required value or meaning |
@@ -460,7 +462,7 @@ A synth declares:
 | `trackControl` | Optional: the [track control](#track-control) state's `stateBytes` and `stateAlignment`, and optionally `unique`, `savedBytes`, `aux` and `sharedLfo` |
 | `trackStage` | Optional (SDK 1.24): the [track stage](#track-stage)'s `stateBytes`, `stateAlignment` and `tailFrames`, and from SDK 1.27 an optional `audio` |
 | `deviceIdentity` | Optional integer 0/1 (SDK 1.30, the key itself, even as 0): read the [device identity](#device-identity); any kind may declare it |
-| `romFloat` | Optional integer 0/1 (SDK 1.36, the key itself, even as 0): the machine's own single-precision float add, subtract, multiply, divide and integer conversions, and four maths functions, run in the chip's [boot ROM](#rom-float); any kind may declare it |
+| `romFloat` | Optional integer 0/1 (SDK 1.34, the key itself, even as 0): the machine's own single-precision float add, subtract, multiply, divide and integer conversions, and four maths functions, run in the chip's [boot ROM](#rom-float); any kind may declare it |
 
 The SDK never runs constructors or destructors for `Voice`, `Shared` or
 `DisplayState`: their storage starts zeroed and the callbacks set it up.
@@ -773,7 +775,7 @@ packs](catalog.md#import-custom-machines)).
 
 ## ROM float
 
-SDK 1.36. A machine of any kind may run its own single-precision float
+SDK 1.34. A machine of any kind may run its own single-precision float
 arithmetic in routines of the chip's boot ROM instead of linked software. It
 declares `"romFloat": 1` in `resources`. Its add, subtract, multiply, divide
 and conversions between `float` and 32-bit integers, which GCC otherwise
@@ -886,8 +888,8 @@ software float and 4,790 (79 % less) with the key, drawing the same frames (no c
 measured stack in the [audio stack bound](abi-1.2.1.md#boot-rom-float-routines).
 A machine pack cannot add a machine declaring `"romFloat": 1` to a site yet:
 `sdk.py` refuses to export such a pack (`--machine-pack`), naming the key,
-since a site links the ROM's entries and addresses only for its own catalog's
-machines.
+since site kits do not carry the ROM's entries and addresses for pack machines
+yet.
 
 ## Track control
 
@@ -1993,7 +1995,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.36 and builds 1.0 to 1.36 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.34 and builds 1.0 to 1.34 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |

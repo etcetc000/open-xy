@@ -26,7 +26,7 @@ no machines of its own; these are small, valid folders, not copies of published 
 - probeident: a saw that sounds once the audio processor has the device identity (SDK 1.30),
   whose screen shows the GUI's copy in hex: the device check; not in NAMES.
 - probefloat: a saw whose screen draws with float operations and the maths functions, which
-  run in the chip's boot ROM (romFloat, SDK 1.36); not in NAMES.
+  run in the chip's boot ROM (romFloat, SDK 1.34); not in NAMES.
 """
 from pathlib import Path
 import os

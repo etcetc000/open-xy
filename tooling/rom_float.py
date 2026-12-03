@@ -1,4 +1,4 @@
-"""ROM float (SDK 1.36, docs/api.md#rom-float): a machine declaring "romFloat": 1 has its
+"""ROM float (SDK 1.34, docs/api.md#rom-float): a machine declaring "romFloat": 1 has its
 single-precision float operations and four maths functions served by the chip's boot ROM.
 
 The build renames the references in that machine's own objects (rename_imports) to the
@@ -48,7 +48,7 @@ RENAMES = {'_' + name: entry(name) for name in ROUTINES}
 
 
 def declares(definition):
-    """Whether a machine asks for ROM float (resources.romFloat, SDK 1.36)."""
+    """Whether a machine asks for ROM float (resources.romFloat, SDK 1.34)."""
     return definition['resources'].get(KEY, 0) == 1
 
 

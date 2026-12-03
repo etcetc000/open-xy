@@ -10,6 +10,7 @@ from xml.etree.ElementTree import ParseError
 
 from . import audio_telemetry, rom_float
 from .formats import require, sha
+from .svg_safety import ARTWORK_LIMIT
 from .definitions import EXTENDED_KEYS, ROOT, extended_display, synth_shift
 from .machines import machine_at
 from .pipeline import NO_WINDOW, add_overwrite_argument, fresh_output
@@ -34,7 +35,7 @@ PLAYER_EXPORTS = tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display
 # A drum kit's keys and names (adapters.DRUM_KEYS), which the builder reads.
 DRUM_EXPORTS = ('opxy_drum_defaults', 'opxy_drum_model_name', 'opxy_drum_label', 'opxy_drum_count')
 MANIFEST_LIMIT = 65536
-# The maths functions of a romFloat machine (SDK 1.36), which run in the chip's boot ROM on the
+# The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).
 FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
@@ -202,7 +203,7 @@ def preview_bundle(directory, *, require_reference=False):
     directory = Path(directory).absolute()
     require(directory.resolve() == directory, 'Redirected preview directory')
     files = {}
-    for name, limit in [('manifest.json', MANIFEST_LIMIT), ('engine.wasm', 1048576), ('panel.svg', 65536)]:
+    for name, limit in [('manifest.json', MANIFEST_LIMIT), ('engine.wasm', 1048576), ('panel.svg', ARTWORK_LIMIT)]:
         path = directory / name
         require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= limit,
                 'Missing, oversized or redirected preview artifact')
@@ -211,7 +212,7 @@ def preview_bundle(directory, *, require_reference=False):
     require(isinstance(manifest, dict) and isinstance(manifest.get('graphics'), dict), 'Invalid preview manifest')
     if 'grayscale_sha256' in manifest.get('graphics', {}):
         path = directory / 'panel.grayscale.svg'
-        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= 65536,
+        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, oversized or redirected grayscale preview artifact')
         files['panel.grayscale.svg'] = path.read_bytes()
         require(sha(files['panel.grayscale.svg']) == manifest['graphics']['grayscale_sha256'],

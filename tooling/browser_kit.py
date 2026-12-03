@@ -214,6 +214,20 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
+    # A step capability (hot_code) is a step of sdk.py build after the link, which the builder does not have:
+    # at 0 (off) a kit carries its extension without it; at 1 it is refused.
+    steps = sorted({c for e in extensions_ for c in e.capabilities if c in extensions.step_capabilities() and
+                    e.settings.get(c, 0) == 1})
+    require(not steps, 'These capabilities run a step of sdk.py build after the link, which the builder does not '
+                       'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
+
+
+def refuse_hot_code_plan(profile, machines):
+    """A collection that names a hot-code plan offers hot_code (native.hot_code_offered): its units compile for it,
+    at 0 as at 1. A kit does not carry that yet; a collection without a plan makes one, with hot_code at 0."""
+    require(not native.hot_code_offered(machines, profile),
+            'This collection names a hot-code plan, which a browser kit cannot carry yet; build with sdk.py build, '
+            'or leave the plan out of the collection')
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):
@@ -246,17 +260,18 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 def kit_variants(output, tools, compiler, profile, machines, objects, version, definitions, sweep):
     """kit.variants: what the kit's SDK objects become in a build that pack
-    machines extend with a define, a header-tied unit or a service the site lacks
-    (native.kit_variants), which the builder swaps in when it imports such a machine
-    (builder/core.mjs importMachinePack); None for a kit that carries none, which is only a
-    site whose machines already use every carried header, define and service. Each object is
-    written as the kit's are, and also under objects/variants/<n>/ for inspection."""
-    if not any(native.carried_variants(profile, machines).values()):
-        return None
+    machines extend with a define, a header-tied unit or a service the site lacks, and the
+    arithmetic runtime members the kit lacks (native.kit_variants), which the builder swaps in
+    when it imports such a machine (builder/core.mjs importMachinePack); None for a kit that
+    carries none, which is only a site whose machines already use every carried header, define,
+    service and runtime member. Each object is written as the kit's are, and also under
+    objects/variants/<n>/ for inspection."""
     require(compiler is not None, 'A site kit needs the compiler to build its variants')
     with tempfile.TemporaryDirectory(prefix='opxy-kit-variants-') as work:
         variants = native.kit_variants(Path(work), tools, compiler, profile, machines, objects, version, definitions,
                                        sweep)
+    if variants is None:
+        return None
     entries = []
     for index, entry in enumerate(variants.pop('objects')):
         data = entry.pop('data')
@@ -270,6 +285,9 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    refuse_hot_code_plan(profile, machines)
+    # A kit carries the reviewed profile; the builder derives its experimental memory itself.
+    require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
     require(sha(stock_catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
@@ -493,8 +511,9 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     try:
         # Refuse an unreviewed machine before the long build, not after it.
-        machines = native.configuration(native.selected_collection(args))[1]
+        profile, machines, _definitions = native.configuration(native.selected_collection(args))
         refuse_adapter_capabilities(native.extensions_of(machines))
+        refuse_hot_code_plan(profile, machines)
         sources = catalog_sources(machines, args.personal)
         if args.machine_pack:  # the pack's machines are the personal ones (machine_pack.write)
             from .machine_pack import refuse_unsupported

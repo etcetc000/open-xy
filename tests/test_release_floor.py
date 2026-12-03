@@ -75,11 +75,13 @@ class Profile(unittest.TestCase):
                 floor.floor(value)
 
     def test_registry_setting(self):
-        # The capabilities with a setting: this one and fast_helpers, whose setting chooses SDK units' sources and
-        # has no edit (test_cpu_capabilities).
+        # The capabilities with a setting: this one, fast_helpers, whose setting chooses SDK units' sources and has no
+        # edit (test_cpu_capabilities), and hot_code, a post-link step with no edit (test_hot_code).
         self.assertEqual(capability_settings(), {'release_floor': floor.SPEC,
                                                  'fast_helpers': dict(label='Fast helpers', unit='0 off, 1 on',
-                                                                      minimum=0, maximum=1, default=0)})
+                                                                      minimum=0, maximum=1, default=0),
+                                                 'hot_code': dict(label='Hot code', unit='0 off, 1 on',
+                                                                  minimum=0, maximum=1, default=0)})
         self.assertEqual(setting_edits(config(), {'release_floor': -40}),
                          {'0x8d50e226': floor_edits(config())[0]['choices']['-40']})
         self.assertEqual(setting_edits(config(), {}), {'0x8d50e226': floor_edits(config())[0]['after']})

@@ -15,7 +15,7 @@ memory, a large pool included: the module's memory check counts them, and a sele
 they do not fit is refused like any other. This module decides placement for both
 layouts; a browser kit carries the units placement shapes, built for the 4 MiB layout
 (native.layout_objects), which the builder links in place of the standard ones
-(builder/core.mjs memoryKit).
+(builder/core.mjs memoryKit), and `sdk.py build --memory expanded` builds them the same way.
 """
 from .definitions import ROOT
 from .formats import require
@@ -41,9 +41,10 @@ def pool_bytes(resources):
     return resources['voiceBytes'] * (min(resources['voiceCapacity'], STOCK_SLOTS) + 1)
 
 
-# The module memory layouts a build may use: the standard 2 MiB reservation, and the
-# builder's experimental 4 MiB (builder/core.mjs memoryKit), which only the builder links.
-STANDARD, EXPANDED = 'standard', 'expanded'
+# The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
+# reservation, and the experimental 4 MiB that the builder (builder/core.mjs memoryKit) and
+# `sdk.py build --memory expanded` (native.compile_collection) both link.
+from .memory import EXPANDED, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,
 # adapters.generate_registration), by plan step (native.plan).
 PLACED_STEPS = ('voice', 'registration')

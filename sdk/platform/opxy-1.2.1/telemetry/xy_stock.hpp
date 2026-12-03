@@ -1,6 +1,9 @@
 #pragma once
 #include "queue.hpp"
 #include "ring_cursors.hpp"
+#if defined(OPXY_HOT_CODE)
+#include "../stock.hpp"
+#endif
 
 // Only include in the authenticated XY 1.2.1 native adapter. This header neither
 // installs hooks nor accesses a unit from a host build.
@@ -55,8 +58,15 @@ public:
     }
     void batch(u8 value) { object_[0x172] = value; }
     void send(const Packet& p) {
+        // Stock's packet sender, in stock's L1 code: loaded whole in a collection offering hot_code (stock.hpp stock_whole); every
+        // other build compiles this unit as before.
+#if defined(OPXY_HOT_CODE)
+        typedef void Sender(u32, u32, const u8*, u32, u32, u32, u32);
+        opxy::platform::stock_whole<Sender, 0x11a00ec0u>()(0x841460b4u, 0xb5, p.bytes, p.size, 0, 255, 255);
+#else
         typedef void (*Sender)(u32, u32, const u8*, u32, u32, u32, u32);
         reinterpret_cast<Sender>(0x11a00ec0u)(0x841460b4u, 0xb5, p.bytes, p.size, 0, 255, 255);
+#endif
     }
     u32 write_position() { return word(object_, 0x14); }
     void flush() {

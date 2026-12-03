@@ -1,5 +1,5 @@
 // The maths functions of opxy/rom_float.hpp (sdk/include) for the browser
-// preview of a machine declaring "romFloat": 1 (SDK 1.36, docs/api.md#rom-float). On the device
+// preview of a machine declaring "romFloat": 1 (SDK 1.34, docs/api.md#rom-float). On the device
 // the chip's boot ROM computes them, and host builds use the host's own; results can differ
 // between the three (docs/api.md#rom-float). Here each is computed in double precision and
 // rounded once: sqrtf is exact (correctly rounded, without the compiler's builtin), sinf, logf

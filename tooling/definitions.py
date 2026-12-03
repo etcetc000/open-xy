@@ -171,13 +171,13 @@ DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'paramet
 # tooling/native.py, the fixture (machine.json), tests/test_device_identity.py and
 # tests/machine_fixtures.py.
 DEVICE_IDENTITY_SDK = (1, 30)
-# SDK 1.36: romFloat, 0 or 1, for a machine of any kind whose own single-precision float
+# SDK 1.34: romFloat, 0 or 1, for a machine of any kind whose own single-precision float
 # operations and maths functions run in the chip's boot ROM (tooling/rom_float.py, the rom_float
 # service). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py), the
-# "1.36" text in the docs, the first lines of rom_float.s, rom_float.py, opxy/rom_float.hpp and
+# "1.34" text in the docs, the first lines of rom_float.s, rom_float.py, opxy/rom_float.hpp and
 # sdk/host/float_maths.cpp, preview.py's float_maths comment, tests/test_rom_float.py and the probefloat fixture's
 # machine.json.
-ROM_FLOAT_SDK = (1, 36)
+ROM_FLOAT_SDK = (1, 34)
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
 EFFECT_BUFFER_LIMIT = 524288
