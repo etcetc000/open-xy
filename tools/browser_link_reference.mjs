@@ -37,12 +37,14 @@ export async function referenceLink(ld, script, prefix, linked, objectDir) {
   await run(ld, ['@' + response], placed ? {cwd: objectDir} : {});
 }
 
-// Runs a tool and resolves when it succeeds. A failure carries status, signal, stdout and stderr as Buffers, as
-// execFileSync's would, for requireCapacityRejection.
+// Runs a tool and resolves when it succeeds. A tool that ran and failed carries status (its exit code or null),
+// signal, stdout and stderr as Buffers, as execFileSync's would, for requireCapacityRejection; one that could not
+// run, or whose output overflowed, fails with execFile's own error and no status.
 export function run(file, args, options = {}) {
   return new Promise((resolve, reject) => execFile(file, args, {encoding: 'buffer', windowsHide: true, maxBuffer: 64 * 1024 ** 2, ...options},
     (error, stdout, stderr) => {
       if (!error) return resolve();
+      if (typeof error.code !== 'number' && !error.signal) return reject(error);
       reject(Object.assign(error, {status: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, stdout, stderr}));
     }));
 }

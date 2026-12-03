@@ -86,4 +86,8 @@ test('a failed tool reports its status and output as requireCapacityRejection re
   assert.equal(error.signal, null);
   assert.equal(error.stdout.length, 0);
   assert.equal(error.stderr.toString(), 'ld: no');
+  // A tool that could not run carries no status, so it is never taken for a capacity rejection.
+  const missing = await run('/nonexistent/ld', []).then(() => null, e => e);
+  assert.equal(missing.code, 'ENOENT');
+  assert.ok(!('status' in missing));
 });

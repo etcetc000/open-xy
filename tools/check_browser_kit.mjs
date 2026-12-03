@@ -52,7 +52,7 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
     const excess = expanded.sizes.allocated - moduleBytes(kit.profile);
     let rejection;
     try { await referenceLink(ld, memory.script, prefix, inputs, objectDir); }
-    catch (failure) { rejection = failure; }
+    catch (failure) { if (!('status' in failure)) throw failure; rejection = failure; }  // ld could not run
     assert.ok(rejection, 'GNU accepted a selection the browser rejected');
     requireCapacityRejection(rejection, excess);
     console.log('GNU capacity rejection:', selected.join(' + '), 'extensions:', extensions.join(','), excess, 'bytes over');

@@ -21,11 +21,11 @@ const catalog = new Uint8Array(readFileSync(resolve(content, 'op1_factory.json')
 const selections = JSON.parse(readFileSync(resolve(directory, 'reference/selections.json')));
 const expandedFile = resolve(directory, 'reference/selections-expanded.json');
 const expandedSelections = existsSync(expandedFile) ? JSON.parse(readFileSync(expandedFile)) : [];
-// The checks of each selection run side by side in worker threads (OPXY_RELEASE_JOBS, by default one per CPU up to 8),
+// The checks of each selection run side by side in worker threads (OPXY_RELEASE_JOBS or one per CPU, at most 8),
 // each taking every jobs-th selection of each layout; the main thread runs the checks of the whole kit and gathers the refusals.
 const shard = isMainThread ? null : workerData;
-// Each worker opens the whole kit, so the default stops at 8 to bound memory.
-const jobs = shard ? 1 : Math.max(1, Math.min(releaseJobs(process.env, 8), Math.max(selections.length, expandedSelections.length)));
+// Each worker opens the whole kit, so there are at most 8, to bound memory.
+const jobs = shard ? 1 : Math.max(1, Math.min(releaseJobs(process.env, 8), 8, Math.max(selections.length, expandedSelections.length)));
 const share = list => shard ? list.filter((_, i) => i % shard.count === shard.index) : jobs > 1 ? [] : list;
 const threads = [];
 // Each settles with {refusals} or {error}, so a worker that fails while the main thread is still checking is reported
@@ -143,9 +143,9 @@ if (offersExpandedMemory(kit.profile)) {
 }
 if (shard) parentPort.postMessage(hotRefusals);
 else {
-  let settled;
-  try { settled = await Promise.race([Promise.all(workers), failed]); }
-  catch (error) { await Promise.all(threads.map(worker => worker.terminate())); throw error; }
+  // Once one fails the others are stopped, so every worker settles; the first failure is the one reported.
+  const settled = await Promise.all(workers);
+  if (settled.some(s => s.error)) throw await failed.catch(error => error);
   for (const {refusals} of settled) hotRefusals.push(...refusals);
   hotRefusals.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   // Relinking does not depend on checkbox order or mutate the object capsules.

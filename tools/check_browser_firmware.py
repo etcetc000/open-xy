@@ -331,13 +331,13 @@ def check_selection(context, result):
 
 
 def release_jobs(env=os.environ):
-    """Worker processes for the per-selection checks: OPXY_RELEASE_JOBS, or one per CPU this process may use up to 8,
-    since each worker loads the whole kit. Windows caps a pool at 61."""
+    """Worker processes for the per-selection checks: OPXY_RELEASE_JOBS, or one per CPU this process may use; at most
+    8, since each worker loads the whole kit."""
     jobs = env.get('OPXY_RELEASE_JOBS')
     require(jobs is None or re.fullmatch('[1-9][0-9]*', jobs) is not None, 'OPXY_RELEASE_JOBS is a whole number, at least 1')
     usable = os.process_cpu_count() if hasattr(os, 'process_cpu_count') else (
         len(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else os.cpu_count())
-    return min(int(jobs) if jobs else min(usable or 1, 8), 61)
+    return min(int(jobs) if jobs else usable or 1, 8)
 
 
 def load_context(directory, stock_file, content):
@@ -394,6 +394,7 @@ def each(pool, check, context, results):
 
 def verify_generated(directory, stock_file, content, jobs=None):
     """Independently compare the generated browser artifacts against GNU and Python."""
+    jobs = jobs or release_jobs()  # a bad OPXY_RELEASE_JOBS fails before the slow setup
     context = load_context(directory, stock_file, content)
     kit, stock, boot_label = context.kit, context.stock, context.boot_label
     machines_by_id, extension_sources = context.machines_by_id, context.extension_sources
@@ -414,7 +415,6 @@ def verify_generated(directory, stock_file, content, jobs=None):
     source_suffix = '.ldr' if source_profiling else '.profiling-off.ldr'
     require(everything.with_suffix(source_suffix).read_bytes() == (directory / 'source/candidate/os.ldr').read_bytes(),
             'Browser firmware for the linked machines differs from the native package')
-    jobs = jobs or release_jobs()
     # A forked worker inherits the loaded context; a spawned one (Windows, macOS) loads its own.
     _worker['context'] = context
     workers = (ProcessPoolExecutor(jobs, initializer=_start_worker, initargs=(directory, stock_file, content))

@@ -105,8 +105,8 @@ class BrowserFirmware(unittest.TestCase):
 
     def test_release_jobs_are_bounded_and_validated(self):
         self.assertTrue(1 <= release.release_jobs({}) <= 8)
-        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '12'}), 12)
-        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '64'}), 61)  # the Windows pool limit
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '3'}), 3)
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '64'}), 8)  # each worker holds the whole kit
         for jobs in ('0', 'two', '-1', '\u00b2', ''):
             with self.assertRaisesRegex(Exception, 'OPXY_RELEASE_JOBS'):
                 release.release_jobs({'OPXY_RELEASE_JOBS': jobs})
