@@ -105,10 +105,10 @@ class Compile(unittest.TestCase):
 
     def test_every_compile_of_a_machine_unit_passes_its_list_only_when_hot_code_is_offered(self):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
-        self.assertIn("split = function_sections(machines, active_services(profile, service_users(machines)))", source)
-        self.assertIn("hot = None if m is None or not split else hot_functions(m)", source)
+        self.assertIn("offered = hot_code_offered(machines, profile)", source)
+        self.assertIn("hot = None if m is None or not offered else (hot_functions(m) or ())", source)
         self.assertIn("compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)", source)
-        self.assertIn('if split and hot_functions(m) is not None:\n'
+        self.assertIn('if offered and hot_functions(m) is not None:\n'
                       '            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
 
     @unittest.skipUnless(toolchain(), 'No Blackfin compiler (set OPXY_TEST_COMPILER)')
@@ -132,56 +132,38 @@ class Compile(unittest.TestCase):
                          ['.text', '.text.hotlist.probe_render', '.text.probe_cold'])
 
 
-def offering(machines, plan=True):
-    """A machine list as a collection carrying a hot-code plan (or none)."""
-    return native.Collection(machines, inputs={hot_code.SERVICE: Path('plan.json')} if plan else {})
-
-
 class Offered(unittest.TestCase):
-    def test_only_a_collection_with_the_capability_and_its_plan(self):
-        listed = machine(self, ['probe_render'])
-        for machines, services, split in ((offering([listed]), {hot_code.SERVICE}, True),
-                                          (offering([]), {hot_code.SERVICE}, True),
-                                          (offering([listed], plan=False), {hot_code.SERVICE}, False),
-                                          (offering([listed]), set(), False), ([listed], {hot_code.SERVICE}, False)):
-            with self.subTest(services=services, plan=bool(native.collection_inputs(machines))):
-                self.assertEqual(native.function_sections(machines, services), split)
-
-    def test_the_build_record_says_so_and_a_pack_variant_keeps_it(self):
+    def test_the_build_record_carries_the_hot_code_define_and_a_pack_variant_keeps_it(self):
+        from test_hot_code import PLAN, collection_file
         from tooling import machine_pack
-        from tooling.pipeline import config
-        profile = config()
-        plain = native.shared_build(profile, [])
-        self.assertNotIn('functionSections', plain)
-        with mock.patch.object(native, 'function_sections', return_value=True):
-            site = native.shared_build(profile, [])
-        self.assertIs(site['functionSections'], True)
-        none = dict(services=[], defines=[], headers=[])
-        adds = [dict(services=[], defines=[], headers=['control_interaction'])]
-        self.assertEqual(machine_pack.variant_build(site, dict(none, headers=['control_interaction']), adds),
-                         dict(target=dict(services=site['services'], defines=[], headers=['control_interaction'],
-                                          functionSections=True)))
-        self.assertNotIn('functionSections', machine_pack.variant_build(
-            plain, dict(none, headers=['control_interaction']), adds)['target'])
+        from tooling.machines import read_collection
+        for capabilities, plan, offered in ((['hot_code'], PLAN, True), (['hot_code'], None, False), ([], None, False)):
+            with self.subTest(capabilities=capabilities, plan=plan is not None):
+                profile, machines, _defs = native.configuration(read_collection(collection_file(self, capabilities,
+                                                                                                None, plan)))
+                self.assertEqual(native.hot_code_offered(machines, profile), offered)
+                build = native.shared_build(profile, machines)
+                self.assertEqual(native.HOT_CODE_DEFINE in build['defines'], offered)
+                adds = [dict(services=[], defines=[], headers=['control_interaction'])]
+                target = machine_pack.variant_build(build, dict(services=[], defines=[], headers=['control_interaction']),
+                                                    adds)['target']
+                self.assertEqual(native.HOT_CODE_DEFINE in target['defines'], offered)
 
 
 class Transport(unittest.TestCase):
-    def test_the_snapshot_transport_splits_only_when_hot_code_is_offered_whatever_the_lists(self):
+    def test_the_snapshot_transport_splits_only_with_the_hot_code_define_whatever_the_lists(self):
         listed, plain = machine(self, ['probe_render']), machine(self)
-        for machines, services, split in ((offering([plain]), {hot_code.SERVICE}, True),
-                                          (offering([plain, listed]), {hot_code.SERVICE}, True),
-                                          ([plain, listed], {hot_code.SERVICE}, False),
-                                          (offering([plain, listed], plan=False), {hot_code.SERVICE}, False),
-                                          (offering([listed]), set(), False), ([], set(), False)):
-            source = native.sdk_unit_source(machines, ('-DX=1',), [], services, '0.0.0')
-            for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
-                               ('telemetry_native', native.TEMPLATES + 'telemetry_native.cpp')):
-                with self.subTest(step=step, split=split):
-                    self.assertEqual(source(None, step), ('cxx', path, native.includes(),
-                                                          ('-DX=1', '-ffunction-sections') if split else ('-DX=1',)))
-            # No other SDK unit changes.
-            self.assertEqual(source(None, 'telemetry_registry'),
-                             ('cxx', native.TEMPLATES + 'telemetry_registry.cpp', native.includes(), ('-DX=1',)))
+        for machines in ([plain], [plain, listed], []):
+            for defines, split in ((('-DX=1', native.HOT_CODE_DEFINE), True), (('-DX=1',), False)):
+                source = native.sdk_unit_source(machines, defines, [], set(), '0.0.0')
+                for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
+                                   ('telemetry_native', native.TEMPLATES + 'telemetry_native.cpp')):
+                    with self.subTest(step=step, split=split, machines=len(machines)):
+                        self.assertEqual(source(None, step), ('cxx', path, native.includes(),
+                                                              (*defines, '-ffunction-sections') if split else defines))
+                # No other SDK unit changes.
+                self.assertEqual(source(None, 'telemetry_registry'),
+                                 ('cxx', native.TEMPLATES + 'telemetry_registry.cpp', native.includes(), defines))
 
 
 class Placement(unittest.TestCase):

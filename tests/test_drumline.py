@@ -141,8 +141,7 @@ class Drumline(unittest.TestCase):
         body = body[:body.index('.size')]
         self.assertIn('    R0 = P4;\n    CALL sdk_drumline_page;\n    HOOK_RESTORE\n    R0 = B[P4 + 0xb4] (Z);\n    RTS;\n',
                       body)
-        # Stock's render is read from stock's Drumline method table (+12), never named in L1 code.
-        self.assertIn('word(0x8404ce3c + 12)', (PLATFORM / 'drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('0x11a06d28', (PLATFORM / 'drumline.cpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['drumline'], 'drumline')
         self.assertEqual(native.UNIT_SERVICES['drumline_hooks'], 'drumline')
 

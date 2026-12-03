@@ -133,7 +133,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if any(build.values()):
         entry['build'] = build
     # A machine listing hot functions (native.hot_functions): its own objects depend on whether its build offered
-    # hot_code (native.function_sections), so a machine pack's extends only a site built the same way.
+    # hot_code (native.hot_code_offered, OPXY_HOT_CODE in the build's defines), so a machine pack's extends only a
+    # site built the same way.
     if native.hot_functions(m) is not None:
         entry['hotFunctions'] = True
     entry['presetDefaults'] = m.preset_defaults

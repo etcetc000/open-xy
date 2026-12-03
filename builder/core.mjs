@@ -1122,6 +1122,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       aliases.set(symbol, globals.get(fallback));
     }
   }
+  // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
+  // gives them to tooling/hot_code.py (elf_functions): the hot_code step decodes module code from them.
+  const functions = new Set(objects.flatMap(o => o.symbols.filter(s => s.type === 2 && s.section).map(s => definedValue(o, s))));
   const module = new Uint8Array(initialized), out = view(module);
   for (const o of objects) {
     for (const s of o.sections) if (s.group && s.type !== 8 && s.size) {
@@ -1147,7 +1150,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
+  return {module, globals, aliases, functions, objects, segments, services, extensions: [...extensions], numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     ...(hot ? {codePlacement: {sections: hot.size, order: objects.flatMap(o => o.sections.filter(s => hot.has(s)).map(s => [o.path ?? o.name, s.name]))}} : {}),
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
@@ -1307,7 +1310,8 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
   const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims).image;
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
+    linked.functions).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from
@@ -1981,17 +1985,17 @@ function checkPackMachine(m, fixed = {}) {
     build.defines.includes('-DOPXY_KIT_CONTROLS=1') === features.includes('kitControls') &&
     (m.build === undefined || build.defines.length + build.headers.length > 0), 'Invalid machine build');
 }
-// What shaped a kit's or a pack's objects (tooling.native.shared_build): with functionSections, a build offering
-// hot_code, whose SDK transport and listed machines' units are compiled one section per function.
+// What shaped a kit's or a pack's objects (tooling.native.shared_build).
 function validBuild(build) {
   const names = list => Array.isArray(list) && list.length <= 64 && list.every(v => typeof v === 'string');
   return Boolean(build) && typeof build === 'object' && !Array.isArray(build) &&
-    Object.keys(build).filter(key => key !== 'functionSections').sort().join() === 'defines,headers,services' &&
-    (build.functionSections === undefined || build.functionSections === true) &&
+    Object.keys(build).sort().join() === 'defines,headers,services' &&
     names(build.services) && names(build.defines) && names(build.headers);
 }
+// The define every SDK unit of a collection offering hot_code compiles with (tooling.native.HOT_CODE_DEFINE).
+const HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1';
 // The SDK unit defines in the order a build gives them (tooling.native.DEFINE_ORDER).
-const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1'];
+const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MASTER_SHARED=1', HOT_CODE_DEFINE];
 // The defines a kit's variants may carry (tooling.native.VARIANT_DEFINES); the master bus's comes
 // from the site's extensions alone.
 const VARIANT_DEFINES = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1'];
@@ -2019,9 +2023,8 @@ export function variantBuild(site, carried, machines) {
   }
   const added = services.size > new Set(site.services).size || defines.size > new Set(site.defines).size ||
     headers.size > new Set(site.headers).size;
-  // Whether the site's units are compiled one section per function is the site's (tooling.native.function_sections).
   return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
-    headers:PACK_HEADERS.filter(h => headers.has(h)), ...(site.functionSections ? {functionSections:true} : {})}};
+    headers:PACK_HEADERS.filter(h => headers.has(h))}};
 }
 // A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
 // and each something a pack machine may add (checkPackMachine); the link order of every SDK object
@@ -2163,13 +2166,14 @@ export async function importMachinePack(base, pack) {
       own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
       'Invalid machine build');
     // A machine listing hot functions compiles its own units one section per function exactly when its build offers
-    // hot_code (tooling.native.function_sections): a native build of this site's collection with it compiles them as
-    // the site's build does, which the pack's must match.
-    check(!m.hotFunctions || Boolean(pack.build.functionSections) === Boolean(base.build.functionSections),
+    // hot_code (tooling.native.hot_code_offered, HOT_CODE_DEFINE in the build's defines): a native build of this
+    // site's collection with it compiles them as the site's build does, which the pack's must match.
+    const packHot = pack.build.defines.includes(HOT_CODE_DEFINE), siteHot = base.build.defines.includes(HOT_CODE_DEFINE);
+    check(!m.hotFunctions || packHot === siteHot,
       `${m.id} lists hot functions, and its pack was exported from a collection that ` +
-      (pack.build.functionSections ? 'offers' : 'does not offer') + ' hot code, which this site ' +
-      (base.build.functionSections ? 'offers' : 'does not') + '. Ask its author for a pack exported from a collection ' +
-      'that ' + (base.build.functionSections ? 'offers' : 'does not offer') + ' hot code too.');
+      (packHot ? 'offers' : 'does not offer') + ' hot code, which this site ' + (siteHot ? 'offers' : 'does not') +
+      '. Ask its author for a pack exported from a collection that ' + (siteHot ? 'offers' : 'does not offer') +
+      ' hot code too.');
     if (m.catalog === '') return m;
     const entry = JSON.parse(m.catalog.trim().slice(1)), indent = '\n            ';
     const numbered = ['effect', 'player'].includes(m.kind);

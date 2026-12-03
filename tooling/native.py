@@ -128,23 +128,31 @@ PLAIN_SOURCES = {'divide': RUNTIME_ASM, 'memory': RUNTIME_CXX}
 def hot_code_on(machines, profile):
     """Whether a build runs the hot_code step and places its audio code (docs/cpu-capabilities.md#hot_code):
     an extension selects the capability with its setting at 1. At 0 (the default) nothing of it runs."""
+    return hot_code_offered(machines, profile) and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+
+
+def hot_code_offered(machines, profile):
+    """Whether a collection offers hot_code: an extension selects the capability (at 0 or 1) and the collection
+    names its plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM,
+    -ffunction-sections for machines' own units), at 0 as at 1, so one set of objects serves both settings; only
+    the relink that places audio code and the step after the link run at 1 alone. Every other collection compiles
+    as without the capability."""
     return (hot_code.SERVICE in active_services(profile, service_users(machines)) and
-            build_settings(machines).get(hot_code.SERVICE, 0) == 1)
-
-
-def function_sections(machines, services):
-    """Whether a build compiles the units of each machine listing hot functions (hot_functions) and the SDK's audio
-    snapshot transport (SPLIT_UNITS) one code section per function: when its collection offers hot_code, an extension
-    selecting it (in `services`, the build's active ones) and the collection supplying the plan, at 0 or 1 alike, since a
-    site kit exported at 0 offers 1 with the same objects (builder/hot_code.mjs). Never otherwise: a collection without
-    a plan compiles and links as if no machine listed any."""
-    return hot_code.SERVICE in services and hot_code.SERVICE in collection_inputs(machines)
+            hot_code.SERVICE in collection_inputs(machines))
 
 
 def sdk_unit_defines(profile, machines):
-    """The defines every SDK unit of a build compiles with (machines' own units take none of them)."""
+    """The defines every SDK unit of a build compiles with (machines' own units take none of them): with
+    HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects and the variants
+    it carries for pack machines are built as the native build's are, and its build record says so."""
     defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(profile, service_users(machines)) else ()
-    return defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ())
+    return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
+            ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
+
+
+def sdk_assembler_flags(defines):
+    """An SDK assembly unit's flags for a build whose SDK units take `defines`: HOT_CODE_ASM with HOT_CODE_DEFINE."""
+    return HOT_CODE_ASM if HOT_CODE_DEFINE in defines else ()
 
 
 def master_shared(machines):
@@ -158,7 +166,7 @@ def compile_unit_source(gcc, tools, source, obj, defines):
     """SDK unit `obj` from `source` (an assembly .s or a C++ file of the repository), as every
     build compiles divide and memory, whichever source a unit capability chose."""
     if source.endswith('.s'):
-        return execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, ROOT / source])
+        return execute([tools['as'], '-mcpu=bf707', *sdk_assembler_flags(defines), '-I', ROOT, '-o', obj, ROOT / source])
     return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(), defines)
 
 
@@ -219,14 +227,14 @@ def configuration(entries=None, layout=None):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
-    # hot_code at 1 needs the collection's hot-code plan; a plan needs an extension selecting hot_code, at 0 (a
-    # site kit offers 1 with it, builder/hot_code.mjs) or 1.
-    require(not hot_code_on(machines, profile) or hot_code.SERVICE in machines.inputs,
-            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}) '
-            '(docs/cpu-capabilities.md#hot_code)')
-    require(hot_code.SERVICE not in machines.inputs or
-            hot_code.SERVICE in active_services(profile, service_users(machines)),
-            'A hot-code plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
+    # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
+    # collection then offers it, hot_code_offered).
+    selected = hot_code.SERVICE in active_services(profile, service_users(machines))
+    at_one = selected and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+    require((not at_one or hot_code.SERVICE in machines.inputs) and
+            (selected or hot_code.SERVICE not in machines.inputs),
+            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
+            'plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -328,6 +336,13 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
+# Defined for every SDK unit, C++ and assembly, of a collection that offers hot_code (hot_code_offered: it
+# names a plan, at 0 or 1): each reference SDK code makes to stock's L1 code is then one whole load
+# (stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
+# setting at 0 and at 1. Every other build compiles those units as before, so its image is the one without
+# the capability.
+HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
+HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 
 
 def own_unit_defines(m):
@@ -462,14 +477,8 @@ def shared_build(profile, machines):
     importMachinePack, carried_variants): its
     objects then link as a native build of the site's collection with that machine does."""
     defines = sdk_unit_defines(profile, machines)
-    services = active_services(profile, service_users(machines))
-    build = dict(services=sorted(services), defines=list(defines),
-                 headers=[h for h in SHARED_HEADERS if includes_header(machines, h)])
-    # Its SDK transport and its listed machines' units compiled one section per function (function_sections): a
-    # machine pack's listed machine extends only a site built the same way (core.mjs importMachinePack).
-    if function_sections(machines, services):
-        build['functionSections'] = True
-    return build
+    return dict(services=sorted(active_services(profile, service_users(machines))), defines=list(defines),
+                headers=[h for h in SHARED_HEADERS if includes_header(machines, h)])
 
 
 def machine_build(profile, m):
@@ -495,7 +504,7 @@ SERVICE_DEFINES = {'kit_controls': KIT_CONTROLS_DEFINE, 'amp_envelope': KIT_CONT
 HEADER_SHAPES = {'control_interaction': ('synth_controls',)}
 # The SDK unit defines in the order sdk_unit_defines gives them (the master bus's comes from
 # the collection's extensions, never from a pack machine, so every variant keeps the site's).
-DEFINE_ORDER = (KIT_CONTROLS_DEFINE, MODEL_EDIT_DEFINE, MASTER_SHARED_DEFINE)
+DEFINE_ORDER = (KIT_CONTROLS_DEFINE, MODEL_EDIT_DEFINE, MASTER_SHARED_DEFINE, HOT_CODE_DEFINE)
 
 
 def carried_variants(profile, machines):
@@ -565,7 +574,7 @@ def kit_variants(directory, tools, compiler, profile, machines, objects, version
     def compiled(folder, name, how):
         obj = child(folder, name)
         obj.parent.mkdir(parents=True, exist_ok=True)
-        build_sdk_unit(gcc, tools, how, obj)
+        build_sdk_unit(gcc, tools, how, obj, sdk_assembler_flags(site['defines']))
         return normalized(obj)
 
     def text(how):
@@ -1279,23 +1288,26 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # OPXY_KIT_CONTROLS, and of a build with a modelEdit kit OPXY_MODEL_EDIT; a machine's
     # own units never do. A machine's own units take its own defines alone (own_unit_defines):
     # a player declaring trackInstrument, Controls.instrument.
+    # A collection offering hot_code (hot_code_offered, at 0 or 1): each machine function in a section of its own,
+    # which audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of
+    # objects for both settings. Placement and the step run at 1 alone. Every other build compiles as without it.
+    offered = hot_code_offered(machines, profile)
+    placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
     sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
                                active_services(profile, service_users(machines)), version, chosen_sources)
+    sdk_asm = sdk_assembler_flags(defines)
 
-    # hot_code at 1: the audio code placed first (place_audio_code), from the objects as every build compiles them.
-    placing = hot_code_on(machines, profile)
-
-    # A machine listing hot functions (hot_functions), in a collection offering hot_code (function_sections): the
-    # names each of its units defines, checked once all are built. Without the plan, its list is not read.
-    split = function_sections(machines, active_services(profile, service_users(machines)))
+    # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
+    # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
-        hot = None if m is None or not split else hot_functions(m)
+        # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
+        hot = None if m is None or not offered else (hot_functions(m) or ())
         found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
-        if hot is not None:
+        if hot:
             names, functions = hot_found.setdefault(m.id, (set(), set()))
             names.update(found[0])
             functions.update(found[1])
@@ -1304,7 +1316,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         folder = obj.parent
         folder.mkdir(exist_ok=True)
         if m is None:
-            return build_sdk_unit(gcc, tools, sdk_unit(folder, step), obj)
+            return build_sdk_unit(gcc, tools, sdk_unit(folder, step), obj, sdk_asm)
         if step.startswith('source:'):
             return cxx(m.source(step.removeprefix('source:')), obj, m)
         if step.startswith('native:'):
@@ -1320,7 +1332,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj.write_bytes(normalize_object(read(obj)))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
-        if split and hot_functions(m) is not None:
+        if offered and hot_functions(m) is not None:
             check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
     # Before any link: one that leaves some machines out (linked_machines) can't see their clash.
     one_definition([(owner, read(directory / name)) for name, owner in object_owners(machines, profile).items()],
@@ -1359,7 +1371,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
-# The SDK units a build offering hot_code compiles one section per function (function_sections, sdk_unit_source): the
+# The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
 # audio snapshot transport, which every block's audio of a machine with audioTransport calls.
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
@@ -1372,10 +1384,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     (unit_sources). A site kit's variants (kit_variants) make the same units for other defines,
     headers and services."""
     chosen_sources = chosen_sources or {}
-    # A build offering hot_code (function_sections) compiles the audio snapshot transport's units one section per
-    # function, whatever its machines list, so the audio code placement takes only the functions a machine's audio
-    # reaches, not the whole units. Every other build compiles them as before.
-    split = function_sections(machines, services)
+    # A build offering hot_code (its SDK units take HOT_CODE_DEFINE, sdk_unit_defines) compiles the audio snapshot
+    # transport's units one section per function, whatever its machines list, so the audio code placement takes only
+    # the functions a machine's audio reaches, not the whole units. Every other build compiles them as before.
+    split = HOT_CODE_DEFINE in defines
 
     def source(folder, step):
         def cxx(path):
@@ -1416,10 +1428,11 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     return source
 
 
-def build_sdk_unit(gcc, tools, how, obj):
-    """Compile or assemble one SDK unit into `obj` as sdk_unit_source says."""
+def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
+    """Compile or assemble one SDK unit into `obj` as sdk_unit_source says (`assembler_flags`: an assembly
+    unit's, HOT_CODE_ASM in a collection offering hot_code)."""
     if how[0] == 'as':
-        return execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, ROOT / how[1]])
+        return execute([tools['as'], '-mcpu=bf707', *assembler_flags, '-I', ROOT, '-o', obj, ROOT / how[1]])
     return compile_cxx(gcc['cxx'], tools['as'], how[1], obj, how[2], how[3])
 
 
@@ -2100,16 +2113,23 @@ def tail_claims(profile, services):
     return sorted(r for s, claimed in TAIL_CLAIMS.items() if s in services for r in claimed(profile))
 
 
-def hot_code_step(directory, stock, linked, profile, patch_profile, machines):
+# The package's copy of the collection's hot-code plan, byte for byte: sdk.py verify rebuilds from it, never from
+# the path the build read it at.
+HOT_CODE_PLAN = 'analysis/hot-code-plan.json'
+
+
+def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None):
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
-    and the analysis files that record it (the image before the step, and the pinned plan, report and
-    verification). With the capability off (not selected, or at 0): the image unchanged, and no files."""
+    and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
+    pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
+    passes the package's copy. With the capability off (not selected, or at 0): the image unchanged, and no files."""
     if not hot_code_on(machines, profile):
         return linked, {}
-    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', collection_inputs(machines)[hot_code.SERVICE],
-                                 profile, patch_profile,
+    plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
+    require(plan.is_file(), 'No hot-code plan at ' + str(plan))
+    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile,
                                  tail_claims(profile, active_services(profile, service_users(machines))))
-    return image, {'analysis/linked-os.ldr': linked,
+    return image, {'analysis/linked-os.ldr': linked, HOT_CODE_PLAN: read(plan),
                    'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
 
 
@@ -2129,8 +2149,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                                set(report['services']), profiling)
+        # The plan the package pinned, from the package: the collection's file may have moved or changed since.
         expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
-                                                             patch_profile, machines)
+                                                             patch_profile, machines, child(package, HOT_CODE_PLAN))
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
         if report.get('runtime'):

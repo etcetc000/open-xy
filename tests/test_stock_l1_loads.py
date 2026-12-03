@@ -13,12 +13,21 @@ runtime units) is compiled or assembled with the pinned Blackfin tools as a buil
 each object's allocated sections is read: no high-half immediate load (1110 0001 0 1 0 reg(5), then imm16) whose
 immediate is a 64 KiB page of the profile's l1_code. Not covered: units the build generates per collection
 (startup, tables) and machines' own code; an address computed at run time.
+
+The whole forms belong to collections offering hot_code (naming a plan, at 0 or 1) alone: they compile with
+OPXY_HOT_CODE (native.HOT_CODE_DEFINE, and native.HOT_CODE_ASM for assembly), and every other build compiles each unit as before. The second check compiles
+every fixed unit without it, here and in the tree this branch starts from (`git merge-base HEAD origin/staging`,
+or OPXY_TEST_BASE_REF), and finds the objects byte-identical.
 """
 from concurrent.futures import ThreadPoolExecutor
+import io
 import json
+import os
 import re
 from pathlib import Path
 import struct
+import subprocess
+import tarfile
 import tempfile
 import unittest
 
@@ -66,6 +75,41 @@ def guard_flags(source):
     return ['-D%s=1' % m for m in re.findall(r'^#ifndef (\w+)\n#error ', source.read_text(encoding='utf-8'), re.M)]
 
 
+def base_tree(target):
+    """The tree this branch starts from (the merge base of HEAD and OPXY_TEST_BASE_REF, origin/staging by default)
+    exported into `target` without its tests and docs; None when git cannot name it."""
+    ref = os.environ.get('OPXY_TEST_BASE_REF', 'origin/staging')
+    base = subprocess.run(['git', 'merge-base', 'HEAD', ref], cwd=ROOT, capture_output=True, text=True)
+    if base.returncode:
+        return None
+    archive = subprocess.run(['git', 'archive', '--format=tar', base.stdout.strip()], cwd=ROOT, capture_output=True,
+                             check=True)
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        members = [m for m in tar.getmembers() if m.name.split('/')[0] not in ('tests', 'docs')]
+        tar.extractall(target, members=members, filter='data')
+    return Path(target)
+
+
+def compile_unit(root, source, obj, tools, gcc, hot_code):
+    """One fixed SDK unit of the tree at `root` into `obj`, as a build compiles it (native.compile_cxx, relative
+    source, cwd the root), with the flag a unit's guard names; with OPXY_HOT_CODE when `hot_code`."""
+    root, obj = Path(root), Path(obj).resolve()
+
+    def run(args):
+        subprocess.run([str(a) for a in args], cwd=root, check=True, capture_output=True, timeout=300,
+                       **native.hidden_process())
+    if source.endswith('.s'):
+        run([tools['as'], '-mcpu=bf707', *(native.HOT_CODE_ASM if hot_code else ()), '-I', '.', '-o', obj, source])
+        return obj
+    # As native.compile_cxx, with the flag a unit that compiles only in the builds that link it names in its
+    # guard (#ifndef FLAG / #error) defined.
+    assembly = obj.with_suffix('.s')
+    run([gcc['cxx'], *native.CXX_FLAGS, *guard_flags(root / source), *((native.HOT_CODE_DEFINE,) if hot_code else ()),
+         *('-I' + str((root / p).resolve()) for p in native.includes()), '-S', source, '-o', assembly])
+    run([tools['as'], '-mcpu=bf707', '-o', obj, assembly])
+    return obj
+
+
 def fixed_units():
     """(name, source relative to the root) of every SDK unit whose source is a fixed file."""
     units = []
@@ -105,22 +149,39 @@ class StockL1Loads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             def build(unit):
                 name, source = unit
-                obj = Path(work) / (name + '.o')
-                if source.endswith('.s'):
-                    native.execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, ROOT / source])
-                else:
-                    # As native.compile_cxx, with the flag a unit that compiles only in the builds that link it
-                    # names in its guard (#ifndef FLAG / #error) defined.
-                    assembly = obj.with_suffix('.s')
-                    native.execute([gcc['cxx'], *native.CXX_FLAGS, *guard_flags(ROOT / source),
-                                    *('-I' + str((ROOT / p).resolve()) for p in native.includes()),
-                                    '-S', ROOT / source, '-o', assembly])
-                    native.execute([tools['as'], '-mcpu=bf707', '-o', obj, assembly])
+                obj = compile_unit(ROOT, source, Path(work) / (name + '.o'), tools, gcc, hot_code=True)
                 return name, object_hits(obj, pages)
             with ThreadPoolExecutor(max_workers=8) as pool:
                 found = {name: hits for name, hits in pool.map(build, units) if hits}
-        self.assertEqual(found, {}, 'SDK units load half of a stock L1 address (load it whole: stock.hpp '
-                                    'stock_whole, or Pn = imm32 in assembly): %s' % found)
+        self.assertEqual(found, {}, 'SDK units of a collection offering hot_code load half of a stock L1 address (load it whole: '
+                                    'stock.hpp stock_whole, or Pn = imm32 in assembly): %s' % found)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_without_hot_code_every_unit_compiles_as_in_the_base_tree(self):
+        home = blackfin_compiler().parents[1]
+        tools = native.tool_paths(home / 'bin')
+        gcc = native.compiler_paths(home)
+        with tempfile.TemporaryDirectory() as work:
+            work = Path(work)
+            base = base_tree(work / 'base')
+            if base is None:
+                self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
+            units = [(n, s) for n, s in fixed_units() if (base / s).is_file()]
+            names = {n for n, _s in units}
+            # Every unit that names a stock L1 address is compared.
+            self.assertTrue({'profiling', 'drumline', 'drum_controls_stock', 'master_filter_stock', 'master_bus',
+                             'sample_studio_audio', 'telemetry_native'} <= names, names)
+            (work / 'here').mkdir()
+            (work / 'there').mkdir()
+
+            def build(unit):
+                name, source = unit
+                here = compile_unit(ROOT, source, work / 'here' / (name + '.o'), tools, gcc, hot_code=False)
+                there = compile_unit(base, source, work / 'there' / (name + '.o'), tools, gcc, hot_code=False)
+                return name, here.read_bytes() == there.read_bytes()
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                differ = sorted(name for name, same in pool.map(build, units) if not same)
+        self.assertEqual(differ, [], 'Without hot_code these SDK units compile differently from the base tree')
 
 
 if __name__ == '__main__':

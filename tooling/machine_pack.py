@@ -70,7 +70,5 @@ def variant_build(site, carried, machines):
     if (len(services) == len(set(site['services'])) and len(defines) == len(set(site['defines'])) and
             len(headers) == len(set(site['headers']))):
         return dict(target=site)
-    # Whether the site's units are compiled one section per function is the site's (native.function_sections).
     return dict(target=dict(services=sorted(services), defines=[d for d in DEFINE_ORDER if d in defines],
-                            headers=[h for h in SHARED_HEADERS if h in headers],
-                            **({'functionSections': True} if site.get('functionSections') else {})))
+                            headers=[h for h in SHARED_HEADERS if h in headers]))

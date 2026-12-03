@@ -707,7 +707,23 @@ export function homeAddress(reservedEnd, moduleEnd, size, claims = []) {
   return home;
 }
 
-function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sha, claims) {
+// True when `at` starts a 64-bit immediate load (`Rn = imm32`) of a module function: decoding from the function `at`
+// lies in (the nearest of `functions` at or below it) reaches it as an instruction (tooling/hot_code.py module_load).
+// A pattern in data, in another instruction's operand or past what decodes is not one.
+export function moduleLoad(view, at, functions, module = null) {
+  if (module && !(module[0] <= at && at < module[1])) return false;
+  let start = -Infinity;
+  for (const f of functions) if (f <= at && f > start) start = f;
+  if (start === -Infinity) return false;
+  const read = view.read.bind(view);
+  try {
+    return decode(read, at)[1] === 'imm64' && walk(read, start).has(at);
+  } catch {
+    return false;
+  }
+}
+
+export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {readLdr, header}, sha, claims) {
   const [loSlot, hiSlot] = facts.slot;
   const view = new View(raw, readLdr), stock = new View(stockRaw, readLdr), vread = view.read.bind(view);
   const regs = plan.regions.map(r => ({entry: h(r.entry), end: h(r.end), subs: (r.subs ?? []).map(h), sha256: r.sha256,
@@ -732,6 +748,11 @@ function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sh
   const refs = references(view, new Set(range(loSlot, hiSlot)),
     [[facts.l1_code[0], loSlot], [hiSlot, facts.l1_code[1]], ...facts.stock_code, facts.module]);
   const allowed = new Set([facts.method_slot, ...range(0, count).map(i => facts.jump_table + 4 * i)]);
+  // And the module's own whole loads of the group's render (the method slot's entry): SDK code's stock_whole of it
+  // (drumline.cpp), each pointed at the render's new place below.
+  const loads = [...new Set(refs.filter(([k, at, v]) => k === 'imm64' && v === facts.method_entry &&
+    moduleLoad(view, at, functions, facts.module)).map(([, at]) => at))].sort((a, b) => a - b);
+  for (const at of loads) allowed.add(at);
   const stray = refs.filter(([, at]) => !(loSlot <= at && at < hiSlot) && !allowed.has(at));
   const editOperand = at => edits.some(pa => pa < at && at < pa + 8 && at < pa + decode(vread, pa)[0]);
   for (const [k, at, v] of stray) {
@@ -792,6 +813,8 @@ function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sh
   for (const d of direct) put(d.at, encAbs(d.kind === 'calla' ? 0xde00 : 0xdc00, d.via));
   for (const [s, c] of clone) put(s, jumpAbsolute(c));
   put(facts.method_slot, le32(home + facts.method_entry - loSlot));
+  const render = home + facts.method_entry - loSlot;
+  for (const at of loads) put(at + 2, le16(render >>> 16, render & 0xffff));
   put(facts.jump_table, le32(...facts.jump_entries.map(e => home + e - loSlot)));
   const first = view.blocks[0], final = view.blocks.at(-1);
   require((first.code & 0xffff) === 0x5004 && (final.code & 0xffff) === 0x8004 && final.count === 0, 'FIRST/FINAL');
@@ -804,7 +827,8 @@ function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sh
   const report = {format: 'opxy-hot-code-report/1', slot: [hex(loSlot), hex(hiSlot)], slot_used: used, slot_free: (hiSlot - loSlot) - used,
     drumline: {group: facts.group, moved_to: hex(home), bytes: facts.home_bytes, record: 'new loader record before FINAL',
       module_end: hex(moduleEnd), reserved_end: hex(reservedEnd), method_slot: hex(facts.method_slot),
-      jump_table: hex(facts.jump_table), near_calls: [...facts.near_calls.keys()].map(hex), scan_hits_ignored: stray.map(([k, a, v]) => [k, hex(a), hex(v)])},
+      jump_table: hex(facts.jump_table), near_calls: [...facts.near_calls.keys()].map(hex), module_loads: loads.map(hex),
+      scan_hits_ignored: stray.map(([k, a, v]) => [k, hex(a), hex(v)])},
     regions: regs.map(r => ({entry: hex(r.entry), end: hex(r.end), bytes: r.end - r.entry, clone: hex(r.base), subs: r.subs.map(hex),
       sha256: r.sha256, local_bridges: Object.fromEntries([...r.local_at].map(([t, v]) => [hex(t), hex(v)]))})),
     entry_jumps: Object.fromEntries([...clone].sort((a, b) => a[0] - b[0]).map(([s, c]) => [hex(s), hex(c)])),
@@ -815,7 +839,7 @@ function place(raw, stockRaw, symbols, plan, facts, edits, {readLdr, header}, sh
   return [image, report];
 }
 
-function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
+export function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
   const [loSlot, hiSlot] = facts.slot;
   const B = new View(before, readLdr), A = new View(after, readLdr), S = new View(stockRaw, readLdr);
   const bread = B.read.bind(B), aread = A.read.bind(A);
@@ -829,12 +853,14 @@ function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
   require(added.target === home && added.count === facts.home_bytes && !added.fill, 'verify: home record');
   require(h(rep.drumline.module_end) <= home && home + facts.home_bytes <= facts.module[1], 'verify: home outside the free tail');
   const entryJumps = Object.keys(rep.entry_jumps).map(h), directs = rep.direct_calls.map(d => h(d.at));
+  const loads = rep.drumline.module_loads.map(h);
   bb.slice(1, -1).forEach((b, i) => {
     if (b.fill) return;
     const c = ab[i + 1], x = before.subarray(b.offset + 16, b.offset + 16 + b.count), y = after.subarray(c.offset + 16, c.offset + 16 + c.count);
     for (let j = 0; j < x.length; j++) if (x[j] !== y[j]) {
       const addr = b.target + j;
       require(loSlot <= addr && addr < hiSlot || facts.method_slot <= addr && addr < facts.method_slot + 4 ||
+        loads.some(m => m + 2 <= addr && addr < m + 6) ||
         facts.jump_table <= addr && addr < facts.jump_table + 4 * count ||
         entryJumps.some(s => s <= addr && addr < s + 8) || directs.some(d => d <= addr && addr < d + 8),
         'verify: byte changed outside the overlay at ' + hex(addr));
@@ -851,6 +877,16 @@ function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
   }
   for (const [target, at] of jumps) require(equalBytes(A.read(at, 8), jumpAbsolute(target)), 'verify: Drumline jump back to ' + hex(target));
   require(u32(A.read(facts.method_slot, 4), 0) === home + facts.method_entry - loSlot, 'verify: method slot');
+  // The module's whole loads of the render: each was one of stock's render in a module function, and is one of its
+  // new place.
+  for (const at of loads) {
+    require(facts.module[0] <= at && at < facts.module[1], 'verify: module load ' + hex(at) + ' outside the module');
+    const [n, k, a] = decode(bread, at);
+    require(n === 8 && k === 'imm64' && a === facts.method_entry, 'verify: module load ' + hex(at) + ' was not of the render');
+    const [n2, k2, a2] = decode(aread, at);
+    require(n2 === 8 && k2 === 'imm64' && a2 === home + facts.method_entry - loSlot,
+      'verify: module load ' + hex(at) + ' is not of the moved render');
+  }
   const table = A.read(facts.jump_table, 4 * count);
   require(facts.jump_entries.every((e, i) => u32(table, 4 * i) === home + e - loSlot), 'verify: jump table');
 
@@ -1003,14 +1039,14 @@ export function unplace(image, plan, profile, {readLdr, header}) {
 // applied (`after`, hex); `symbols` the link's global symbols (a Map) with the two reservation symbols; `sha`
 // a synchronous SHA-256 to lowercase hex; `claims` the free-tail ranges other active capabilities keep
 // (homeAddress). Returns {image, record}.
-export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, sha, ldr, claims = []) {
+export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, sha, ldr, claims = [], functions = new Set()) {
   const facts = new Facts(profile);
   plan = readPlan(plan, profile);
   const view = new View(linked, ldr.readLdr), stock = new View(stockRaw, ldr.readLdr);
   const [pinned, pins] = pin(plan, view, stock, facts, patches, symbols, sha);
   const edits = patches.filter(p => EDIT_KINDS.includes(p.kind) && p.after !== p.before &&
     toHex(view.read(h(p.address), p.length)) === p.after).map(p => h(p.address)).sort((a, b) => a - b);
-  const [image, report] = place(linked, stockRaw, symbols, pinned, facts, edits, ldr, sha, claims);
+  const [image, report] = place(linked, stockRaw, symbols, functions, pinned, facts, edits, ldr, sha, claims);
   const checked = verify(linked, image, stockRaw, report, facts, pinned, ldr.readLdr);
   return {image, record: {format: 'opxy-hot-code-record/1', pinned, pins, report, verification: checked}};
 }

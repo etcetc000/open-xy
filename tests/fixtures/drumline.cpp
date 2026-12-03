@@ -209,8 +209,6 @@ u32 dbox_render(unsigned char* self, i32* out, const i32* region, const i32*) {
     return ++renders;
 }
 unsigned char dbox_objects[3][0x230];
-// Stock's Drumline method table entry +12 (0x8404ce48): the render's address, which the SDK reads.
-u32 render_entry = 0x11a06d28;
 }
 // The dbox objects' indices, as the test substitutes for stock's addresses.
 u32 host_dbox_index(const unsigned char* self) {
@@ -267,7 +265,6 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d5ad604: return reinterpret_cast<Address>(&gain);
     case 0x8d5acb9c: return reinterpret_cast<Address>(&flush);
     case 0x11a06d28: return reinterpret_cast<Address>(&dbox_render);
-    case 0x8404ce48: return reinterpret_cast<Address>(&render_entry);
     case kTurn: return reinterpret_cast<Address>(turn_event);
     default:
         if (address >= kLive && address < kLive + sizeof(live)) return reinterpret_cast<Address>(live) + (address - kLive);

@@ -198,7 +198,7 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
 
-    def hot_collection(self, setting, *machines, also=None):
+    def hot_collection(self, setting, *machines, also=None, extensions=()):
         """A collection of these machines with a settings extension selecting load_governor and hot_code at
         `setting` (and the capabilities `also` names, at its settings), and the one-region hot-code plan
         test_hot_code makes from the stock OS."""
@@ -211,7 +211,8 @@ class BrowserKitExport(unittest.TestCase):
             'settings': {'hot_code': setting, **(also or {})}}), encoding='utf-8')
         (root / 'plan.json').write_text(json.dumps(smoother_plan(stock_os().read_bytes())), encoding='utf-8')
         (root / 'collection.json').write_text(json.dumps({
-            'schema': 1, 'machines': [{'path': str(m)} for m in machines], 'extensions': [{'path': str(root / 'cpu')}],
+            'schema': 1, 'machines': [{'path': str(m)} for m in machines],
+            'extensions': [{'path': str(root / 'cpu')}, *({'path': str(e)} for e in extensions)],
             'hot_code': 'plan.json'}), encoding='utf-8')
         return root / 'collection.json'
 
@@ -241,6 +242,35 @@ class BrowserKitExport(unittest.TestCase):
                 self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
                 self.assertNotEqual(firmware, (on / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_an_offering_site_with_a_drumline_page_builds_as_sdk_py_build_at_0_and_1(self):
+        # A collection offering hot_code (every SDK unit with OPXY_HOT_CODE) with a kit, a Drumline page extension and
+        # a master processor: its kit, exported at 0, carries those objects and the define in its build record, and
+        # the builder's OS at 0 and at 1 is sdk.py build's, the page's whole loads of stock's render pointed at the
+        # render's new place at 1 as the native step points them.
+        import off_path_code
+        from tooling import native
+        work = self.work()
+        kit, page, master = work / 'kit', work / 'probepage', work / 'probemaster'
+        off_path_code.kit_folder(kit, {})
+        off_path_code.page_folder(page)
+        off_path_code.master_folder(master)
+        machines, extensions = (FIXTURES / 'probesynth', FIXTURES / 'probefx', kit), (page, master)
+        selected = ['hot_test', 'probepage', 'probemaster']
+        kit_dir = self.export(collection=self.hot_collection(0, *machines, extensions=extensions))
+        exported = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertIn(native.HOT_CODE_DEFINE, exported['build']['defines'])
+        off = self.build(collection=self.hot_collection(0, *machines, extensions=extensions), profiling='off')
+        module, firmware = self.link(kit_dir, off, selected, {'hot_code': 0}, 'off')
+        self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (off / 'candidate/os.ldr').read_bytes())
+        on = self.build(collection=self.hot_collection(1, *machines, extensions=extensions), profiling='off')
+        record = json.loads((on / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        self.assertTrue(record['report']['drumline']['module_loads'], 'no whole load of the render was pointed')
+        self.assertTrue((on / native.HOT_CODE_PLAN).is_file())
+        module, firmware = self.link(kit_dir, on, selected, {'hot_code': 1}, 'off')
+        self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
 
     def test_hot_code_beside_every_capability_that_claims_the_free_tail(self):
         # Each capability that keeps something in the module reservation's free tail at run time (native.TAIL_CLAIMS)

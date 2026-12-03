@@ -517,9 +517,17 @@ figures: `python tests/sim_cycles.py`.
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
 (`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
 extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
-collection file. At 1 without a plan the build stops; a plan with it at 0 is carried (a site kit exported so offers
-1) and nothing of it runs. The browser builder runs the same step (`builder/hot_code.mjs`) and the same placement,
-so its OS file at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
+collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
+
+A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
+`OPXY_HOT_CODE`, every machine C++ unit with `-ffunction-sections` and the SDK's audio snapshot transport one
+section per function, at 0 as at 1, so one set of objects serves both settings (`tests/test_hot_code.py` compiles
+both and compares every object). Only the relink that places audio code and the step run at 1. Its image at 0
+therefore differs from the one without the capability (whole loads in place of halves, one function per section); a
+collection without a plan compiles exactly as without it. A browser kit of an offering collection carries those
+objects, its build record lists `OPXY_HOT_CODE` among its defines (so do the variants it carries for pack machines),
+and the builder offers 1 from them: it runs the same placement and step (`builder/hot_code.mjs`), so its OS file at 0
+and at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
 - moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
@@ -534,10 +542,7 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   pcrel24 call and jump relocations name, SDK and arithmetic helpers included) ahead of all other code, in link
   order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
   a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
-  builder computes the same order. Calls through pointers are not followed. Units compile as in every build (one
-  code section per unit), so a reached unit moves whole: compiling every machine's units with `-ffunction-sections`
-  would change the image at 0 (the compiler orders an object's inline functions differently), so only a machine
-  that lists its hot functions does ([below](#hot-functions));
+  builder computes the same order. Calls through pointers and calls to stock are not followed;
 - puts the moved group at the top of the free tail, below any range another active capability keeps there at run
   time (`native.TAIL_CLAIMS`, which a kit carries as `tailClaims`), and above the module.
 
@@ -557,23 +562,29 @@ Checks, each of which stops the build (`tooling/hot_code.py`, `tooling/l1_decode
 - nothing anywhere in the loaded image can reach the 7 bytes after an entry: no branch of the region, no data
   word, 64-bit immediate, half-immediate pair, PC-relative transfer or short branch names them; a short-branch
   pattern is accepted only where decoding from a function the plan vouches for shows it is an operand;
-- nothing outside the moved group names an address inside it but its method slot and jump table;
+- nothing outside the moved group names an address inside it but its method slot and jump table, and the module's
+  whole loads of its render (the Drumline page extension's call of stock's render, `drumline.cpp`): each a 64-bit
+  immediate load that decoding its module function reaches, pointed at the render's new place;
 - the module never builds an address in stock's L1 code from halves: no halfword pair of the module reservation
   (code, operands, data, stored records and fills) reads as a high-half load of that page, nor as a 16-bit load
-  that a shift makes into an address of the slot. SDK code loads every stock L1 address whole (`stock.hpp`
-  `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`), as
-  stock does, so the scan reads each one exactly. A machine that loads one in halves is refused, named by function
-  and object;
+  that a shift makes into an address of the slot. In a collection offering it, every SDK unit compiles with
+  `OPXY_HOT_CODE` (`-DOPXY_HOT_CODE=1`, and `--defsym` for assembly), under which SDK code loads every stock L1
+  address whole (`stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
+  `tests/test_stock_l1_sources.py`), as stock does, so the scan reads each one exactly. A machine that loads one in
+  halves is refused, named by function and object;
 - `verify` then re-reads the output: every changed byte is accounted for, each copy decodes as its original but for
-  the reported fix-ups, the slot holds nothing else, and the moved group and its pointers are as reported.
+  the reported fix-ups, the slot holds nothing else, and the moved group, its pointers and the module's loads of its
+  render are as reported.
 
-The package keeps the image before the step (`analysis/linked-os.ldr`) and the pinned plan, report and
-verification (`analysis/hot-code.json`); `sdk.py verify` rebuilds both. `sdk.py settings show` does not read it
-from an image (as `fast_helpers`).
+The package keeps the image before the step (`analysis/linked-os.ldr`), the plan as the build read it, byte for
+byte (`analysis/hot-code-plan.json`), and the pinned plan, report and verification (`analysis/hot-code.json`);
+`sdk.py verify` rebuilds from the package's copy of the plan, so the collection's file may move or change after
+the build. `sdk.py settings show` does not read it from an image (as `fast_helpers`).
 
-Off (setting 0, or not selected): no step runs, every unit compiles as without it, the module links with the
-reviewed script, and the image is byte for byte the one without the capability (`tests/test_hot_code.py` builds
-both; the site's link at 0 is `sdk.py build`'s, `tests/test_browser_kit_export.py`).
+Off (not selected, or at 0 in a collection without a plan): no step runs, every unit compiles as without it (no
+`OPXY_HOT_CODE`: stock L1 addresses are built as before, in halves), the module links with the reviewed script, and
+the image is byte for byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
+builds them; `tests/test_stock_l1_loads.py` compiles every fixed SDK unit both ways).
 
 What it saves: code-cache misses of the copied stock code, which then runs from L1 code memory, and of the audio
 code linked first. **Not measured**: the simulator has no cache, so it shows only the cost, a few cycles a block for
@@ -593,17 +604,19 @@ What it risks, bluntly:
   repository.
 - **Guarded pages.** Every reference the module makes to stock's L1 code page must be a whole load. A machine or
   extension whose code builds one in halves stops the build; the SDK's own sources are held to it by tests.
-- A collection with the Drumline page extension: its render reads stock's Drumline render from stock's method table,
-  which the step rewrites, so it follows the move.
+- A collection with the Drumline page extension: its render loads stock's Drumline render whole, and the step points
+  that load at the render's new place, so it follows the move.
 - The 64-bit immediate load has run in module code only in builds outside this repository.
 
-Tests: `tests/test_hot_functions.py` (the list, the compile, the stale-name check, the placement in both builders),
-`tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
-checks, and with the Blackfin tools and a stock OS a fixture build off and on: off byte-identical to without it, on
-placing a one-region plan made from the stock OS, with `load_governor`'s edits inside it, through `sdk.py build`'s own
-verification), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan),
-`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, and `tests/test_browser_kit_export.py` (the site at 0
-and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).
+Tests: `tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
+checks, and with the Blackfin tools and a stock OS a fixture build with a Drumline page and a master processor, off
+and on: without it byte-identical to the branch's base tree, off byte-identical to without it, on placing a
+one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
+pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
+gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
+`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
+compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export.py` (an offering
+site's kit at 0 and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).
 
 ### Hot functions
 
@@ -611,9 +624,9 @@ A machine may list the functions of its own C++ units that run while it plays, i
 folder: `{"schema": 1, "functions": ["<symbol>", ...]}`, each the function's symbol as the compiler writes it (C++
 names mangled), without the leading underscore the C ABI adds. The list takes effect only in a collection that offers
 `hot_code`: an extension selecting it and the collection naming its plan, at 0 or at 1 alike (a site kit exported at
-0 offers 1 with the same objects). There, such a machine's own units (its sources and its generated adapter units;
-never the SDK's, never its native routines) compile with `-ffunction-sections`, one code section per function, and
-each listed function's section is named `.text.hotlist.<symbol>`. Then:
+0 offers 1 with the same objects). There, where every machine C++ unit compiles one code section per function, each
+listed function's section (of the machine's own units: its sources and its generated adapter units; never the SDK's,
+never its native routines) is named `.text.hotlist.<symbol>`. Then:
 
 - with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
   in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
@@ -621,14 +634,12 @@ each listed function's section is named `.text.hotlist.<symbol>`. Then:
 - such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
   linked with any machine declaring `audioTransport`) one section per function, whether or not a machine lists
   anything, so the placement takes only the transport functions a machine's audio reaches rather than the whole
-  units. Its kit's and its machine packs' build record says so (`functionSections`), and the builder imports a pack's
-  listing machine only into a site built the same way;
+  units. Its kit's and its machine packs' build record says so (`OPXY_HOT_CODE` among its defines), and the builder
+  imports a pack's listing machine only into a site built the same way;
 - the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
   cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
   everywhere or removed. A stale list never places nothing silently.
 
 The file is the machine's: a kit and a machine pack carry the objects it shaped, so the builder places the same
-sections. Its cost: in a collection offering `hot_code`, the image changes at 0 too (the listed machines' and the
-transport's code is laid out function by function), since the objects cannot depend on the setting the builder
-chooses. A collection without a plan compiles, links and places exactly as if no machine had the file, byte for byte
+sections. A collection without a plan compiles, links and places exactly as if no machine had the file, byte for byte
 (`tests/test_hot_functions.py`).
