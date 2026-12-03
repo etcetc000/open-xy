@@ -1520,8 +1520,8 @@ the EQ screen (`8d537b60`..) and two sites in stock's DSP callback in L1 code
 `LOAD R0 = 84c696fc` before the audio loop call `8d510760`). Those two are
 the only edits admitted inside `pipeline.PROTECTED`, and only as `move`
 edits at exactly these addresses (`data_moves.PROTECTED_SITES`). It moves by
-`+0x8cc9e400` (mod 2^32), a multiple of 1 KiB, after the buses: 92 bytes free
-between the blocks, 348 above.
+`+0x8cc9e400` (mod 2^32), a multiple of 1 KiB, after the buses. Of the free range, 948 bytes stay
+free: 508 below `mix_buses`, 92 between the blocks and 348 above.
 
 SDK code names an address in either block only through the data symbols: in
 C++ the arrays `stock.hpp` declares (the engine, its dry words and tempo,

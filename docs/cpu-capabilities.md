@@ -473,15 +473,18 @@ it, and the deprecated `idle` send hook, so a build refuses `idle` together with
 `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
-symbols hold stock's addresses and `benchmark_moved` is not linked. The module is byte for
-byte what a build without the capability links: the symbols compile to the same
-instructions as the literal addresses did, checked on whole builds against the SDK before
-the symbols existed.
+symbols hold stock's addresses and `benchmark_moved` is not linked. Compared on whole builds
+with the SDK before the symbols existed, every object links to the same bytes except one
+function: a sample engine's render, which inlines `audio_bpm_x10` and reads the tempo through
+`stock_audio_tempo`. Knowing that the symbol is not the voice's stack, the compiler zeroes
+the voice's parameter block from one word higher (60 bytes, not 64); the skipped word is the
+tempo, which both builds store before it is read, so the output is the same, but the code
+is not byte for byte the same.
 
 The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
 1.2.1: no loader record writes it and no stock instruction or data word forms an address in
-it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 92
-bytes between them and 348 above stay free. That is a static reading of the image: an address
+it (`tests/test_data_moves.py` scans the whole image). The two blocks take 8,868 of it; 948
+bytes stay free: 508 below `mix_buses`, 92 between the blocks and 348 above. That is a static reading of the image: an address
 stock computes at run time could still reach it, and nothing in this repository has watched
 that range on a device.
 

@@ -107,7 +107,7 @@ MIX_BUSES = Block('mix_buses', 0x84ca9ba4, 0x84caad40, 0x11905ba4, (
 # argument, with the tempo words 84c69824..84c69836), the tape machine (84c6992c) and the object at 84c69a30.
 # All of it is zeroed by stock's BSS fill record. 137 sites: every raw constant into the range decodes as the
 # immediate of an 8-byte form (115 'load', 22 'abs'). Moved to 0x11906d9c, after the buses: the delta keeps every
-# address mod 1 KiB; 92 bytes of bank B stay free between the blocks and 348 above.
+# address mod 1 KiB; 92 bytes of bank B stay free between the blocks and 348 above (508 more below mix_buses).
 ENGINE_STATE = Block('engine_state', 0x84c6899c, 0x84c69aa4, 0x11906d9c, (
     (0x11a02652, 'load'), (0x11a02b32, 'load'), (0x8d4d6958, 'load'), (0x8d4d6970, 'load'),
     (0x8d4d69ce, 'load'), (0x8d50124a, 'abs'), (0x8d503038, 'load'), (0x8d50304c, 'abs'),
