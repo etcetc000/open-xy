@@ -214,6 +214,20 @@ def refuse_adapter_capabilities(extensions_):
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))
+    # A step capability (hot_code) is a step of sdk.py build after the link, which the builder does not have:
+    # at 0 (off) a kit carries its extension without it; at 1 it is refused.
+    steps = sorted({c for e in extensions_ for c in e.capabilities if c in extensions.step_capabilities() and
+                    e.settings.get(c, 0) == 1})
+    require(not steps, 'These capabilities run a step of sdk.py build after the link, which the builder does not '
+                       'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
+
+
+def refuse_hot_code_plan(profile, machines):
+    """A collection that names a hot-code plan offers hot_code (native.hot_code_offered): its units compile for it,
+    at 0 as at 1. A kit does not carry that yet; a collection without a plan makes one, with hot_code at 0."""
+    require(not native.hot_code_offered(machines, profile),
+            'This collection names a hot-code plan, which a browser kit cannot carry yet; build with sdk.py build, '
+            'or leave the plan out of the collection')
 
 
 def unit_sources(output, tools, compiler, profile, machines, objects):
@@ -271,6 +285,7 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    refuse_hot_code_plan(profile, machines)
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
@@ -494,8 +509,9 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     try:
         # Refuse an unreviewed machine before the long build, not after it.
-        machines = native.configuration(native.selected_collection(args))[1]
+        profile, machines, _definitions = native.configuration(native.selected_collection(args))
         refuse_adapter_capabilities(native.extensions_of(machines))
+        refuse_hot_code_plan(profile, machines)
         catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)
     except ValueError as error:

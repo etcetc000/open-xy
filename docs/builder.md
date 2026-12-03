@@ -418,6 +418,10 @@ by what each needs:
   for every machine. A kit's objects serve every selection, so `sdk.py kit`
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
+- **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
+  runs on the built image, which the builder does not do yet. A kit carries an
+  extension that has it at 0 (the `cpu` extension) without it, so nothing of it
+  is in the site's builds; `sdk.py kit` refuses one that sets it to 1.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with
