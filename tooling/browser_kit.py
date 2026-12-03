@@ -312,6 +312,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             destination.write_bytes(data)
             switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
                 dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+        # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
+        # the kit carries the ones built as above instead, where a package with it off would put them.
+        objects = [o for o in objects if o['name'] not in units]
         at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
                   len(objects))
         for name, data in units.items():

@@ -4,7 +4,7 @@ import {basename, dirname, posix, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
-import {openKit} from './builder/core.mjs';
+import {KIT_FIELDS, openKit} from './builder/core.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const browserRoot = resolve(root, 'builder');
@@ -18,8 +18,8 @@ const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphi
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-// Every key tooling/browser_kit.py export writes (tests/web/builder.test.mjs checks them against it).
-export const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build','reserved','site','bundles','hotCode','tailClaims','switches','l2','switchUnits','layoutObjects']);
+// Every key the kit export writes (builder/core.mjs KIT_FIELDS, checked against each export by the export tests).
+const kitKeys = new Set(KIT_FIELDS);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.

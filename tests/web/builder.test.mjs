@@ -6,7 +6,7 @@ import {createServer, build} from 'vite';
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {kitKeys, outsideCheckout} from '../../vite.config.mjs';
+import {outsideCheckout} from '../../vite.config.mjs';
 
 // CI never consumes a developer's local collection or private inputs.
 process.env.OPEN_XY_KIT = '';
@@ -51,17 +51,6 @@ test('dev server serves browser sources and rejects private paths and writes', a
     }
     assert.equal((await fetch(url+'/style.css',{method:'POST',body:'x'})).status,405);
   } finally { await server.close(); }
-});
-test('the dev server takes every key the kit export writes', async () => {
-  // tooling/browser_kit.py export: the keys of its kit = dict(...) and each kit['key'] = it sets afterwards.
-  const source = await readFile(new URL('../../tooling/browser_kit.py', import.meta.url), 'utf8');
-  const exporter = source.slice(source.indexOf('\ndef export('));
-  const literal = exporter.match(/\n    kit = dict\(([\s\S]*?)\)\n/)[1];
-  const written = new Set([...literal.matchAll(/(?:^|[(,]\s*)([A-Za-z][A-Za-z0-9]*)=/g), ...exporter.matchAll(/\bkit\['([A-Za-z][A-Za-z0-9]*)'\] = /g)]
-    .map(m => m[1]));
-  for (const key of ['format', 'objects', 'screenTemplate', 'hotCode', 'switches', 'l2', 'switchUnits', 'layoutObjects', 'bundles'])
-    assert.ok(written.has(key), key);
-  for (const key of written) assert.ok(kitKeys.has(key), key);
 });
 test('public UI build works without a collection; release build requires one', async () => {
   const directory = await mkdtemp(join(tmpdir(),'open-xy-web-'));

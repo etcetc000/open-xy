@@ -1414,6 +1414,14 @@ test("l2_wide at 1 links the kit's wide loader unit in place of its own and reco
   assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
   assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
   assert.equal(wide.l2.blobs.length, 1);
+  // The records object as a relocatable file for the GNU ld reference link: the same section bytes and table symbol.
+  const records = wide.objects.at(-1), elfRecords = readObject(records.elf);
+  assert.equal(records.name, 'sdk/l2_loader_records.o');
+  assert.deepEqual(elfRecords.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]),
+    records.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]));
+  assert.deepEqual(elfRecords.symbols.filter(x => x.binding === 1).map(x => [x.name, x.value, x.size, x.type, x.section]),
+    [['sdk_l2_table', 0, records.sections[1].size, 1, 1]]);
+  assert.deepEqual(elfRecords.relocations, []);
   // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
   assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
   assert.throws(() => link(without, 1, 1), /Export it again/);

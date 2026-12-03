@@ -1088,8 +1088,8 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
 // With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
 // wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
-// l2_hot.TABLE_LIMIT; tableCap without it).
-const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
+// l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
+export const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
   veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
   records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08080000,
   tableCap: 16384, tableLimit: 49152};
@@ -1322,9 +1322,32 @@ export function l2Lookup(l2, id) {
   const own = table => table !== null && typeof table === 'object' && Object.hasOwn(table, id) ? table[id] : undefined;
   return {plan: own(l2.plans), listed: own(l2.left) !== undefined, reason: own(l2.left)};
 }
-// The records object a link with the capability places last (tooling/native.py links it last too).
+// The records object a link with the capability places last (tooling/native.py links it last too). `elf` is the same
+// object as a relocatable file, for the GNU ld reference link (tools/browser_link_reference.mjs): its one section,
+// .data.l2_loader, holds the records and the global sdk_l2_table names their start.
+function l2RecordsElf(data) {
+  const sectionNames = utf8.encode(' .symtab .strtab .shstrtab .data.l2_loader ');
+  const strings = utf8.encode(' ' + L2.table + ' ');
+  const symtab = align(52 + data.length, 4), strtab = symtab + 16 * 3, shstrtab = strtab + strings.length;
+  const headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 5 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
+  bytes.set(data, 52);
+  // Symbols: the null one, the section's, and the table (global object, its whole size).
+  w32(symtab + 16 + 0, 0); bytes[symtab + 16 + 12] = 3; w16(symtab + 16 + 14, 1);
+  w32(symtab + 32, 1); w32(symtab + 32 + 8, data.length); bytes[symtab + 32 + 12] = 0x11; w16(symtab + 32 + 14, 1);
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 3, 0, 52, data.length, 0, 0, 4, 0]);
+  section(2, [0x01, 2, 0, 0, symtab, 48, 3, 2, 4, 16]);
+  section(3, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(4, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return bytes;
+}
 function l2RecordsObject(data) {
-  return {name: L2.records, owner: null, sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
+  return {name: L2.records, owner: null, elf: l2RecordsElf(data), sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
     {index: 1, name: '.data.l2_loader', group: 'data', type: 1, flags: 3, size: data.length, alignment: 4, data}],
   symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
     {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
@@ -1433,9 +1456,10 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
   const units = unitSettings(kit, [...extensions], settings);
-  const replaced = new Map([
-    ...Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])),
-    ...Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]))]);
+  const unitPairs = Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o]));
+  const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
+  const replaced = new Map([...unitPairs, ...switchPairs]);
+  check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
@@ -2066,6 +2090,11 @@ function checkPresetDefaults(value) {
 // with its own model and eight controls, which the device stores as 0..127 and plays
 // as Q31 words, 127 as full scale (drum_voice.cpp.in). The preview module reports a
 // key's defaults and each model's name and labels, as the device's adapter reads them.
+// Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
+// (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
+export const KIT_FIELDS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
+  'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
+  'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
 export const KIT_KEYS = Array.from({length:24}, (_, i) => 53 + i);
 export const kitWord = value => value === 127 ? 0x7fffffff : value << 24;
 function kitText(api, address) {

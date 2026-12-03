@@ -98,6 +98,13 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         self.assertTrue((out / 'opxy-builder.html').is_file(), 'no builder page written')
         self.assertTrue((out / 'kit.json').is_file())
+        # The dev server (vite.config.mjs) serves a kit only when it knows every key: builder/core.mjs KIT_FIELDS.
+        fields = subprocess.run(['node', '--input-type=module', '-e', "import {KIT_FIELDS} from './builder/core.mjs';"
+                                 'process.stdout.write(JSON.stringify(KIT_FIELDS));'], cwd=ROOT, capture_output=True,
+                                text=True)
+        self.assertEqual(fields.returncode, 0, fields.stderr[-2000:])
+        written = set(json.loads((out / 'kit.json').read_text(encoding='utf-8')))
+        self.assertEqual(written - set(json.loads(fields.stdout)), set(), 'kit keys the dev server would refuse')
         return out
 
     def build(self, *machines, extensions=(), profiling='on', collection=None, memory=None):
@@ -258,6 +265,19 @@ class BrowserKitExport(unittest.TestCase):
         self.assertNotEqual(units[0]['sha256'], units[1]['sha256'])
         self.assertEqual((kit_dir / 'objects/switch-units/l2_wide/sdk/l2_loader.o').read_bytes(),
                          base64.b64decode(units[1]['bytes']))
+        # Exported from a package built with both on (cpu's own settings at 1), the kit carries the same objects and
+        # switch units: its own loader unit is the one built with l2_wide off, the wide one only in switchUnits.
+        on = self.work() / 'cpu-on'
+        on.mkdir()
+        (on / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 wide on', 'description': 'Test: cpu with on-chip L2 wide on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1, 'l2_wide': 1}}),
+            encoding='utf-8')
+        both = json.loads((self.export(*machines, extensions=[on]) / 'kit.json').read_text(encoding='utf-8'))
+        self.assertEqual([(o['name'], o['sha256']) for o in both['objects']],
+                         [(o['name'], o['sha256']) for o in kit['objects']])
+        self.assertEqual(both['switchUnits'], kit['switchUnits'])
+        self.assertEqual(both['l2'], kit['l2'])
         for wide, profiling in ((0, 'off'), (1, 'off'), (1, 'on')):
             with self.subTest(l2_wide=wide, profiling=profiling):
                 settings = {'l2_loader': 1, 'l2_wide': wide}

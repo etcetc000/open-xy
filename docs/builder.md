@@ -422,8 +422,20 @@ by what each needs:
   from: the kit holds both values' objects (`unitSources`) and links the chosen
   one under the same names, in the same place.
   A switch whose units change at 1 (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
-  works the same way: the kit holds the units a build with it on compiles
-  (`switchUnits`) and links them at 1 in place of its own of the same names.
+  works the same way: a kit whose collection declares the switch holds the units
+  a build with it on compiles (`switchUnits`) and links them at 1 in place of its
+  own of the same names. It is kept apart from `unitSources` because a switch does
+  not fit that mechanism: `unitSources` is for a capability with no image edits
+  whose units are plain SDK units every build links, it carries both values'
+  objects, and the export's GNU ld check and recovery try each value alone. A
+  switch has edits (recovery reads it from them), its units are a service's that
+  link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
+  holds its 0 objects, and its links at 1 hold the loader's records, which the GNU
+  ld check does not link. The per-service alternates (`requiresService`,
+  `unlessService`) do not fit either: they choose between two objects of
+  different names by whether a service is linked, for a fixed set of input
+  overlay units. A new alternate-object need should use one of these three, not
+  add a fourth.
 - **machine code**: a capability marked `"adapters": true` in the registry
   (`idle`, [deprecated](cpu-capabilities.md#idle)) changes the code generated
   for every machine. A kit's objects serve every selection, so `sdk.py kit`
