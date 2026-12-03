@@ -59,8 +59,15 @@ def file_digest(path):
 
 def folder_fingerprint(folder):
     """A digest of every file's relative path and contents under a tools folder."""
-    folder, digest = Path(folder).resolve(), hashlib.sha256()
-    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
+    folder, digest, files, seen = Path(folder).resolve(), hashlib.sha256(), [], set()
+    for top, directories, names in os.walk(folder, followlinks=True):  # bundles link folders, too
+        real = os.path.realpath(top)
+        if real in seen:  # a link loop, or a folder already reached another way
+            directories[:] = []
+            continue
+        seen.add(real)
+        files += [Path(top) / name for name in names if (Path(top) / name).is_file()]
+    for path in sorted(files):
         digest.update(f'{path.relative_to(folder).as_posix()}\0{file_digest(path)}\n'.encode('utf-8'))
     return digest.hexdigest()
 
@@ -77,6 +84,23 @@ def tool_version(*command):
         return None
     resolved = Path(executable).resolve()
     return [str(resolved), file_digest(resolved), result.stdout.strip()]
+
+
+def host_compiler(name):
+    """The host C++ driver and the compiler proper, assembler and linker it runs."""
+    found = {'driver': tool_version(name, '--version')}
+    for part in ('cc1plus', 'as', 'ld'):
+        located = tool_version(name, f'-print-prog-name={part}')
+        program = located and shutil.which(located[2])
+        found[part] = program and file_digest(program)
+    return found
+
+
+def cces_tools():
+    """The CrossCore Embedded Studio files the simulator tests run (tests/test_floor_hooks.py: CCES)."""
+    cces = Path('C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
+    return {name: file_digest(cces / name) if (cces / name).is_file() else None
+            for name in ('ccblkfn.exe', 'System/chipfactory.exe', 'Blackfin/ldf/ADSP-BF707.ldf')}
 
 
 def wasm_tools():
@@ -112,7 +136,7 @@ def suite_record(options):
                                if compiler in Path(options.toolchain).resolve().parents
                                else folder_fingerprint(options.toolchain)),
                     compiler=folder_fingerprint(compiler),
-                    host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
+                    host_cxx=host_compiler(options.host_cxx), cces=cces_tools(), node=tool_version('node', '--version'),
                     wasm=wasm_tools(),
                     # The interpreter and the environment whose packages the suite imports.
                     python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve())])
