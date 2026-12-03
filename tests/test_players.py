@@ -251,6 +251,15 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_player_handoffs_preserve_ownership(self):
+        binary = self.root / ('handoffs.exe' if os.name == 'nt' else 'handoffs')
+        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        str(ROOT/'tests/fixtures/player_handoffs.cpp'), '-o', str(binary)],
+                       check=True, capture_output=True, timeout=120)
+        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_live_plan_edits_preserve_queues_and_root_ownership(self):
         binary = self.root / ('plans.exe' if os.name == 'nt' else 'plans')
         subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
