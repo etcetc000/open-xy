@@ -143,3 +143,47 @@ class RecordTests(unittest.TestCase):
             self.assertTrue(passed_before({'commit': 'c'}))
             self.assertFalse(passed_before({'commit': 'd'}))
             self.assertEqual([p.name for p in Path(temp).iterdir()], ['r.json'])
+
+
+class KitCheckTests(unittest.TestCase):
+    """sdk.py kit checks its fresh package in process, and any refusal fails the export."""
+    def kit(self, status, personal=False):
+        from tooling import browser_kit
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            (out / 'builder.pending.html').write_text('', encoding='utf-8')
+            check = patch('tooling.browser_kit.checks.main', side_effect=[status]
+                          if not isinstance(status, BaseException) else status)
+            with patch('tooling.browser_kit.require_release_host'), \
+                 patch('tooling.browser_kit.resolve_toolchain', return_value=('t', 'c')), \
+                 patch('tooling.browser_kit.native'), patch('tooling.browser_kit.refuse_adapter_capabilities'), \
+                 patch('tooling.browser_kit.catalog_sources'), patch('tooling.browser_kit.extension_origins'), \
+                 patch('tooling.browser_kit.fresh_output', return_value=out), \
+                 patch('tooling.browser_kit.export'), patch('tooling.browser_kit.tool_paths'), \
+                 patch('tooling.browser_kit.read'), patch('tooling.browser_kit.subprocess.run'), \
+                 patch('builtins.print'), patch('sys.stderr'), check as main:
+                try:
+                    result = browser_kit.main(['--stock-os', 's', '--out', str(out), '--host-cxx', 'cxx',
+                                               *(['--personal'] if personal else [])])
+                except SystemExit as error:
+                    result = error.code
+        return result, main
+
+    def test_the_kit_checks_its_fresh_package(self):
+        status, main = self.kit(0)
+        self.assertEqual(status, 0)
+        arguments = main.call_args.args[0]
+        self.assertEqual(arguments[0], '--native-package')
+        self.assertEqual(arguments[-2:], ['--host-cxx', 'cxx'])
+        self.assertEqual(main.call_args.kwargs, {'fresh_package': True})
+
+    def test_a_failed_or_refused_check_fails_the_export(self):
+        for outcome in (1, SystemExit(2)):
+            with self.subTest(outcome=outcome):
+                status, _main = self.kit(outcome)
+                self.assertEqual(status, 1)
+
+    def test_a_personal_kit_runs_no_release_check(self):
+        status, main = self.kit(0, personal=True)
+        self.assertEqual(status, 0)
+        main.assert_not_called()

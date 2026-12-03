@@ -64,7 +64,7 @@ def folder_fingerprint(folder):
     for top, directories, names in os.walk(folder, followlinks=True):  # bundles link folders, too
         directories.sort()  # the same bundle reaches a linked folder by the same path every time
         real = os.path.realpath(top)
-        if real in seen:  # a link loop, or a folder already reached another way
+        if real in seen or not Path(real).is_relative_to(folder):  # a loop, a folder reached twice, or outside
             directories[:] = []
             continue
         seen.add(real)
@@ -136,17 +136,13 @@ def suite_record(options):
         return dict(commit=git('rev-parse', 'HEAD'), base=base,
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                    # The default toolchain (local/toolchain/bin) lies inside the compiler bundle: hashed once.
-                    toolchain=(Path(options.toolchain).resolve().relative_to(compiler).as_posix()
-                               if compiler in Path(options.toolchain).resolve().parents
-                               else folder_fingerprint(options.toolchain)),
-                    compiler=folder_fingerprint(compiler),
+                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(compiler),
                     host_cxx=host_compiler(options.host_cxx), cces=cces_tools(), node=tool_version('node', '--version'),
                     wasm=wasm_tools(),
                     # The interpreter and the environment whose packages the suite imports.
                     python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve()),
-                            sorted(f'{d.metadata["Name"]}=={d.version}' for d in importlib.metadata.distributions())])
-    except (OSError, ValueError, subprocess.SubprocessError):
+                            sorted(f'{d.metadata.get("Name")}=={d.version}' for d in importlib.metadata.distributions())])
+    except Exception:  # pylint: disable=broad-except -- an input that cannot be read only means no reuse
         return None
 
 
@@ -159,7 +155,9 @@ def still_at(record):
                               errors='replace', check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return False
-    return not status and head == record['commit']
+    base = subprocess.run(['git', 'merge-base', 'HEAD', 'origin/staging'], cwd=ROOT, capture_output=True,
+                          text=True, errors='replace').stdout.strip()
+    return not status and head == record['commit'] and base == record['base']
 
 
 def save_record(record):
