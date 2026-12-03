@@ -1878,10 +1878,13 @@ function storeKeys(storage, keys) {
 }
 const validKept = (id, kept) => /^[a-f0-9]{64}$/.test(id) && kept && typeof kept === 'object' &&
   typeof kept.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(kept.key) && typeof kept.unlock === 'string';
-// Keeps this pack's key, beside the keys of every other pack.
-export async function rememberSealedKey(storage, sealed, key) {
+// Keeps this pack's key (`pack` its sealedPackId), beside the keys of every other pack. It reads
+// and writes storage at once, with nothing awaited between, so it never writes back a key that
+// was forgotten meanwhile.
+export function rememberSealedKey(storage, sealed, key, pack) {
+  check(/^[a-f0-9]{64}$/.test(pack), 'Invalid sealed pack');
   return storeKeys(storage, {...storedKeys(storage),
-    [await sealedPackId(sealed)]:{key:btoa(String.fromCharCode(...key)), unlock:sealedKeyId(sealed)}});
+    [pack]:{key:btoa(String.fromCharCode(...key)), unlock:sealedKeyId(sealed)}});
 }
 // Whether any kept key may open this pack: its own, or one under its salt and label.
 export function hasSealedKey(storage, sealed) {
@@ -1905,11 +1908,14 @@ export function otherSealedKeys(storage, packs) {
 export function forgetOtherSealedKeys(storage, packs) {
   return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([id]) => packs.includes(id))));
 }
-// {pack, key}: the machine pack a kept key opens and that key, or null. It never keeps a key:
-// the caller keeps it for this pack (rememberSealedKey) once the pack imports. This pack's own
-// key, failing it, is forgotten, so the pack shows locked; others' keys are only tried.
-export async function reopenSealedPack(storage, sealed) {
-  const keys = storedKeys(storage), id = await sealedPackId(sealed), unlock = sealedKeyId(sealed);
+// {pack, key}: the machine pack a kept key opens and that key, or null (`id` the pack's
+// sealedPackId, computed when not given). It never keeps a key: the caller keeps it for this pack
+// (rememberSealedKey) once the pack imports. This pack's own key, failing it, is forgotten
+// (forgetSealedKey reads and writes storage at once), so the pack shows locked; others' keys are
+// only tried.
+export async function reopenSealedPack(storage, sealed, id = null) {
+  id ??= await sealedPackId(sealed);
+  const keys = storedKeys(storage), unlock = sealedKeyId(sealed);
   const candidates = [[id, keys[id]], ...Object.entries(keys).filter(([other, kept]) => other !== id && kept?.unlock === unlock)]
     .filter(([, kept]) => kept !== undefined);
   for (const [candidate, kept] of candidates) {

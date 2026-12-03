@@ -845,7 +845,10 @@ test('machine graphics settings preserve selected master artwork and reject asse
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}, ['processor']), /asset collision/i);
 });
 
-test('Forget unlock during a kept-key reopen drops the reopen: nothing imports and no key is kept', async t => {
+// The real builder page over a minimal DOM, with sealed packs whose cipher the test stands in
+// for: a pack opens with the key file byte `byte` makes, and `gate(name)` holds an operation
+// until the test releases it. Kept keys live in the page's (in-memory) local storage.
+async function sealedPage(t, {packs = [], listed = [], gates = {}, stored = {}} = {}) {
   class Element {
     hidden = false; disabled = false; textContent = ''; dataset = {}; children = [];
     setAttribute(key, value) { this[key] = value; }
@@ -853,7 +856,7 @@ test('Forget unlock during a kept-key reopen drops the reopen: nothing imports a
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     addEventListener() {}
-    showModal() {} close() {} focus() {}
+    showModal() {} close() {} focus() {} click() {}
     style = {setProperty() {}};
     classList = {add() {}, toggle() {}};
     get parentElement() { return new Element(); }
@@ -868,9 +871,11 @@ test('Forget unlock during a kept-key reopen drops the reopen: nothing imports a
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset:{step:String(step)}}));
   const pages = steps.map(el => Object.assign(new Element(), {dataset:{page:el.dataset.step}}));
-  const location = {hash:'', pathname:'/', search:''};
+  const storage = new Map(Object.entries(stored));
+  const held = {};
+  const gate = name => gates[name] ? new Promise(resolve => { held[name] = resolve; }) : null;
   const globals = {
-    document:{getElementById:$, addEventListener() {}, createElement:() => new Element(),
+    document:{getElementById:$, addEventListener() {}, createElement:() => new Element(), baseURI:'https://site.test/',
       querySelectorAll:selector => ({'[data-page]':pages, '.steps button':steps, '[data-step]':steps}[selector] ?? []),
       querySelector:selector => {
         const step = /data-step="(\d)"/.exec(selector);
@@ -878,9 +883,15 @@ test('Forget unlock during a kept-key reopen drops the reopen: nothing imports a
         const page = /data-page="(\d)"/.exec(selector);
         return page ? pages[Number(page[1]) - 1] : new Element();
       }},
-    window:{addEventListener() {}}, location, history:{replaceState() {}},
-    localStorage:{getItem() { return null; }, setItem() {}},
+    window:{addEventListener() {}}, location:{hash:'', pathname:'/', search:''}, history:{replaceState() {}},
+    localStorage:{getItem:key => storage.get(key) ?? null, setItem:(key, value) => storage.set(key, String(value)),
+      removeItem:key => storage.delete(key)},
     matchMedia:() => ({matches:true}), requestAnimationFrame:() => 1, cancelAnimationFrame() {},
+    fetch:async url => {
+      await gate('fetch');
+      const index = listed.findIndex(entry => new URL(entry.url, 'https://site.test/').href === String(url));
+      return {ok:true, arrayBuffer:async () => Uint8Array.of(listed[index].pack).buffer};
+    },
   };
   for (const [key, value] of Object.entries(globals)) {
     const previous = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -888,23 +899,35 @@ test('Forget unlock during a kept-key reopen drops the reopen: nothing imports a
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
   const {kit, catalog} = await fixture();
-  const sealed = {title:'Locked pack', unlock:{label:'your file'}, machines:[{id:'locked', name:'Locked', kind:'synth', description:''}]};
-  // The kept key's reopen waits until the test lets it finish.
-  let finishReopen, kept = true;
-  const calls = {imports:0, remembered:0, forgotten:[]};
+  for (const entry of listed) entry.sha256 = await sha256(Uint8Array.of(entry.pack));
+  kit.packs = listed;
+  const machine = m => ({controls:[], identity:{}, ...kit.machines[0], ...m});
   const fakeCore = {...Core,
-    openKit:async data => ({...data, objects:[], extensions:data.extensions ?? [],
-      machines:data.machines.map(machine => ({controls:[], identity:{}, ...machine}))}),
+    openKit:async data => ({...data, objects:[], extensions:data.extensions ?? [], machines:data.machines.map(machine)}),
     chosenByDefault:() => false, decode64:value => value ? Core.decode64(value) : catalog,
     moduleBytes:() => 2048, offersExpandedMemory:() => false,
     linkKit:() => ({segments:[], numbers:{}, sizes:{allocated:0, available:2048, initialized:0, working:0}}),
     recoverFirmware:async () => ({stock:Uint8Array.of(1)}),
-    readPackFile:() => ({sealed}), sealedPackId:async () => 'a'.repeat(64), lockedMachines:() => [],
-    hasSealedKey:() => kept, keptSealedKey:() => kept, otherSealedKeys:() => 0,
-    forgetSealedKey:(storage, id) => { calls.forgotten.push(id); kept = false; return true; },
-    reopenSealedPack:() => new Promise(resolve => { finishReopen = resolve; }),
-    importMachinePack:async () => { calls.imports++; return {...kit, machines:[...kit.machines, sealed.machines[0]]}; },
-    rememberSealedKey:async () => { calls.remembered++; return true; },
+    // A pack file is one byte: its index in `packs`.
+    readPackFile:bytes => ({sealed:packs[bytes[0]]}),
+    sealedPackId:async sealed => sealed.id,
+    sealedPackKey:async (sealed, file) => new Uint8Array(32).fill(file[0]),
+    openSealedPack:async (sealed, key) => {
+      await gate('open ' + sealed.title);
+      if (key[0] !== sealed.byte) throw new Error('This file does not unlock the pack.');
+      return {machines:sealed.machines};
+    },
+    // core.reopenSealedPack, over the stand-in cipher: the pack's own key, or one under its salt and label.
+    reopenSealedPack:async (store, sealed, id) => {
+      const keys = JSON.parse(store.getItem(Core.SEALED_KEYS_STORAGE) ?? '{}');
+      const kept = keys[id] ?? Object.values(keys).find(k => k.unlock === sealed.unlock.salt + ' ' + sealed.unlock.label);
+      if (!kept) return null;
+      const key = Core.decode64(kept.key);
+      try { return {pack:await fakeCore.openSealedPack(sealed, key), key}; }
+      catch { if (keys[id]) Core.forgetSealedKey(store, id); return null; }
+    },
+    combineMachinePacks:list => ({machines:list.flatMap(p => p.machines)}),
+    importMachinePack:async (base, combined) => ({...kit, objects:[], extensions:[], machines:[...kit.machines, ...combined.machines].map(machine)}),
   };
   const wizard = {invalidate() {}, navigate() {}, previewLink:() => false, clearSourceBackup() {}, setFirmwareState() {},
     supportsQuickInstall:() => false};
@@ -912,26 +935,98 @@ test('Forget unlock during a kept-key reopen drops the reopen: nothing imports a
   const started = createBuilder({core:fakeCore, wizardApi:{createWizard:options => { wizardOptions = options; return wizard; }},
     visuals:{reveal() {}, icon:() => new Element(), bundle:() => new Element(),
       graphicsExamples:() => ({elements:[], setGraphics() {}})}, supportsBrowser:() => true});
+  const tick = async (until = () => false) => {
+    for (let i = 0; i < 200 && !until(); i++) await new Promise(resolve => setImmediate(resolve));
+  };
   // The builder waits for the risk notice to be acknowledged.
-  for (let i = 0; i < 50 && !$('risk-form').onsubmit; i++) await new Promise(resolve => setImmediate(resolve));
+  await tick(() => $('risk-form').onsubmit);
   $('risk-acknowledgement').checked = true;
   $('risk-form').onsubmit({preventDefault() {}});
   const builder = await started;
-  await builder.loadCollection(kit);
+  const loading = builder.loadCollection(kit);
+  const file = byte => ({name:'file', size:1, arrayBuffer:async () => Uint8Array.of(byte).buffer});
+  const rows = () => $('sealed-packs').hidden ? [] : $('sealed-packs').children;
+  const page = {$, storage, held, tick, loading, rows,
+    keys:() => JSON.parse(storage.get(Core.SEALED_KEYS_STORAGE) ?? '{}'),
+    imported:() => !$('remove-machine-pack').hidden,
+    locked:() => $('machines').children.filter(row => row.dataset.origin === 'sealed').map(row => row.children[2].children[0].textContent),
+    importZip:index => $('machine-pack').onchange({target:{files:[file(index)], value:''}}),
+    unlock:(index, byte) => $('machines').children.find(row => row.dataset.origin === 'sealed' &&
+      row.children[2].children.at(-1).textContent.endsWith(packs[index].title + '.')).children[4].onchange({target:{files:[file(byte)], value:''}}),
+    forget:title => rows().find(row => row.textContent.startsWith(title + ' ')).children.at(-1).onclick(),
+  };
+  await loading;
   assert.equal(await wizardOptions.onFirmware({name:'Authored test input', size:1, arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
-  // A sealed ZIP whose key this browser keeps: its row shows, and the reopen is in flight.
-  const importing = $('machine-pack').onchange({target:{files:[{name:'pack.zip', size:1, arrayBuffer:async () => Uint8Array.of(1).buffer}], value:''}});
-  for (let i = 0; i < 50 && !finishReopen; i++) await new Promise(resolve => setImmediate(resolve));
-  assert.ok(finishReopen, 'the kept key is being tried');
-  const row = $('sealed-packs').children[0];
-  assert.match(row.textContent, /^Locked pack /);
-  await row.children.find(child => child.textContent === 'Forget unlock').onclick();
-  assert.deepEqual(calls.forgotten, ['a'.repeat(64)]);
-  finishReopen({pack:{machines:sealed.machines}, key:new Uint8Array(32)});
-  await importing;
-  assert.deepEqual(calls, {imports:0, remembered:0, forgotten:['a'.repeat(64)]});
-  assert.equal($('remove-machine-pack').hidden, true);
-  // The pack is listed, locked, as the file asks for.
-  assert.match($('machine-pack-result').textContent, /^1 sealed machine listed, locked[.]/);
-  assert.equal($('sealed-packs').hidden, true);
+  return page;
+}
+const sealedFixture = (title, byte, ids) => ({title, byte, id:String(byte).repeat(64).slice(0, 64).replace(/[^0-9a-f]/g, 'a'),
+  unlock:{kind:'file-sha256', label:title + ' file', salt:'c2FsdA=='},
+  machines:ids.map(id => ({id, name:id, author:'', kind:'synth', description:''}))});
+
+test('sealed-pack operations run one at a time: Forget, then a wrong file for another pack, leaves the forgotten pack locked', async t => {
+  const packs = [sealedFixture('Pack A', 1, ['a1']), sealedFixture('Pack B', 2, ['b1'])];
+  const page = await sealedPage(t, {packs});
+  await page.importZip(0); await page.importZip(1);
+  assert.deepEqual(page.locked(), ['a1', 'b1']);
+  await page.unlock(0, 1);
+  assert.ok(page.imported());
+  assert.deepEqual(page.locked(), ['b1']);
+  assert.deepEqual(Object.keys(page.keys()), [packs[0].id]);
+  // Forget A and, before it finishes, a wrong file for B: both run, in order.
+  const forgetting = page.forget('Pack A'), wrong = page.unlock(1, 9);
+  await Promise.all([forgetting, wrong]);
+  assert.equal(page.imported(), false);
+  assert.deepEqual(page.locked(), ['a1', 'b1']);
+  assert.deepEqual(page.keys(), {});
+  assert.deepEqual(page.rows(), []);
+  assert.equal(page.$('machine-pack-result').textContent, 'This file does not unlock the pack.');
+});
+
+test('Forget never cancels another pack\'s unlock, nor a reopen in progress', async t => {
+  const packs = [sealedFixture('Pack A', 1, ['a1']), sealedFixture('Pack B', 2, ['b1'])];
+  const page = await sealedPage(t, {packs, gates:{'open Pack B':true}});
+  await page.importZip(0); await page.importZip(1);
+  await page.unlock(0, 1);
+  // B's unlock waits on its cipher while Forget A is queued behind it.
+  const unlocking = page.unlock(1, 2);
+  await page.tick(() => page.held['open Pack B']);
+  const forgetting = page.forget('Pack A');
+  page.held['open Pack B']();
+  await Promise.all([unlocking, forgetting]);
+  assert.deepEqual(page.locked(), ['a1']);
+  assert.deepEqual(Object.keys(page.keys()), [packs[1].id]);
+  assert.ok(page.imported());
+});
+
+test('Forget during a kept-key reopen runs after it: the pack ends locked and its key forgotten', async t => {
+  const packs = [sealedFixture('Pack A', 1, ['a1'])];
+  const stored = {[Core.SEALED_KEYS_STORAGE]:JSON.stringify({[packs[0].id]:{key:btoa(String.fromCharCode(...new Uint8Array(32).fill(1))),
+    unlock:packs[0].unlock.salt + ' ' + packs[0].unlock.label}})};
+  const page = await sealedPage(t, {packs, stored, gates:{'open Pack A':true}});
+  const importing = page.importZip(0);
+  await page.tick(() => page.held['open Pack A']);
+  assert.equal(page.rows().length, 1);
+  const forgetting = page.forget('Pack A');
+  page.held['open Pack A']();
+  await Promise.all([importing, forgetting]);
+  assert.equal(page.imported(), false);
+  assert.deepEqual(page.locked(), ['a1']);
+  assert.deepEqual(page.keys(), {});
+  assert.equal(page.$('machine-pack-result').textContent, 'Pack A is locked again in this browser.');
+});
+
+test('kept unlocks for packs not listed are offered for forgetting only once the site\'s packs are listed', async t => {
+  const packs = [sealedFixture('Pack A', 1, ['a1'])], gone = 'f'.repeat(64);
+  const key = btoa(String.fromCharCode(...new Uint8Array(32).fill(1))), unlock = packs[0].unlock.salt + ' ' + packs[0].unlock.label;
+  const stored = {[Core.SEALED_KEYS_STORAGE]:JSON.stringify({[packs[0].id]:{key, unlock}, [gone]:{key, unlock:'other'}})};
+  const page = await sealedPage(t, {packs, stored, listed:[{url:'packs/a.zip', release:'0.0.2', pack:0}], gates:{fetch:true}});
+  // While the site's pack is still loading, no kept key counts as another pack's.
+  await page.tick(() => page.held.fetch);
+  assert.deepEqual(page.rows(), []);
+  page.held.fetch();
+  await page.tick(() => page.rows().length === 2);
+  assert.ok(page.imported());
+  assert.match(page.rows()[1].textContent, /^1 unlock for packs not listed here is kept/);
+  await page.rows()[1].children.at(-1).onclick();
+  assert.deepEqual(Object.keys(page.keys()), [packs[0].id]);
 });
