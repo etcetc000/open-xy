@@ -700,7 +700,8 @@ builder's experimental 4 MiB memory takes that heap's room for module memory
 instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
-heap ones, and they reserve nothing. A machine pack carries its heap synths'
+heap ones, and they reserve nothing. `sdk.py build --memory expanded` builds the
+same units for that memory, so its module equals the builder's. A machine pack carries its heap synths'
 units the same way, and the site imports them with the synth; a pack from an
 earlier release has none, so the builder refuses its heap synth with that memory.
 
