@@ -188,6 +188,12 @@ console.log(JSON.stringify(out));
 '''
 
 
+def has_setting(capability):
+    """Whether a capability takes a setting in a settings extension (fast_memory takes none)."""
+    from tooling.pipeline import document
+    return 'setting' in document(ROOT / 'profiles/extensions.json')['capabilities'][capability]
+
+
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class BrowserKitExport(unittest.TestCase):
@@ -264,8 +270,12 @@ class BrowserKitExport(unittest.TestCase):
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
         self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
-                                ('idle', 'block_trims', 'output_slack')),
+                                ('idle', 'block_trims', 'output_slack', 'fast_memory')),
                          ['block_trims'] * 2 + ['output_slack'] * 4)
+        # fast_memory's data moves: the browser writes them, adds the fills and places the data symbols
+        # (core.mjs dataSymbols), so the profile carries them and the kit defines none of them itself.
+        self.assertEqual(len(kit['profile']['data_moves']), 2)
+        self.assertFalse(set(kit['profile']['data_symbols']) & set(kit['definitions']))
         self.assertEqual({c: sorted(o['name'] for o in v['1']) for c, v in kit['unitSources'].items()},
                          {'fast_helpers': ['sdk/divide.o', 'sdk/memory.o']})
         # cpu declares hot_code, but this collection names no hot-code plan, so the kit offers only 0 (the builder
@@ -283,7 +293,8 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
 
         # With it and fast_helpers at 1, profiling off as the site's downloads: the same OS as sdk.py build
-        # with a settings extension naming cpu's capabilities at that setting.
+        # with a settings extension naming cpu's capabilities at that setting (fast_memory's moves, fills
+        # and moved data symbols included).
         settings = self.work() / 'cpu-fast'
         settings.mkdir()
         (settings / 'extension.json').write_text(json.dumps({
@@ -294,6 +305,8 @@ class BrowserKitExport(unittest.TestCase):
         module, firmware = self.link(kit_dir, fast, ['cpu'], {'fast_helpers': 1}, 'off')
         self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
+        from tooling.formats import ldr
+        self.assertEqual(len(ldr(firmware)), len(ldr((plain / 'candidate/os.ldr').read_bytes())) + 2)  # the fills
 
         # The on-chip loader at 1 (a switch, kit.l2): the builder finalizes the same blobs and records from the
         # kit's plans and its own link, so the OS is sdk.py build's with cpu at that setting.
@@ -346,18 +359,19 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual((off['l2'], on['l2']), (0, 1))
         self.assertEqual((off['blobs'], on['blobs']), (0, 2))
 
-    def hot_collection(self, setting, *machines, also=None, extensions=()):
+    def hot_collection(self, setting, *machines, also=None, extensions=(), plan=None):
         """A collection of these machines with a settings extension selecting load_governor and hot_code at
-        `setting` (and the capabilities `also` names, at its settings), and the one-region hot-code plan
-        test_hot_code makes from the stock OS."""
+        `setting` (and the capabilities `also` names, at its settings where they have one), and `plan`, by
+        default the one-region hot-code plan test_hot_code makes from the stock OS."""
         from test_hot_code import smoother_plan
         root = self.work()
         (root / 'cpu').mkdir()
         (root / 'cpu/extension.json').write_text(json.dumps({
             'id': 'hot_test', 'name': 'Hot test', 'description': 'Test: hot code.', 'claims': [], 'actions': [],
             'capabilities': ['load_governor', 'hot_code', *(also or {})],
-            'settings': {'hot_code': setting, **(also or {})}}), encoding='utf-8')
-        (root / 'plan.json').write_text(json.dumps(smoother_plan(stock_os().read_bytes())), encoding='utf-8')
+            'settings': {'hot_code': setting, **{c: v for c, v in (also or {}).items() if has_setting(c)}}}),
+            encoding='utf-8')
+        (root / 'plan.json').write_text(json.dumps(plan or smoother_plan(stock_os().read_bytes())), encoding='utf-8')
         (root / 'collection.json').write_text(json.dumps({
             'schema': 1, 'machines': [{'path': str(m)} for m in machines],
             'extensions': [{'path': str(root / 'cpu')}, *({'path': str(e)} for e in extensions)],
@@ -487,6 +501,8 @@ class BrowserKitExport(unittest.TestCase):
             with self.subTest(also=also):
                 kit_dir = self.export(collection=self.hot_collection(0, *machines, also={c: 0 for c in also}))
                 package = kit_dir / 'source'
+                # fast_memory has no setting: the extension selecting it has it on at every hot_code setting.
+                also = {c: v for c, v in also.items() if has_setting(c)}
                 for profiling in ('on', 'off'):
                     recovered = self.recover(kit_dir, package, ['hot_test'], {'hot_code': 1, **also}, profiling)
                     self.assertTrue(recovered['stock'] and recovered['changed'], recovered)
@@ -497,6 +513,25 @@ class BrowserKitExport(unittest.TestCase):
                 recovered = self.recover(kit_dir, package, ['hot_test'], {'hot_code': 0})
                 self.assertTrue(recovered['stock'])
                 self.assertEqual(recovered['settings'].get('hot_code'), 0)
+
+    def test_a_fast_memory_move_inside_a_hot_code_region_builds_as_sdk_py_build(self):
+        # The plan's second region (test_hot_code.MOVE_REGION) holds six of fast_memory's move sites. With both, the
+        # builder's step takes them as the build's fixed bytes and copies the moved instructions, as sdk.py build's
+        # step does: the site's module and OS are sdk.py build's, and the OS recovers to the selection at 1.
+        from test_hot_code import move_plan
+        plan = move_plan(stock_os().read_bytes())
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        kit_dir = self.export(collection=self.hot_collection(0, *machines, also={'fast_memory': 0}, plan=plan))
+        built = self.build(collection=self.hot_collection(1, *machines, also={'fast_memory': 0}, plan=plan),
+                           profiling='off')
+        record = json.loads((built / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        self.assertEqual(len([a for a in record['pinned']['regions'][1]['absorbed'] if a['kind'] == 'move']), 6)
+        module, firmware = self.link(kit_dir, built, ['hot_test'], {'hot_code': 1}, 'off')
+        self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
+        recovered = self.recover(kit_dir, kit_dir / 'source', ['hot_test'], {'hot_code': 1})
+        self.assertTrue(recovered['stock'], recovered)
+        self.assertEqual((recovered['extensions'], recovered['settings'].get('hot_code')), (['hot_test'], 1))
 
     def test_a_pack_machine_takes_hot_code_as_a_native_kit(self):
         # A pack's machine carries what the step and the placement need in its objects (their sections and

@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -256,6 +256,7 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)
     rom_float.check_profile(profile)
@@ -265,6 +266,10 @@ def configuration(entries=None, layout=None, memory=STANDARD):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
+    # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
+    require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
+            'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
+            'fast_memory moves where stock keeps it')
     # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
     # collection then offers it, hot_code_offered).
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
@@ -1074,9 +1079,9 @@ def object_services(machines, profile=None):
 
 def data_symbols(profile, services):
     """The profile's data symbols (`data_symbols`): the names SDK code reads stock data through, defined in
-    every link at stock's address, so an object naming one is the same in every build. A capability that moves
-    stock data defines them where it moved it (builder/core.mjs dataSymbols)."""
-    return {name: int(address, 16) for name, address in profile.get('data_symbols', {}).items()}
+    every link, at stock's address, or where the fast_memory capability moves its blocks when `services` has it
+    (tooling/data_moves.py symbols, builder/core.mjs dataSymbols). An object naming one is the same in every build."""
+    return data_moves.symbols(profile, services)
 
 
 def runtime_objects(directory, gcc, units, definitions):
@@ -1241,7 +1246,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                                                 master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
-    # The data symbols SDK code names stock data through (data_symbols): every link defines them.
+    # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
+    # addresses or where fast_memory moves them.
     definitions = {**definitions, **absent_numbers(absent), **data_symbols(profile, used)}
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
