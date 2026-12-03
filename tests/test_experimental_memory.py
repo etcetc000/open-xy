@@ -1,8 +1,10 @@
-"""The reviewed experimental 4 MiB layout the builder offers as an opt-in.
+"""The reviewed experimental 4 MiB layout the builder and `sdk.py build --memory expanded` offer as an opt-in.
 
 profiles/opxy-1.2.1.json `experimental_memory` moves only the module base and the
-two heap immediates (builder/core.mjs expandedProfile). These checks hold it to
-the same stock instruction forms and table placement as the standard layout.
+two heap immediates (builder/core.mjs expandedProfile, tooling/memory.py). These checks
+hold it to the same stock instruction forms and table placement as the standard layout,
+and a standard build to exactly the reviewed profile and linker script. A real build at
+both sizes against the builder is in test_browser_kit_export.py.
 """
 import importlib.util
 import json
@@ -11,9 +13,12 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import stock_tables
-from tooling.machines import layout_document, read_layout
+from tooling import native, stock_tables
+from tooling.machines import layout_document, layout_memory, read_collection, read_layout
+from tooling.memory import EXPANDED_SCRIPT, expanded_profile, linker_text, memory_profile
 from tooling.pipeline import ROOT, config
+
+FIXTURES = ROOT / 'tests/fixtures/machines'
 
 BROWSER = """
 import {expandedProfile} from %s;
@@ -83,6 +88,8 @@ class ExperimentalMemory(unittest.TestCase):
         release = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(release)
         browser = json.loads(self.browser)
+        # The release check and sdk.py build share tooling.memory's derivation.
+        self.assertIs(release.expanded_profile, expanded_profile)
         python = release.expanded_profile(self.profile)
         for patches in (browser['patches'], python['patches']):
             for patch in patches:
@@ -90,13 +97,60 @@ class ExperimentalMemory(unittest.TestCase):
         self.assertEqual(python, browser)
         self.assertEqual(self.profile, config())  # the reviewed profile is not changed
 
-    def test_sdk_builds_refuse_a_layout_that_asks_for_it(self):
+    def test_a_standard_build_uses_the_reviewed_profile_and_script_unchanged(self):
+        # Off means off: without --memory expanded a build links exactly as before.
+        profile = native.configuration(read_collection(None, [FIXTURES / 'probesynth']))[0]
+        self.assertEqual(profile, config())
+        self.assertIs(memory_profile(self.profile, 'standard'), self.profile)
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(native.linker_script(directory, profile), ROOT / native.LINKER)
+            self.assertEqual(list(Path(directory).iterdir()), [])  # no derived script written
+
+    def test_an_expanded_build_moves_only_the_module_region(self):
+        profile = native.configuration(read_collection(None, [FIXTURES / 'probesynth']), memory='expanded')[0]
+        self.assertEqual(profile, expanded_profile(self.profile))
+        with tempfile.TemporaryDirectory() as directory:
+            script = native.linker_script(directory, profile)
+            self.assertEqual(script, Path(directory) / EXPANDED_SCRIPT)
+            reviewed = (ROOT / native.LINKER).read_text(encoding='utf-8').splitlines()
+            derived = script.read_text(encoding='utf-8').splitlines()
+        changed = [(a, b) for a, b in zip(reviewed, derived) if a != b]
+        self.assertEqual(len(reviewed), len(derived))
+        # The region tools/check_browser_kit.mjs writes for the builder's GNU reference links.
+        self.assertEqual(changed, [('MEMORY { MODULE (rwx) : ORIGIN = 0x8d2d0380, LENGTH = 0x1fc000 }',
+                                    'MEMORY { MODULE (rwx) : ORIGIN = 0x8d0d0380, LENGTH = 0x3fc000 }')])
+        with self.assertRaisesRegex(ValueError, 'module region differs'):
+            linker_text('MEMORY { }', self.profile, profile)
+
+    def test_heap_voices_build_with_expanded_memory_as_the_builder_links_them(self):
+        # Both layouts take a heap synth: the larger one keeps its voices in module memory
+        # (test_voice_heap.py NativeLink builds it), as the builder's memoryKit links them.
+        entries = read_collection(None, [FIXTURES / 'voiceheap'])
+        self.assertEqual(native.configuration(entries)[0], config())
+        self.assertEqual(native.configuration(entries, memory='expanded')[0], expanded_profile(self.profile))
+        with self.assertRaisesRegex(ValueError, 'Memory must be one of'):
+            native.configuration(entries, memory='large')
+
+    def test_a_layout_records_and_restores_the_memory_choice(self):
+        x = self.layout['reserved_bytes']
+        self.assertNotIn('memory', layout_document({}))
+        self.assertEqual(layout_document({}, x), dict(layout_document({}), memory='expanded', reserved_bytes=x))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'layout.json'
-            path.write_text(json.dumps(dict(layout_document({}), memory='expanded', reserved_bytes=4 * 1024 * 1024)), encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, 'experimental memory'):
-                read_layout(path, build=True)
+            path.write_text(json.dumps(layout_document({}, x)), encoding='utf-8')
+            self.assertEqual((read_layout(path), layout_memory(path)), ({}, 'expanded'))
+            path.write_text(json.dumps(dict(layout_document({}), memory='expanded', reserved_bytes=4194304.0)), encoding='utf-8')
+            self.assertEqual(layout_memory(path), 'expanded')  # as JavaScript's JSON.parse reads it
+            path.write_text(json.dumps(layout_document({}, 8 * 1024 * 1024)), encoding='utf-8')
             self.assertEqual(read_layout(path), {})  # project companions need only the numbers
+            with self.assertRaisesRegex(ValueError, '8 MiB experimental memory, which this SDK does not offer'):
+                layout_memory(path)
+            path.write_text(json.dumps(layout_document({})), encoding='utf-8')
+            self.assertEqual(layout_memory(path), 'standard')
+
+    def test_a_layout_memory_choice_has_the_shape_the_builder_accepts(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'layout.json'
             # An integral float reads as the builder reads it; Infinity and NaN do not.
             for reserved, ok in ((4194304.0, True), (float('inf'), False), (float('nan'), False), (4194304.5, False), (10 ** 400, False),  # Infinity in JavaScript
                                  (2 ** 60 + 1, True)):  # rounds to 2**60, as in JavaScript
@@ -113,7 +167,7 @@ class ExperimentalMemory(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'invalid memory'):
                     read_layout(path)
             path.write_text(json.dumps(layout_document({})), encoding='utf-8')
-            self.assertEqual(read_layout(path, build=True), {})
+            self.assertEqual(read_layout(path), {})
 
 
 if __name__ == '__main__':

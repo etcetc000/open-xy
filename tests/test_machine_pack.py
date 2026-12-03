@@ -65,6 +65,17 @@ class MachinePackTests(unittest.TestCase):
         self.assertEqual(set(manifest), {'format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed', 'build',
                                          'machines', 'objects', 'notices'})
         self.assertEqual(manifest['notices'], 'Custom only')
+        # A heap voice synth's units for the 4 MiB layout go with it; the site's stay with the site.
+        kit['layoutObjects'] = dict(expanded=[dict(name='custom/voice.o', owner='custom', bytes='x', sha256='0' * 64),
+                                              dict(name='site/voice.o', owner='site', bytes='y', sha256='1' * 64)])
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(write(kit, directory)) as archive:
+                manifest = json.loads(archive.read('machines.json'))
+        self.assertEqual(manifest['layoutObjects'], dict(expanded=[kit['layoutObjects']['expanded'][0]]))
+        kit['layoutObjects']['expanded'].pop(0)
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(write(kit, directory)) as archive:
+                self.assertNotIn('layoutObjects', json.loads(archive.read('machines.json')))
 
     def test_archive_size_is_bounded(self):
         kit = self.kit()
@@ -170,6 +181,11 @@ def ci_synth_folder(folder):
                        encoding='utf-8', newline='\n')
 
 
+# The services a machine of any kind may switch on by a feature alone (audio snapshots, a track
+# stage, the device identity), which every site kit lacking them carries (native.VARIANT_SERVICES).
+FEATURE_SERVICES = ['device_identity', 'parameter_receive', 'telemetry', 'track_call', 'track_stage']
+
+
 class KitVariants(unittest.TestCase):
     """The rule the builder swaps a site kit's variants in by (builder/core.mjs variantBuild), as
     tooling.machine_pack.variant_build states it: the same on the shared cases, and a native build of
@@ -198,13 +214,15 @@ class KitVariants(unittest.TestCase):
         directory = Path(temp.name)
         player_folder(directory / 'probeplayer')
         ci_synth_folder(directory / 'probeci')
-        # A site with a synth, an older player and an older kit; pack machines adding each variant.
+        # A site with a synth, an older player and an older kit; pack machines adding each variant,
+        # and synths and an effect switching on the services any kind may by a feature.
         site = [fixture('probesynth'), machine_at(directory / 'probeplayer'), fixture('probekit16')]
         pack = [fixture('probepads'), fixture('probekit23'), fixture('probekit21'), fixture('probekit25'),
-                machine_at(directory / 'probeci')]
+                fixture('probescope'), fixture('probestage'), fixture('probeident'), machine_at(directory / 'probeci')]
         self.assertEqual(native.machine_build(profile, pack[-1]), dict(defines=[], headers=['control_interaction']))
         carried = native.carried_variants(profile, site)
-        self.assertEqual(carried, dict(services=['amp_envelope', 'kit_controls', 'played_pad', 'track_instrument'],
+        self.assertEqual(carried, dict(services=sorted(['amp_envelope', 'kit_controls', 'played_pad', 'track_instrument',
+                                                        *FEATURE_SERVICES]),
                                        defines=[d for d in native.DEFINE_ORDER if d in native.VARIANT_DEFINES], headers=['control_interaction']))
         site_build = native.shared_build(profile, site)
         checked = 0
@@ -216,12 +234,15 @@ class KitVariants(unittest.TestCase):
                 result = machine_pack.variant_build(site_build, carried, needs)
                 self.assertEqual(result, dict(target=native.shared_build(profile, union)), [m.id for m in chosen])
                 checked += 1
-        self.assertEqual(checked, 32)
-        # Without them a site carries nothing for them: no kit, no player, a header its machines include.
+        self.assertEqual(checked, 256)
+        # Without them a site carries nothing for them: no kit, no player, a header its machines
+        # include; it carries the feature services it lacks whatever it holds.
         self.assertEqual(native.carried_variants(profile, [fixture('probesynth')]),
-                         dict(services=[], defines=[], headers=['control_interaction']))
+                         dict(services=FEATURE_SERVICES, defines=[], headers=['control_interaction']))
         self.assertEqual(native.carried_variants(profile, [pack[-1], fixture('probekit23')]),
-                         dict(services=[], defines=[native.MODEL_EDIT_DEFINE], headers=[]))
+                         dict(services=FEATURE_SERVICES, defines=[native.MODEL_EDIT_DEFINE], headers=[]))
+        self.assertEqual(native.carried_variants(profile, [fixture('probestagemeter'), fixture('probeident')]),
+                         dict(services=[], defines=[], headers=['control_interaction']))
         # A site whose kit has the drum-kit controls without an amp envelope carries the envelope alone.
         import shutil
         shutil.copytree(FOLDER / 'probekit23', directory / 'probekit23')
@@ -230,9 +251,34 @@ class KitVariants(unittest.TestCase):
         (directory / 'probekit23/definition.json').write_text(json.dumps(definition), encoding='utf-8')
         controls = machine_at(directory / 'probekit23')
         self.assertEqual(native.carried_variants(profile, [controls]),
-                         dict(services=['amp_envelope'], defines=[native.MODEL_EDIT_DEFINE], headers=['control_interaction']))
+                         dict(services=sorted(['amp_envelope', *FEATURE_SERVICES]), defines=[native.MODEL_EDIT_DEFINE],
+                              headers=['control_interaction']))
         amp = dict(kind='drum', services=sorted(active_services(profile, native.service_users([fixture('probekit23')]))),
                    **native.machine_build(profile, fixture('probekit23')))
         site_build = native.shared_build(profile, [controls])
         self.assertEqual(machine_pack.variant_build(site_build, native.carried_variants(profile, [controls]), [amp]),
                          dict(target=native.shared_build(profile, [controls, fixture('probekit23')])))
+
+
+class CarriedFallbacks(unittest.TestCase):
+    """What each carried service brings to a kit's fallbacks (tooling.native.carried_fallbacks): together,
+    for any set of them, the fallbacks of a native build of the site with them (service_fallbacks)."""
+
+    def test_each_service_brings_its_own(self):
+        from itertools import combinations
+        from tooling import native
+        for site, shared in ((set(), False), ({'drums', 'mixer', 'samples'}, False), ({'master_bus', 'sample_studio'}, True)):
+            carried = sorted(set(native.VARIANT_SERVICES) - site)
+            added = native.carried_fallbacks(site, carried, shared)
+            self.assertLessEqual(set(added), set(carried))
+            for count in range(len(carried) + 1):
+                for chosen in combinations(carried, count):
+                    merged = {k: dict(v) for k, v in native.service_fallbacks(site, shared).items()}
+                    for service in chosen:
+                        for absent, entries in added.get(service, {}).items():
+                            merged.setdefault(absent, {}).update(entries)
+                    self.assertEqual(merged, native.service_fallbacks(site | set(chosen), shared), chosen)
+        # A track stage brings the mixer's begin, the device identity the master bus's receiver.
+        added = native.carried_fallbacks(set(), ['device_identity', 'track_stage'])
+        self.assertEqual(added, {'track_stage': {'mixer': {'sdk_mixer_begin': 'kit_absent'}},
+                                 'device_identity': {'master_bus': {'sdk_master_receive': 'kit_absent'}}})

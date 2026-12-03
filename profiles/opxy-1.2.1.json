@@ -3,6 +3,10 @@
   "id": "opxy-1.2.1",
   "firmware_version": "1.2.1+0",
   "cpu": "bf707",
+  "l1_code": [
+    "0x11a00000",
+    "0x11a0c000"
+  ],
   "stock_sha256": "60358afdaa9b58ed40411602f6d5d4e1e3e02553ff2da7e25038e71dd002b52f",
   "stock_bytes": 2373336,
   "stock_catalog_sha256": "36d14444dcc12cac8f33784c4d0e96079cfa0b5042ac9edfe31d34cc9b303ff0",
@@ -125,6 +129,12 @@
   },
   "screen_template_sha256": "d71b110ac905c1bcfcecc9ad94237aa72fe12c531e651f170bb5a1042547fb16",
   "services": {
+    "checkpoint": [
+      "checkpoint"
+    ],
+    "checkpoint_control": [
+      "checkpointControl"
+    ],
     "samples": [
       "sample",
       "drum",
@@ -139,6 +149,9 @@
     ],
     "extensions": [
       "extension"
+    ],
+    "live_input": [
+      "live_input"
     ],
     "master_filter": [
       "master_filter"
@@ -202,6 +215,27 @@
       "drumline_page",
       "synthShift"
     ],
+    "input_audio": [
+      "inputMonitor",
+      "live_input"
+    ],
+    "input_monitor": [
+      "inputMonitor"
+    ],
+    "motion_runtime": [
+      "motion",
+      "inputMonitor",
+      "live_input"
+    ],
+    "input_overlay": [
+      "inputMonitor",
+      "live_input"
+    ],
+    "aux_menu": [
+      "auxTrack",
+      "inputMonitor",
+      "live_input"
+    ],
     "drumline": [
       "drumline_page"
     ],
@@ -245,6 +279,9 @@
     ],
     "fast_memory": [
       "fast_memory"
+    ],
+    "hot_code": [
+      "hot_code"
     ]
   },
   "patches": [
@@ -1957,14 +1994,18 @@
     },
     {
       "kind": "hook",
-      "name": "Shift + M1 on an aux track opens the machine chooser",
+      "name": "Aux Shift + M1: machine chooser or input monitoring preference",
       "address": "0x8c08f6ec",
       "file_offset": "0xc6928",
       "length": 8,
       "before": "01e8000008601000",
       "symbol": "sdk_aux_shift_m1_hook",
+      "symbols": {
+        "input_overlay": "sdk_aux_shift_m1_hook",
+        "aux": "sdk_aux_shift_m1_hook"
+      },
       "call": true,
-      "service": "aux"
+      "service": "aux_menu"
     },
     {
       "kind": "hook",
@@ -2109,7 +2150,8 @@
       "call": true,
       "service": "extensions",
       "events": [
-        "context"
+        "context",
+        "motion"
       ]
     },
     {
@@ -2292,8 +2334,12 @@
       "length": 8,
       "before": "0dda0a8434050000",
       "symbol": "sdk_aux_turn_hook",
+      "symbols": {
+        "input_overlay": "sdk_aux_turn_hook",
+        "aux": "sdk_aux_turn_hook"
+      },
       "call": true,
-      "service": "aux"
+      "service": "aux_menu"
     },
     {
       "kind": "hook",
@@ -2690,6 +2736,28 @@
       "symbol": "sdk_lock_step",
       "call": true,
       "service": "drum_locks"
+    },
+    {
+      "kind": "hook",
+      "name": "External audio: process all 64 input frames before mixing",
+      "address": "0x8d50fff4",
+      "file_offset": "0x147250",
+      "length": 8,
+      "before": "03c800180b930099",
+      "symbol": "sdk_input_monitor_audio_hook",
+      "call": true,
+      "service": "input_audio"
+    },
+    {
+      "kind": "hook",
+      "name": "External audio: finish the input block even when stock skips rendering",
+      "address": "0x8d51011e",
+      "file_offset": "0x14737a",
+      "length": 8,
+      "before": "a66ca30501e80000",
+      "symbol": "sdk_live_input_exit",
+      "call": false,
+      "service": "live_input"
     },
     {
       "kind": "hook",
@@ -5148,5 +5216,51 @@
     "stock_audio_tempo": "0x84c69824",
     "stock_fx1_bus": "0x84caa140",
     "stock_fx2_bus": "0x84caa340"
+  },
+  "hot_code": {
+    "group": "stock Drumline synthesis (render, switch, 10 routines)",
+    "slot": [
+      "0x11a04748",
+      "0x11a07748"
+    ],
+    "method_slot": "0x8404ce48",
+    "method_entry": "0x11a06d28",
+    "jump_table": "0x8404cec0",
+    "jump_entries": [
+      "0x11a07690",
+      "0x11a076a0",
+      "0x11a076b0",
+      "0x11a076c0",
+      "0x11a076d0",
+      "0x11a076e8",
+      "0x11a07700",
+      "0x11a07710",
+      "0x11a07690",
+      "0x11a07728",
+      "0x11a07738"
+    ],
+    "near_calls": {
+      "0x11a05aa0": "0x11a077b2",
+      "0x11a05c10": "0x11a07748",
+      "0x11a060ca": "0x11a07748"
+    },
+    "near_targets": [
+      "0x11a077b2",
+      "0x11a07748"
+    ],
+    "stock_code": [
+      [
+        "0x8c03d000",
+        "0x8c0d0380"
+      ],
+      [
+        "0x8d4d0380",
+        "0x8d6036b0"
+      ],
+      [
+        "0x8fed0000",
+        "0x8fed8db0"
+      ]
+    ]
   }
 }

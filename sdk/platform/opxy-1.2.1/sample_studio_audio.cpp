@@ -7,6 +7,7 @@
 using opxy::i32;
 using opxy::u32;
 using opxy::platform::stock;
+using opxy::platform::stock_whole;
 using opxy::platform::word;
 namespace studio = opxy::studio;
 
@@ -95,7 +96,7 @@ u32 sdk_studio_receive(u32 id, i32 value) {
 }
 #else
 void sdk_master_process(void* object, i32* left, i32* right) {
-    stock<void(void*, i32*, i32*)>(0x11a02c10)(object, left, right);   // stock's master EQ, as before
+    stock_whole<void(void*, i32*, i32*), 0x11a02c10>()(object, left, right);   // stock's master EQ, as before
     if (const studio::Player* p = player()) p->master(left, right);
 }
 void sdk_master_receive(u32 base, u32 id, i32 value) {

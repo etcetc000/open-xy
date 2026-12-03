@@ -52,7 +52,7 @@ IGNORED = shutil.ignore_patterns('.git', 'node_modules', 'local', 'tests', 'docs
 # The CPU capabilities, in the order extensions/cpu names them; idle, deprecated, is no longer in it
 # (docs/cpu-capabilities.md#idle) but its code is still the SDK's.
 CPU_CAPABILITIES = ('boot_log_fix', 'idle', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                    'fast_helpers', 'fast_memory')
+                    'fast_helpers', 'hot_code', 'fast_memory')
 
 
 def cpu_capabilities(root):
@@ -86,6 +86,8 @@ def without_capabilities(root, target):
     profile['patches'] = [p for p in profile['patches'] if p.get('service') not in names]
     for name in names:
         del profile['services'][name]
+    if 'hot_code' in names:
+        del profile['hot_code']   # its firmware facts (tooling/hot_code.py Facts)
     if 'fast_memory' in names:
         # Its blocks. The data symbols stay: every build defines them, at stock's addresses without it
         # (tooling/data_moves.py).
