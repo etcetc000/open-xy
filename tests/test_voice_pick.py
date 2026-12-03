@@ -97,7 +97,8 @@ class VoicePick(unittest.TestCase):
         return result.stdout.splitlines()
 
     def test_every_stream_makes_the_same_calls_and_words_as_the_full_scan(self):
-        # More with OPXY_TEST_VOICE_PICK_SEGMENTS and OPXY_TEST_VOICE_PICK_SEEDS (the PR's proof ran 2,000 x 20).
+        # More with OPXY_TEST_VOICE_PICK_SEGMENTS and OPXY_TEST_VOICE_PICK_SEEDS: the PR's
+        # proof ran 2,000 segments x 20 seeds for each capacity and release case.
         segments = int(os.environ.get('OPXY_TEST_VOICE_PICK_SEGMENTS', '200'))
         seeds = range(1, 1 + int(os.environ.get('OPXY_TEST_VOICE_PICK_SEEDS', '3')))
         stale = 0
