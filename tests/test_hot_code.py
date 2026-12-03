@@ -672,10 +672,14 @@ class Build(unittest.TestCase):
             for p in sites:
                 at = clone + int(p['address'], 16) - MOVE_REGION[0]
                 self.assertEqual(view.read(at, 8).hex(), p['after' if package is both else 'before'], hex(at))
-        # Together, the step places the regions where it places them alone.
+        # Together, the step places the regions where it places them alone; only the move region's bytes (its
+        # sha256 of the build's bytes) differ, by the moves.
         alone, together = (json.loads((p / 'analysis/hot-code.json').read_text(encoding='utf-8'))['report']
                            for p in (hot, both))
-        self.assertEqual(together['regions'], alone['regions'])
+        drop = lambda regions: [{k: v for k, v in r.items() if k != 'sha256'} for r in regions]
+        self.assertEqual(drop(together['regions']), drop(alone['regions']))
+        self.assertEqual([a['sha256'] == b['sha256'] for a, b in zip(alone['regions'], together['regions'])],
+                         [True, False])
 
     def test_with_the_on_chip_loader_fast_memory_each_alone_and_together(self):
         # fast_memory and l2_loader share no stock site and no memory: the moves are in stock's audio code and its

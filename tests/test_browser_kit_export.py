@@ -190,8 +190,8 @@ console.log(JSON.stringify(out));
 
 def has_setting(capability):
     """Whether a capability takes a setting in a settings extension (fast_memory takes none)."""
-    from tooling import extensions
-    return 'setting' in extensions.capabilities()[capability]
+    from tooling.pipeline import document
+    return 'setting' in document(ROOT / 'profiles/extensions.json')['capabilities'][capability]
 
 
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
