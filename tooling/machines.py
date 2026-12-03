@@ -108,7 +108,8 @@ PLAYER_DRAWING_SDK = (1, 26)
 # where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
 # renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
 MACHINE_TITLE_SDK = (1, 32)
-SDK_VERSION = (1, 32)
+# 1.33 lets an active AUX controller offer its registered screen on instrument frames.
+SDK_VERSION = (1, 33)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
