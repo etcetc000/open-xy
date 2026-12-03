@@ -8,6 +8,14 @@ until power-off. Their bookkeeping (16 bytes a voice) and the 256 handles stay i
 module memory. Every other synth, and every synth that declares an older SDK,
 keeps its voices in module memory as before. Both places are DDR cached alike
 (abi-1.2.1.md, "Synth voices").
+
+The builder's experimental 4 MiB layout (profile experimental_memory) takes 2 MiB more
+of the stock heap for module memory, so there every synth keeps its voices in module
+memory, a large pool included: the module's memory check counts them, and a selection
+they do not fit is refused like any other. This module decides placement for both
+layouts; a browser kit carries the units placement shapes, built for the 4 MiB layout
+(native.layout_objects), which the builder links in place of the standard ones
+(builder/core.mjs memoryKit).
 """
 from .definitions import ROOT
 from .formats import require
@@ -33,11 +41,27 @@ def pool_bytes(resources):
     return resources['voiceBytes'] * (min(resources['voiceCapacity'], STOCK_SLOTS) + 1)
 
 
-def on_heap(m):
-    """Whether a synth's voices go to a heap arena: its pool exceeds the static limit and it
-    declares SDK 1.19 or later."""
-    return (m.kind == 'synth' and pool_bytes(m.definition['resources']) > STATIC_VOICE_LIMIT and
-            m.sdk >= VOICE_HEAP_SDK)
+# The module memory layouts a build may use: the standard 2 MiB reservation, and the
+# builder's experimental 4 MiB (builder/core.mjs memoryKit), which only the builder links.
+STANDARD, EXPANDED = 'standard', 'expanded'
+# The generated units of a synth whose text placement shapes (adapters.generate_voice,
+# adapters.generate_registration), by plan step (native.plan).
+PLACED_STEPS = ('voice', 'registration')
+
+
+def on_heap(m, memory=STANDARD):
+    """Whether a synth's voices go to a heap arena: with the standard layout, when its pool
+    exceeds the static limit and it declares SDK 1.19 or later. With the 4 MiB layout,
+    never: its smaller stock heap holds no voices, and its module memory has room."""
+    require(memory in (STANDARD, EXPANDED), 'Unknown memory layout: %s' % memory)
+    return (memory == STANDARD and m.kind == 'synth' and
+            pool_bytes(m.definition['resources']) > STATIC_VOICE_LIMIT and m.sdk >= VOICE_HEAP_SDK)
+
+
+def moves(m):
+    """Whether a synth's voices are placed differently in the two layouts, so that a browser kit
+    carries its PLACED_STEPS built for the 4 MiB layout too."""
+    return on_heap(m, STANDARD) != on_heap(m, EXPANDED)
 
 
 def arena_bytes(m):
@@ -56,9 +80,9 @@ def check_budget(machines):
             % (', '.join(m.id for m in heap), voices, VOICE_HEAP_LIMIT))
 
 
-def placement(m):
-    """voice.cpp.in's storage placeholders: the static text, or a heap arena's."""
-    if not on_heap(m):
+def placement(m, memory=STANDARD):
+    """voice.cpp.in's storage placeholders for a layout: the static text, or a heap arena's."""
+    if not on_heap(m, memory):
         return dict(SLOT_VOICE='Voice voice; ', VOICE_ARENA='', VOICE_START_GUARD='',
                     VOICE_OF_SLOT='slot.voice', VOICE_OF_HELD='slot->voice')
     arena = ARENA_TEMPLATE.read_text(encoding='utf-8')

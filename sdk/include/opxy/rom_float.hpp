@@ -1,6 +1,6 @@
 #pragma once
 
-// ROM float's maths functions (SDK 1.32, docs/api.md#rom-float). A machine that includes
+// ROM float's maths functions (SDK 1.36, docs/api.md#rom-float). A machine that includes
 // this header must declare "romFloat": 1 in definition.json's resources: only then does its
 // build link sqrtf, sinf, logf and log10f, which run in the chip's boot ROM on the device
 // (sdk/platform/blackfin/rom_float.s). Declaring it means all of the machine's own float

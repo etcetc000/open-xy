@@ -66,6 +66,17 @@ class MachinePackTests(unittest.TestCase):
         self.assertEqual(set(manifest), {'format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed', 'build',
                                          'machines', 'objects', 'notices'})
         self.assertEqual(manifest['notices'], 'Custom only')
+        # A heap voice synth's units for the 4 MiB layout go with it; the site's stay with the site.
+        kit['layoutObjects'] = dict(expanded=[dict(name='custom/voice.o', owner='custom', bytes='x', sha256='0' * 64),
+                                              dict(name='site/voice.o', owner='site', bytes='y', sha256='1' * 64)])
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(write(kit, directory)) as archive:
+                manifest = json.loads(archive.read('machines.json'))
+        self.assertEqual(manifest['layoutObjects'], dict(expanded=[kit['layoutObjects']['expanded'][0]]))
+        kit['layoutObjects']['expanded'].pop(0)
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(write(kit, directory)) as archive:
+                self.assertNotIn('layoutObjects', json.loads(archive.read('machines.json')))
 
     def test_archive_size_is_bounded(self):
         kit = self.kit()

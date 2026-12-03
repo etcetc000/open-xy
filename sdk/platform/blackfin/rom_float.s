@@ -1,4 +1,4 @@
-/* ROM float (SDK 1.32, docs/api.md#rom-float): the entries a machine declaring
+/* ROM float (SDK 1.36, docs/api.md#rom-float): the entries a machine declaring
  * "romFloat": 1 calls for its single-precision float operations and maths
  * functions. The build renames that machine's own references to them
  * (tooling/rom_float.py); no other machine's code is changed, and a build

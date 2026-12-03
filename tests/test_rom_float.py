@@ -1,4 +1,4 @@
-"""ROM float (SDK 1.32, docs/api.md#rom-float): a machine declaring resources.romFloat has its own
+"""ROM float (SDK 1.36, docs/api.md#rom-float): a machine declaring resources.romFloat has its own
 single-precision float operations and maths functions served by the chip's boot ROM.
 
 The build renames the references in that machine's objects to the entries of rom_float.s, which
@@ -62,7 +62,7 @@ class Declaration(unittest.TestCase):
         self.assertGreaterEqual(SDK_VERSION, ROM_FLOAT_SDK)
         for path in (rom_float.SOURCE, 'tooling/rom_float.py', 'sdk/include/opxy/rom_float.hpp',
                      preview.FLOAT_MATHS):
-            self.assertIn('SDK 1.32', (ROOT / path).read_text(encoding='utf-8'), path)
+            self.assertIn('SDK 1.36', (ROOT / path).read_text(encoding='utf-8'), path)
 
     def test_every_kind_may_declare_it_as_0_or_1(self):
         for name, kind in (('probesynth', 'synth'), ('probekit21', 'drum'), ('probefx', 'effect'),
@@ -100,7 +100,7 @@ class Declaration(unittest.TestCase):
 
     def test_any_kind_uses_the_service_and_0_is_not_declaring_it(self):
         with tempfile.TemporaryDirectory() as directory:
-            m = machine_at(copy_fixture(directory, 'probefx', sdk='1.32'))
+            m = machine_at(copy_fixture(directory, 'probefx', sdk='1.36'))
             self.assertEqual(m.kind, 'effect')
             self.assertIn('romFloat', native.service_users([m]))
         with tempfile.TemporaryDirectory() as directory:
@@ -392,7 +392,7 @@ process.stdout.write(JSON.stringify(selections.map(selection => {
             self.assertIn('___mulsf3', mixed)
 
     def test_declaring_0_builds_the_same_objects_as_no_key(self):
-        """probesynth at SDK 1.32 with "romFloat": 0 and without the key: the same objects."""
+        """probesynth at SDK 1.36 with "romFloat": 0 and without the key: the same objects."""
         with tempfile.TemporaryDirectory(prefix='links-rom-float-0-') as folder:
             built = {}
             for key in (None, 0):

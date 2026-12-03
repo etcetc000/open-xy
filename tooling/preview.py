@@ -34,7 +34,7 @@ PLAYER_EXPORTS = tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display
 # A drum kit's keys and names (adapters.DRUM_KEYS), which the builder reads.
 DRUM_EXPORTS = ('opxy_drum_defaults', 'opxy_drum_model_name', 'opxy_drum_label', 'opxy_drum_count')
 MANIFEST_LIMIT = 65536
-# The maths functions of a romFloat machine (SDK 1.32), which run in the chip's boot ROM on the
+# The maths functions of a romFloat machine (SDK 1.36), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).
 FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
