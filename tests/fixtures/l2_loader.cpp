@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iterator>
 #include <map>
 #include <vector>
 #include "l2_loader.hpp"
@@ -43,9 +42,10 @@ struct Memory {
     struct Region { u32 start; std::vector<u16> half; };
     std::vector<Region> regions;
     std::map<u32, u16> other;
-    Memory() {
+    // The arena ranges first (Dirty uses only those).
+    explicit Memory(u32 count = 4) {
         const u32 spans[][2] = {{0x08025000, 0xfc00}, {0x08040000, 0x40000}, {0x8d100000, 0x200000}, {0x8d300000, 0x1000}};
-        for (auto& r : spans) regions.push_back({r[0], std::vector<u16>(r[1] / 2, 0)});
+        for (u32 r = 0; r < count; ++r) regions.push_back({spans[r][0], std::vector<u16>(spans[r][1] / 2, 0)});
     }
     u16& operator[](u32 a) {
         for (auto& r : regions)
@@ -75,7 +75,7 @@ bool in_range(u32 a, u32 bytes) {
 bool in_arena(u32 a) { return in_range(a, 1); }
 // Arena halfwords written and not yet flushed: a flag per halfword of the arena ranges, and how many are set.
 struct Dirty {
-    Memory flags;   // reused for its layout: nonzero = dirty
+    Memory flags{2};   // the two arena ranges' layout: nonzero = dirty
     u32 count = 0;
     bool empty() const { return count == 0; }
     void mark(u32 a) { u16& f = flags[a]; if (!f) { f = 1; ++count; } }
@@ -171,6 +171,7 @@ void invariants() {
 }
 
 void build(u32 count) {
+    expected.clear();   // expected_from builds each blob's table again from the new blobs
     blobs.assign(count, ll::Blob());
     segs.assign(count, {}); ents.assign(count, {}); pats.assign(count, {});
     u32 ddr = kDdr;

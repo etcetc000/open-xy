@@ -1,6 +1,7 @@
 import argparse
 import ast
 import tempfile
+import time
 from pathlib import Path
 import unittest
 
@@ -77,14 +78,20 @@ class ParallelSuiteTests(unittest.TestCase):
         'test_fail.py': 'import unittest\nclass T(unittest.TestCase):\n'
                         '    def test_a(self): self.fail("the failing check")\n',
         'test_broken.py': 'import missing_module_for_the_test\n',
+        'test_crash.py': 'import os, unittest\nclass T(unittest.TestCase):\n    def test_a(self): os._exit(3)\n',
+        'test_hang.py': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self): time.sleep(60)\n',
+        # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
+        'test_a_sets.py': 'import os\nos.environ["OPXY_CHECKS_PROBE"] = "set at import"\n',
+        'test_b_reads.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
+                           '    def test_a(self): self.assertEqual(os.environ.get("OPXY_CHECKS_PROBE"), "set at import")\n',
     }
 
-    def suite(self, *names):
+    def suite(self, *names, **options):
         with tempfile.TemporaryDirectory() as temp:
             for name in names:
                 (Path(temp) / name).write_text(self.MODULES[name], encoding='utf-8')
             with patch('builtins.print') as printed:
-                result = parallel_suite(temp, 2)
+                result = parallel_suite(temp, 2, **options)
         return result, ' '.join(str(arg) for call in printed.call_args_list for arg in call.args)
 
     def test_counts_and_skips_are_the_modules_together(self):
@@ -99,7 +106,26 @@ class ParallelSuiteTests(unittest.TestCase):
                 self.assertIn(name, out)
                 self.assertIn(text, out)
 
+    def test_a_crash_fails_only_its_module(self):
+        (ok, run, _skipped), out = self.suite('test_pass.py', 'test_skip.py', 'test_crash.py')
+        self.assertFalse(ok)
+        self.assertEqual(run, 3)  # the other modules still ran and passed
+        self.assertIn('test_crash.py: its worker process died', out)
+        self.assertIn('FAILED: test_crash.py', out)
+
+    def test_a_module_running_past_the_timeout_fails_and_its_worker_is_stopped(self):
+        began = time.monotonic()
+        (ok, run, _skipped), out = self.suite('test_pass.py', 'test_hang.py', timeout=5)
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertFalse(ok)
+        self.assertEqual(run, 2)
+        self.assertIn('test_hang.py: still running or not started when the suite stopped after 5s', out)
+
+    def test_every_worker_imports_every_module_first(self):
+        (ok, _run, _skipped), out = self.suite('test_a_sets.py', 'test_b_reads.py')
+        self.assertTrue(ok, out)
+
     def test_require_all_still_rejects_a_skip(self):
-        with patch('tooling.checks.parallel_suite', return_value=(True, 3, 1)):
+        with patch('tooling.checks.parallel_suite', return_value=(True, 3, 1)), patch('builtins.print'):
             self.assertEqual(run_suite(require_all=True, jobs=2), 1)
             self.assertEqual(run_suite(require_all=False, jobs=2), 0)
