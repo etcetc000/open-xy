@@ -45,11 +45,13 @@ std::vector<std::vector<ll::Entry>> ents;
 std::vector<std::vector<ll::Patch>> pats;
 ll::State s;
 ll::Table* table;
-u32 writes_outside = 0, early_writes = 0;
+u32 writes_outside = 0, early_writes = 0, refused_writes = 0;
 
+// The second range is arena only while the loader has it marked usable (State::wide 1); refused (2), any write or
+// blob there is outside the arena.
 bool in_range(u32 a, u32 bytes) {
 #ifdef OPXY_L2_WIDE
-    if (a >= kA1 && a + bytes <= kA1 + kA1n) return true;
+    if (s.wide == 1 && a >= kA1 && a + bytes <= kA1 + kA1n) return true;
 #endif
     return a >= kA0 && a + bytes <= kA0 + kA0n;
 }
@@ -57,6 +59,9 @@ bool in_arena(u32 a) { return in_range(a, 1); }
 std::map<u32, bool> dirty;            // arena halfwords written and not yet flushed
 u32 unflushed_stores = 0, flush_misaligned = 0;
 void check_write(u32 a) {
+#ifdef OPXY_L2_WIDE
+    if (s.wide != 1 && a >= kA1 && a < kA1 + kA1n) ++refused_writes;
+#endif
     if (!in_arena(a)) { ++writes_outside; return; }
     dirty[a] = true;
     for (u32 i = 0; i < blobs.size(); ++i)
@@ -113,6 +118,7 @@ void invariants() {
         for (u32 h = 0; h < b.bytes / 2; ++h)
             if (known[h]) require(mem[a + 2 * h] == expect[h], "a loaded blob's bytes differ");
     }
+    require(refused_writes == 0, "a write into the second range while it is refused");
     require(writes_outside == 0, "a write outside the arena");
     require(early_writes == 0, "a write into a blob's space before two flips");
     require(unflushed_stores == 0, "a vtable word named the arena before every written line was flushed");
@@ -198,7 +204,9 @@ int main() {
     // Slots and classes: instrument numbers 40..51 on tracks 0-7, effect numbers 72..79 on tracks 14 and 15.
     const u32 tracks[ll::kSlots] = {0, 1, 2, 3, 4, 5, 6, 7, 14, 15};
     u32 loads_before = 0, changes = 0;
-    for (u32 round = 0; round < 3000; ++round) {
+    // Random project loads and track changes, with jobs sometimes stopping part-way.
+    auto pressure = [&](u32 rounds) {
+    for (u32 round = 0; round < rounds; ++round) {
         const u32 burst = next() % 7 == 0 ? 1 + next() % 10 : 1;   // a project load changes many slots at once
         for (u32 b = 0; b < burst; ++b) {
             const u32 slot = next() % ll::kSlots;
@@ -226,6 +234,8 @@ int main() {
         job();
         require(s.count.loads == loads_before, "re-selecting the same machines loaded again");
     }
+    };
+    pressure(3000);
     std::printf("ok %u changes, %u loads, %u evictions, %u misses (%u too big, %u fragmented)\n", changes,
                 s.count.loads, s.count.evictions, s.count.misses, s.count.too_big, s.count.fragmented);
 #ifdef OPXY_L2_WIDE
@@ -233,6 +243,16 @@ int main() {
     // missed, whatever the projects select (the rest of this test needs a full arena: it runs without l2_wide).
     require(s.count.evictions == 0 && s.count.misses == 0 && s.count.loads == count, "a wide arena evicted or missed");
     std::printf("wide ok: %u machines loaded once, nothing evicted\n", count);
+    // Refused (State::wide 2, as wide_check leaves it on a part without banks 2 and 3): the same pressure works in the
+    // first range alone, so machines are evicted and missed, and nothing is ever placed or written in the second
+    // range (in_range and check_write treat it as outside the arena then; invariants after every step).
+    reset();
+    s.wide = 2;
+    pressure(3000);
+    require(s.count.evictions > 0 && s.count.misses > 0, "the refused case did not fill the first range");
+    for (u32 i = 0; i < blobs.size(); ++i) require(!s.at[i] || s.at[i] < kA1, "a blob in the refused second range");
+    std::printf("wide refused ok: %u loads, %u evictions, %u misses, none in the second range\n", s.count.loads,
+                s.count.evictions, s.count.misses);
     return 0;
 #endif
     require(s.count.evictions > 0 && s.count.misses > 0 && s.count.too_big > 0, "the scenario did not overflow");

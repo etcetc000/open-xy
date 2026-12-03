@@ -264,7 +264,10 @@ class BrowserKitExport(unittest.TestCase):
         # A kit without audio snapshots carries the transport's stock calls too, so a machine pack's
         # addresses equal its site's whatever either's catalog holds.
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
-        self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
+        # A post-link step (hot_code) is sdk.py's own: the kit carries the rest, and refuses the step at 1.
+        from tooling.extensions import step_capabilities
+        carried = [c for c in declared if c not in step_capabilities()]
+        self.assertEqual((entry['capabilities'], entry['origin']), (carried, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
                                 ('idle', 'block_trims', 'output_slack')),
                          ['block_trims'] * 2 + ['output_slack'] * 4)
@@ -381,6 +384,23 @@ class BrowserKitExport(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
                     self.assertIn('Experimental: 4 MiB experimental memory', result.stdout)
                     self.assertEqual((again / 'module.bin').read_bytes(), module)
+
+    def test_a_heap_synth_at_4_mib_is_the_same_from_sdk_py_build_and_the_builder(self):
+        # A synth whose voices standard memory keeps in the stock heap: sdk.py build --memory expanded keeps
+        # them in module memory with the units the kit carries for the builder's 4 MiB option (memoryKit),
+        # so both give the same module and OS; standard memory still reserves the heap arena.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        kit_dir = self.export(*machines)
+        standard = self.build(*machines)
+        self.assertIn('heap_voices', json.loads((standard / 'analysis/compile-report.json').read_text(encoding='utf-8')))
+        for profiling in ('on', 'off'):
+            with self.subTest(profiling=profiling):
+                package = self.build(*machines, profiling=profiling, memory='expanded')
+                report = json.loads((package / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+                self.assertNotIn('heap_voices', report)
+                module, firmware = self.link(kit_dir, package, [], {}, profiling, 'expanded')
+                self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())
 
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player
