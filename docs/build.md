@@ -253,7 +253,7 @@ need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
-A passing run on a clean checkout records its commit, stock files and tools in
+A passing run on a clean checkout records its commit, stock files, tools and interpreters in
 `local/checks/native-suite.json`. `sdk.py kit` (and so `sdk.py release`) checks
 the package it has just built with `--fresh-package`: it skips the independent
 rebuild, since the package was built from the same sources moments before, and

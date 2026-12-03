@@ -1,8 +1,10 @@
 """Contributor checks. Public mode needs no firmware and never uses private fixtures."""
 import argparse
 import json
+import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import unittest
@@ -47,6 +49,27 @@ def fixture_environment(options, inherited):
     return env, True
 
 
+def folder_fingerprint(folder):
+    """Every file's path, size and modification time under a tools folder: a refetched bundle differs."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in Path(folder).resolve().rglob('*') if p.is_file()):
+        status = path.stat()
+        digest.update(f'{path.as_posix()}\0{status.st_size}\0{status.st_mtime_ns}\n'.encode('utf-8'))
+    return digest.hexdigest()
+
+
+def tool_version(*command):
+    """A host tool's resolved path and --version output, or None when it does not run."""
+    executable = shutil.which(command[0])
+    if not executable:
+        return None
+    try:
+        result = subprocess.run([executable, *command[1:]], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return [str(Path(executable).resolve()), result.stdout.strip()]
+
+
 def suite_record(options):
     """What a native suite's result depends on, or None when the checkout has local changes."""
     def git(*arguments):
@@ -60,8 +83,9 @@ def suite_record(options):
     return dict(commit=commit,
                 stock_os=sha(read(Path(options.stock_os))),
                 stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                toolchain=str(Path(options.toolchain).resolve()), compiler=str(Path(options.compiler).resolve()),
-                host_cxx=options.host_cxx)
+                toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
+                host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
+                python=[sys.executable, sys.version])
 
 
 def passed_before(record):
@@ -87,10 +111,10 @@ def main(argv=None):
         parser.add_argument('--' + name.replace('_', '-'), type=Path)
     parser.add_argument('--compiler', type=Path)
     parser.add_argument('--host-cxx', default='g++')
-    parser.add_argument('--fresh-package', action='store_true',
-                        help='the package was just built from this checkout (sdk.py kit): skip the independent '
-                             'rebuild, and if the native suite passed on this clean commit with the same stock '
-                             'files and tools, run only the package tests')
+    # Internal to sdk.py kit, whose package was just built from this checkout: skip the independent
+    # rebuild, and if the native suite passed on this clean commit with the same inputs, run only the
+    # package tests (docs/build.md#release-verification).
+    parser.add_argument('--fresh-package', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     try:
         if any(getattr(args, key) for key in FIXTURES):  # tools default to the fetched toolchain
