@@ -119,17 +119,27 @@ class OffUnlessSetToOne(unittest.TestCase):
             with self.subTest(capabilities=capabilities, settings=settings):
                 profile, machines, _defs = self.configure(capabilities, settings)
                 self.assertFalse(native.hot_code_on(machines, profile))
+                self.assertFalse(native.hot_code_offered(machines, profile))
                 self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
                                  (b'linked', {}))
 
     def test_on_at_1_with_its_plan_and_never_one_without_the_other(self):
         profile, machines, _defs = self.configure(['hot_code'], {'hot_code': 1}, PLAN)
         self.assertTrue(native.hot_code_on(machines, profile))
+        self.assertTrue(native.hot_code_offered(machines, profile))
         self.assertEqual(set(machines.inputs), {'hot_code'})
         self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
         with self.assertRaisesRegex(ValueError, "needs the collection's hot-code plan"):
             self.configure(['hot_code'], {'hot_code': 1})
-        for capabilities, settings in ((['hot_code'], {'hot_code': 0}), (['load_governor'], None), ([], None)):
+        # A plan with the capability selected at 0 offers it: compiled for it, the step not run.
+        for settings in (None, {'hot_code': 0}):
+            with self.subTest(settings=settings):
+                profile, machines, _defs = self.configure(['hot_code'], settings, PLAN)
+                self.assertTrue(native.hot_code_offered(machines, profile))
+                self.assertFalse(native.hot_code_on(machines, profile))
+                self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
+                                 (b'linked', {}))
+        for capabilities, settings in ((['load_governor'], None), ([], None)):
             with self.subTest(capabilities=capabilities), self.assertRaisesRegex(ValueError, 'a plan needs'):
                 self.configure(capabilities, settings, PLAN)
 
@@ -157,6 +167,13 @@ class BrowserKit(unittest.TestCase):
         on = extension_at(settings_extension(self, ['hot_code', 'block_trims'], {'hot_code': 1}))
         with self.assertRaisesRegex(ValueError, 'the builder does not have yet.*hot_code'):
             browser_kit.refuse_adapter_capabilities([on])
+
+    def test_a_kit_refuses_a_collection_offering_it(self):
+        profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'], None, PLAN)))
+        with self.assertRaisesRegex(ValueError, 'names a hot-code plan'):
+            browser_kit.refuse_hot_code_plan(profile, machines)
+        profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'])))
+        browser_kit.refuse_hot_code_plan(profile, machines)
 
 
 class Placement(unittest.TestCase):
@@ -446,6 +463,26 @@ class Build(unittest.TestCase):
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=1800)
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
+
+    def compile(self, settings, plan):
+        out = Path(tempfile.mkdtemp(prefix='hot-code-compile-')) / 'module'
+        self.addCleanup(shutil.rmtree, out.parent, ignore_errors=True)
+        path = collection_file(self, ['load_governor', 'hot_code'], settings, plan, self.machines, self.extensions)
+        command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(toolchain() / 'bin'),
+                   '--compiler', str(toolchain()), '--collection', str(path), '--out', str(out)]
+        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+        return {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob('*.o')}
+
+    def test_a_collection_offering_it_compiles_one_set_of_objects_for_0_and_1(self):
+        # A collection that names a plan compiles for hot_code at 0 as at 1 (native.hot_code_offered): one set of
+        # objects, so a kit of it serves both settings. Only the link and the step differ.
+        plan = smoother_plan(stock_os().read_bytes())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            at0, at1 = pool.map(lambda s: self.compile(s, plan), ({'hot_code': 0}, {'hot_code': 1}))
+        self.assertGreater(len(at0), 20)
+        self.assertEqual(sorted(at0), sorted(at1))
+        self.assertEqual([n for n in at0 if at0[n] != at1[n]], [])
 
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))

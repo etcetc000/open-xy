@@ -58,7 +58,7 @@ public:
     }
     void batch(u8 value) { object_[0x172] = value; }
     void send(const Packet& p) {
-        // Stock's packet sender, in stock's L1 code: loaded whole in a hot_code build (stock.hpp stock_whole); every
+        // Stock's packet sender, in stock's L1 code: loaded whole in a collection offering hot_code (stock.hpp stock_whole); every
         // other build compiles this unit as before.
 #if defined(OPXY_HOT_CODE)
         typedef void Sender(u32, u32, const u8*, u32, u32, u32, u32);

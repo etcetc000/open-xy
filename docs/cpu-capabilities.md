@@ -517,7 +517,14 @@ figures: `python tests/sim_cycles.py`.
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
 (`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
 extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
-collection file. At 1 without a plan, or with a plan at 0, the build stops.
+collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
+
+A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
+`OPXY_HOT_CODE` and every machine C++ unit with `-ffunction-sections`, at 0 as at 1, so one set of objects serves
+both settings (`tests/test_hot_code.py` compiles both and compares every object). Only the relink that places audio
+code and the step run at 1. Its image at 0 therefore differs from the one without the capability (whole loads in
+place of halves, one function per section); a collection without a plan compiles exactly as without it. A browser
+kit does not carry an offering collection yet (`sdk.py kit` refuses one).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
 - moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
@@ -527,7 +534,8 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   whatever the project. The DDR original stays as it is but for an 8-byte jump to the copy at its entry, so every
   caller, hook return and table works unchanged. In a copy, a PC-relative call or jump that leaves the region goes
   through an 8-byte absolute bridge (or straight to another copy);
-- links each machine's audio code first: every machine C++ unit compiles with `-ffunction-sections`, and the module
+- links each machine's audio code first: every machine C++ unit compiles with `-ffunction-sections` (in an offering
+  collection, at 0 too), and the module
   is linked again with the code its audio entries reach by direct calls (each machine's render, an effect's
   process, a player's audio calls, and what they call directly, SDK and arithmetic helpers included) ahead of all
   other code, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a
@@ -554,7 +562,7 @@ Checks, each of which stops the build (`tooling/hot_code.py`, `tooling/l1_decode
   immediate load that decoding its module function reaches, pointed at the render's new place;
 - the module never builds an address in stock's L1 code from halves: no halfword pair of the module reservation
   (code, operands, data, stored records and fills) reads as a high-half load of that page, nor as a 16-bit load
-  that a shift makes into an address of the slot. In a build with it at 1, every SDK unit compiles with
+  that a shift makes into an address of the slot. In a collection offering it, every SDK unit compiles with
   `OPXY_HOT_CODE` (`-DOPXY_HOT_CODE=1`, and `--defsym` for assembly), under which SDK code loads every stock L1
   address whole (`stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
   `tests/test_stock_l1_sources.py`), as stock does, so the scan reads each one exactly. A machine that loads one in
@@ -568,9 +576,9 @@ byte (`analysis/hot-code-plan.json`), and the pinned plan, report and verificati
 `sdk.py verify` rebuilds from the package's copy of the plan, so the collection's file may move or change after
 the build. `sdk.py settings show` does not read it from an image (as `fast_helpers`).
 
-Off (setting 0, or not selected): no step runs, every unit compiles as without it (no `OPXY_HOT_CODE`: stock L1
-addresses are built as before, in halves), the module links with the reviewed script, and the image is byte for
-byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
+Off (not selected, or at 0 in a collection without a plan): no step runs, every unit compiles as without it (no
+`OPXY_HOT_CODE`: stock L1 addresses are built as before, in halves), the module links with the reviewed script, and
+the image is byte for byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
 builds them; `tests/test_stock_l1_loads.py` compiles every fixed SDK unit both ways).
 
 What it saves: code-cache misses of the copied stock code, which then runs from L1 code memory, and of the audio
@@ -600,5 +608,5 @@ checks, and with the Blackfin tools and a stock OS a fixture build with a Drumli
 and on: without it byte-identical to the branch's base tree, off byte-identical to without it, on placing a
 one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
 pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
-gone), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
+gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`.

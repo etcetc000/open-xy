@@ -10,8 +10,8 @@ typedef __UINTPTR_TYPE__ Address;
 // A stock object or function at an absolute address; functions use the C ABI.
 template <class T> T* at(Address address) { return reinterpret_cast<T*>(address); }
 template <class Function> Function* stock(u32 address) { return at<Function>(address); }
-// A stock function in L1 code memory (the profile's l1_code). In a build with the hot_code capability at 1
-// (OPXY_HOT_CODE, docs/cpu-capabilities.md#hot_code) its address is loaded whole: on the device one 64-bit
+// A stock function in L1 code memory (the profile's l1_code). In a build of a collection offering hot_code (it
+// names a plan, at 0 or 1: OPXY_HOT_CODE, docs/cpu-capabilities.md#hot_code) its address is loaded whole: one 64-bit
 // immediate load into a pointer register, as stock's own code reaches L1. The compiler builds most constant
 // addresses from two 16-bit halves (Pn.H, Pn.L, often apart), and one whose low 13 or more bits are zero from a
 // 16-bit immediate and a shift; loaded whole, every reference to stock L1 in the image is one instruction that

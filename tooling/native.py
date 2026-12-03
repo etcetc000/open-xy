@@ -128,8 +128,17 @@ PLAIN_SOURCES = {'divide': RUNTIME_ASM, 'memory': RUNTIME_CXX}
 def hot_code_on(machines, profile):
     """Whether a build runs the hot_code step and places its audio code (docs/cpu-capabilities.md#hot_code):
     an extension selects the capability with its setting at 1. At 0 (the default) nothing of it runs."""
+    return hot_code_offered(machines, profile) and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+
+
+def hot_code_offered(machines, profile):
+    """Whether a collection offers hot_code: an extension selects the capability (at 0 or 1) and the collection
+    names its plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM,
+    -ffunction-sections for machines' own units), at 0 as at 1, so one set of objects serves both settings; only
+    the relink that places audio code and the step after the link run at 1 alone. Every other collection compiles
+    as without the capability."""
     return (hot_code.SERVICE in active_services(profile, service_users(machines)) and
-            build_settings(machines).get(hot_code.SERVICE, 0) == 1)
+            hot_code.SERVICE in collection_inputs(machines))
 
 
 def sdk_unit_defines(profile, machines):
@@ -210,10 +219,14 @@ def configuration(entries=None, layout=None):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
-    # The hot-code plan rides with hot_code at 1: each only with the other.
-    require(hot_code_on(machines, profile) == (hot_code.SERVICE in machines.inputs),
+    # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
+    # collection then offers it, hot_code_offered).
+    selected = hot_code.SERVICE in active_services(profile, service_users(machines))
+    at_one = selected and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+    require((not at_one or hot_code.SERVICE in machines.inputs) and
+            (selected or hot_code.SERVICE not in machines.inputs),
             'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
-            'plan needs a settings extension that selects hot_code at 1 (docs/cpu-capabilities.md#hot_code)')
+            'plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -315,10 +328,11 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
-# Defined for every SDK unit, C++ and assembly, of a build with hot_code at 1 (hot_code_on): each
-# reference SDK code makes to stock's L1 code is then one whole load (stock.hpp stock_whole, `Pn = imm32`
-# in assembly) that the step reads exactly. Every other build compiles those units as before, so its image
-# is the one without the capability. A browser kit never has it (it refuses hot_code at 1).
+# Defined for every SDK unit, C++ and assembly, of a collection that offers hot_code (hot_code_offered: it
+# names a plan, at 0 or 1): each reference SDK code makes to stock's L1 code is then one whole load
+# (stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
+# setting at 0 and at 1. Every other build compiles those units as before, so its image is the one without
+# the capability.
 HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 
@@ -1146,14 +1160,16 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # OPXY_KIT_CONTROLS, and of a build with a modelEdit kit OPXY_MODEL_EDIT; a machine's
     # own units never do. A machine's own units take its own defines alone (own_unit_defines):
     # a player declaring trackInstrument, Controls.instrument.
-    # hot_code at 1: each machine function in a section of its own, which audio code placement can move, and
-    # every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE). At 0 neither, as without the capability.
+    # A collection offering hot_code (hot_code_offered, at 0 or 1): each machine function in a section of its own,
+    # which audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of
+    # objects for both settings. Placement and the step run at 1 alone. Every other build compiles as without it.
+    offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
-    sections = ('-ffunction-sections',) if placing else ()
-    defines = sdk_unit_defines(profile, machines) + ((HOT_CODE_DEFINE,) if placing else ())
+    sections = ('-ffunction-sections',) if offered else ()
+    defines = sdk_unit_defines(profile, machines) + ((HOT_CODE_DEFINE,) if offered else ())
     sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
                                active_services(profile, service_users(machines)), version, chosen_sources)
-    sdk_asm = HOT_CODE_ASM if placing else ()
+    sdk_asm = HOT_CODE_ASM if offered else ()
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
@@ -1264,7 +1280,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
 
 def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
     """Compile or assemble one SDK unit into `obj` as sdk_unit_source says (`assembler_flags`: an assembly
-    unit's, HOT_CODE_ASM in a hot_code build)."""
+    unit's, HOT_CODE_ASM in a collection offering hot_code)."""
     if how[0] == 'as':
         return execute([tools['as'], '-mcpu=bf707', *assembler_flags, '-I', ROOT, '-o', obj, ROOT / how[1]])
     return compile_cxx(gcc['cxx'], tools['as'], how[1], obj, how[2], how[3])

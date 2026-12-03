@@ -14,8 +14,8 @@ each object's allocated sections is read: no high-half immediate load (1110 0001
 immediate is a 64 KiB page of the profile's l1_code. Not covered: units the build generates per collection
 (startup, tables) and machines' own code; an address computed at run time.
 
-The whole forms are a hot_code build's alone: they compile with OPXY_HOT_CODE (native.HOT_CODE_DEFINE, and
-native.HOT_CODE_ASM for assembly), and every other build compiles each unit as before. The second check compiles
+The whole forms belong to collections offering hot_code (naming a plan, at 0 or 1) alone: they compile with
+OPXY_HOT_CODE (native.HOT_CODE_DEFINE, and native.HOT_CODE_ASM for assembly), and every other build compiles each unit as before. The second check compiles
 every fixed unit without it, here and in the tree this branch starts from (`git merge-base HEAD origin/staging`,
 or OPXY_TEST_BASE_REF), and finds the objects byte-identical.
 """
@@ -153,7 +153,7 @@ class StockL1Loads(unittest.TestCase):
                 return name, object_hits(obj, pages)
             with ThreadPoolExecutor(max_workers=8) as pool:
                 found = {name: hits for name, hits in pool.map(build, units) if hits}
-        self.assertEqual(found, {}, 'SDK units of a hot_code build load half of a stock L1 address (load it whole: '
+        self.assertEqual(found, {}, 'SDK units of a collection offering hot_code load half of a stock L1 address (load it whole: '
                                     'stock.hpp stock_whole, or Pn = imm32 in assembly): %s' % found)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')

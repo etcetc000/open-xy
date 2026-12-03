@@ -196,6 +196,14 @@ def refuse_adapter_capabilities(extensions_):
                        'have yet; build with sdk.py build, or set them to 0: ' + ', '.join(steps))
 
 
+def refuse_hot_code_plan(profile, machines):
+    """A collection that names a hot-code plan offers hot_code (native.hot_code_offered): its units compile for it,
+    at 0 as at 1. A kit does not carry that yet; a collection without a plan makes one, with hot_code at 0."""
+    require(not native.hot_code_offered(machines, profile),
+            'This collection names a hot-code plan, which a browser kit cannot carry yet; build with sdk.py build, '
+            'or leave the plan out of the collection')
+
+
 def unit_sources(output, tools, compiler, profile, machines, objects):
     """kit.unitSources: for each unit capability the kit's extensions carry (fast_helpers), each
     value's objects of the units it chooses the source of, which the builder links in place of
@@ -250,6 +258,7 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    refuse_hot_code_plan(profile, machines)
     sources = catalog_sources(machines, personal)
     require(sha(stock_catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
@@ -442,8 +451,9 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     try:
         # Refuse an unreviewed machine before the long build, not after it.
-        machines = native.configuration(native.selected_collection(args))[1]
+        profile, machines, _definitions = native.configuration(native.selected_collection(args))
         refuse_adapter_capabilities(native.extensions_of(machines))
+        refuse_hot_code_plan(profile, machines)
         catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)
     except ValueError as error:

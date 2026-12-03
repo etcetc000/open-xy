@@ -5,7 +5,7 @@
  * processing, interleaved with the skipped timestamp/statistics instructions.
  * Keep these shims linked in both modes so one browser kit supports either.
  * A continuation in stock L1 code is loaded whole (Pn = imm32, one 64-bit
- * load) in a build with the hot_code capability at 1 (OPXY_HOT_CODE, defined
+ * load) in a build of a collection offering hot_code (OPXY_HOT_CODE, defined
  * with --defsym), whose step reads it exactly; in halves in every other build.
  */
 .section .text
