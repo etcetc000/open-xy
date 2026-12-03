@@ -104,6 +104,18 @@ test('machine ZIP adds several selectable machines without changing the base kit
     ['a/voice.o', 'custom/voice.o', 'another/voice.o', 'sdk/memory.o', 'sdk/startup.o']);
 });
 
+test('a machine title names it in the builder: imported, searched and sorted by it', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines.find(m => m.id === 'custom').title = 'Custom Title';
+  const candidate = await importMachinePack(base, pack);
+  assert.equal(candidate.machines.find(m => m.id === 'custom').title, 'Custom Title');
+  const machines = [{id:'zed', name:'zed', kind:'player', description:'', title:'Alpha Player'},
+    {id:'bee', name:'bee', kind:'player', description:''}];
+  assert.deepEqual(browseMachines(machines, {query:'alpha player'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {query:'zed'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {sort:'name'}).map(({m}) => m.id), ['zed', 'bee']);
+});
+
 test('machine packs reject catalog replacement, runtime changes and malformed imported machines atomically', async () => {
   const {base, pack} = await packFixture(), before = structuredClone(base);
   const changes = [
@@ -118,6 +130,7 @@ test('machine packs reject catalog replacement, runtime changes and malformed im
     p => { p.machines[0].icon = '\"/><image href="https://evil.test"/>'; },
     p => { p.machines[0].catalog = ', {"type":"a","default_params":[]}'; },
     p => { p.machines[0].absent = {custom_ready:'kit_absent'}; },
+    p => { p.machines[0].title = ''; }, p => { p.machines[0].title = 'x'.repeat(41); }, p => { p.machines[0].title = 7; },
     p => { p.machines = []; p.objects = []; },
     p => { p.objects[0].bytes = p.objects[1].bytes; },
     p => { p.objects[0].sha256 = '0'.repeat(64); }, p => { p.objects[1].owner = 'custom'; },
