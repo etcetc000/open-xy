@@ -56,10 +56,14 @@ class AudioTransport(unittest.TestCase):
             from tooling.pipeline import config
             profile=config()
             # Exactly two reviewed hooks, applied only when a selected synth uses the transport.
-            hooks=[p for p in profile['patches'] if p.get('service')=='telemetry']
+            # The background service's site is shared with the on-chip loader's tick (service audio_tick): a
+            # build with the transport enters the transport's handler there.
+            hooks=[p for p in profile['patches'] if p.get('service') in ('telemetry','audio_tick')]
             self.assertEqual([(p['address'],p['before']) for p in hooks],
                              [('0x8c0ba4f4','00de4d8d106a0000'),('0x8d5b1af4','f9e3d525')])
             self.assertEqual(profile['services']['telemetry'],['audioTransport'])
+            self.assertEqual(profile['services']['audio_tick'],['audioTransport','l2_loader'])
+            self.assertEqual(hooks[0]['symbols'],{'l2_loader':'sdk_l2_tick_hook','telemetry':'sdk_telemetry_tick'})
             self.assertIn('audioTransport',native.service_users([machine]))
             on=active_services(profile,native.service_users([machine]))
             self.assertIn('telemetry',on)

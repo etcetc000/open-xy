@@ -123,6 +123,24 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(elf_sections(discarded)[5][1][1], 1)
         self.assertEqual(elf_sections(discarded)[5][1][5], 0)
 
+    def test_stripping_drops_only_unplaced_bytes(self):
+        # Code, its relocations, symbols and names stay byte for byte; a non-allocated section
+        # (debug information) keeps its index and name with no contents.
+        for source in (relocated(), object_bytes(['entry'], section='.debug_info', flags=0)):
+            normalized = runtime.normalize_member(source)
+            stripped = runtime.strip_metadata(normalized)
+            self.assertLess(len(stripped), len(normalized))
+            self.assertEqual(runtime.symbols(stripped), runtime.symbols(normalized))
+            self.assertEqual(runtime.strip_metadata(stripped), stripped)
+            for (_a, before), (_b, after) in zip(elf_sections(normalized), elf_sections(stripped), strict=True):
+                self.assertEqual(before[:4] + before[6:], after[:4] + after[6:])
+                kept = before[2] & 2 or before[1] != 1
+                self.assertEqual(after[5], before[5] if kept else 0)
+                if kept and before[1] not in (0, 8):
+                    self.assertEqual(stripped[after[4]:after[4] + after[5]], normalized[before[4]:before[4] + before[5]])
+        debug = runtime.strip_metadata(runtime.normalize_member(object_bytes(['entry'], section='.debug_info', flags=0)))
+        self.assertEqual(elf_sections(debug)[1][1][5], 0)
+
 
 if __name__ == '__main__':
     unittest.main()

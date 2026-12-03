@@ -111,7 +111,9 @@ extends the site's collection whatever the site's catalog holds: machines the
 catalog has added, removed or reordered since the pack was exported do not
 matter. It must come from the site's release and SDK revision. It cannot
 replace existing machines (a machine whose ID the site already has is refused),
-change the SDK runtime or add extensions. It may hold machines of every kind
+change the SDK runtime or add extensions, and it cannot hold a machine declaring
+[`romFloat`](api.md#rom-float) yet (`sdk.py kit --machine-pack` refuses one by
+name). It may hold machines of every kind
 the SDK builds: synths, drum kits, sample engines, effects, note players and
 machines that take over an aux track. Each must use only what the site's own
 SDK objects were built with: the profile services its kind and features switch
@@ -124,21 +126,30 @@ units such as `opxy/control_interaction.hpp`. A machine's own objects depend
 on that machine alone, so a pack machine's link as its author's export built
 them. A site's collection decides the rest, so a pack machine extends only a
 site whose catalog already uses them, or whose kit carries them built in
-(below); otherwise the importer names what is missing.
+(below); otherwise the importer names what is missing. A pack machine's artwork
+and its grayscale variant may each hold up to 128 KiB, as in any build.
 
 A site's kit also carries what a pack machine may add: the track instrument's
 units (for a player declaring `trackInstrument`), on a site linking the players
 service; its SDK objects as built with the `modelEdit` define, and with the
 drum-kit controls and their units, the amp envelope's and a 1.21 kit screen's
-played pad, on a site linking the drums service; and its synth controls as
-built for the last control touched (`opxy/control_interaction.hpp`), with any
-arithmetic runtime members those objects need. When an imported machine needs
+played pad, on a site linking the drums service; its synth controls as
+built for the last control touched (`opxy/control_interaction.hpp`); on any
+site that does not link them, the units of the services a machine switches on
+by a feature alone: a synth's or effect's audio snapshots (`telemetry`), a
+synth's track stage (`track_stage` and `track_call`) and the device identity
+(`device_identity` and `parameter_receive`); and every reviewed arithmetic
+runtime member (the compiler's soft-float and 64-bit helpers) the site's own
+objects do not link, which a build takes only when one of its objects calls
+it. When an imported machine needs
 any of them, the builder links them for every build while the pack is imported,
 as a native build of the site's collection with the pack's machines would: a
 service's units are added, and objects built with a define or a header replace
 the site's. Builds without such a pack link the site's objects, unchanged. The
-carried objects add to the site's download: about 107 KB (53 KB compressed)
-for a catalog of a hundred machines, as measured on the public catalog.
+carried objects add to the site's download: about 280 KB (90 KB compressed)
+for a catalog of a hundred machines, estimated on the public catalog. The
+runtime members are carried without their debug information, which no link
+places, so images are unchanged.
 A machine published to the catalog after the site's release is exported as
 a catalog machine, not a custom one, and cannot be imported. A pack that imports
 replaces the previous one, so export the desired custom machines together; a
@@ -202,15 +213,20 @@ combined selection. After a site release, its author needs to export a matching
 pack. Checks do not certify an author's native code, measure CPU or establish
 device recovery. The format is a single stored `machines.json` entry in ZIP,
 identified as `opxy-machine-pack/2`; use the exporter rather than assembling it
-by hand.
+by hand. A pack with a synth whose voices go to the stock heap also carries
+that synth's voice and registration units for the experimental 4 MiB memory
+(`layoutObjects`, always both), so the site keeps its voices in module memory
+there ([memory and limits](api.md#memory-and-limits)); a pack with only one of
+them is refused.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
-`extension`, `path` is the extension's folder, and there is no `cpu` record
-(extensions run on the controller path, not in audio). Its IDs are unique among
-extensions. Submit one the same way as a machine: a pull request that changes only
-that file. `sdk.py catalog check`, `fetch` and `test` cover both catalogs, and
-`fetch` writes both into the collection.
+`extension`, and `path` is the extension's folder. The `cpu` field belongs to
+the machine catalog. Include hardware timing evidence in the pull request
+for an extension that runs on the audio path. Extension IDs are unique among
+extensions. Submit an entry with a pull request that changes only this file.
+`sdk.py catalog check`, `fetch` and `test` cover both catalogs, and `fetch` writes
+both into the collection.
 
 The builder's machine details panel links to the catalog's maintainer profile,
 repository and source at the pinned release commit. Community machines also
@@ -297,8 +313,9 @@ request that changes `catalog/` or anything published machines build against
 published machine and checks it as its own repository's CI does, and compiles
 the firmware module with all of them on the pinned Windows tools. People choose
 which machines they install, so the catalog doesn't need to fit the module at
-once: when it doesn't, the module links Open-XY's own machines, and each other
-machine must fit beside them.
+once: when it doesn't, the reference module links Open-XY's own machines and
+the catalog's extensions. Each other machine must fit beside the core machines
+with optional extensions off.
 
 Maintainers merge `main` into `staging` after each catalog merge, so both
 branches carry every entry. Merged catalog changes reach the site with the next

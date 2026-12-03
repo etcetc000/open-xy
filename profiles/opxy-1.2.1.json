@@ -3,6 +3,80 @@
   "id": "opxy-1.2.1",
   "firmware_version": "1.2.1+0",
   "cpu": "bf707",
+  "boot_rom": {
+    "chip": "ADSP-BF70x utility ROM, silicon revisions 1.0 and 1.1 (byte-identical images)",
+    "revisions": [
+      "1.0",
+      "1.1"
+    ],
+    "map": "CrossCore Embedded Studio 2.12.1 Blackfin/lib/bf707_rev_<revision>/ADSP-BF707-ROM_LIBCC.h and ADSP-BF707-ROM_LIBDSP.h",
+    "routines": {
+      "__addsf3": {
+        "address": "0x040218e2",
+        "vendor": "___float32_add",
+        "stack_bytes": 8
+      },
+      "__subsf3": {
+        "address": "0x040218e0",
+        "vendor": "___float32_sub",
+        "stack_bytes": 8
+      },
+      "__mulsf3": {
+        "address": "0x04021ac0",
+        "vendor": "___float32_mul",
+        "stack_bytes": 4
+      },
+      "__divsf3": {
+        "address": "0x040219e4",
+        "vendor": "___float32_div",
+        "stack_bytes": 16
+      },
+      "__floatsisf": {
+        "address": "0x04021854",
+        "vendor": "___int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__floatunsisf": {
+        "address": "0x040218a0",
+        "vendor": "___unsigned_int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__fixsfsi": {
+        "address": "0x04020fd8",
+        "vendor": "___float32_to_int32_round_to_zero",
+        "stack_bytes": 0
+      },
+      "__fixunssfsi": {
+        "address": "0x0402101c",
+        "vendor": "___float32_to_unsigned_int32",
+        "stack_bytes": 0
+      },
+      "sqrtf": {
+        "address": "0x0401d7e0",
+        "vendor": "__sqrtf",
+        "stack_bytes": 8
+      },
+      "sinf": {
+        "address": "0x0401cfb8",
+        "vendor": "__sinf",
+        "stack_bytes": 56
+      },
+      "logf": {
+        "address": "0x0401a76c",
+        "vendor": "__logf",
+        "stack_bytes": 52
+      },
+      "log10f": {
+        "address": "0x0401a450",
+        "vendor": "__log10f",
+        "stack_bytes": 52
+      }
+    }
+  },
+  "l1_code": [
+    "0x11a00000",
+    "0x11a0c000"
+  ],
   "stock_sha256": "60358afdaa9b58ed40411602f6d5d4e1e3e02553ff2da7e25038e71dd002b52f",
   "stock_bytes": 2373336,
   "stock_catalog_sha256": "36d14444dcc12cac8f33784c4d0e96079cfa0b5042ac9edfe31d34cc9b303ff0",
@@ -125,6 +199,8 @@
   },
   "screen_template_sha256": "d71b110ac905c1bcfcecc9ad94237aa72fe12c531e651f170bb5a1042547fb16",
   "services": {
+    "checkpoint": ["checkpoint"],
+    "checkpoint_control": ["checkpointControl"],
     "samples": [
       "sample",
       "drum",
@@ -139,6 +215,9 @@
     ],
     "extensions": [
       "extension"
+    ],
+    "live_input": [
+      "live_input"
     ],
     "master_filter": [
       "master_filter"
@@ -202,6 +281,27 @@
       "drumline_page",
       "synthShift"
     ],
+    "input_audio": [
+      "inputMonitor",
+      "live_input"
+    ],
+    "input_monitor": [
+      "inputMonitor"
+    ],
+    "motion_runtime": [
+      "motion",
+      "inputMonitor",
+      "live_input"
+    ],
+    "input_overlay": [
+      "inputMonitor",
+      "live_input"
+    ],
+    "aux_menu": [
+      "auxTrack",
+      "inputMonitor",
+      "live_input"
+    ],
     "drumline": [
       "drumline_page"
     ],
@@ -242,6 +342,22 @@
     ],
     "telemetry": [
       "audioTransport"
+    ],
+    "rom_float": [
+      "romFloat"
+    ],
+    "hot_code": [
+      "hot_code"
+    ],
+    "l2_loader": [
+      "l2_loader"
+    ],
+    "l2_wide": [
+      "l2_wide"
+    ],
+    "audio_tick": [
+      "audioTransport",
+      "l2_loader"
     ]
   },
   "patches": [
@@ -1119,14 +1235,18 @@
     },
     {
       "kind": "hook",
-      "name": "Audio transport: the audio processor's background service, after stock's",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
       "before": "00de4d8d106a0000",
       "symbol": "sdk_telemetry_tick",
-      "service": "telemetry",
-      "call": true
+      "service": "audio_tick",
+      "call": true,
+      "symbols": {
+        "l2_loader": "sdk_l2_tick_hook",
+        "telemetry": "sdk_telemetry_tick"
+      }
     },
     {
       "kind": "hook",
@@ -1954,14 +2074,18 @@
     },
     {
       "kind": "hook",
-      "name": "Shift + M1 on an aux track opens the machine chooser",
+      "name": "Aux Shift + M1: machine chooser or input monitoring preference",
       "address": "0x8c08f6ec",
       "file_offset": "0xc6928",
       "length": 8,
       "before": "01e8000008601000",
       "symbol": "sdk_aux_shift_m1_hook",
+      "symbols": {
+        "input_overlay": "sdk_aux_shift_m1_hook",
+        "aux": "sdk_aux_shift_m1_hook"
+      },
       "call": true,
-      "service": "aux"
+      "service": "aux_menu"
     },
     {
       "kind": "hook",
@@ -2106,7 +2230,8 @@
       "call": true,
       "service": "extensions",
       "events": [
-        "context"
+        "context",
+        "motion"
       ]
     },
     {
@@ -2289,8 +2414,12 @@
       "length": 8,
       "before": "0dda0a8434050000",
       "symbol": "sdk_aux_turn_hook",
+      "symbols": {
+        "input_overlay": "sdk_aux_turn_hook",
+        "aux": "sdk_aux_turn_hook"
+      },
       "call": true,
-      "service": "aux"
+      "service": "aux_menu"
     },
     {
       "kind": "hook",
@@ -2690,6 +2819,28 @@
     },
     {
       "kind": "hook",
+      "name": "External audio: process all 64 input frames before mixing",
+      "address": "0x8d50fff4",
+      "file_offset": "0x147250",
+      "length": 8,
+      "before": "03c800180b930099",
+      "symbol": "sdk_input_monitor_audio_hook",
+      "call": true,
+      "service": "input_audio"
+    },
+    {
+      "kind": "hook",
+      "name": "External audio: finish the input block even when stock skips rendering",
+      "address": "0x8d51011e",
+      "file_offset": "0x14737a",
+      "length": 8,
+      "before": "a66ca30501e80000",
+      "symbol": "sdk_live_input_exit",
+      "call": false,
+      "service": "live_input"
+    },
+    {
+      "kind": "hook",
       "name": "Drum renderer: a stock Drumline voice's render through the SDK's wrapper (SRR, its payload from its first block)",
       "address": "0x8d51b554",
       "file_offset": "0x1527b0",
@@ -2873,6 +3024,160 @@
       "symbol": "sdk_sample_studio_frame",
       "call": false,
       "service": "sample_studio"
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba0e8",
+      "file_offset": "0xf1324",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba1b8",
+      "file_offset": "0xf13f4",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba90c",
+      "file_offset": "0xf1b48",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba992",
+      "file_offset": "0xf1bce",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba9a6",
+      "file_offset": "0xf1be2",
+      "length": 8,
+      "before": "01da0208f44c0000",
+      "after": "01da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc1a",
+      "file_offset": "0x104e56",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc40",
+      "file_offset": "0x104e7c",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8d5aed16",
+      "file_offset": "0x1e5f6e",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: stock's engine-change function (the DSP's one writer of the track engine words), before it stores",
+      "address": "0x8d50e740",
+      "file_offset": "0x14599c",
+      "length": 6,
+      "before": "00e80000f405",
+      "symbol": "sdk_l2_change_hook",
+      "service": "l2_loader",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: the benchmark's note-on call, after its timing-record reset: the case's loader status (profiling builds)",
+      "address": "0x8d57c9ea",
+      "file_offset": "0x1b3c46",
+      "length": 4,
+      "before": "fce3198f",
+      "symbol": "sdk_l2_note_hook",
+      "service": "l2_loader",
+      "call": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af328",
+      "file_offset": "0x5d884",
+      "length": 8,
+      "before": "0000000485000400",
+      "after": "0000000485000500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: L2 0x08040000-0x0807FFFF, 256 KB, write-back L1 (the freed entry)",
+      "address": "0x840af330",
+      "file_offset": "0x5d88c",
+      "length": 8,
+      "before": "0000040485000400",
+      "after": "000004089d100400",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af3a8",
+      "file_offset": "0x5d904",
+      "length": 8,
+      "before": "0000000405300400",
+      "after": "0000000405300500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: L2 0x08040000-0x0807FFFF, 256 KB, L1-cacheable (the freed entry)",
+      "address": "0x840af3b0",
+      "file_offset": "0x5d90c",
+      "length": 8,
+      "before": "0000040405300400",
+      "after": "0000040805300400",
+      "service": "l2_wide",
+      "build": true
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",
@@ -2997,5 +3302,54 @@
       "vintage",
       "vox"
     ]
+  },
+  "hot_code": {
+    "group": "stock Drumline synthesis (render, switch, 10 routines)",
+    "slot": [
+      "0x11a04748",
+      "0x11a07748"
+    ],
+    "method_slot": "0x8404ce48",
+    "method_entry": "0x11a06d28",
+    "jump_table": "0x8404cec0",
+    "jump_entries": [
+      "0x11a07690",
+      "0x11a076a0",
+      "0x11a076b0",
+      "0x11a076c0",
+      "0x11a076d0",
+      "0x11a076e8",
+      "0x11a07700",
+      "0x11a07710",
+      "0x11a07690",
+      "0x11a07728",
+      "0x11a07738"
+    ],
+    "near_calls": {
+      "0x11a05aa0": "0x11a077b2",
+      "0x11a05c10": "0x11a07748",
+      "0x11a060ca": "0x11a07748"
+    },
+    "near_targets": [
+      "0x11a077b2",
+      "0x11a07748"
+    ],
+    "stock_code": [
+      [
+        "0x8c03d000",
+        "0x8c0d0380"
+      ],
+      [
+        "0x8d4d0380",
+        "0x8d6036b0"
+      ],
+      [
+        "0x8fed0000",
+        "0x8fed8db0"
+      ]
+    ]
+  },
+  "data_symbols": {
+    "stock_voice_wrappers": "0x84c69838"
   }
 }

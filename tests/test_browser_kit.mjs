@@ -1,13 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
+import {l2Lookup} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack, hookSymbol, presetFiles, variantBuild} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
-// `symbol` (a name or a list), all at the start of the same four code bytes.
-function elf(symbol = 'entry') {
-  const list = [symbol].flat(), symtab = 56, strtab = symtab + 16 * (list.length + 1);
+// `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
+// global per name in `imports`.
+function elf(symbol = 'entry', imports = []) {
+  const defined = [symbol].flat().length, list = [...[symbol].flat(), ...imports];
+  const symtab = 56, strtab = symtab + 16 * (list.length + 1);
   const strings = Buffer.from('\0' + list.join('\0') + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
   // The names' last byte may share the null section header's first, which is 0 too.
   const at = strtab + 1 + strings.length, table = Math.max(128, (at + names.length - 1 + 3) & ~3);
@@ -19,7 +23,8 @@ function elf(symbol = 'entry') {
   let name = 1;
   list.forEach((s, i) => {
     const entry = symtab + 16 * (i + 1);
-    w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1);
+    if (i < defined) { w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1); }
+    else { w32(entry, name); bytes[entry + 12] = 0x10; }
     name += Buffer.byteLength(s) + 1;
   });
   bytes.set(strings,strtab); bytes.set(names,at);
@@ -39,8 +44,8 @@ function fixture() {
 }
 
 const SDK = 'c'.repeat(64);
-async function capsuleOf(name, owner, symbol) {
-  const bytes = elf(symbol);
+async function capsuleOf(name, owner, symbol, imports = []) {
+  const bytes = elf(symbol, imports);
   return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
 }
 // A site kit as exported and a pack of two custom machines made with the same SDK: each defines
@@ -104,6 +109,18 @@ test('machine ZIP adds several selectable machines without changing the base kit
     ['a/voice.o', 'custom/voice.o', 'another/voice.o', 'sdk/memory.o', 'sdk/startup.o']);
 });
 
+test('a machine title names it in the builder: imported, searched and sorted by it', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines.find(m => m.id === 'custom').title = 'Custom Title';
+  const candidate = await importMachinePack(base, pack);
+  assert.equal(candidate.machines.find(m => m.id === 'custom').title, 'Custom Title');
+  const machines = [{id:'zed', name:'zed', kind:'player', description:'', title:'Alpha Player'},
+    {id:'bee', name:'bee', kind:'player', description:''}];
+  assert.deepEqual(browseMachines(machines, {query:'alpha player'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {query:'zed'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {sort:'name'}).map(({m}) => m.id), ['zed', 'bee']);
+});
+
 test('machine packs reject catalog replacement, runtime changes and malformed imported machines atomically', async () => {
   const {base, pack} = await packFixture(), before = structuredClone(base);
   const changes = [
@@ -118,6 +135,7 @@ test('machine packs reject catalog replacement, runtime changes and malformed im
     p => { p.machines[0].icon = '\"/><image href="https://evil.test"/>'; },
     p => { p.machines[0].catalog = ', {"type":"a","default_params":[]}'; },
     p => { p.machines[0].absent = {custom_ready:'kit_absent'}; },
+    p => { p.machines[0].title = ''; }, p => { p.machines[0].title = 'x'.repeat(41); }, p => { p.machines[0].title = 7; },
     p => { p.machines = []; p.objects = []; },
     p => { p.objects[0].bytes = p.objects[1].bytes; },
     p => { p.objects[0].sha256 = '0'.repeat(64); }, p => { p.objects[1].owner = 'custom'; },
@@ -297,6 +315,57 @@ test('packs refuse unknown kinds and malformed services or heap voices', async (
   await assert.rejects(importMachinePack(base, pack), /Shift row/);
 });
 
+test('a pack carries its heap synth\'s 4 MiB units, which the site links in module memory', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines[0].heapVoices = 147567;
+  // The synth's voice and registration units, both shaped by the layout.
+  const registration = await capsuleOf('custom/registration.o', 'custom', 'custom_registered');
+  pack.objects.push(registration);
+  const moved = await capsuleOf('custom/voice.o', 'custom', ['custom_record', 'custom_moved']);
+  const reserved = await capsuleOf('custom/registration.o', 'custom', ['custom_registered', 'custom_unreserved']);
+  pack.layoutObjects = {expanded:[moved, reserved]};
+  const candidate = await importMachinePack(base, pack);
+  assert.deepEqual(candidate.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]),
+    [['custom/voice.o', 'custom', 'layouts/expanded/custom/voice.o'],
+      ['custom/registration.o', 'custom', 'layouts/expanded/custom/registration.o']]);
+  // Standard memory links the pack's own unit; the 4 MiB layout its unit for that layout.
+  const standard = linkKit(candidate, ['custom']);
+  assert.ok(!standard.globals.has('custom_moved') && !standard.globals.has('custom_unreserved'));
+  const expanded = linkKit(memoryKit(candidate, true), ['custom', 'another']);
+  assert.ok(expanded.globals.has('custom_moved') && expanded.globals.has('custom_unreserved'));
+  assert.equal(expanded.objects.find(o => o.name === 'custom/voice.o').path, 'layouts/expanded/custom/voice.o');
+  assert.equal(expanded.objects.find(o => o.name === 'custom/registration.o').path, 'layouts/expanded/custom/registration.o');
+  // A site that carries units of its own keeps them beside the pack's.
+  const site = (await packFixture()).base;
+  site.machines[0].heapVoices = 4096;
+  site.objects.splice(1, 0, await capsuleOf('a/registration.o', 'a', 'a_registered'));
+  site.layoutObjects = {expanded:[await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('a/registration.o', 'a', 'a_registered')]};
+  const both = await importMachinePack(site, pack);
+  assert.deepEqual(both.layoutObjects.expanded.map(o => o.owner), ['a', 'a', 'custom', 'custom']);
+  // Without them (an earlier pack), the heap synth is refused with that layout only.
+  delete pack.layoutObjects;
+  const earlier = await importMachinePack(base, pack);
+  assert.ok(linkKit(earlier, ['custom']).module.length > 0);
+  assert.throws(() => linkKit(memoryKit(earlier, true), ['custom']), e => e.heapVoices === true);
+  // Malformed: another layout, units of no pack machine or object, another shape, a synth without
+  // heap voices, or one unit of the pair alone: a registration that reserves no heap beside the
+  // standard voice unit, which keeps its voices there, would leave the synth with no voices.
+  for (const [why, layoutObjects, heapVoices = 147567] of [
+    ['empty', {expanded:[]}], ['another layout', {standard:[moved, reserved]}],
+    ['the site\'s machine', {expanded:[{...moved, owner:'a', name:'a/voice.o'}, reserved]}],
+    ['an object the pack lacks', {expanded:[{...moved, name:'custom/other.o'}, reserved]}],
+    ['another key', {expanded:[{...moved, service:'x'}, reserved]}],
+    ['no heap voices', {expanded:[moved, reserved]}, 0],
+    ['the voice unit alone', {expanded:[moved]}], ['the registration unit alone', {expanded:[reserved]}],
+    ['a unit twice', {expanded:[moved, reserved, moved]}]]) {
+    const {base, pack} = await packFixture();
+    pack.objects.push(registration);
+    if (heapVoices) pack.machines[0].heapVoices = heapVoices;
+    pack.layoutObjects = layoutObjects;
+    await assert.rejects(importMachinePack(base, pack), /Invalid machine objects|Invalid layout objects/, why);
+  }
+});
+
 test('packs accept the SDK control counts, absent synth slots and source filenames', async () => {
   for (const kind of ['effect', 'sample']) for (const count of [1, 2, 3]) {
     const {base, pack} = await packFixture(), m = pack.machines[0];
@@ -349,7 +418,7 @@ function asKind(m, kind) {
 // Every kind a native build makes, with the services each uses linked by the site.
 async function kindsFixture() {
   const {base, pack} = await packFixture();
-  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux']);
+  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux', 'aux_menu']);
   pack.machines.push({...pack.machines[0], id:'third', prefix:'third', asset:'third.svg'});
   pack.objects.push(await capsuleOf('third/voice.o', 'third', 'third_record'));
   asKind(pack.machines[0], 'drum'); asKind(pack.machines[1], 'player'); asKind(pack.machines[2], 'aux');
@@ -433,7 +502,7 @@ test('a pack machine is refused where the site records a hooked service but lack
     const {base, pack} = await kindsFixture();
     pack.machines[2].features = ['trackControl', 'auxTrack', 'audioTransport'];
     pack.machines[0].features = ['deviceIdentity'];
-    await withServices(base, ['telemetry', 'device_identity', 'parameter_receive']);
+    await withServices(base, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive']);
     const handlers = new Set(base.profile.patches.filter(e => e.kind === 'hook' && e.service === service)
       .flatMap(e => [e.symbol, ...Object.values(e.symbols ?? {})]));
     assert.ok(handlers.size > 0, service);
@@ -461,12 +530,12 @@ test('pack machines with audio snapshots, the device identity or a drawn player 
     preview:{wasm:'', sha256:'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', graphics:{},
       defaults:Array(4).fill(0), player:true}});
   await assert.rejects(importMachinePack(base, pack), /needs the (telemetry|device_identity|parameter_receive) service/);
-  for (const [service, id] of [['telemetry', 'third'], ['device_identity', 'custom'], ['parameter_receive', 'custom']]) {
+  for (const [service, id] of [['telemetry', 'third'], ['audio_tick', 'third'], ['device_identity', 'custom'], ['parameter_receive', 'custom']]) {
     const {base:site} = await kindsFixture();
-    await withServices(site, ['telemetry', 'device_identity', 'parameter_receive'].filter(s => s !== service));
+    await withServices(site, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive'].filter(s => s !== service));
     await assert.rejects(importMachinePack(site, pack), new RegExp(`needs the ${service} service`), service);
   }
-  await withServices(base, ['telemetry', 'device_identity', 'parameter_receive']);
+  await withServices(base, ['telemetry', 'audio_tick', 'device_identity', 'parameter_receive']);
   const candidate = await importMachinePack(base, pack);
   assert.deepEqual(candidate.machines.map(m => m.id), ['a', 'custom', 'another', 'third', 'fourth']);
   // A player's preview is a drawn page's, with its artwork; only a player's is marked one.
@@ -503,6 +572,31 @@ test('packs and sites without a valid build record are refused', async () => {
     const {base, pack} = await kindsFixture(); change(base, pack);
     await assert.rejects(importMachinePack(base, pack), error, change.toString());
   }
+});
+
+// Every machine compiles its own units one section per function exactly when its build offers hot_code
+// (tooling.native.hot_code_offered: the build record's defines hold OPXY_HOT_CODE), whether or not it lists hot
+// functions: a pack's machines import only into a site built the same way, named by the first of them.
+const HOT = '-DOPXY_HOT_CODE=1';
+test('pack machines import only into a site that offers hot code exactly when their pack collection did', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (site) base.build.defines.push(HOT);
+    if (author) pack.build.defines.push(HOT);
+    if (listed) pack.machines[0].hotFunctions = true;
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${pack.machines[0].id} comes from a pack exported ` +
+      `from a collection that ${author ? 'offers' : 'does not offer'} hot code, which this site ` +
+      `${site ? 'offers' : 'does not'}`), `site ${site}, listed ${listed}`);
+  }
+  for (const hot of [false, true]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (hot) { base.build.defines.push(HOT); pack.build.defines.push(HOT); }
+    if (listed) pack.machines[0].hotFunctions = true;
+    await importMachinePack(base, pack);
+  }
+  const {base, pack} = await kindsFixture();
+  pack.machines[0].hotFunctions = 1;
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine hot functions/);
 });
 
 test('pack drum kits, players and aux machines are checked as their kinds are built', async () => {
@@ -599,9 +693,9 @@ async function variantFixture() {
   base.variants = {
     build:{services:['kit_controls', 'played_pad', 'track_instrument'], defines:[KIT, ME], headers:[CI]},
     order:['sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/kit_controls.o', 'sdk/played_pad.o',
-      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o'],
+      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o'],
     shapes:{[CI]:['sdk/startup.o']},
-    serviceFallbacks:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}},
+    serviceFallbacks:{kit_controls:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}}},
     objects:[
       await variantOf('sdk/memory.o', null, 'share_me', [{defines:[ME]}]),
       await variantOf('sdk/memory.o', null, 'share_kit', [{defines:[KIT]}, {defines:[KIT, ME]}]),
@@ -639,12 +733,12 @@ test("a pack machine needing what the site's variants carry swaps them in for ev
   assert.deepEqual(candidate.build, {...base.build, services:[...base.build.services, 'kit_controls'].sort(), defines:[KIT]});
   assert.deepEqual(candidate.objects.map(o => o.name), ['a/voice.o', 'sitep/player_object.o', 'custom/voice.o',
     'another/voice.o', 'third/voice.o', 'sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o',
-    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o',
+    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o',
     'sdk/runtime/_divsi3.o']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/memory.o'), ['share_kit']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start']);
   assert.deepEqual(symbolsOf(candidate, 'sitep/player_object.o'), ['sitep_entry']);
-  assert.deepEqual(candidate.serviceFallbacks, base.variants.serviceFallbacks);
+  assert.deepEqual(candidate.serviceFallbacks, base.variants.serviceFallbacks.kit_controls);
   assert.equal(candidate.variants, undefined);
   // Every selection links them, the pack's kit or not; only a selection with that kit links its service.
   assert.ok(linkKit(candidate, ['a', 'custom']).globals.has('svc_kit_controls'));
@@ -677,7 +771,7 @@ test("a pack player declaring its track instrument links the carried unit alone,
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start_ci']);
   assert.deepEqual(candidate.objects.map(o => o.name).filter(name => name.startsWith('sdk/')), ['sdk/memory.o',
     'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o',
-    'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
+    'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
   assert.ok(!candidate.objects.some(o => o.name === 'sdk/played_pad.o' || o.name === 'sdk/kit_controls.o'));
   assert.equal(candidate.serviceFallbacks, undefined);
   // Only a selection with that player links its service; every selection links the reshaped startup.
@@ -698,12 +792,21 @@ test("a pack player declaring its track instrument links the carried unit alone,
 });
 
 test('a pack the site has everything for, or not enough, links its kit as it is', async () => {
-  // Adding nothing: the site's objects, whatever variants it carries.
+  // Adding nothing: the site's objects, whatever variants it carries, with the runtime members they
+  // carry, which a link takes only for an object that needs one.
   const {base, pack} = await variantFixture();
   const candidate = await importMachinePack(base, pack);
   assert.deepEqual(candidate.build, base.build);
   assert.deepEqual(candidate.objects.map(o => [o.name, o.sha256]).filter(([name]) => !name.match(/^(custom|another|third)\//)),
-    base.objects.map(o => [o.name, o.sha256]));
+    [...base.objects.map(o => [o.name, o.sha256]), ['sdk/runtime/_divsi3.o', base.variants.objects[6].sha256]]);
+  assert.equal(candidate.serviceFallbacks, undefined);
+  // The site's own selections link as they did before the import: no runtime member is taken.
+  const before = await openKit({...base, variants:undefined});
+  for (const selection of [['a'], ['sitep'], ['a', 'sitep']]) {
+    const linked = linkKit(candidate, selection);
+    assert.deepEqual(linked.module, linkKit(before, selection).module);
+    assert.ok(!linked.globals.has('___divsi3'));
+  }
   // A site without a pack: its variants change none of its images.
   const site = await openKit(base), plain = await openKit({...base, variants:undefined});
   for (const selection of [['a'], ['sitep'], ['a', 'sitep']])
@@ -727,6 +830,19 @@ test('a pack the site has everything for, or not enough, links its kit as it is'
   await assert.rejects(importMachinePack(without, player), /another needs the track_instrument service, which this site does not link/);
 });
 
+test("a site kit exported before carried services brought others' fallbacks opens and imports as before", async () => {
+  // Its variants kept each carried service's own fallbacks flat.
+  const {base, pack} = await variantFixture(), {base:old} = await variantFixture();
+  old.variants.serviceFallbacks = {kit_controls:{sdk_drum_kit_unpack:'kit_absent'}};
+  const before = structuredClone(old);
+  await openKit(old);
+  kitControls(pack.machines[0]);
+  const candidate = await importMachinePack(old, pack);
+  assert.deepEqual(old, before);
+  assert.deepEqual(candidate, await importMachinePack(base, pack));
+  assert.deepEqual(candidate.serviceFallbacks, {kit_controls:{sdk_drum_kit_unpack:'kit_absent'}});
+});
+
 test('a kit with malformed variants is refused', async () => {
   for (const change of [
     v => { v.extra = 1; }, v => { delete v.shapes; }, v => { v.build.services.push('drums'); },
@@ -734,6 +850,9 @@ test('a kit with malformed variants is refused', async () => {
     v => { v.build.headers.push('other'); }, v => { v.order.reverse(); }, v => { v.order.pop(); },
     v => { v.shapes.other = ['sdk/startup.o']; }, v => { v.shapes[CI] = ['sdk/elsewhere.o']; },
     v => { v.serviceFallbacks.drums = {x:'kit_absent'}; }, v => { v.serviceFallbacks.kit_controls.x = 1; },
+    v => { v.serviceFallbacks.kit_controls.kit_controls.x = 1; }, v => { v.serviceFallbacks.kit_controls.unknown = {x:'kit_absent'}; },
+    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:''}; },
+    v => { v.serviceFallbacks.kit_controls = {sdk_drum_kit_unpack:'kit_absent', x:{}}; },
     v => { v.objects[0].sha256 = '0'.repeat(64); }, v => { v.objects[0].bytes = v.objects[1].bytes; },
     v => { v.objects[0].builds = []; }, v => { v.objects[0].builds[0].defines = ['-DOTHER=1']; },
     v => { v.objects[0].builds[0].extra = 1; }, v => { v.objects[0].owner = 'a'; },
@@ -760,6 +879,100 @@ test('a kit with malformed variants is refused', async () => {
   const {base} = await variantFixture();
   delete base.build;
   await assert.rejects(openKit(base), /Invalid kit variants/);
+});
+
+// A site that links none of the services a machine of any kind may switch on by a feature alone,
+// whose variants carry them (tooling.native.VARIANT_SERVICES: null): the audio snapshots', the
+// track stage's and the device identity's units, each defining its marker and the handlers its
+// services' hooks enter, the two services with hooks only (the track call, the global parameter
+// receiver), the fallbacks the track stage and the device identity bring, and a soft-float runtime
+// member no site object needs.
+const FEATURE_SERVICES = ['audio_tick', 'device_identity', 'parameter_receive', 'telemetry', 'track_call', 'track_stage'];
+async function featureFixture() {
+  const {base, pack} = await packFixture();
+  base.objects.push(await capsuleOf('sdk/absent.o', null, 'kit_absent'));
+  const handlers = service => [...new Set(base.profile.patches.filter(e => e.kind === 'hook')
+    .flatMap(e => [...(e.service === service && !e.symbols ? [e.symbol] : []), ...(e.symbols?.[service] ? [e.symbols[service]] : [])]))];
+  const unit = async service => ({...await variantOf('sdk/' + service + '.o', null, ['svc_' + service, ...handlers(service)],
+    [{defines:[]}]), service});
+  base.variants = {
+    build:{services:[...FEATURE_SERVICES], defines:[], headers:[]},
+    order:['sdk/memory.o', 'sdk/startup.o', 'sdk/telemetry.o', 'sdk/track_stage.o', 'sdk/device_identity.o', 'sdk/absent.o'],
+    shapes:{},
+    serviceFallbacks:{track_stage:{mixer:{sdk_mixer_begin:'kit_absent'}}, device_identity:{master_bus:{sdk_master_receive:'kit_absent'}}},
+    objects:[await unit('telemetry'), await unit('track_stage'), await unit('device_identity'),
+      {...await capsuleOf('sdk/runtime/_div_sf.o', null, '___divsf3'), runtime:true}]};
+  return {base, pack};
+}
+
+test("a pack machine's audio snapshots, track stage, device identity and float maths link what the site's variants carry", async () => {
+  const {base, pack} = await featureFixture();
+  pack.machines[0].features = ['audioTransport'];
+  pack.machines[1].features = ['trackStage', 'deviceIdentity'];
+  // The second machine divides floats: the runtime member no site object needs.
+  pack.objects[1] = await capsuleOf('another/voice.o', 'another', 'another_record', ['___divsf3']);
+  const candidate = await importMachinePack(base, pack);
+  assert.deepEqual(candidate.build, {services:FEATURE_SERVICES, defines:[], headers:[]});
+  assert.deepEqual(candidate.objects.map(o => o.name), ['a/voice.o', 'custom/voice.o', 'another/voice.o', 'sdk/memory.o',
+    'sdk/startup.o', 'sdk/telemetry.o', 'sdk/track_stage.o', 'sdk/device_identity.o', 'sdk/absent.o', 'sdk/runtime/_div_sf.o']);
+  assert.deepEqual(candidate.serviceFallbacks, {mixer:{sdk_mixer_begin:'kit_absent'}, master_bus:{sdk_master_receive:'kit_absent'}});
+  // Each service's units and the runtime member link only with the machine that needs them.
+  const site = linkKit(candidate, ['a']);
+  assert.ok(!['svc_telemetry', 'svc_track_stage', 'svc_device_identity', '___divsf3'].some(s => site.globals.has(s)));
+  assert.deepEqual(site.module, linkKit(await openKit({...base, variants:undefined}), ['a']).module);
+  const snapshots = linkKit(candidate, ['a', 'custom']);
+  assert.ok(snapshots.globals.has('svc_telemetry') && !snapshots.globals.has('svc_track_stage') && !snapshots.globals.has('___divsf3'));
+  const stage = linkKit(candidate, ['another']);
+  assert.ok(stage.globals.has('svc_track_stage') && stage.globals.has('svc_device_identity') && stage.globals.has('___divsf3'));
+  assert.ok(!stage.globals.has('svc_telemetry'));
+  // The track call's hook enters the track stage's handler, the parameter receiver's the identity's.
+  for (const service of ['track_call', 'parameter_receive']) {
+    const edit = base.profile.patches.find(e => e.service === service && e.kind === 'hook');
+    assert.ok(stage.globals.has(hookSymbol(edit, stage.services)), service);
+  }
+  // Without the mixer or a master bus, their entry points fall back.
+  assert.equal(stage.aliases.get('sdk_mixer_begin'), stage.globals.get('kit_absent'));
+  assert.equal(stage.aliases.get('sdk_master_receive'), stage.globals.get('kit_absent'));
+});
+
+test('a site whose variants leave a feature service out refuses a pack machine needing it', async () => {
+  const partners = {telemetry:'audio_tick', track_stage:'track_call', device_identity:'parameter_receive'};
+  for (const [service, feature] of [['telemetry', 'audioTransport'], ['track_stage', 'trackStage'],
+    ['device_identity', 'deviceIdentity']]) {
+    const {base, pack} = await featureFixture();
+    const v = base.variants;
+    v.build.services = v.build.services.filter(s => s !== service && s !== partners[service]);
+    v.objects = v.objects.filter(o => o.service !== service);
+    v.order = v.order.filter(name => name !== 'sdk/' + service + '.o');
+    delete v.serviceFallbacks[service];
+    await importMachinePack(base, pack);
+    pack.machines[0].features = [feature];
+    // As a kit exported before its variants carried the service: exporting the site's kit again helps.
+    await assert.rejects(importMachinePack(base, pack),
+      /custom needs the \w+ service, which this site does not link.*export the site's kit again\.$/, service);
+  }
+  // A service with hooks only is never carried without the one whose handlers they enter.
+  const {base} = await featureFixture();
+  base.variants.build.services = base.variants.build.services.filter(s => s !== 'track_stage');
+  base.variants.objects = base.variants.objects.filter(o => o.service !== 'track_stage');
+  base.variants.order = base.variants.order.filter(name => name !== 'sdk/track_stage.o');
+  delete base.variants.serviceFallbacks.track_stage;
+  await assert.rejects(openKit(base), /Invalid kit variants/);
+});
+
+test('pack artwork and its grayscale variant may each hold up to 128 KiB, as in any build', async () => {
+  const art = size => '<g id="panel"><!--' + 'x'.repeat(size - 25) + '--></g>';
+  assert.equal(art(131072).length, 131072);
+  const {base, pack} = await packFixture();
+  pack.machines[0].artwork = art(131072);
+  await importMachinePack(base, pack);
+  pack.machines[0].artwork = art(131073);
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
+  pack.machines[0].artwork = art(131072);
+  pack.machines[0].grayscaleArtwork = art(131073);
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine artwork/);
+  pack.machines[0].grayscaleArtwork = art(131072);
+  await importMachinePack(base, pack);
 });
 
 test("a pack import never renumbers the site's machines, nor gives a pack engine an effect number", async () => {
@@ -1210,7 +1423,7 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
 });
 
-test('heap voices link with standard memory only', async () => {
+test('heap voices without units built for the 4 MiB layout link with standard memory only', async () => {
   const {kit} = await heapFixture();
   const heavy = {...kit, machines:kit.machines.map(m => m.id === 'a' ? {...m, heapVoices:147567} : m)};
   assert.ok(linkKit(heavy, ['a']).sizes.allocated > 0);
@@ -1220,6 +1433,82 @@ test('heap voices link with standard memory only', async () => {
   assert.ok(linkKit(memoryKit(kit, true), ['a']).sizes.allocated > 0);
   assert.equal(memoryKit(kit, true).experimental, true);
   assert.equal(kit.experimental, undefined);
+});
+
+// A heap synth's unit as the 4 MiB layout builds it (tooling.native.layout_objects): its voices are
+// module state, here `pool` bytes of BSS beside the fixture's code.
+function moduleVoices(pool) {
+  const own = readObject(elf());
+  return {...own, name:'a.o', owner:'a', path:'layouts/expanded/a.o', sections:[...own.sections,
+    {index:own.sections.length, name:'.bss', group:'bss', type:8, alignment:4, size:pool, data:new Uint8Array()}]};
+}
+
+test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
+  const {kit, stock} = await heapFixture();
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', heapVoices:pool + 3})),
+    layoutObjects:{expanded:[moduleVoices(pool)]}};
+  // Standard memory links the kit's own units, as a kit without the layout's would.
+  const {layoutObjects: _, ...without} = heavy;
+  const standard = linkKit(heavy, ['a']);
+  assert.deepEqual(standard.module, linkKit(without, ['a']).module);
+  assert.deepEqual(standard.sizes, linkKit(without, ['a']).sizes);
+  assert.deepEqual(await patchFirmware(heavy, standard, stock, {profiling:false}), await patchFirmware(without, linkKit(without, ['a']), stock, {profiling:false}));
+  assert.equal(standard.objects[0].path, undefined);
+  // The 4 MiB layout links the module-memory units in their place, and counts the voices.
+  const expanded = memoryKit(heavy, true), linked = linkKit(expanded, ['a']);
+  assert.deepEqual(linked.objects.map(o => o.name), standard.objects.map(o => o.name));
+  assert.equal(linked.objects[0].path, 'layouts/expanded/a.o');
+  assert.equal(linked.sizes.bss, pool);
+  assert.equal(linked.sizes.allocated, standard.sizes.allocated + pool);
+  assert.equal(linked.sizes.available, FOUR_MIB - standard.sizes.allocated - pool);
+  // The reviewed kit is unchanged, and the image is recovered with its memory.
+  assert.equal(heavy.objects[0].path, undefined);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  // Voices that do not fit the larger module memory either are refused, and the message says why.
+  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
+  assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
+    /need more than the 4096 KiB available: a 4096\.0 KiB, voices included: with the experimental memory, Heavy keeps its voices here rather than in the stock heap$/.test(e.message));
+  // A synth with heap voices and no units built for the layout (a machine pack's) is still refused.
+  assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
+});
+
+test('a 4 MiB image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
+  // More machines than recovery searches exhaustively: the selection is guessed from the code the
+  // module holds, which for the heap synth is its 4 MiB units' code, not the standard units'.
+  const {kit, stock} = await heapFixture();
+  const code = (seed, extra = []) => ({name:'a/voice.o', owner:'a', symbols:[], relocations:[], sections:[
+    {index:1, name:'.text', group:'text', type:1, alignment:4, size:32, data:Uint8Array.from({length:32}, (_, i) => i * 7 + seed)}, ...extra]});
+  const moved = {...code(3, [{index:2, name:'.bss', group:'bss', type:8, alignment:4, size:4096, data:new Uint8Array()}]),
+    path:'layouts/expanded/a/voice.o'};
+  const large = {...kit, objects:[...kit.objects, code(1)], layoutObjects:{expanded:[moved]},
+    machines:[...kit.machines.map(m => ({...m, name:'Heavy', heapVoices:4099})),
+      ...Array.from({length:10}, (_, i) => machine('m' + i, 35 + i, 83 + i))]};
+  const expanded = memoryKit(large, true), linked = linkKit(expanded, ['a']);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  const standard = await patchFirmware(large, linkKit(large, ['a']), stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, standard), {stock, selected:['a'], extensions:[], memory:'standard'});
+});
+
+test('a kit\'s layout objects replace a heap synth\'s own units, by name', async () => {
+  const {base} = await packFixture();
+  base.machines[0].heapVoices = 147567;
+  base.objects.splice(1, 0, await capsuleOf('a/registration.o', 'a', 'a_registered'));
+  const own = await capsuleOf('a/voice.o', 'a', 'entry'), registration = await capsuleOf('a/registration.o', 'a', 'a_registered');
+  const opened = await openKit({...base, layoutObjects:{expanded:[own, registration]}});
+  assert.deepEqual(opened.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]), [['a/voice.o', 'a', 'layouts/expanded/a/voice.o'],
+    ['a/registration.o', 'a', 'layouts/expanded/a/registration.o']]);
+  assert.equal((await openKit(base)).layoutObjects, undefined);
+  for (const [why, layoutObjects, machines] of [
+    ['no objects', {expanded:[]}], ['another layout', {standard:[own, registration]}],
+    ['another key', {expanded:[{...own, service:'x'}, registration]}],
+    ['an object the kit lacks', {expanded:[{...own, name:'a/other.o'}, registration]}],
+    ['another owner', {expanded:[{...own, owner:null}, registration]}], ['twice', {expanded:[own, own, registration]}],
+    ['the voice unit alone', {expanded:[own]}], ['the registration unit alone', {expanded:[registration]}],
+    ['a synth without heap voices', {expanded:[own, registration]}, base.machines.map(m => ({...m, heapVoices:undefined}))],
+    ['another digest', {expanded:[{...own, sha256:'0'.repeat(64)}, registration]}]])
+    await assert.rejects(openKit({...base, layoutObjects, ...(machines ? {machines} : {})}), /Invalid layout objects|hash mismatch/, why);
 });
 
 test('profiling option and profile hook condition must be exact booleans', async () => {
@@ -1371,6 +1660,15 @@ function mixerKit() {
   return {k, sends, studio};
 }
 const linkedNames = linked => linked.objects.map(o => o.name);
+test('the kit check counts Sample Studio without a sample engine as refused, not as a defect', () => {
+  // tools/check_browser_kit.mjs sizes the whole collection with every extension choice.
+  const {k} = mixerKit();
+  assert.equal(allocatedOrRefused(k, ['a'], ['studio']), null);
+  assert.equal(typeof allocatedOrRefused(k, ['a'], []), 'number');
+  assert.throws(() => allocatedOrRefused(k, ['a'], ['missing']));
+  k.machines[0].kind = 'sample';
+  assert.equal(typeof allocatedOrRefused(k, ['a'], ['studio']), 'number');
+});
 test('the mixer links with only the per-key sends: Sample Studio\'s player resolves to kit_absent', () => {
   const {k, sends, studio} = mixerKit();
   k.machines[0].features = ['padMix'];
@@ -1390,7 +1688,8 @@ test('the mixer links with only the per-key sends: Sample Studio\'s player resol
 });
 test('the mixer links with only Sample Studio: the sends resolve to kit_absent, and it needs a sample engine', () => {
   const {k, sends, studio} = mixerKit();
-  assert.throws(() => linkKit(k, ['a'], null, ['studio']), /Sample Studio needs a sample engine or Drumline page 2/);
+  assert.throws(() => linkKit(k, ['a'], null, ['studio']),
+    e => /Sample Studio needs a sample engine or Drumline page 2/.test(e.message) && e.needsSamples === true);
   k.machines[0].kind = 'sample';
   const alone = linkKit(k, ['a'], null, ['studio']);
   for (const service of ['sample_studio', 'master_bus', 'mixer', 'samples']) assert.ok(alone.services.has(service), service);
@@ -1503,6 +1802,19 @@ test('SDK objects of a profile service link only when a selected machine uses it
   assert.deepEqual(linked.objects.map(o=>o.name),['a.o']); assert.equal(linked.services.size,0);
   k.machines.push({...machine('b',46,7),kind:'sample'});
   assert.throws(()=>linkKit(k,['a','b']),/Duplicate global symbol: entry/);
+});
+test('checkpoint storage and control support follow the selected extension and machines', () => {
+  const k = fixture();
+  k.definitions.kit_absent = k.profile.module_base;
+  k.extensions = [{id:'checkpoint', claims:['metronome_checkpoint'], actions:['checkpoint']}];
+  const omitted = linkKit(k, ['a']);
+  assert.equal(omitted.services.has('checkpoint'), false);
+  const enabled = linkKit(k, ['a'], null, ['checkpoint']);
+  assert.equal(enabled.services.has('checkpoint'), true);
+  assert.equal(enabled.services.has('checkpoint_control'), false);
+  k.machines[0].features = ['trackControl'];
+  assert.equal(linkKit(k, ['a'], null, ['checkpoint']).services.has('checkpoint_control'), true);
+  assert.equal(linkKit(k, ['a']).services.has('checkpoint_control'), false);
 });
 test('track control and hidden pages use the control service, whose entry points fall back while unused', () => {
   const k=fixture(), o=k.objects[0];
@@ -1946,4 +2258,58 @@ test("a kit's keys, models and header read as the device's adapter reads them", 
   bytes.fill(65, 200);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 200}, kit, 0), /Unterminated kit text/);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 4096}, kit, 0), /Invalid kit text/);
+});
+
+test("the on-chip loader's kit data is read by own key, so a machine ID like constructor finds nothing inherited", () => {
+  const l2 = JSON.parse('{"plans":{"a":{"owner":"a"}},"left":{"b":"no audio entry found"},"verdicts":{}}');
+  for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
+    assert.deepEqual(l2Lookup(l2, id), {plan: undefined, listed: false, reason: undefined}, id);
+  assert.deepEqual(l2Lookup(l2, 'a'), {plan: {owner: 'a'}, listed: false, reason: undefined});
+  assert.deepEqual(l2Lookup(l2, 'b'), {plan: undefined, listed: true, reason: 'no audio entry found'});
+  const own = JSON.parse('{"plans":{"constructor":{"owner":"constructor"}},"left":{},"verdicts":{}}');
+  assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
+});
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
+  // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
+  // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
+  const k = fixture();
+  const cold = {...readObject(elf('sdk_cold')), name: 'sdk/cold.o', owner: null};
+  cold.sections[1] = {...cold.sections[1], data: new Uint8Array(64), size: 64};
+  // a's own cold function comes before its render in its object, as a section of its own.
+  const text = (index, name, size) => ({index, name, group: 'text', type: 1, flags: 6, alignment: 4, size,
+    data: Uint8Array.from({length: size}, (_, i) => [0, 96, 16, 0][i % 4])});
+  const data = (index, name, size) => ({index, name, group: 'data', type: 1, flags: 3, alignment: 4, size, data: new Uint8Array(size)});
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0}, text(1, '.text.a_cold', 32),
+    text(2, '.text.a_render', 4), data(3, '.data', 12), data(4, '.data.number', 4)],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 2},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 3},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 4},
+    {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
+  relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  k.objects = [cold, render];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
+    settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const link = (hot, l2) => linkKit(k, ['a'], null, ['cpu'], {hot_code: hot, l2_loader: l2});
+  const base = k.profile.module_base;
+  const off = link(0, 0), placed = link(1, 0), loader = link(0, 1), both = link(1, 1);
+  assert.equal(off.globals.get('a_render'), base + 96);
+  assert.equal(loader.globals.get('a_render'), base + 96);
+  assert.equal(placed.globals.get('a_render'), base);
+  assert.equal(both.globals.get('a_render'), base);
+  assert.deepEqual(both.codePlacement.order, [['a/voice.o', '.text.a_render']]);
+  assert.equal(loader.codePlacement, undefined);
+  // The blob copies the render from where each link put it, and the vtable word it repoints names that address.
+  for (const [linked, at] of [[loader, base + 96], [both, base]]) {
+    assert.equal(linked.l2.blobs.length, 1);
+    assert.deepEqual(linked.l2.blobs[0].segments[0].slice(0, 2), [at, 4]);
+    assert.equal(linked.l2.blobs[0].entries[0][1], at);
+  }
+  // Code and data stand where the placed link alone put them; only the records follow.
+  assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
 });

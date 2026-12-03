@@ -231,14 +231,20 @@ reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
 heap edits write the smaller size, while the tables, hooks and every other edit
 are unchanged. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
-may be unstable under heavy use. The selection summary shows the choice,
+may be unstable under heavy use. A synth that keeps a large voice pool in
+the stock heap with standard memory keeps it in module memory with this
+option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. A layout from an experimental size this site doesn't offer
 keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
-`sdk.py build` uses only the standard layout and refuses a 4 MiB `layout.json`;
+`sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
+([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
+`layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
@@ -412,6 +418,21 @@ by what each needs:
   for every machine. A kit's objects serve every selection, so `sdk.py kit`
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
+- **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
+  runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
+  a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
+  audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
+  build`'s byte for byte, profiling on or off, machine-pack machines included
+  (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
+  plan: a kit exported from a collection that names one carries it (`hotCode`);
+  a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
+  selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
+  of it is in the build. An OS built with it at 1 is recovered like any other:
+  the builder undoes the step with the kit's plan (`unplace`, as
+  `tooling/hot_code.py` does), finding the moved group's record after the
+  module's, copying each region back from its copy and dropping the record,
+  then reverses the edits; the stock OS comes back byte for byte, with the
+  selection and `hot_code` at 1.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with
@@ -444,9 +465,11 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- every non-empty selection with every extension choice (including none) matches
-  GNU ld, including symbols and BSS; a unit capability's other value is checked with
-  its extension alone and with the largest extension choice that holds it;
+- checked machine selections fit with extensions off. The check compares each optional
+  extension choice against GNU ld, including symbols and BSS for choices that fit,
+  and capacity rejection for choices that exceed the selected memory layout.
+  A unit capability's other value is checked with its extension alone and with
+  the largest extension choice that holds it;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.
