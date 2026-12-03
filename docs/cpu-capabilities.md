@@ -608,8 +608,7 @@ section per function, at 0 as at 1, so one set of objects serves both settings (
 both and compares every object). Only the relink that places audio code and the step run at 1. Its image at 0
 therefore differs from the one without the capability (whole loads in place of halves, one function per section); a
 collection without a plan compiles exactly as without it. A browser kit of an offering collection carries those
-objects, its build record lists `OPXY_HOT_CODE` among its defines (so do the variants it carries for pack machines),
-and the builder offers 1 from them: it runs the same placement and step (`builder/hot_code.mjs`), so its OS file at 0
+objects, and the builder offers 1 from them: it runs the same placement and step (`builder/hot_code.mjs`), so its OS file at 0
 and at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
@@ -624,7 +623,7 @@ What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in 
   by direct calls (each machine's render, an effect's process, a player's audio calls, and the sections their
   pcrel24 call and jump relocations name, SDK and arithmetic helpers included) ahead of all other code, in link
   order, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a machine or
-  a function: the order comes from the objects' own relocations, which a kit and a machine pack carry, so the
+  a function: the order comes from the objects' own relocations, which a kit carries, so the
   builder computes the same order. Calls through pointers and calls to stock are not followed;
 - puts the moved group at the top of the free tail, below any range another active capability keeps there at run
   time (`native.TAIL_CLAIMS`, which a kit carries as `tailClaims`), and above the module.
@@ -699,7 +698,7 @@ pointed at the move, through `sdk.py build`'s own verification and then `sdk.py 
 gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
 compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export.py` (an offering
-site's kit at 0 and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.py build`).
+site's kit at 0 and at 1, profiling on and off, against `sdk.py build`).
 
 ### Hot functions
 
@@ -717,14 +716,12 @@ never its native routines) is named `.text.hotlist.<symbol>`. Then:
 - such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
   linked with any machine declaring `audioTransport`) one section per function, whether or not a machine lists
   anything, so the placement takes only the transport functions a machine's audio reaches rather than the whole
-  units. Its kit's and its machine packs' build record says so (`OPXY_HOT_CODE` among its defines), and since every
-  machine's own units compile one section per function in such a collection, listed or not, the builder imports a
-  pack's machines only into a site built the same way (both offering `hot_code`, or neither);
+  units;
 - the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
   cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
   everywhere or removed. A stale list never places nothing silently.
 
-The file is the machine's: a kit and a machine pack carry the objects it shaped, so the builder places the same
+The file is the machine's: a kit carries the objects it shaped, so the builder places the same
 sections. A collection without a plan compiles, links and places exactly as if no machine had the file, byte for byte
 (`tests/test_hot_functions.py`).
 

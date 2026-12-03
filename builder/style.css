@@ -662,13 +662,3 @@ footer details[open] { flex-basis:100%; }
 #expert-summary dd { text-align:left; overflow-wrap:anywhere; }
 #expert-summary dt, #expert-summary dd { min-width:0; }
 
-/* Local machine packs share the catalog's existing file-picker controls. */
-.machine-actions { flex-wrap:wrap; }
-.machine-actions .action-buttons { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:12px; margin-left:auto; }
-.machine-actions .file-button { align-items:center; }
-.machine-import { flex:none; margin-top:8px; font-size:12px; }
-.machine-import p { max-width:70ch; margin:8px 0; }
-#machine-pack-result { flex:none; margin:8px 0 0; font-size:12px; overflow-wrap:anywhere; }
-#machine-pack-result:empty { display:none; }
-.machine-import-trust { flex:none; margin:8px 0 0; font-size:12px; color:var(--muted); }
-.file-button:has(input:disabled) { opacity:.5; cursor:not-allowed; }

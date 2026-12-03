@@ -136,21 +136,15 @@ class Compile(unittest.TestCase):
 
 
 class Offered(unittest.TestCase):
-    def test_the_build_record_carries_the_hot_code_define_and_a_pack_variant_keeps_it(self):
+    def test_an_offering_collection_compiles_its_sdk_units_with_the_hot_code_define(self):
         from test_hot_code import PLAN, collection_file
-        from tooling import machine_pack
         from tooling.machines import read_collection
         for capabilities, plan, offered in ((['hot_code'], PLAN, True), (['hot_code'], None, False), ([], None, False)):
             with self.subTest(capabilities=capabilities, plan=plan is not None):
                 profile, machines, _defs = native.configuration(read_collection(collection_file(self, capabilities,
                                                                                                 None, plan)))
                 self.assertEqual(native.hot_code_offered(machines, profile), offered)
-                build = native.shared_build(profile, machines)
-                self.assertEqual(native.HOT_CODE_DEFINE in build['defines'], offered)
-                adds = [dict(services=[], defines=[], headers=['control_interaction'])]
-                target = machine_pack.variant_build(build, dict(services=[], defines=[], headers=['control_interaction']),
-                                                    adds)['target']
-                self.assertEqual(native.HOT_CODE_DEFINE in target['defines'], offered)
+                self.assertEqual(native.HOT_CODE_DEFINE in native.sdk_unit_defines(profile, machines), offered)
 
 
 class Transport(unittest.TestCase):
