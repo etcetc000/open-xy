@@ -218,7 +218,8 @@
       "auxTrack"
     ],
     "extensions": [
-      "extension"
+      "extension",
+      "controlNotes"
     ],
     "live_input": [
       "live_input"
