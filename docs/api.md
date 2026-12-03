@@ -38,7 +38,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
 firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers)). There
+with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+`sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
@@ -59,12 +60,21 @@ A machine declaring an older SDK keeps every voice in the module, as before.
 Heap voices are held from boot until the OP-XY is switched off, unlike sample
 analysis memory, which comes and goes with samples. How much of the stock heap
 stays free under a heavy project has not been measured, so a collection's heap
-voices may take at most 1 MiB, apart from the analysis budgets, and the
-builder's experimental 4 MiB option, which shrinks the heap, refuses a
-selection with heap voices. `sdk.py compile` lists each heap synth's arena;
-the builder's memory meter shows only module memory. The 1 MiB is checked over
-the whole collection a build or browser kit is made from, not each selection.
-Should the heap refuse at boot, that synth plays silence.
+voices may take at most 1 MiB, apart from the analysis budgets. `sdk.py compile`
+lists each heap synth's arena; the builder's memory meter shows only module
+memory. The 1 MiB is checked over the whole collection a build or browser kit
+is made from, not each selection. Should the heap refuse at boot, that synth
+plays silence.
+
+The builder's experimental 4 MiB option shrinks the stock heap to make room in
+module memory, so with it a large pool stays in module memory like any other:
+the memory meter counts the voices, and a selection they do not fit is refused,
+saying the voices are in module memory with this option. The browser kit
+carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
+and so does a machine pack; a heap synth from a pack exported by an earlier
+release has none, so the option refuses it. `sdk.py build --memory expanded`
+does not build those units yet, so it refuses a selection with heap voices.
+Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a
 collection doesn't fit at once, `sdk.py compile` links Open-XY's own machines
@@ -73,7 +83,7 @@ and requires each other machine to fit beside them, as the builder offers it.
 | Limit | Value | Why |
 | --- | --- | --- |
 | Module memory | 2032 KiB for the selected machines | Firmware heap reservation minus the relocated tables |
-| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection | Stock heap held from boot; its headroom is unmeasured |
+| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 4 MiB option | Stock heap held from boot; its headroom is unmeasured |
 | Voices | 1..256 per machine | Stock voice indices |
 | Effect state | 476 bytes | The 480-byte stock FX slot minus its object header |
 | Synth controls | 4 positions, at most 8 parameters, and a Shift row of at most 8 (SDK 1.13) | The stock four-knob page and eight-word parameter vector; the row takes two spare track words |
@@ -1863,9 +1873,10 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.31 and builds 1.0 to 1.31 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.32 and builds 1.0 to 1.32 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
+| `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
 | `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths only, since the native plan compiles one source for the other kinds |
 | `icon` | Optional builder glyph: SVG path data in a 46 × 48 box, drawn as a stroke. The kind's glyph is used otherwise |

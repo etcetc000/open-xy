@@ -111,7 +111,16 @@ A build needs at least one machine; the SDK holds none of its own.
 
 All selected machines share 2032 KiB ([memory and limits](api.md#memory-and-limits));
 `compile` shows each machine's share. To make room, list fewer machines in your
-own collection file.
+own collection file, or pass `--memory expanded` to `compile` or `build`: the
+builder's experimental 4 MiB option (4080 KiB for machines), which takes 2 MiB
+more from the stock application heap and may be unstable under heavy use
+([capacity](builder.md#capacity-and-machine-numbers)). It is off by default, and a
+build without it is unchanged. The package's `manifest.json` and `layout.json`
+record it as the builder does, so a later build with that `--layout` keeps it
+unless `--memory standard` says otherwise; its OS equals the builder's for the
+same selection, and `sdk.py profile benchmark` takes its profiling packages. It
+refuses heap voices: the builder keeps them in module memory with this option,
+but a native build does not make the units for that yet.
 
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check
