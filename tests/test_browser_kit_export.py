@@ -1,6 +1,7 @@
 """The browser builder export (`sdk.py kit`) run end to end: the native package, the kit's objects and
 fallbacks, the subset check against GNU ld (tools/check_browser_kit.mjs) and the builder page: without it a
 broken export could pass every other test, since none runs it past its refusals."""
+import base64
 import json
 import os
 from pathlib import Path
@@ -20,12 +21,13 @@ def stock_os():
 
 
 # Links the kit's whole collection as the builder does, numbered with a native package's layout, with the
-# extensions and settings given, and writes the module and the firmware (profiling on or off).
+# extensions and settings given, and writes the module and the firmware (profiling on or off), with standard
+# memory or the builder's experimental larger memory (memoryKit).
 LINK = '''
 import {readFileSync, writeFileSync} from 'node:fs';
-import {openKit, linkKit, patchFirmware, readLayout} from './builder/core.mjs';
-const [kitFile, stockFile, layoutFile, extensions, settings, profiling, out] = process.argv.slice(1);
-const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
+import {openKit, linkKit, patchFirmware, readLayout, memoryKit} from './builder/core.mjs';
+const [kitFile, stockFile, layoutFile, extensions, settings, profiling, memory, out] = process.argv.slice(1);
+const kit = memoryKit(await openKit(JSON.parse(readFileSync(kitFile, 'utf8'))), memory === 'expanded');
 const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
 const linked = linkKit(kit, kit.machines.map(m => m.id), numbers, JSON.parse(extensions), JSON.parse(settings));
 writeFileSync(out + '.bin', linked.module);
@@ -57,6 +59,73 @@ for (let mask = 1; mask < 2 ** ids.length; mask++) {
 console.log(JSON.stringify({compared, build:imported.build}));
 '''
 
+# Imports a machine pack into a site kit whose variants leave out what `strip` names ('runtime': its
+# arithmetic runtime members; otherwise a service, its units and the fallbacks it brings) and prints
+# the importer's message.
+REFUSE = '''
+import {readFileSync} from 'node:fs';
+import {readMachinePack, importMachinePack} from './builder/core.mjs';
+const [siteFile, packFile, strip] = process.argv.slice(1);
+const site = JSON.parse(readFileSync(siteFile, 'utf8')), v = site.variants;
+if (strip === 'runtime') v.objects = v.objects.filter(o => !o.runtime);
+else {
+  v.build.services = v.build.services.filter(s => s !== strip);
+  v.objects = v.objects.filter(o => o.service !== strip);
+  delete v.serviceFallbacks[strip];
+}
+try { await importMachinePack(site, readMachinePack(readFileSync(packFile))); console.log('imported'); }
+catch (error) { console.log(error.message); }
+'''
+
+
+def float_synth_folder(folder):
+    """The probesynth fixture as a synth dividing floats at note start, which links soft-float
+    arithmetic runtime members (tooling/runtime.py) that no other fixture machine needs."""
+    shutil.copytree(FIXTURES / 'probesynth', folder)
+    for f in folder.iterdir():
+        f.write_text(f.read_text(encoding='utf-8').replace('probesynth', 'probediv'), encoding='utf-8', newline='\n')
+    engine = folder / 'engine.cpp'
+    source = engine.read_text(encoding='utf-8')
+    start = 'inline void start(Voice& voice, Shared&, opxy::u32) { voice.phase = 0; }'
+    if start not in source:
+        raise AssertionError('probesynth start() changed')
+    engine.write_text(source.replace(start, 'inline void start(Voice& voice, Shared&, opxy::u32 owner) {\n'
+                                            '    voice.phase = static_cast<opxy::u32>(static_cast<float>(owner) / 3.0f);\n}'),
+                      encoding='utf-8', newline='\n')
+    definition = json.loads((folder / 'definition.json').read_text(encoding='utf-8'))
+    definition.update(id='probediv', name='Probe Div')
+    (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+    machine = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+    machine['sdk'] = '1.20'  # the layout numbers it (probesynth's SDK 1.1 needs fixed numbers)
+    machine.pop('identity', None)
+    (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
+
+
+# IMPORT at both memory layouts: a pack imported into a site kit links every selection, with standard
+# memory and with the experimental 4 MiB, as the kit exported natively with the pack's machines does.
+IMPORT_LAYOUTS = """
+import {readFileSync} from 'node:fs';
+import {openKit, linkKit, memoryKit, patchFirmware, readMachinePack, importMachinePack} from './builder/core.mjs';
+const [siteFile, packFile, nativeFile, stockFile] = process.argv.slice(1);
+const imported = await importMachinePack(JSON.parse(readFileSync(siteFile, 'utf8')), readMachinePack(readFileSync(packFile)));
+const native = await openKit(JSON.parse(readFileSync(nativeFile, 'utf8')));
+const stock = new Uint8Array(readFileSync(stockFile));
+const ids = native.machines.map(m => m.id), same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+if (imported.machines.map(m => m.id).join() !== ids.join()) throw new Error('machine order');
+const compared = {standard: 0, expanded: 0};
+for (const expanded of [false, true]) {
+  const a = memoryKit(imported, expanded), b = memoryKit(native, expanded);
+  for (let mask = 1; mask < 2 ** ids.length; mask++) {
+    const selection = ids.filter((_, i) => mask & 2 ** i);
+    const x = linkKit(a, selection), y = linkKit(b, selection);
+    if (!same(x.module, y.module) || Object.keys(x.sizes).some(k => x.sizes[k] !== y.sizes[k])) throw new Error('module differs: ' + selection.join('+'));
+    if (!same(await patchFirmware(a, x, stock, {profiling:false}), await patchFirmware(b, y, stock, {profiling:false})))
+      throw new Error('firmware differs: ' + selection.join('+'));
+    compared[expanded ? 'expanded' : 'standard']++;
+  }
+}
+console.log(compared.standard, compared.expanded, (imported.layoutObjects?.expanded ?? []).map(o => o.name).join(','));
+"""
 
 # Links the whole collection with every extension at each On-chip L2 setting and recovers the image: the builder
 # must find the same machines, extensions and setting (recoverFirmware), with the loader off and on.
@@ -99,23 +168,24 @@ class BrowserKitExport(unittest.TestCase):
         self.assertTrue((out / 'kit.json').is_file())
         return out
 
-    def build(self, *machines, extensions=(), profiling='on'):
+    def build(self, *machines, extensions=(), profiling='on', memory=None):
         """sdk.py build of these folders, without the control sweep, as the kit's own native build."""
         out = self.work() / 'build'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--stock-os', str(stock_os()), '--out', str(out),
                    '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()), '--sweep', 'off',
-                   '--profiling', profiling,
+                   '--profiling', profiling, *(('--memory', memory) if memory else ()),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
 
-    def link(self, kit, package, extensions, settings, profiling='on'):
+    def link(self, kit, package, extensions, settings, profiling='on', memory='standard'):
         """The builder's module and OS for the kit's collection, numbered as `package` numbers it."""
         out = self.work() / 'site'
         result = subprocess.run(['node', '--input-type=module', '-e', LINK, str(kit / 'kit.json'), str(stock_os()),
-                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling, str(out)],
+                                 str(package / 'layout.json'), json.dumps(extensions), json.dumps(settings), profiling,
+                                 memory, str(out)],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         return out.with_suffix('.bin').read_bytes(), out.with_suffix('.ldr').read_bytes()
@@ -226,6 +296,46 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual((off['l2'], on['l2']), (0, 1))
         self.assertEqual((off['blobs'], on['blobs']), (0, 2))
 
+    def test_sdk_py_build_with_expanded_memory_is_the_builders_4_mib_build(self):
+        # sdk.py build --memory expanded, profiling on and off, gives the same module and OS as the builder's
+        # experimental 4 MiB option for the same selection; standard stays the default and records nothing.
+        from tooling.profile_report import package_data
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        kit_dir = self.export(*machines)
+        standard = self.build(*machines)
+        manifest = json.loads((standard / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertFalse({'memory', 'reserved_bytes'} & set(manifest))
+        self.assertNotIn('memory', json.loads((standard / 'layout.json').read_text(encoding='utf-8')))
+        self.assertNotIn('module_memory', json.loads((standard / 'analysis/compile-report.json').read_text(encoding='utf-8')))
+        for profiling in ('on', 'off'):
+            with self.subTest(profiling=profiling):
+                package = self.build(*machines, profiling=profiling, memory='expanded')
+                manifest = json.loads((package / 'manifest.json').read_text(encoding='utf-8'))
+                self.assertEqual((manifest['memory'], manifest['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                layout = json.loads((package / 'layout.json').read_text(encoding='utf-8'))
+                self.assertEqual((layout['memory'], layout['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                verification = json.loads((package / 'verification.json').read_text(encoding='utf-8'))
+                self.assertIn('experimental', verification['memory'])
+                self.assertEqual(verification['single_shared_reservation_bytes'], 4 * 1024 * 1024)
+                module, firmware = self.link(kit_dir, package, [], {}, profiling, 'expanded')
+                self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())
+                self.assertNotEqual(firmware, (standard / 'candidate/os.ldr').read_bytes())
+                if profiling == 'on':
+                    # sdk.py profile benchmark takes the 4 MiB profiling package as it takes a standard one.
+                    _manifest, report, _identity = package_data(package)
+                    self.assertEqual((report['module_memory'], report['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                    # The next build restores the layout's memory without --memory.
+                    again = self.work() / 'again'
+                    result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(again),
+                                             '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()),
+                                             '--sweep', 'off', '--layout', str(package / 'layout.json'),
+                                             *(a for m in machines for a in ('--machine', str(m)))],
+                                            cwd=ROOT, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+                    self.assertIn('Experimental: 4 MiB experimental memory', result.stdout)
+                    self.assertEqual((again / 'module.bin').read_bytes(), module)
+
     def test_a_site_kit_takes_a_pack_needing_its_variants_as_a_native_kit(self):
         # A site with a synth, a player and a kit of earlier SDKs carries what a pack of a player
         # reading its track instrument, kits with the drum-kit controls and modelEdit, and a synth
@@ -240,8 +350,9 @@ class BrowserKitExport(unittest.TestCase):
         pack = (FIXTURES / 'probepads', FIXTURES / 'probekit23', FIXTURES / 'probekit25', work / 'probeci')
         site_dir = self.export(*site)
         kit = json.loads((site_dir / 'kit.json').read_text(encoding='utf-8'))
-        self.assertEqual(kit['variants']['build'], dict(services=['amp_envelope', 'kit_controls', 'played_pad',
-                                                                  'track_instrument'],
+        from test_machine_pack import FEATURE_SERVICES
+        self.assertEqual(kit['variants']['build'], dict(services=sorted(['amp_envelope', 'kit_controls', 'played_pad',
+                                                                         'track_instrument', *FEATURE_SERVICES]),
                                                         defines=[d for d in native.DEFINE_ORDER if d in native.VARIANT_DEFINES], headers=['control_interaction']))
         built = {o['name'] for o in kit['variants']['objects']}
         self.assertTrue({'sdk/synth_controls.o', 'sdk/drum_kit_controls.o', 'sdk/drum_amp_envelope.o',
@@ -268,6 +379,71 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(outcome['compared'], 2 ** 7 - 1)
         self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
 
+    def test_a_site_kit_takes_a_pack_using_services_its_own_machines_do_not(self):
+        # A site of a synth and an effect links no audio snapshots, track stage, device identity or
+        # arithmetic runtime. Its kit carries them, so a pack of synths and an effect showing their own
+        # audio, a synth with a track stage, one reading the device identity and one dividing floats
+        # imports: every selection then links as a kit exported with all of them does. Without the
+        # pack, the site's own build is unchanged; a kit carrying less refuses what it lacks.
+        from test_machine_pack import FEATURE_SERVICES
+        import base64
+        from tooling import machine_pack, native
+        from tooling.formats import elf_sections
+        work = self.work()
+        float_synth_folder(work / 'probediv')
+        site = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        pack = (FIXTURES / 'probescope', FIXTURES / 'probemeter', FIXTURES / 'probestage', FIXTURES / 'probeident',
+                work / 'probediv')
+        site_dir = self.export(*site)
+        kit = json.loads((site_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertEqual(kit['variants']['build'], dict(services=FEATURE_SERVICES, defines=[], headers=['control_interaction']))
+        self.assertFalse(any(o.get('runtime') for o in kit['objects']))
+        carried = kit['variants']['objects']
+        self.assertTrue(all(o['owner'] is None for o in carried))
+        self.assertEqual({o['name'] for o in carried if o.get('service') in FEATURE_SERVICES},
+                         {'sdk/telemetry_protocol.o', 'sdk/telemetry_native.o', 'sdk/telemetry_hooks.o',
+                          'sdk/telemetry_registry.o', 'sdk/track_call.o', 'sdk/track_stage.o', 'sdk/device_identity.o',
+                          'sdk/device_identity_hooks.o'})
+        self.assertIn('sdk/runtime/_div_sf.o', {o['name'] for o in carried if o.get('runtime')})
+        # Every reviewed runtime member, carried without the debug information no link places
+        # (runtime.strip_metadata): the images below link them and equal the native build's.
+        members = [base64.b64decode(o['bytes']) for o in carried if o.get('runtime')]
+        self.assertEqual(len(members), len(native.runtime.MEMBERS))
+        self.assertTrue(all(h[5] == 0 for data in members for _at, h in elf_sections(data) if h[1] == 1 and not h[2] & 2))
+        self.assertLess(sum(len(data) for data in members), 128 * 1024)
+        self.assertEqual(kit['variants']['serviceFallbacks'],
+                         {'track_stage': {'mixer': {'sdk_mixer_begin': 'kit_absent'}},
+                          'device_identity': {'master_bus': {'sdk_master_receive': 'kit_absent'}}})
+        # Without a pack, the site's build: its kit links the same image as sdk.py build of its machines.
+        plain = self.build(*site)
+        module, firmware = self.link(site_dir, plain, [], {})
+        self.assertEqual(module, (plain / 'analysis/module.bin').read_bytes())
+        self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
+        # The pack, as its author exports it from the site's collection with the pack's machines.
+        native_dir = self.export(*site, *pack)
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        self.assertTrue(any(o['name'] == 'sdk/runtime/_div_sf.o' for o in whole['objects']))
+        for m in whole['machines']:
+            if m['id'] in ('probesynth', 'probefx'):
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT, str(site_dir / 'kit.json'), str(pack_file),
+                                 str(native_dir / 'kit.json'), str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        outcome = json.loads(result.stdout)
+        self.assertEqual(outcome['compared'], 2 ** 7 - 1)
+        self.assertEqual(outcome['build'], {key: whole['build'][key] for key in ('services', 'defines', 'headers')})
+        # A site kit without the runtime members or a service (one exported before kits carried
+        # them) refuses the machine needing it, and says to export the site's kit again.
+        for strip, refusal in (('runtime', r'probediv needs ___\w+, which this site.s SDK objects do not provide\. '
+                                           r'Export the site.s kit again'),
+                               ('telemetry', r'probescope needs the telemetry service, which this site does not link.*'
+                                             r'export the site.s kit again')):
+            result = subprocess.run(['node', '--input-type=module', '-e', REFUSE, str(site_dir / 'kit.json'), str(pack_file),
+                                     strip], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+            self.assertRegex(result.stdout, refusal)
+
     def test_audio_snapshot_machines_export_and_link_in_any_selection(self):
         # A synth and an effect showing their own audio, beside a machine without: the export's
         # GNU ld parity check links the whole selection and each machine alone, so each owner is also linked left out,
@@ -284,6 +460,52 @@ class BrowserKitExport(unittest.TestCase):
                          {'sdk/telemetry_protocol.o', 'sdk/telemetry_native.o', 'sdk/telemetry_hooks.o',
                           'sdk/telemetry_registry.o'})
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
+
+
+    def test_heap_voices_link_into_module_memory_with_the_4_mib_layout(self):
+        # A heap synth's kit carries its voice and registration units built for the experimental 4 MiB
+        # layout (tooling.native.layout_objects). The export's own check links every selection at both
+        # layouts in the browser and with GNU ld and requires the same module (tools/check_browser_kit.mjs):
+        # at 4 MiB the voices are module state, counted in the allocation; with standard memory they stay
+        # on the heap, the native build's objects unchanged.
+        from tooling import voice_heap
+        from machine_fixtures import fixture
+        kit_dir = self.export(FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        moved = kit['layoutObjects']['expanded']
+        self.assertEqual(sorted((o['name'], o['owner']) for o in moved),
+                         [('voiceheap/registration.o', 'voiceheap'), ('voiceheap/voice.o', 'voiceheap')])
+        for o in moved:
+            self.assertEqual((kit_dir / 'objects/layouts/expanded' / o['name']).read_bytes(),
+                             base64.b64decode(o['bytes']))
+            self.assertNotEqual(next(k['bytes'] for k in kit['objects'] if k['name'] == o['name']), o['bytes'])
+        pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+        reference = kit_dir / 'reference'
+        for file, at_least in (('selections-expanded.json', True), ('selections.json', False)):
+            results = [r for r in json.loads((reference / file).read_text(encoding='utf-8')) if 'voiceheap' in r['selected']]
+            self.assertTrue(results, file)
+            for r in results:
+                self.assertEqual(r['sizes']['bss'] >= pool, at_least, (file, r['name']))
+            # The heap reservation is linked only with standard memory.
+            self.assertEqual({'voiceheap_voice_heap_reserve' in r['globals'] for r in results}, {not at_least}, file)
+
+
+    def test_a_pack_heap_synth_links_into_module_memory_with_the_4_mib_layout(self):
+        # A pack carries its heap synth's units for the 4 MiB layout (tooling.machine_pack.write); imported into a
+        # site without it, every selection links at both layouts as the kit exported with the synth does.
+        from tooling import machine_pack
+        site_dir = self.export(FIXTURES / 'probesynth')
+        native_dir = self.export(FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
+        whole = json.loads((native_dir / 'kit.json').read_text(encoding='utf-8'))
+        for m in whole['machines']:
+            if m['id'] == 'probesynth':
+                m['origin'] = 'catalog'
+        pack_file = machine_pack.write(whole, self.work(), 'Test pack')
+        result = subprocess.run(['node', '--input-type=module', '-e', IMPORT_LAYOUTS, str(site_dir / 'kit.json'), str(pack_file),
+                                 str(native_dir / 'kit.json'), str(stock_os())], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+        # Selections compared with standard memory, with the 4 MiB layout, and the units the pack moved.
+        self.assertEqual(result.stdout.split(), ['3', '3', 'voiceheap/voice.o,voiceheap/registration.o'])
 
 
 if __name__ == '__main__':

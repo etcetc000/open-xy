@@ -112,6 +112,9 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
                  identity=requested, controls=[p['label'] for p in m.definition['parameters']],
                  positions=control_positions(m.definition), pages=paged(m.definition))
+    # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
+    if m.title and m.title != m.name:
+        entry['title'] = m.title
     entry['catalog'] = catalog_entry(m)
     # Where the machine comes from, for the builder to show (core.mjs validOrigin): a
     # catalog machine is Open-XY's own only when maintainers list it (catalog.OFFICIAL).
@@ -173,11 +176,34 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     # (builder/core.mjs presetFiles).
     if m.kind == 'synth' and synth_shift(m.definition):
         entry['shiftRow'] = True
-    # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot, which the
-    # builder refuses to pair with a layout that shrinks that heap (core.mjs linkKit).
+    # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot with standard
+    # memory. The experimental 4 MiB layout shrinks that heap and keeps the voices in module
+    # memory instead (kit.layoutObjects, core.mjs memoryKit), which its machine pack carries too
+    # (machine_pack.write); one without them is refused with that layout (core.mjs linkKit).
     if voice_heap.on_heap(m):
         entry['heapVoices'] = voice_heap.arena_bytes(m)
     return entry
+
+
+def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
+    """kit.layoutObjects: {'expanded': objects} the builder's experimental 4 MiB layout links in place
+    of the native build's, by name (builder/core.mjs memoryKit): each synth's units whose voices that
+    layout keeps in module memory rather than the stock heap (native.layout_objects, voice_heap.py).
+    None for a kit without any. The objects are also written under objects/layouts/expanded/ for the
+    GNU ld reference links (tools/check_browser_kit.mjs)."""
+    if 'experimental_memory' not in profile or not any(voice_heap.moves(m) for m in machines):
+        return None
+    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the 4 MiB layout')
+    owners = native.object_owners(machines, profile)
+    with tempfile.TemporaryDirectory(prefix='opxy-layout-objects-') as work:
+        built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    entries = []
+    for name, data in built.items():
+        destination = child(output / 'objects/layouts', 'expanded/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        entries.append(dict(name=name, owner=owners[name], bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    return dict(expanded=entries)
 
 
 def refuse_adapter_capabilities(extensions_):
@@ -220,17 +246,18 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 def kit_variants(output, tools, compiler, profile, machines, objects, version, definitions, sweep):
     """kit.variants: what the kit's SDK objects become in a build that pack
-    machines extend with a define, a header-tied unit or a service the site lacks
-    (native.kit_variants), which the builder swaps in when it imports such a machine
-    (builder/core.mjs importMachinePack); None for a kit that carries none, which is only a
-    site whose machines already use every carried header, define and service. Each object is
-    written as the kit's are, and also under objects/variants/<n>/ for inspection."""
-    if not any(native.carried_variants(profile, machines).values()):
-        return None
+    machines extend with a define, a header-tied unit or a service the site lacks, and the
+    arithmetic runtime members the kit lacks (native.kit_variants), which the builder swaps in
+    when it imports such a machine (builder/core.mjs importMachinePack); None for a kit that
+    carries none, which is only a site whose machines already use every carried header, define,
+    service and runtime member. Each object is written as the kit's are, and also under
+    objects/variants/<n>/ for inspection."""
     require(compiler is not None, 'A site kit needs the compiler to build its variants')
     with tempfile.TemporaryDirectory(prefix='opxy-kit-variants-') as work:
         variants = native.kit_variants(Path(work), tools, compiler, profile, machines, objects, version, definitions,
                                        sweep)
+    if variants is None:
+        return None
     entries = []
     for index, entry in enumerate(variants.pop('objects')):
         data = entry.pop('data')
@@ -244,6 +271,8 @@ def kit_variants(output, tools, compiler, profile, machines, objects, version, d
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    # A kit carries the reviewed profile; the builder derives its experimental memory itself.
+    require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
     require(sha(stock_catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
@@ -346,13 +375,17 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
+    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory.
+    moved = layout_objects(output, tools, compiler, profile, machines, built, sweep)
+    if moved:
+        kit['layoutObjects'] = moved
     # Its SDK objects as pack machines may need them built (native.kit_variants).
     # The on-chip loader's units are the switch's alone, linked only at its setting 1 (kit.l2): the variants'
     # link order is the native build's without it, as a native build at 0 has it.
     l2_units = {o['name'] for o in objects if o.get('service') == 'l2_loader'}
     variants = kit_variants(output, tools, compiler, profile, machines,
-                            {k: v for k, v in built.items() if k not in l2_units}, kit['version'], definitions,
-                            document(package / 'analysis/compile-report.json').get('benchmark_sweep', False))
+                            {k: v for k, v in built.items() if k not in l2_units}, kit['version'], definitions, sweep)
     if variants:
         kit['variants'] = variants
     kit_path = output / 'kit.json'

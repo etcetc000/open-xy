@@ -231,14 +231,20 @@ reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
 heap edits write the smaller size, while the tables, hooks and every other edit
 are unchanged. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
-may be unstable under heavy use. The selection summary shows the choice,
+may be unstable under heavy use. A synth that keeps a large voice pool in
+the stock heap with standard memory keeps it in module memory with this
+option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. A layout from an experimental size this site doesn't offer
 keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
-`sdk.py build` uses only the standard layout and refuses a 4 MiB `layout.json`;
+`sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
+([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
+selection, with profiling on or off, except that they refuse heap voices rather than keep them in
+module memory. A 4 MiB `layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers

@@ -13,6 +13,7 @@ from . import stock_content
 from .contributors import validate_source_boundary
 from .definitions import ROOT, label, stock_name, validate_definition
 from .formats import require, sha
+from .svg_safety import ARTWORK_LIMIT
 from .pipeline import add_overwrite_argument, fresh_output
 from . import screen
 
@@ -71,7 +72,7 @@ def metadata(files):
     prefix = definition['id']
     graphics = drawing_bindings(display_ids(prefix, display), display)
     artwork = files['panel.svg.fragment']
-    require(len(artwork) <= 65536 and not re.search(br'<!DOCTYPE|<!ENTITY', artwork, re.I), 'Invalid drawing asset')
+    require(len(artwork) <= ARTWORK_LIMIT and not re.search(br'<!DOCTYPE|<!ENTITY', artwork, re.I), 'Invalid drawing asset')
     # The native build's rules, so a machine that previews also builds for the device.
     root = panel_root(artwork, 'panel.svg.fragment')
     elements = {}
