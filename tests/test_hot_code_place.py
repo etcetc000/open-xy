@@ -174,6 +174,34 @@ class StrictPage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'reference into Drumline: imm64'):
             self.place(image(inside + bytes(0x100 - len(inside))))
 
+    def test_a_whole_load_of_the_render_in_a_module_function_follows_the_move(self):
+        # drumline.cpp's stock_whole of the render (the method slot's entry), as a hot_code build compiles it:
+        # P2 = render; CALL (P2); RTS. Decoded from its function, it is pointed at the render's new place, and
+        # verify checks it; the same bytes outside any function, or naming another address in the group, are refused.
+        code = H(0xda0a, SLOT >> 16, SLOT & 0xffff, 0, 0x0062, 0x0010)
+        linked = image(code + bytes(0x100 - len(code)))
+        placed, report = self.place(linked, functions=frozenset({MODULE}))
+        home = int(report['drumline']['moved_to'], 16)
+        self.assertEqual(report['drumline']['module_loads'], [hex(MODULE)])
+        after = hot_code.hc.View(placed, hot_code.ldr)
+        self.assertEqual(hot_code.hc.decode(after.read, MODULE)[1:3], ('imm64', home))
+        self.assertEqual(after.read(MODULE + 8, 4), H(0x0062, 0x0010))
+        hot_code.verify(linked, placed, self.stock, report, self.facts, PINNED)
+        # verify: the load must be the moved render's, and was the render's.
+        moved = bytearray(placed)
+        for offset, lo, n in after.pieces(MODULE + 4, 2):
+            moved[offset:offset + n] = H(0x1234)[lo - (MODULE + 4):lo - (MODULE + 4) + n]
+        with self.assertRaisesRegex(ValueError, 'not of the moved render'):
+            hot_code.verify(linked, bytes(moved), self.stock, report, self.facts, PINNED)
+        with self.assertRaisesRegex(ValueError, 'reference into Drumline: imm64'):
+            self.place(linked)                                                 # no function: data, not a load
+        operand = H(0xe120) + code                                             # R0 = 0xda0a (X): inside an operand
+        with self.assertRaisesRegex(ValueError, 'reference into Drumline: imm64'):
+            self.place(image(operand + bytes(0x100 - len(operand))), functions=frozenset({MODULE}))
+        other = H(0xda0a, SLOT >> 16, (SLOT + 4) & 0xffff, 0, 0x0062, 0x0010)  # a jump-table entry, not the render
+        with self.assertRaisesRegex(ValueError, 'reference into Drumline: imm64'):
+            self.place(image(other + bytes(0x100 - len(other))), functions=frozenset({MODULE}))
+
     def test_a_split_load_written_the_old_way_is_refused_and_says_what_to_do(self):
         # sdk_sample_slice_send as GCC compiled a cast integer: P2.H = 0x11a0; R2 = R1 + R3; P2.L = 0x0ec0;
         # CALL (P2); RTS. The next function: P2.H = 0x8d47; P2.L = 0x0110; P2 = [P2]; RTS. Paired by the

@@ -5,8 +5,10 @@ and the units that only some builds link (the users of telemetry/xy_stock.hpp, f
 source, so that no SDK source can bring a split load back: every
 integer literal in l1_code, in any file under sdk/, must be the address argument of `stock_whole<Function,
 address>()` (C++) or the immediate of a whole register load `Rn = address;` (assembly), and no assembly loads an
-L1 page as a high half (`Rn.H = page`). Comments are not read. A stock L1 address read from stock's own
-tables at run time (drumline.cpp reads the Drumline render from stock's method table) names no literal.
+L1 page as a high half (`Rn.H = page`). Comments are not read. The old forms stay only as the `.else` of `.ifdef
+OPXY_HOT_CODE` in assembly (profiling.s) and the `#else` of `#if defined(OPXY_HOT_CODE)` in C++
+(telemetry/xy_stock.hpp), which builds without the hot_code capability compile as before; the whole form is the
+other side, read as any line. (In C++ stock_whole itself compiles as before without OPXY_HOT_CODE.)
 """
 import json
 import re
@@ -25,8 +27,21 @@ def l1_literals(text, assembly, l1):
     lo, hi = l1
     pages = set(range(lo >> 16, ((hi - 1) >> 16) + 1))
     bad = []
+    state = None   # 'on' inside `.ifdef OPXY_HOT_CODE` (`#if defined(OPXY_HOT_CODE)`), 'off' in its `.else`
     for n, line in enumerate(text.splitlines(), 1):
         code = line.split('//')[0] if not assembly else re.split(r'//|/\*', line)[0]
+        directive = code.strip()
+        if directive == ('.ifdef OPXY_HOT_CODE' if assembly else '#if defined(OPXY_HOT_CODE)') and state is None:
+            state = 'on'
+            continue
+        if directive == ('.else' if assembly else '#else') and state == 'on':
+            state = 'off'
+            continue
+        if directive == ('.endif' if assembly else '#endif') and state is not None:
+            state = None
+            continue
+        if state == 'off':
+            continue
         for m in LITERAL.finditer(code):
             value = int(m[1], 16) if m[1][:2] in ('0x', '0X') else int(m[1], 10)
             if assembly:
@@ -62,6 +77,22 @@ class StockL1Sources(unittest.TestCase):
         for line in asm_accepted:
             with self.subTest(line):
                 self.assertEqual(l1_literals(line, True, self.L1), [])
+        # The halves only as the .else of .ifdef OPXY_HOT_CODE; its .ifdef side is read as any other line.
+        split = '    P0.H = 0x11a0;\n    P0.L = 0x933c;\n'
+        whole = '    P0 = 0x11a0933c;\n'
+        self.assertEqual(l1_literals('.ifdef OPXY_HOT_CODE\n' + whole + '.else\n' + split + '.endif\n', True, self.L1), [])
+        for text in ('.ifdef OPXY_HOT_CODE\n' + split + '.else\n' + whole + '.endif\n',
+                     '.ifdef OTHER\n    NOP;\n.else\n' + split + '.endif\n',
+                     '.ifdef OPXY_HOT_CODE\n.else\n.endif\n' + split):
+            with self.subTest(text):
+                self.assertEqual(len(l1_literals(text, True, self.L1)), 1)   # the high half
+        cast = '    reinterpret_cast<Sender>(0x11a00ec0u)(a);\n'
+        self.assertEqual(l1_literals('#if defined(OPXY_HOT_CODE)\n    stock_whole<Sender, 0x11a00ec0u>()(a);\n#else\n' +
+                                     cast + '#endif\n', False, self.L1), [])
+        for text in ('#if defined(OPXY_HOT_CODE)\n' + cast + '#else\n#endif\n',
+                     '#if defined(OTHER)\n#else\n' + cast + '#endif\n', '#ifdef OPXY_HOT_CODE\n#else\n' + cast + '#endif\n'):
+            with self.subTest(text):
+                self.assertEqual(len(l1_literals(text, False, self.L1)), 1)
 
     def test_no_sdk_source_names_a_stock_l1_address_but_whole(self):
         found = {}

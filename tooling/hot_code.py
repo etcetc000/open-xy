@@ -44,9 +44,12 @@ relocated stock tables, stored records and fills alike) reads as a high-half imm
 it, whatever the register and wherever a low half is (l1_decode.page_high_halves). Nor does any halfword pair there
 read as a low-half immediate load (`Rx = imm16 (Z)`, `(X)` or `Rx.L = imm16`) whose value shifted left by 1 to 31
 lands in the slot (l1_decode.page_low_loads): the compiler builds an address with 13 or more low zero bits from a
-16-bit immediate and a shift, with no high half (0x11a06000 = `R0 = 36099 (Z); R0 <<= 13`). SDK code loads every
-stock L1 address whole (stock.hpp stock_whole, `Pn = imm32` in assembly), as stock does, so an address the module
-builds in that page is one instruction the scan reads exactly (its 64-bit immediate).
+16-bit immediate and a shift, with no high half (0x11a06000 = `R0 = 36099 (Z); R0 <<= 13`). In a build with this
+capability on, SDK code loads every stock L1 address whole (stock.hpp stock_whole, `Pn = imm32` in assembly, under
+OPXY_HOT_CODE), as stock does, so an address the module builds in that page is one instruction the scan reads
+exactly (its 64-bit immediate). Such a load of the moved group's render (drumline.cpp, the method slot's entry), as
+a decoded instruction of a module function (module_load), is pointed at the render's new place; every other
+reference into the group is refused.
 
 Not checked (docs/cpu-capabilities.md lists them with the measurements): an address computed at run time; a data
 word naming the slot at an offset that is not a multiple of 4; a reference through the core-local view of L1 code
@@ -160,6 +163,21 @@ def where(at, symbols, functions, objects):
     function = '%s+%#x' % (named[-1][1], at - named[-1][0]) if named else 'no function'
     obj = [o for s, e, o in objects if s <= at < e]
     return '%s, %s' % (function, obj[-1] if obj else 'no object in the link map')
+
+
+def module_load(view, at, functions, module=None):
+    """True when `at` starts a 64-bit immediate load (`Rn = imm32`) of a module function: decoding from the
+    function `at` lies in (the nearest of `functions` at or below it) reaches it as an instruction. A pattern in
+    data, in another instruction's operand or past what decodes is not one."""
+    if module is not None and not module[0] <= at < module[1]:
+        return False
+    starts = [f for f in functions if f <= at]
+    if not starts:
+        return False
+    try:
+        return hc.decode(view.read, at)[1] == 'imm64' and at in hc.walk(view.read, max(starts))
+    except (ValueError, KeyError, IndexError, struct.error):
+        return False
 
 
 def call_target(pc, data):
@@ -550,10 +568,16 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=())
                 'moved group, at %#x (%s), so the address it makes cannot be read. Load a stock L1 address whole: '
                 'stock.hpp stock_whole<Function, address>() in C++, Pn = imm32 in assembly'
                 % (load, value, at, where(at, symbols, functions, objects)))
-    # Nothing outside the Drumline group names an address inside it but its method slot and jump table.
+    # Nothing outside the Drumline group names an address inside it but its method slot, jump table and the
+    # module's whole loads of its render.
     refs = hc.references(view, set(range(lo_slot, hi_slot)),
                          [(facts.l1_code[0], lo_slot), (hi_slot, facts.l1_code[1])] + facts.stock_code + [facts.module])
     allowed = {facts.method_slot} | {facts.jump_table + 4 * i for i in range(count)}
+    # And the module's own whole loads of the group's render (the method slot's entry): SDK code's stock_whole of
+    # it (drumline.cpp), each pointed at the render's new place below (module_loads).
+    loads = sorted({at for k, at, v in refs if k == 'imm64' and v == facts.method_entry and
+                    module_load(view, at, functions, facts.module)})
+    allowed |= set(loads)
     stray = [(k, hex(at), hex(v)) for k, at, v in refs if not (lo_slot <= at < hi_slot) and at not in allowed]
     # Short-branch hits are pattern matches at any halfword, accepted only where they cannot be real: in L1 code
     # holding stock's bytes (stock's L1 was decoded from all 150 function entries: no branch into the group), or
@@ -626,6 +650,9 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=())
     for s, c in clone.items():
         put(s, hc.jump_absolute(c))
     put(facts.method_slot, struct.pack('<I', home + facts.method_entry - lo_slot))
+    render = home + facts.method_entry - lo_slot
+    for at in loads:
+        put(at + 2, struct.pack('<HH', render >> 16, render & 0xffff))
     put(facts.jump_table, struct.pack('<%dI' % count, *(home + e - lo_slot for e in facts.jump_entries)))
     first, final = view.blocks[0], view.blocks[-1]
     require(first['code'] & 0xffff == 0x5004 and final['code'] & 0xffff == 0x8004 and final['count'] == 0, 'FIRST/FINAL')
@@ -639,7 +666,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=())
                                 record='new loader record before FINAL', module_end=hex(module_end),
                                 reserved_end=hex(reserved_end), method_slot=hex(facts.method_slot),
                                 jump_table=hex(facts.jump_table), near_calls=[hex(p) for p in facts.near_calls],
-                                scan_hits_ignored=stray),
+                                module_loads=[hex(at) for at in loads], scan_hits_ignored=stray),
                   regions=[dict(entry=hex(r['entry']), end=hex(r['end']), bytes=r['end'] - r['entry'], clone=hex(r['base']),
                                 subs=[hex(s) for s in r['subs']], sha256=r['sha256'],
                                 local_bridges={hex(t): hex(v) for t, v in r['local_at'].items()}) for r in regs],
@@ -682,6 +709,7 @@ def verify(before, after, stock_raw, rep, facts, pinned=None):
                 if x[i] != y[i]:
                     addr = b['target'] + i
                     ok = (lo_slot <= addr < hi_slot or facts.method_slot <= addr < facts.method_slot + 4 or
+                          any(int(m, 16) + 2 <= addr < int(m, 16) + 6 for m in rep['drumline']['module_loads']) or
                           facts.jump_table <= addr < facts.jump_table + 4 * count or
                           any(int(s, 16) <= addr < int(s, 16) + 8 for s in rep['entry_jumps']) or
                           any(int(d['at'], 16) <= addr < int(d['at'], 16) + 8 for d in rep.get('direct_calls', [])))
@@ -698,6 +726,16 @@ def verify(before, after, stock_raw, rep, facts, pinned=None):
     for target, at in jumps.items():
         require(A.read(at, 8) == hc.jump_absolute(target), 'hot_code verify: Drumline jump back to %#x' % target)
     require(struct.unpack('<I', A.read(facts.method_slot, 4))[0] == home + facts.method_entry - lo_slot, 'hot_code verify: method slot')
+    # The module's whole loads of the render: each was one of stock's render in a module function, and is one
+    # of its new place.
+    for m in rep['drumline']['module_loads']:
+        at = int(m, 16)
+        require(facts.module[0] <= at < facts.module[1], 'hot_code verify: module load %#x outside the module' % at)
+        n, k, a, _b, _h = hc.decode(B.read, at)
+        require(n == 8 and k == 'imm64' and a == facts.method_entry, 'hot_code verify: module load %#x was not of the render' % at)
+        n, k, a, _b, _h = hc.decode(A.read, at)
+        require(n == 8 and k == 'imm64' and a == home + facts.method_entry - lo_slot,
+                'hot_code verify: module load %#x is not of the moved render' % at)
     require(list(struct.unpack('<%dI' % count, A.read(facts.jump_table, 4 * count))) ==
             [home + e - lo_slot for e in facts.jump_entries], 'hot_code verify: jump table')
 

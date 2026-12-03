@@ -6,6 +6,7 @@ stock OS, a fixture collection is built with it off and on, end to end, through 
 tests/test_hot_code_place.py runs place and verify on a synthetic firmware; tests/test_stock_l1_loads.py and
 tests/test_stock_l1_sources.py hold the SDK to the whole loads the step's page scan needs.
 """
+from concurrent.futures import ThreadPoolExecutor
 import copy
 import hashlib
 import json
@@ -19,7 +20,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+import off_path_code
 from off_path_code import FIXTURES, toolchain
+import test_stock_l1_loads
 from tooling import browser_kit, extensions, hot_code, l1_decode, native, settings as image_settings
 from tooling.extensions import extension_at
 from tooling.formats import header, ldr
@@ -43,12 +46,15 @@ def settings_extension(test, capabilities, settings=None):
     return root
 
 
-def collection_file(test, capabilities, settings=None, plan=None, machines=('probesynth',)):
+def collection_file(test, capabilities, settings=None, plan=None, machines=('probesynth',), extensions_=()):
+    """A collection of fixture machines (names under FIXTURES, or folders), extension folders and, with
+    `capabilities`, a settings extension selecting them."""
     root = Path(tempfile.mkdtemp())
     test.addCleanup(shutil.rmtree, root)
     data = {'schema': 1, 'machines': [{'path': str(FIXTURES / m)} for m in machines]}
+    data['extensions'] = [{'path': str(e)} for e in extensions_]
     if capabilities:
-        data['extensions'] = [{'path': str(settings_extension(test, capabilities, settings))}]
+        data['extensions'].append({'path': str(settings_extension(test, capabilities, settings))})
     if plan is not None:
         (root / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
         data['hot_code'] = 'plan.json'
@@ -183,12 +189,29 @@ class Placement(unittest.TestCase):
             '8d2d03f0 <helper>:', '8d2d03f0:\t10 00 \tRTS;',
             '8d2d0400 <___mulsf3>:', '8d2d0400:\t10 00 \tRTS;'])
         vtable = 0x8d2d1000
-        sections = {'.rodata': dict(address=vtable, size=16, data=struct.pack('<4I', 0, 0, 0x8d2d03c0, 0), flags=2, type=1)}
+        sections = {'.rodata': dict(address=vtable, size=16, data=struct.pack('<4I', 0, 0, 0x8d2d03c0, 0), flags=2, type=1),
+                    '.text': dict(address=0x8d2d0380, size=0x90, data=bytes(0x90), flags=6, type=1)}
         symbols = {'_probe_vtable': dict(value=vtable, size=16)}
         m = mock.Mock(prefix='probe', kind='synth')
         self.assertEqual(native.audio_sections(disassembly, sections, symbols, self.MAP, [m]), [
             ('probesynth/engine.o', '.text._ZN5probe6renderEv'), ('probesynth/engine.o', '.text.helper'),
             ('runtime/_mulsf3.o', '.text')])
+
+    def test_a_call_to_stock_reaches_no_module_function(self):
+        # render calls stock above the module (8d50eb8c) and below it (8c0b270e): neither is the module's last
+        # function, ___mulsf3, nor any other, so only render is placed.
+        disassembly = '\n'.join([
+            '8d2d03c0 <render>:', '8d2d03c0:\tde 00 50 8d 8c eb 00 00 \tCALL.A 0x8d50eb8c;',
+            '8d2d03c8:\tde 00 0b 8c 0e 27 00 00 \tCALL.A 0x8c0b270e;', '8d2d03d0:\t10 00 \tRTS;',
+            '8d2d03e0 <cold>:', '8d2d03e0:\t10 00 \tRTS;',
+            '8d2d0400 <___mulsf3>:', '8d2d0400:\t10 00 \tRTS;'])
+        vtable = 0x8d2d1000
+        sections = {'.rodata': dict(address=vtable, size=16, data=struct.pack('<4I', 0, 0, 0x8d2d03c0, 0), flags=2, type=1),
+                    '.text': dict(address=0x8d2d0380, size=0xb0, data=bytes(0xb0), flags=6, type=1)}
+        symbols = {'_probe_vtable': dict(value=vtable, size=16)}
+        m = mock.Mock(prefix='probe', kind='synth')
+        self.assertEqual(native.audio_sections(disassembly, sections, symbols, self.MAP, [m]),
+                         [('probesynth/engine.o', '.text._ZN5probe6renderEv')])
 
     def test_the_placed_script_is_the_reviewed_one_with_the_audio_code_first(self):
         directory = Path(tempfile.mkdtemp())
@@ -225,8 +248,9 @@ class Facts(unittest.TestCase):
         self.assertEqual(struct.unpack('<11I', stock.read(facts.jump_table, 44)), facts.jump_entries)
         for pc, target in facts.near_calls.items():
             self.assertEqual(hot_code.call_target(pc, stock.read(pc, 4)), target)
-        # drumline.cpp reads the Drumline render from the method table's +12, the slot the step rewrites.
-        self.assertEqual(facts.method_slot, 0x8404ce3c + 12)
+        # The method slot's entry is the render drumline.cpp loads whole, the load the step points at its new place.
+        self.assertEqual(facts.method_entry, 0x11a06d28)
+        self.assertIn('stock_whole<Render, 0x11a06d28>()', (ROOT / 'sdk/platform/opxy-1.2.1/drumline.cpp').read_text(encoding='utf-8'))
 
 
 class Pin(unittest.TestCase):
@@ -396,29 +420,54 @@ def smoother_plan(stock):
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class Build(unittest.TestCase):
-    """sdk.py build of a fixture collection: off (at 0) the image is the one without the capability, byte for
-    byte; on, the step places the plan, sdk.py build's own verification rebuilds it, and the record says so."""
+    """sdk.py build of a fixture collection that links every SDK unit naming stock's L1 code a build of it can
+    (a synth, an effect, a kit with a Drumline page extension, a master processor; profiling on): without the
+    capability the image is the one the tree this branch starts from builds (test_stock_l1_loads.base_tree), and
+    off (at 0) the one without it, byte for byte; on, the step places the plan, points the Drumline page's whole
+    load of stock's render at its new place, sdk.py build's own verification rebuilds it, and the record says so;
+    sdk.py verify rebuilds it from the package's copy of the plan, whatever became of the collection's."""
 
-    def build(self, capabilities, settings=None, plan=None):
+    def setUp(self):
+        work = Path(tempfile.mkdtemp(prefix='hot-code-machines-'))
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        kit, page, master = work / 'kit', work / 'probepage', work / 'probemaster'
+        off_path_code.kit_folder(kit, {})
+        off_path_code.page_folder(page)
+        off_path_code.master_folder(master)
+        self.machines, self.extensions = ('probesynth', 'probefx', kit), (page, master)
+
+    def build(self, capabilities, settings=None, plan=None, root=ROOT):
         out = Path(tempfile.mkdtemp(prefix='hot-code-')) / 'package'
         self.addCleanup(shutil.rmtree, out.parent, ignore_errors=True)
-        path = collection_file(self, capabilities, settings, plan, machines=('probesynth', 'probefx'))
-        command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--toolchain', str(toolchain() / 'bin'),
+        path = collection_file(self, capabilities, settings, plan, self.machines, self.extensions)
+        command = [sys.executable, str(Path(root) / 'sdk.py'), 'build', '--toolchain', str(toolchain() / 'bin'),
                    '--compiler', str(toolchain()), '--stock-os', str(stock_os()), '--collection', str(path),
                    '--out', str(out)]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=1800)
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
 
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
-        without = self.build(['load_governor'])
-        off = self.build(['load_governor', 'hot_code'], {'hot_code': 0})
+        work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))
+        self.addCleanup(shutil.rmtree, work, ignore_errors=True)
+        base = test_stock_l1_loads.base_tree(work / 'base')
+        if base is None:
+            self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [pool.submit(self.build, ['load_governor'], root=base), pool.submit(self.build, ['load_governor']),
+                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 0})]
+            before, without, off = (job.result() for job in jobs)
+        report = json.loads((without / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+        self.assertTrue({'drumline', 'samples', 'master_filter'} <= set(report['services']), report['services'])
+        self.assertTrue(report['profiling'])
         for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'base tree: ' + name)
             self.assertEqual((off / name).read_bytes(), (without / name).read_bytes(), name)
         self.assertFalse((off / 'analysis/hot-code.json').exists())
         self.assertNotIn('code_placement', json.loads((off / 'analysis/compile-report.json').read_text()))
 
-        on = self.build(['load_governor', 'hot_code'], {'hot_code': 1}, smoother_plan(stock_os().read_bytes()))
+        plan = smoother_plan(stock_os().read_bytes())
+        on = self.build(['load_governor', 'hot_code'], {'hot_code': 1}, plan)
         record = json.loads((on / 'analysis/hot-code.json').read_text(encoding='utf-8'))
         self.assertEqual(record['verification']['checks'], 'all passed')
         self.assertEqual(record['verification']['regions'], 1)
@@ -434,6 +483,19 @@ class Build(unittest.TestCase):
         self.assertEqual(struct.unpack('<I', image.read(facts.method_slot, 4))[0],
                          home + facts.method_entry - facts.slot[0])
         self.assertEqual(image.read(SMOOTHER, 8), l1_decode.jump_absolute(int(record['report']['regions'][0]['clone'], 16)))
+        # The Drumline page's render calls stock's render through whole loads, each now of its new place.
+        loads = [int(at, 16) for at in record['report']['drumline']['module_loads']]
+        self.assertTrue(loads)
+        for at in loads:
+            self.assertEqual(l1_decode.decode(image.read, at)[1:3], ('imm64', home + facts.method_entry - facts.slot[0]))
+        # The package keeps the plan as read; sdk.py verify rebuilds from that copy, not the collection's file.
+        self.assertEqual(json.loads((on / native.HOT_CODE_PLAN).read_text(encoding='utf-8')), plan)
+        entries = json.loads((on / 'manifest.json').read_text(encoding='utf-8'))['collection']
+        collection_plan = Path(next(e['hot_code'] for e in entries if 'hot_code' in e))
+        collection_plan.unlink()   # moved away (nothing reads it, so an edited one is the same)
+        catalog = next(native.STOCK_CONTENT.glob('*_factory.json'))   # the repository's copy of stock's catalog
+        native.verification(stock_os().read_bytes(), catalog.read_bytes(), on,
+                            toolchain() / 'bin', toolchain(), require_record=False)
 
 
 if __name__ == '__main__':

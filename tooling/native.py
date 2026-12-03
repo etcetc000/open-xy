@@ -315,6 +315,12 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
+# Defined for every SDK unit, C++ and assembly, of a build with hot_code at 1 (hot_code_on): each
+# reference SDK code makes to stock's L1 code is then one whole load (stock.hpp stock_whole, `Pn = imm32`
+# in assembly) that the step reads exactly. Every other build compiles those units as before, so its image
+# is the one without the capability. A browser kit never has it (it refuses hot_code at 1).
+HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
+HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 
 
 def own_unit_defines(m):
@@ -1031,7 +1037,14 @@ def audio_sections(disassembly, sections, symbols, map_text, machines):
         elif current is not None and (m := _INSTRUCTION.match(line)):
             body[current].append(m.group(2).split('/*')[0].strip())
     starts.sort()
-    owner = lambda address: max((s for s in starts if s <= address), default=None)
+    # Only the module's own code: a direct call or jump to stock, below the module or above it, reaches no
+    # function of the module (the module's last function starts below an address above it).
+    code = [(s['address'], s['address'] + s['size']) for s in sections.values() if s['flags'] & 4 and s['size']]
+
+    def owner(address):
+        if not any(lo <= address < hi for lo, hi in code):
+            return None
+        return max((s for s in starts if s <= address), default=None)
 
     def word(at):
         for s in sections.values():
@@ -1133,13 +1146,14 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # OPXY_KIT_CONTROLS, and of a build with a modelEdit kit OPXY_MODEL_EDIT; a machine's
     # own units never do. A machine's own units take its own defines alone (own_unit_defines):
     # a player declaring trackInstrument, Controls.instrument.
-    defines = sdk_unit_defines(profile, machines)
-    sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
-                               active_services(profile, service_users(machines)), version, chosen_sources)
-
-    # hot_code at 1: each machine function in a section of its own, which audio code placement can move.
+    # hot_code at 1: each machine function in a section of its own, which audio code placement can move, and
+    # every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE). At 0 neither, as without the capability.
     placing = hot_code_on(machines, profile)
     sections = ('-ffunction-sections',) if placing else ()
+    defines = sdk_unit_defines(profile, machines) + ((HOT_CODE_DEFINE,) if placing else ())
+    sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
+                               active_services(profile, service_users(machines)), version, chosen_sources)
+    sdk_asm = HOT_CODE_ASM if placing else ()
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
@@ -1150,7 +1164,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         folder = obj.parent
         folder.mkdir(exist_ok=True)
         if m is None:
-            return build_sdk_unit(gcc, tools, sdk_unit(folder, step), obj)
+            return build_sdk_unit(gcc, tools, sdk_unit(folder, step), obj, sdk_asm)
         if step.startswith('source:'):
             return cxx(m.source(step.removeprefix('source:')), obj, m)
         if step.startswith('native:'):
@@ -1248,10 +1262,11 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     return source
 
 
-def build_sdk_unit(gcc, tools, how, obj):
-    """Compile or assemble one SDK unit into `obj` as sdk_unit_source says."""
+def build_sdk_unit(gcc, tools, how, obj, assembler_flags=()):
+    """Compile or assemble one SDK unit into `obj` as sdk_unit_source says (`assembler_flags`: an assembly
+    unit's, HOT_CODE_ASM in a hot_code build)."""
     if how[0] == 'as':
-        return execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, ROOT / how[1]])
+        return execute([tools['as'], '-mcpu=bf707', *assembler_flags, '-I', ROOT, '-o', obj, ROOT / how[1]])
     return compile_cxx(gcc['cxx'], tools['as'], how[1], obj, how[2], how[3])
 
 
@@ -1921,15 +1936,22 @@ def numbers_after(layout, machines):
     return numbers
 
 
-def hot_code_step(directory, stock, linked, profile, patch_profile, machines):
+# The package's copy of the collection's hot-code plan, byte for byte: sdk.py verify rebuilds from it, never from
+# the path the build read it at.
+HOT_CODE_PLAN = 'analysis/hot-code-plan.json'
+
+
+def hot_code_step(directory, stock, linked, profile, patch_profile, machines, plan=None):
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
-    and the analysis files that record it (the image before the step, and the pinned plan, report and
-    verification). With the capability off (not selected, or at 0): the image unchanged, and no files."""
+    and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
+    pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
+    passes the package's copy. With the capability off (not selected, or at 0): the image unchanged, and no files."""
     if not hot_code_on(machines, profile):
         return linked, {}
-    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', collection_inputs(machines)[hot_code.SERVICE],
-                                 profile, patch_profile)
-    return image, {'analysis/linked-os.ldr': linked,
+    plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
+    require(plan.is_file(), 'No hot-code plan at ' + str(plan))
+    image, record = hot_code.run(linked, stock, Path(directory) / 'module.elf', plan, profile, patch_profile)
+    return image, {'analysis/linked-os.ldr': linked, HOT_CODE_PLAN: read(plan),
                    'analysis/hot-code.json': json.dumps(record, indent=1).encode('utf-8') + b'\n'}
 
 
@@ -1949,8 +1971,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                                set(report['services']), profiling)
+        # The plan the package pinned, from the package: the collection's file may have moved or changed since.
         expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
-                                                             patch_profile, machines)
+                                                             patch_profile, machines, child(package, HOT_CODE_PLAN))
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
         if report.get('runtime'):
