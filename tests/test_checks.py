@@ -83,8 +83,8 @@ def running(pid):
 
 
 class ParallelSuiteTests(unittest.TestCase):
-    """sdk.py check runs whole test modules in worker processes: a failure, an import error or a skip in any
-    module reaches the result as the serial run reports it."""
+    """sdk.py check runs each test module in a process of its own: a failure, an import error, a skip, a crash or a
+    hang in any module reaches the result, named."""
     MODULES = {
         'test_pass.py': 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n    def test_b(self): pass\n',
         'test_skip.py': 'import unittest\nclass T(unittest.TestCase):\n'
@@ -104,7 +104,7 @@ class ParallelSuiteTests(unittest.TestCase):
                          '    def test_a(self):\n'
                          '        subprocess.run([sys.executable, "-c", "import sys; sys.stdin.read()"], timeout=20, check=True)\n',
         'test_dies_at_import.py': 'import os\nos._exit(3)\n',
-        # A module's leftover environment change does not reach the modules after it in its worker.
+        # A module's leftover environment change does not reach the modules after it.
         'test_a_leaves.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
                             '    def test_a(self): os.environ["OPXY_CHECKS_LEFT"] = "left"; os.chdir("/")\n',
         'test_b_finds.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
@@ -148,21 +148,22 @@ class ParallelSuiteTests(unittest.TestCase):
         (ok, run, _skipped), out = self.suite('test_pass.py', 'test_skip.py', 'test_crash.py')
         self.assertFalse(ok)
         self.assertEqual(run, 3)  # the other modules still ran and passed
-        self.assertIn('test_crash.py: its worker process died', out)
+        self.assertIn('test_crash.py: its process ended with code 3 before reporting', out)
         self.assertIn('FAILED: test_crash.py', out)
 
-    def test_a_module_ending_every_worker_at_import_stops_the_suite_once(self):
+    def test_a_module_ending_the_process_at_import_fails_the_suite(self):
+        # Every module's process imports them all, as the serial run does: it ends each, as it ended that run.
         (ok, run, _skipped), out = self.suite('test_pass.py', 'test_dies_at_import.py')
         self.assertFalse(ok)
         self.assertEqual(run, 0)
-        self.assertIn('worker processes kept ending while importing the test modules', out)
+        self.assertIn('FAILED: test_dies_at_import.py, test_pass.py', out)
 
     def test_each_module_starts_from_the_imports_state(self):
         with tempfile.TemporaryDirectory() as temp:
             for name in ('test_a_leaves.py', 'test_b_finds.py'):
                 (Path(temp) / name).write_text(self.MODULES[name], encoding='utf-8')
             with patch('builtins.print') as printed:
-                ok, run, _skipped = parallel_suite(temp, 1)  # one worker: both modules, in order
+                ok, run, _skipped = parallel_suite(temp, 1)  # one at a time: both modules, in order
         self.assertTrue(ok, printed.call_args_list)
         self.assertEqual(run, 2)
 
@@ -171,12 +172,13 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertEqual(skipped, 1)
         self.assertIn('SKIPPED test_skip.T.test_a: no input', out)
 
-    def test_a_worker_failing_after_its_last_module_fails_that_module(self):
-        (ok, _run, _skipped), out = self.suite('test_exits_late.py')
+    def test_a_process_failing_at_exit_fails_its_module(self):
+        (ok, _run, _skipped), out = self.suite('test_exits_late.py', 'test_pass.py')
         self.assertFalse(ok)
-        self.assertIn('test_exits_late.py: its worker process exited with code 3 after its last module', out)
+        self.assertIn('test_exits_late.py: its process exited with code 3 after its tests', out)
+        self.assertIn('FAILED: test_exits_late.py\n', out + '\n')
 
-    def test_a_module_that_soon_ends_every_worker_ends_the_suite_too(self):
+    def test_a_module_that_soon_ends_every_process_ends_the_suite_too(self):
         began = time.monotonic()
         (ok, _run, _skipped), out = self.suite('test_slow.py', 'test_kills_soon.py')
         self.assertLess(time.monotonic() - began, 60)
@@ -189,8 +191,8 @@ class ParallelSuiteTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == 'nt', 'POSIX signals')
     def test_a_killed_suite_leaves_nothing_running(self):
-        # However the suite ends (here SIGKILL, as a hang guard or a cancelled CI job ends it), a worker that was
-        # running a module ends itself and what it started.
+        # However the suite ends (here SIGKILL, as a hang guard or a cancelled CI job ends it), a module's process
+        # still running ends itself and what it started.
         import signal
         import subprocess
         import sys
@@ -232,8 +234,8 @@ class ParallelSuiteTests(unittest.TestCase):
                 (ok, _run, _skipped), out = self.suite('test_hang.py', timeout=10)
             self.assertLess(time.monotonic() - began, 60)
             self.assertFalse(ok)
-            self.assertIn('test_hang.py: still running or not started when the suite stopped after 10s', out)
-            if os.name != 'nt':  # the hung test's own program was ended with its worker
+            self.assertIn('test_hang.py: still running when the suite stopped after 10s', out)
+            if os.name != 'nt':  # the hung test's own program was ended with its process
                 self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
                 pid = int(child.read_text())
                 for _ in range(50):
@@ -243,7 +245,7 @@ class ParallelSuiteTests(unittest.TestCase):
                 else:
                     self.fail(f'process {pid} started by the hung test still runs')
 
-    def test_every_worker_imports_every_module_first(self):
+    def test_every_process_imports_every_module_first(self):
         (ok, _run, _skipped), out = self.suite('test_a_sets.py', 'test_b_reads.py')
         self.assertTrue(ok, out)
 
