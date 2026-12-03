@@ -222,6 +222,14 @@ details input { max-width:100%; }
 .machine-icon svg { width:100%; display:block; }
 .machine button { text-align:left; padding:0; width:100%; border:0; border-radius:2px; min-width:0; }
 .machine button:hover { background:transparent; }
+.machine.locked { border:1px dashed var(--line); }
+.machine.locked :is(label,.machine-icon,.machine-name,.machine-desc,.machine-meta) { opacity:.5; }
+.machine.locked input { cursor:not-allowed; }
+.machine-locked-info { display:grid; gap:4px; min-width:0; }
+.machine-unlock-prompt { font-size:12px; color:var(--muted); }
+.site-bundle { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:4px 0; font-size:13px; }
+.site-bundle button { min-height:32px; padding:0 10px; }
+.machine .machine-unlock { width:auto; min-height:32px; padding:0 10px; border:1px solid var(--line); border-radius:6px; text-align:center; }
 .machine-name { display:block; font-size:17px; }
 .machine-desc { display:none; }
 .machine-meta { display:block; font-size:12px; color:var(--muted); margin-top:4px; }

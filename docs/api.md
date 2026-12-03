@@ -1986,7 +1986,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.35 and builds 1.0 to 1.35 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.36 and builds 1.0 to 1.36 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |

@@ -911,7 +911,7 @@ test('machine numbering cases shared with tooling.machines', () => {
   const cases=JSON.parse(readFileSync(new URL('./fixtures/numbers.json',import.meta.url))), rules=JSON.parse(profileBytes).identities;
   const fixed=new Set(cases.fixed.map(([id])=>id));
   for (const c of cases.cases) {
-    const run=()=>numberLayout(rules,cases.fixed,c.layout??null,c.machines);
+    const run=()=>numberLayout(rules,cases.fixed,c.layout??null,c.machines,c.reserved??[]);
     if (c.error) { assert.throws(run,new RegExp(c.error),c.name); continue; }
     assert.deepEqual(Object.fromEntries(Object.entries(run()).filter(([id])=>!fixed.has(id))),c.numbers,c.name);
   }

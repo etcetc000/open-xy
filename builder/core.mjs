@@ -212,7 +212,18 @@ function checkNumbers(kit) {
     check(!Object.hasOwn(kit.fixed, m.id) || fits(m.identity, kit.fixed[m.id]),
       'Fixed machine numbers differ: ' + m.id);
   }
-  numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, []);
+  // A site's reserved numbers (tooling.machines.check_reserved): valid, one list per machine, none a fixed one's.
+  const reserved = kit.reserved ?? [];
+  check(Array.isArray(reserved) && reserved.every(r => r && typeof r === 'object' &&
+    Object.keys(r).sort().join() === 'machine,numbers' && /^[0-9a-f]{16}$/.test(r.machine) &&
+    validIdentity(rules, Object.hasOwn(r.numbers ?? {}, 'player') ? 'player' : Object.hasOwn(r.numbers ?? {}, 'effect')
+      ? 'effect' : 'synth', r.numbers)) && new Set(reserved.map(r => r.machine)).size === reserved.length,
+    'Invalid reserved machine numbers');
+  for (const m of kit.machines) {
+    const own = reserved.find(r => r.machine === reservationName(m.id));
+    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + m.id);
+  }
+  numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, [], reserved);
 }
 // Machine numbers, as tooling.machines.number_layout gives them (tests/fixtures/numbers.json
 // holds both). Projects store a track's engine, effect and page numbers, so a machine
@@ -247,14 +258,28 @@ export function occupied(rules, identity) {
   return keys;
 }
 const sameNumbers = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
+// How a site's reserved numbers (kit.reserved, tooling.machines.site_reserved) name their machine:
+// the first 16 hex digits of its ID's SHA-256 (tooling.machines.reserved_name).
+export const reservationName = id => sha256Sync(utf8.encode(id)).slice(0, 16);
+// The fixed list with the reserved numbers held too: by the machine among `names` they name,
+// else by a placeholder ('#' and the digest) left out of the layout (tooling.machines.with_reserved).
+function withReserved(fixed, reserved, names) {
+  const owners = new Map(names.map(name => [reservationName(name), name]));
+  return [...fixed, ...reserved.map(r => [owners.get(r.machine) ?? '#' + r.machine, null, {...r.numbers}])];
+}
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
-// none, for machines); returns the layout after.
-export function numberLayout(rules, fixed, layout, machines) {
+// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
+// returns the layout after.
+export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
+  fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
     for (const key of occupied(rules, identity)) {
       if (!holders.has(key)) holders.set(key, name);
-      check(holders.get(key) === name, `${name} and ${holders.get(key)} both hold ${key} in this layout`);
+      const holder = holders.get(key);
+      check(holder === name, holder.startsWith('#') || name.startsWith('#')
+        ? `${name} holds ${key}, which this site reserves for another machine`
+        : `${name} and ${holder} both hold ${key} in this layout`);
     }
     numbers[name] = {...identity};
   };
@@ -339,7 +364,7 @@ export function numberLayout(rules, fixed, layout, machines) {
     check(validIdentity(rules, kind, identity), `${name}: no valid numbers`);
     hold(name, identity);
   }
-  return numbers;
+  return Object.fromEntries(Object.entries(numbers).filter(([name]) => !name.startsWith('#')));
 }
 // A saved layout (layout.json from a build, or a saved selection): its numbers and selection.
 // Saved selections from before layouts listed the selected machines' numbers as identities.
@@ -384,7 +409,7 @@ export function readSelection(kit, saved) {
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),
-    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]));
+    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? []);
 }
 // Each machine's link-time numbers: its own when selected, else 0, which no
 // startup, catalog or control lookup matches.

@@ -113,7 +113,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # left to open drafts that claim it.
 # 1.35 removes machine packs (sdk.py kit --machine-pack and the builder's machine ZIP import): unused,
 # and every capability had to carry pack agreement. Machines build as before.
-SDK_VERSION = (1, 35)
+# 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
+# numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+SDK_VERSION = (1, 36)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -864,6 +866,77 @@ def machine_at(root, identity=None):
 LAYOUT_FORMAT = 'opxy-layout/1'
 FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26, 'page': 83},
                  'ringmod': {'effect': 1, 'page': 21}, 'timestretch': {'engine': 35, 'page': 7}}
+# Numbers a site reserves for machines it does not publish, such as an encrypted site bundle's
+# (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): catalog/bundles.json "reserved", each naming
+# its machine by reserved_name(id) only. Like fixed numbers they are held in every firmware, whether or not it
+# holds the machine, and a layout that gives one to another machine is refused. builder/core.mjs numberLayout
+# applies the same rule (tests/fixtures/numbers.json).
+BUNDLE_CATALOG = ROOT / 'catalog/bundles.json'
+RESERVED_NAME = re.compile(r'^[0-9a-f]{16}$')
+
+
+def reserved_name(machine_id):
+    """How a reservation names its machine: the first 16 hex digits of its ID's SHA-256."""
+    import hashlib
+    return hashlib.sha256(machine_id.encode('utf-8')).hexdigest()[:16]
+
+
+def check_reserved(rules, reserved):
+    """A reservation list: [{"machine": reserved_name(id), "numbers": identity}], each a valid identity."""
+    require(isinstance(reserved, list), 'Reserved numbers must be a list')
+    names = set()
+    for r in reserved:
+        require(isinstance(r, dict) and set(r) == {'machine', 'numbers'} and isinstance(r['machine'], str) and
+                RESERVED_NAME.match(r['machine']) and isinstance(r['numbers'], dict) and
+                sorted(r['numbers']) in (['engine', 'page'], ['effect', 'page'], ['page', 'player']) and
+                all(isinstance(v, int) and not isinstance(v, bool) for v in r['numbers'].values()),
+                'Invalid reserved numbers: ' + json.dumps(r))
+        kind = 'player' if 'player' in r['numbers'] else 'effect' if 'effect' in r['numbers'] else 'synth'
+        check_identity(rules, kind, r['numbers'])
+        require(r['machine'] not in names, 'Numbers reserved twice for one machine: ' + r['machine'])
+        names.add(r['machine'])
+    return reserved
+
+
+def site_reserved(path=None):
+    """The numbers this site reserves (catalog/bundles.json), [] without the file."""
+    path = Path(path or BUNDLE_CATALOG)
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and value.get('schema') == 1, 'Unsupported bundle catalog: ' + str(path))
+    return check_reserved(config()['identities'], value.get('reserved', []))
+
+
+# SDK features a site may build its shared units for though none of its own machines asks (catalog/bundles.json
+# "features"): those an encrypted site bundle's machines use. Each is a declared opt-in, and a selection without a
+# machine using it runs as in a collection with such a machine: kit_controls (OPXY_KIT_CONTROLS: the shared drum
+# units' calls into the drum-kit controls resolve to the link-time stub, kit_absent), model_edit (OPXY_MODEL_EDIT:
+# the shared drum editor finds no kit in the empty table of model editors) and control_interaction (synth_controls
+# records the last control touched, which nothing then reads). Every build from the checkout reads the list, so
+# native builds match the site's links. A site that declares none builds as before.
+SITE_FEATURES = ('control_interaction', 'kit_controls', 'model_edit')
+
+
+def site_features(path=None):
+    """The SDK features this site builds its shared units for (catalog/bundles.json "features"), () without any."""
+    path = Path(path or BUNDLE_CATALOG)
+    if not path.exists():
+        return ()
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and value.get('schema') == 1, 'Unsupported bundle catalog: ' + str(path))
+    features = value.get('features', [])
+    require(isinstance(features, list) and all(f in SITE_FEATURES for f in features) and
+            len(set(features)) == len(features), 'Site features must be distinct, among: ' + ', '.join(SITE_FEATURES))
+    return tuple(sorted(features))
+
+
+def with_reserved(fixed, reserved, names):
+    """The fixed list ([(name, kind, identity)]) with the reserved numbers held too: by the machine among `names`
+    (a layout's or the machines being numbered) whose reserved_name they give, else by a placeholder ('#' and the
+    digest) that number_layout leaves out of the layout."""
+    owners = {reserved_name(n): n for n in names}
+    return list(fixed) + [(owners.get(r['machine'], '#' + r['machine']), None, dict(r['numbers'])) for r in reserved]
 
 
 def number_pools(rules):
@@ -967,18 +1040,22 @@ def owns_page(rules, kind, page):
     return kind == 'sample' and page not in rules['sample_pages']
 
 
-def number_layout(rules, fixed, layout, machines):
+def number_layout(rules, fixed, layout, machines, site_numbers=()):
     """The layout after numbering `machines`: every number `layout` held, the fixed
     machines' and any given out now. Machines are (id, kind, requested identity), None
     where they ask for no number; fixed ones (id, kind, identity). A sample engine's
-    stock page is its base's, part of what it is."""
+    stock page is its base's, part of what it is. `site_numbers`: numbers the site reserves
+    (site_reserved), held as fixed numbers are (with_reserved)."""
+    fixed = with_reserved(fixed, site_numbers, [*(layout or {}), *(m[0] for m in machines)])
     pools = number_pools(rules)
     numbers, holders = {}, {}
 
     def hold(name, identity):
         for key in occupied(rules, identity):
-            require(holders.setdefault(key, name) == name,
-                    f'{name} and {holders[key]} both hold {key[0]} {key[1]} in this layout')
+            holder = holders.setdefault(key, name)
+            require(holder == name, f'{name} holds {key[0]} {key[1]}, which this site reserves for another machine'
+                    if holder.startswith('#') or name.startswith('#') else
+                    f'{name} and {holder} both hold {key[0]} {key[1]} in this layout')
         numbers[name] = dict(identity)
 
     # An effect number is also held as an engine number (occupied).
@@ -1064,18 +1141,22 @@ def number_layout(rules, fixed, layout, machines):
                 require(n is not None, f'No free {slot} number for {name}: every one is held in this layout')
                 take(name, identity, slot, n)
         hold(name, check_identity(rules, kind, identity))
-    return numbers
+    return {name: identity for name, identity in numbers.items() if not name.startswith('#')}
 
 
-def assign_numbers(machines, layout=None, fixed=None):
+def assign_numbers(machines, layout=None, fixed=None, reserved=None):
     """The machines with their numbers in this layout, and the layout after. `fixed` maps
-    IDs to fixed numbers, by default FIXED_NUMBERS; a machine with fixed numbers asks for them."""
+    IDs to fixed numbers, by default FIXED_NUMBERS; a machine with fixed numbers asks for them.
+    `reserved`: the site's reserved numbers, by default site_reserved()."""
     fixed = FIXED_NUMBERS if fixed is None else fixed
+    reserved = site_reserved() if reserved is None else reserved
     for m in machines:
         require(m.id not in fixed or fits(m.identity, fixed[m.id]),
                 f'{m.id} has fixed numbers; its machine.json asks for others')
+        own = next((r['numbers'] for r in reserved if r['machine'] == reserved_name(m.id)), None)
+        require(own is None or fits(m.identity, own), f'{m.id} has reserved numbers; its machine.json asks for others')
     numbers = number_layout(config()['identities'], [(name, None, identity) for name, identity in fixed.items()],
-                            layout, [(m.id, m.kind, m.identity) for m in machines])
+                            layout, [(m.id, m.kind, m.identity) for m in machines], reserved)
     assigned = [m if numbers[m.id] == m.identity else replace(m, identity=numbers[m.id], requested=m.identity)
                 for m in machines]
     return assigned, numbers

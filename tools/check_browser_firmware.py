@@ -148,7 +148,7 @@ def check_numbers(kit, result, symbols):
     uses: each selected machine's number symbols must carry them; returns them."""
     numbers = number_layout(kit['profile']['identities'], [(i, None, n) for i, n in kit['fixed'].items()],
                             result['layout'], [(m['id'], m['kind'], m['identity']) for m in kit['machines']
-                                               if m['id'] in result['selected']])
+                                               if m['id'] in result['selected']], kit.get('reserved', []))
     for machine in kit['machines']:
         # A sample engine asking for no page draws its own screen (builder/core.mjs numberSymbols).
         own_screen = machine['kind'] == 'sample' and machine['identity']['page'] is None
