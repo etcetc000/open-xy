@@ -1,5 +1,5 @@
-// Encrypted site bundles on the real builder page, over a minimal DOM: locked rows, unlock by file, the kept key,
-// Forget unlock, and one queue for unlocks and forgets. The bundle is sealed here with WebCrypto as
+// Encrypted site bundles on the real builder page, over a minimal DOM: locked cards, unlock by file, the kept key,
+// Forget unlock, Select all, the bundle's tag, and one queue for unlocks and forgets. The bundle is sealed here with WebCrypto as
 // tooling/site_bundle.py seals it (tests/test_site_bundle.py checks the two agree).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,10 +11,12 @@ import {createBuilder} from '../builder/app.mjs';
 const utf8 = new TextEncoder();
 const b64 = bytes => btoa(String.fromCharCode(...bytes));
 const SITE = 'a'.repeat(64);
+// The element last given focus.
+let focused = null;
 
-// A bundle sealed to `file` (bytes): its JSON bytes.
-async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE}) {
-  const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM',
+// A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
+async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, plain}) {
+  const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt)}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
@@ -24,7 +26,7 @@ async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site =
   const iv = new Uint8Array(12).fill(3);
   const cipher = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(Bundles.canonicalJson(listing))},
-    cipher, utf8.encode(JSON.stringify(payload))));
+    cipher, plain ?? utf8.encode(JSON.stringify(payload))));
   return utf8.encode(JSON.stringify({...listing, iv: b64(iv), payload: b64(sealed)}));
 }
 
@@ -35,9 +37,13 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   addEventListener() {}
-  showModal() {} close() {} focus() {} click() {}
+  showModal() {} close() {} focus() { focused = this; } click() {}
+  get isConnected() { return true; }
   style = {setProperty() {}};
-  classList = {add() {}, toggle() {}};
+  classes = new Set();
+  classList = {add: name => this.classes.add(name), remove: name => this.classes.delete(name),
+    toggle: (name, on = !this.classes.has(name)) => on ? this.classes.add(name) : this.classes.delete(name),
+    contains: name => this.classes.has(name)};
   get parentElement() { return new Element(); }
   cloneNode() { return new Element(); }
   querySelector() { return new Element(); }
@@ -46,7 +52,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
+async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () => true} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -58,7 +64,7 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
   for (const b of bundles) {
     b.bytes = await seal(b);
     b.sha256 = await Core.sha256(b.bytes);
-    files.set(b.url, b);
+    if (!b.missing) files.set(b.url, b);
   }
   const globals = {
     document: {getElementById: $, addEventListener() {}, createElement: () => new Element(), baseURI: 'https://site.test/',
@@ -89,14 +95,19 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
   const site = {format: 'opxy-browser-kit/1', version: '0.0.8', site: SITE, notices: 'Site',
     machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal'}],
     objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null}],
-    bundles: bundles.map(b => ({url: b.url, sha256: b.sha256})), profile: {experimental_memory: {}}};
+    bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
+    profile: {experimental_memory: {}}};
   const machine = m => ({controls: [], identity: {}, origin: 'personal', ...m});
   const opened = [];
   const fakeCore = {...Core,
     openKit: async data => { await gate('open'); opened.push(data); return {...data, objects: [], extensions: [], machines: data.machines.map(machine)}; },
     chosenByDefault: () => false, decode64: value => value ? Core.decode64(value) : catalog,
     moduleBytes: () => 2048, offersExpandedMemory: () => false,
-    linkKit: () => ({segments: [], numbers: {}, sizes: {allocated: 0, available: 2048, initialized: 0, working: 0}}),
+    // A selection that does not fit fails as linkKit fails one (error.capacity).
+    linkKit: (memory, selection) => {
+      if (fits(selection)) return {segments: [], numbers: {}, sizes: {allocated: 0, available: 2048, initialized: 0, working: 0}};
+      throw Object.assign(new Error('The selected machines need more memory than is available'), {capacity: true});
+    },
     recoverFirmware: async () => ({stock: Uint8Array.of(1)}),
   };
   const wizard = {invalidate() {}, navigate() {}, previewLink: () => false, clearSourceBackup() {}, setFirmwareState() {},
@@ -115,14 +126,23 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
   const builder = await started;
   await builder.loadCollection(site);
   const file = bytes => ({name: 'file', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer});
-  const lockedRows = () => $('machines').children.filter(row => row.dataset.origin === 'locked');
-  const page = {$, storage, held, gates, tick, opened, builder, site,
-    locked: () => lockedRows().map(row => row.children[2].children[0].textContent),
-    listed: () => $('machines').children.filter(row => row.dataset.origin !== 'locked').map(row => row.children[2]?.dataset?.id),
+  // The page's elements below one, depth first, and those of a class.
+  const below = (element, out = []) => {
+    for (const child of element.children) if (child instanceof Element) { out.push(child); below(child, out); }
+    return out;
+  };
+  const ofClass = (element, name) => below(element).filter(e => String(e.className ?? '').split(' ').includes(name));
+  const cards = () => below($('machines')).filter(e => e.dataset.card);
+  const section = title => ofClass($('machines'), 'machine-section')
+    .find(s => ofClass(s, 'section-title')[0].textContent === title);
+  const page = {$, storage, held, gates, tick, opened, builder, site, cards, section, ofClass, steps,
+    locked: () => cards().filter(c => c.dataset.origin === 'locked').map(c => ofClass(c, 'card-name')[0].textContent),
+    listed: () => cards().filter(c => c.dataset.origin !== 'locked').map(c => c.dataset.card),
+    card: id => cards().find(c => c.dataset.card === id),
+    tags: id => ofClass(page.card(id), 'card-origin').map(tag => tag.textContent),
     kept: () => Object.keys(JSON.parse(storage.get('opxy-site-bundle-keys') ?? '{}')),
-    unlock: (title, bytes) => lockedRows().find(row => row.children[2].children.at(-1).textContent.endsWith(title + '.'))
-      .children[4].onchange({target: {files: [file(bytes)], value: ''}}),
-    forget: title => $('site-bundles').children.find(row => row.textContent.startsWith(title + ' ')).children.at(-1).onclick(),
+    unlock: (title, bytes) => ofClass(section(title), 'unlock-file')[0].onchange({target: {files: [file(bytes)], value: ''}}),
+    forget: title => ofClass(section(title), 'section-forget')[0].onclick(),
     result: () => $('bundle-result').textContent,
     lastKit: () => opened.at(-1)};
   return page;
@@ -130,6 +150,97 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
 
 const A = () => ({title: 'Bundle A', url: 'bundles/a.json', file: utf8.encode('file A'), ids: ['wisp', 'glint']});
 const B = () => ({title: 'Bundle B', url: 'bundles/b.json', file: utf8.encode('file B'), ids: ['moss'], salt: new Uint8Array(32).fill(9)});
+
+test('locked cards show in the side panel but cannot be selected; Select all takes a whole unlocked section', async t => {
+  // Only one machine fits: Select all still selects both, and the memory warning says they do not fit.
+  const page = await bundlePage(t, {bundles: [A()], fits: selection => selection.length <= 1});
+  await page.tick(() => page.locked().length);
+  const wisp = () => page.card('wisp');
+  assert.deepEqual(page.ofClass(wisp(), 'card-check'), []);
+  page.ofClass(wisp(), 'card-open')[0].onclick();
+  assert.equal(page.$('inspect-select').hidden, true);
+  assert.equal(page.$('detail-name').textContent, 'WISP');
+  // One banner for the section, not one per card.
+  assert.equal(page.ofClass(page.section('Bundle A'), 'unlock-banner').length, 1);
+  assert.match(page.ofClass(page.section('Bundle A'), 'unlock-banner')[0].children[1].textContent, /^Drop Bundle A file here/);
+  await page.unlock('Bundle A', A().file);
+  assert.deepEqual(page.locked(), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
+  const choose = () => page.ofClass(page.section('Bundle A'), 'section-select')[0];
+  assert.equal(choose().textContent, 'Select all 2');
+  // On the machines page; a search that shows one of the bundle's machines, then none: Select all still takes the
+  // whole bundle, and the section, with Forget unlock, stays.
+  page.steps[1].onclick();
+  const search = query => page.$('machine-search').oninput({target: {value: query}});
+  search('wisp');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '1 of 2 machines shown');
+  search('nothing like it');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '0 of 2 machines shown');
+  assert.equal(page.ofClass(page.section('Bundle A'), 'section-forget').length, 1);
+  assert.equal(choose().textContent, 'Select all 2');
+  choose().onclick();
+  search('');
+  assert.deepEqual(['wisp', 'glint'].map(id => page.ofClass(page.card(id), 'card-check')[0].checked), [true, true]);
+  assert.equal(page.$('selection-count').textContent, '2 selected');
+  // Said beside the memory bar, not again at the top of the page; announced once, as the selection stops fitting.
+  assert.match(page.$('selection-warning').textContent, /need more memory/);
+  assert.equal(page.$('status').textContent, '');
+  const announced = page.$('selection-announcement').textContent;
+  assert.match(announced, /does not fit/);
+  page.$('selection-announcement').textContent = 'heard';
+  page.ofClass(page.card('probe'), 'card-check')[0].checked = true;
+  page.ofClass(page.card('probe'), 'card-check')[0].onchange();
+  assert.equal(page.$('selection-count').textContent, '3 selected');
+  assert.equal(page.$('selection-announcement').textContent, 'heard');
+  page.ofClass(page.card('probe'), 'card-check')[0].checked = false;
+  page.ofClass(page.card('probe'), 'card-check')[0].onchange();
+  assert.equal(choose().textContent, 'Deselect all');
+  choose().onclick();
+  assert.equal(page.$('selection-count').textContent, '0 selected');
+  assert.equal(page.$('selection-warning').textContent, '');
+  assert.equal(page.$('selection-announcement').textContent, '');
+  // An unlocked machine: shown in the panel, whose button selects it.
+  page.ofClass(page.card('glint'), 'card-open')[0].onclick();
+  assert.equal(page.$('inspect-select').hidden, false);
+  assert.equal(page.$('inspect-select').textContent, 'Add to selection');
+  page.$('inspect-select').onclick();
+  assert.equal(page.ofClass(page.card('glint'), 'card-check')[0].checked, true);
+  assert.equal(page.$('inspect-select').textContent, 'Remove from selection');
+});
+
+test('on a narrow screen a card opens the panel as a dialog, and closing it returns focus to the card', async t => {
+  // This page's matchMedia matches every query, as a narrow screen does.
+  const page = await bundlePage(t, {bundles: [A()]});
+  await page.tick(() => page.locked().length);
+  const drawer = page.$('machine-inspector');
+  for (const [id, part] of [['probe', 'card-open'], ['probe', 'card-info'], ['wisp', 'card-open']]) {
+    const opener = page.ofClass(page.card(id), part)[0];
+    opener.onclick();
+    assert.equal(drawer.dataset.open, 'true', id + ' ' + part);
+    assert.equal(drawer.role, 'dialog');
+    assert.equal(drawer['aria-modal'], 'true');
+    assert.equal(drawer['aria-labelledby'], 'detail-name');
+    assert.equal(focused, page.$('inspector-close'));
+    page.$('inspector-close').onclick();
+    assert.equal(drawer.dataset.open, 'false');
+    assert.equal(drawer.role, undefined);
+    assert.equal(drawer['aria-modal'], undefined);
+    assert.equal(focused, opener);
+  }
+});
+
+test("a bundle's machines carry its tag: the site's for it, else its listing's, else its title", async t => {
+  const page = await bundlePage(t, {bundles: [{...A(), tag: 'Listed'}, {...B(), tag: 'Own', listedTag: 'Site'},
+    {title: 'Bundle C', url: 'bundles/c.json', file: utf8.encode('file C'), ids: ['fern'], salt: new Uint8Array(32).fill(5)}]});
+  await page.tick(() => page.locked().length === 4);
+  assert.deepEqual(['wisp', 'moss', 'fern'].map(page.tags), [['Listed'], ['Site'], ['Bundle C']]);
+  // The source filters name each bundle by its tag too.
+  assert.deepEqual(page.$('source-filters').children.map(chip => chip.textContent),
+    ['Yours', 'Listed', 'Site', 'Bundle C']);
+  // Unlocked, still tagged.
+  await page.unlock('Bundle A', A().file);
+  assert.deepEqual(page.tags('wisp'), ['Listed']);
+});
 
 test('a listed bundle shows locked; its own file unlocks it into the site kit and the key is kept', async t => {
   const page = await bundlePage(t, {bundles: [A()]});
@@ -166,6 +277,29 @@ test('a kept key reopens its bundle on load; one that no longer opens it is drop
   await other.tick(() => other.locked().length);
   assert.deepEqual(other.locked(), ['WISP', 'GLINT']);
   assert.deepEqual(other.kept(), []);
+  assert.equal(other.result(), "This browser's kept unlock no longer opens Bundle A. Drop Bundle A file again.");
+});
+
+test('a kept key stays when its bundle opens but cannot be read, or cannot be fetched, and the page says why', async t => {
+  const first = await bundlePage(t, {bundles: [A()]});
+  await first.tick(() => first.locked().length);
+  await first.unlock('Bundle A', A().file);
+  const stored = Object.fromEntries(first.storage), kept = first.kept();
+  assert.equal(kept.length, 1);
+  // The right key, a payload that is not JSON, then one this builder cannot read.
+  for (const [plain, reason] of [[utf8.encode('not json'), /JSON/], [utf8.encode('{"machines":[]}'), /Unsupported site bundle/]]) {
+    const page = await bundlePage(t, {bundles: [{...A(), plain}], stored});
+    await page.tick(() => page.result());
+    assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+    assert.deepEqual(page.kept(), kept);
+    assert.match(page.result(), /^Bundle A could not be opened with this browser's kept unlock, which is kept: /);
+    assert.match(page.result(), reason);
+  }
+  // The bundle file is not there: listed as left out, the key kept.
+  const page = await bundlePage(t, {bundles: [{...A(), missing: true}], stored});
+  await page.tick(() => !page.$('site-bundles').hidden);
+  assert.deepEqual(page.kept(), kept);
+  assert.match(page.$('site-bundles').children[0].textContent, /could not be loaded and is left out: not found/);
 });
 
 test('unlocks and forgets run one at a time: Forget A while B is unlocking leaves A locked and B unlocked', async t => {
