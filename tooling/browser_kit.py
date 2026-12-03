@@ -376,7 +376,8 @@ def write_builder(kit, output):
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
                'MACHINE_PACK_LIMIT readMachinePack importMachinePack readPackFile unlockSealedPack lockedMachines sealedPackKey openSealedPack '
-               'rememberSealedKey hasSealedKey forgetSealedKey reopenSealedPack otherSealedKeys forgetOtherSealedKeys combineMachinePacks').split()
+               'rememberSealedKey hasSealedKey forgetSealedKey reopenSealedPack otherSealedKeys forgetOtherSealedKeys combineMachinePacks '
+               'sealedPackId sealedKeyPack').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'

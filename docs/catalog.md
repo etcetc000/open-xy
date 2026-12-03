@@ -262,7 +262,9 @@ A sealed ZIP can be imported with **Import machines ZIP**, which lists its
 machines locked. Packs add up: each unlocked pack joins the ones already
 unlocked and an imported machine pack, as long as they come from the same
 release and name different machines. **Remove imported machines** removes them
-all. The site can also list sealed packs itself, in
+all; a pack whose unlock this browser keeps opens again on the next visit. A
+sealed listing holds at most 64 machines, and the exporter refuses a longer one.
+The site can also list sealed packs itself, in
 `catalog/packs.json`:
 
 ```json
@@ -284,9 +286,10 @@ file, as it does a later pack sealed with the same salt and label. Each kept
 key also names the pack it was kept from: if it no longer opens that pack, it
 is dropped and the pack shows locked again. Another pack under the same salt
 and label that the key does not open (one sealed to another file) shows locked
-and leaves the key. **Forget unlock**, listed for each kept pack under
-**Import machines ZIP**, removes the key and locks that pack's machines again;
-other unlocked packs stay. Keys kept for packs the page does not list (a pack
+and leaves the key; it is not listed as unlocked. A later pack the key does
+open becomes the pack it names. **Forget unlock**, listed for each kept pack
+under **Import machines ZIP**, removes that pack's key and locks its machines
+again; other unlocked packs stay. Keys kept for packs the page does not list (a pack
 the site no longer lists, or a ZIP imported on an earlier visit) are counted
 there too, with a button that forgets them. While a key is kept,
 anyone using this browser profile can build with the pack, without the unlock

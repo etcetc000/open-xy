@@ -1881,20 +1881,29 @@ export async function rememberSealedKey(storage, sealed, key) {
 export function hasSealedKey(storage, sealed) {
   return Object.hasOwn(storedKeys(storage), sealedKeyId(sealed));
 }
-export function forgetSealedKey(storage, sealed) {
-  const keys = storedKeys(storage);
-  delete keys[sealedKeyId(sealed)];
+// The pack (sealedPackId) the key kept under this pack's salt and label was kept from, or null.
+// Only when it is this pack's own is the pack unlocked here: another pack under the same salt and
+// label (one sealed to another file) is not.
+export function sealedKeyPack(storage, sealed) {
+  const pack = storedKeys(storage)[sealedKeyId(sealed)]?.pack;
+  return typeof pack === 'string' ? pack : null;
+}
+// Forgets the key under this pack's salt and label; with `pack` (its sealedPackId), only when the
+// key was kept from that pack, so forgetting one pack never drops another's key.
+export function forgetSealedKey(storage, sealed, pack = null) {
+  const keys = storedKeys(storage), id = sealedKeyId(sealed);
+  if (pack !== null && keys[id]?.pack !== pack) return false;
+  delete keys[id];
   return storeKeys(storage, keys);
 }
-// The unlocks this browser keeps for packs other than these (sealed listings): packs the site no
-// longer lists, or ZIPs imported on an earlier visit. Forgetting them keeps these packs' keys.
+// The unlocks this browser keeps for packs other than these (their sealedPackIds): packs the site
+// no longer lists, or ZIPs imported on an earlier visit. Forgetting them keeps these packs' keys.
+const otherKey = (packs, kept) => !(kept && typeof kept === 'object' && packs.includes(kept.pack));
 export function otherSealedKeys(storage, packs) {
-  const listed = new Set(packs.map(sealedKeyId));
-  return Object.keys(storedKeys(storage)).filter(id => !listed.has(id)).length;
+  return Object.values(storedKeys(storage)).filter(kept => otherKey(packs, kept)).length;
 }
 export function forgetOtherSealedKeys(storage, packs) {
-  const listed = new Set(packs.map(sealedKeyId));
-  return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([id]) => listed.has(id))));
+  return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([, kept]) => !otherKey(packs, kept))));
 }
 // The pack a kept key opens, or null: with no key kept, or one that no longer opens it. A key
 // that fails the very pack it was kept from (damaged storage) is forgotten, so the pack shows
@@ -1906,7 +1915,10 @@ export async function reopenSealedPack(storage, sealed) {
     typeof kept.pack === 'string' && /^[a-f0-9]{64}$/.test(kept.pack);
   try {
     check(valid, 'This file does not unlock the pack.');
-    return await openSealedPack(sealed, decode64(kept.key));
+    const key = decode64(kept.key), unlocked = await openSealedPack(sealed, key);
+    // A later pack sealed with the same salt, label and file: the key is now this pack's.
+    if (kept.pack !== await sealedPackId(sealed)) await rememberSealedKey(storage, sealed, key);
+    return unlocked;
   } catch {
     if (!valid || kept.pack === await sealedPackId(sealed)) forgetSealedKey(storage, sealed);
     return null;

@@ -38,6 +38,8 @@ MAX_UNLOCK_BYTES = 64 * 1024 * 1024
 # Listing text: a pack machine's name and description as core.mjs checkPackMachine allows them.
 TEXT_LIMITS = dict(title=80, label=160, name=80, author=80, description=160)
 SALT_BYTES = 32
+# The most machines a sealed listing holds: the builder refuses a longer one (builder/core.mjs readSealedPack).
+LISTING_MACHINES = 64
 IV_BYTES = 12
 
 
@@ -248,6 +250,9 @@ def entry(data, name):
 def listing(pack, author=''):
     """The pack's machines as the sealed listing shows them before unlocking."""
     text(author, TEXT_LIMITS['author'], 'author', empty=True)
+    require(0 < len(pack['machines']) <= LISTING_MACHINES,
+            f"A sealed pack lists 1 to {LISTING_MACHINES} machines; this one has {len(pack['machines'])}. "
+            'Split it into several packs.')
     return [dict(id=m['id'], name=text(m['name'], TEXT_LIMITS['name'], 'machine name'), author=author,
                  kind=m['kind'], description=text(m['description'], TEXT_LIMITS['description'], 'machine description',
                                                   empty=True))

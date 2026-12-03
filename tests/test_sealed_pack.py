@@ -159,6 +159,16 @@ class SealTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1 byte to 64 MiB'):
             sealed_pack.seal(plain, b'', 'label')
 
+    def test_a_listing_holds_at_most_the_machines_the_builder_reads(self):
+        machine = {'id': 'probe', 'name': 'Probe', 'kind': 'synth', 'description': ''}
+        machines = [dict(machine, id=f'probe{i}') for i in range(sealed_pack.LISTING_MACHINES + 1)]
+        self.assertEqual(len(sealed_pack.listing({'machines': machines[:-1]})), 64)
+        for count in (0, 65):
+            with self.assertRaisesRegex(ValueError, 'lists 1 to 64 machines'):
+                sealed_pack.listing({'machines': machines[:count]})
+        # The builder's own bound is the same.
+        self.assertIn('sealed.machines.length <= 64', (ROOT / 'builder/core.mjs').read_text(encoding='utf-8'))
+
     def test_exporter_writes_only_the_sealed_pack_and_never_the_unlock_file(self):
         with tempfile.TemporaryDirectory() as directory:
             unlock = Path(directory) / 'unlock.bin'

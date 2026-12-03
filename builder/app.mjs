@@ -1016,29 +1016,36 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     return packs.length ? core.importMachinePack(baseSource, core.combineMachinePacks(packs)) : baseKit;
   }
   const unlockedPacks = () => sealedPacks.filter(p => p.contents);
-  // The sealed packs unlocked in this browser, each with Forget unlock: forgetting drops its kept
-  // key and, when it is imported, locks its machines again; the others stay unlocked. Keys kept
-  // for packs not listed here (no longer on the site, or imported on an earlier visit) can be
-  // forgotten together.
+  // The sealed packs unlocked in this browser (a key kept from that very pack, core.sealedKeyPack),
+  // each with Forget unlock: forgetting drops its kept key and, when it is imported, locks its
+  // machines again; the others stay unlocked. Keys kept for packs not listed here (no longer on
+  // the site, or imported on an earlier visit) can be forgotten together.
   function renderSealedPacks() {
-    const storage = unlockStorage(), kept = sealedPacks.filter(p => core.hasSealedKey(storage, p.sealed));
-    const others = core.otherSealedKeys(storage, sealedPacks.map(p => p.sealed));
+    const storage = unlockStorage(), kept = sealedPacks.filter(p => core.sealedKeyPack(storage, p.sealed) === p.id);
+    const others = core.otherSealedKeys(storage, sealedPacks.map(p => p.id));
     $('sealed-packs').hidden = kept.length === 0 && others === 0;
     const rows = kept.map(pack => {
-      const row = node('p', pack.sealed.title + ' is unlocked in this browser. ', 'sealed-pack');
+      // A pack removed with the imported machines is locked until the next visit opens it again.
+      const row = node('p', pack.sealed.title + (pack.contents ? ' is unlocked in this browser. '
+        : ' stays unlocked in this browser and opens again on your next visit. '), 'sealed-pack');
       const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
       forget.onclick = async () => {
-        core.forgetSealedKey(unlockStorage(), pack.sealed);
+        core.forgetSealedKey(unlockStorage(), pack.sealed, pack.id);
         renderSealedPacks();
         if (pack.contents) {
+          // Locked at once: an import or unlock starting meanwhile leaves this pack out.
+          pack.contents = null;
           const current = ++packTicket, base = baseKit;
           try {
-            const candidate = await withPacks(importedPack, unlockedPacks().filter(p => p !== pack));
+            const candidate = await withPacks(importedPack, unlockedPacks());
             if (current !== packTicket || base !== baseKit) return;
-            pack.contents = null;
             useMachineCollection(candidate);
           } catch (error) {
-            if (current === packTicket) $('machine-pack-result').textContent = error.message || String(error);
+            if (current !== packTicket || base !== baseKit) return;
+            // The other packs, which imported together with it, cannot import without it.
+            importedPack = null; sealedPacks.forEach(p => { p.contents = null; });
+            useMachineCollection(baseKit);
+            $('machine-pack-result').textContent = (error.message || String(error)) + ' Imported machines removed.';
             return;
           }
         }
@@ -1053,7 +1060,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         `${others === 1 ? 'is' : 'are'} kept in this browser. `, 'sealed-pack');
       const forget = node('button', 'Forget ' + (others === 1 ? 'it' : 'them'), 'secondary'); forget.type = 'button';
       forget.onclick = () => {
-        core.forgetOtherSealedKeys(unlockStorage(), sealedPacks.map(p => p.sealed));
+        core.forgetOtherSealedKeys(unlockStorage(), sealedPacks.map(p => p.id));
         renderSealedPacks();
         $('machine-pack-result').textContent = 'Unlocks for packs not listed here are forgotten.';
       };
@@ -1066,8 +1073,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // with the key this browser kept from an earlier unlock (core.reopenSealedPack), joining the
   // packs already imported.
   async function addSealedPack(sealed, digest) {
-    if (sealedPacks.some(p => p.digest === digest)) return;
-    const pack = {sealed, digest, contents:null};
+    const listedFor = baseKit, id = await core.sealedPackId(sealed);
+    if (listedFor !== baseKit || sealedPacks.some(p => p.digest === digest)) return;
+    const pack = {sealed, digest, id, contents:null};
     sealedPacks = [...sealedPacks, pack];
     renderMachines(); renderSealedPacks();
     if (builderPreview || !core.hasSealedKey(unlockStorage(), sealed)) return;
