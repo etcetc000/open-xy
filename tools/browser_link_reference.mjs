@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {linkKit, moduleBytes} from '../builder/core.mjs';
+import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
 
 // The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
 // sections first, as tooling/native.py placed_script writes it.
@@ -65,4 +65,29 @@ export function requireCapacityRejection(error, excess) {
 export function allocatedOrRefused(kit, ids, extensions) {
   try { return linkKit(kit, ids, null, extensions).sizes.allocated; }
   catch (error) { if (error.capacity === true || error.heapVoices === true || error.needsSamples === true) return null; throw error; }
+}
+
+// The capability settings the release check links beyond each extension choice's own, as {extensions, settings}.
+// A unit capability's other values (kit.unitSources: fast_helpers 1 where the extension's own is 0) link other
+// objects in place of the native build's: each is checked with its extension alone and with the largest extension
+// choice that holds it. hot_code at 1 places the audio code first (core.mjs audioSections) and runs the step with
+// the kit's plan: checked the same way, only when the kit offers it (it carries the plan, as
+// tooling/native.py hot_code_offered requires the collection to name one). A kit without a plan builds hot_code 0
+// alone (the builder refuses 1), so only 0 is checked there.
+export function settingChecks(kit) {
+  const checks = [];
+  const largest = id => extensionChoices(kit).filter(choice => choice.includes(id)).sort((a, b) => b.length - a.length)[0];
+  const add = (extensions, capability, value) => {
+    if (!checks.some(u => u.extensions.join() === extensions.join() && u.settings[capability] === value))
+      checks.push({extensions, settings: {[capability]: value}});
+  };
+  for (const e of kit.extensions ?? []) for (const c of Object.keys(kit.unitSources ?? {})) {
+    if (!(e.capabilities ?? []).includes(c)) continue;
+    for (const value of Object.keys(kit.unitSources[c]).map(Number)) if (value !== (e.settings?.[c]?.value ?? 0))
+      for (const extensions of [[e.id], largest(e.id)]) add(extensions, c, value);
+  }
+  if (kit.hotCode) for (const e of kit.extensions ?? [])
+    if ((e.capabilities ?? []).includes('hot_code') && (e.settings?.hot_code?.value ?? 0) !== 1)
+      for (const extensions of [[e.id], largest(e.id)]) add(extensions, 'hot_code', 1);
+  return checks;
 }
