@@ -131,7 +131,7 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
                                 ('idle', 'block_trims', 'output_slack', 'fast_memory')),
-                         ['block_trims'] * 2 + ['fast_memory'] + ['output_slack'] * 4)
+                         ['block_trims'] * 2 + ['output_slack'] * 4)
         # fast_memory's data moves: the browser writes them, adds the fills and places the data symbols
         # (core.mjs dataSymbols), so the profile carries them and the kit defines none of them itself.
         self.assertEqual(len(kit['profile']['data_moves']), 2)

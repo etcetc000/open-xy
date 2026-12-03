@@ -6,7 +6,8 @@ buffers and the engine state) in DDR behind a 16 KB data cache; moving them into
 bank B (plain SRAM in stock, never cached) takes their lines out of the cache. A move:
 
 - relocates one block of stock objects by a single delta, so every layout relation
-  inside the block (offsets, strides, 16 KiB alignment) is preserved;
+  inside the block (offsets, strides, and alignment up to the block's delta: 16 KiB for
+  mix_buses, 1 KiB for engine_state) is preserved;
 - rewrites every stock instruction that forms an address inside the block; the
   accepted instruction forms are FORMS and ABS_TAILS below, and the audit behind them
   is docs/abi-1.2.1.md, "Data moves". Each edit changes only the immediate;
@@ -16,7 +17,7 @@ bank B (plain SRAM in stock, never cached) takes their lines out of the cache. A
 - leaves the old range unused. SDK code names an address in a block only through a
   link-time symbol (SYMBOLS, sdk/platform/opxy-1.2.1/stock.hpp): every link
   defines it, at stock's address without SERVICE and at the moved one with it, so one
-  object serves both and a build without SERVICE links exactly what it did before.
+  object serves both and a build without SERVICE links the same as one without the capability.
 
 The profile's "data_moves" lists the blocks, its "data_symbols" the symbols and its
 "move" edits are exactly the blocks' sites, all of them SERVICE's: a build without it

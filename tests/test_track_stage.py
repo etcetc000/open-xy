@@ -144,15 +144,13 @@ class TrackCall(unittest.TestCase):
                 if symbol:
                     self.assertEqual(hook_symbol(patch, services), symbol)
         # Every other hook enters its own symbol, whatever is linked, but the compositor's loop
-        # advance, which the track instrument's entry replaces (tests/test_players.py), the
-        # benchmark, which fast_memory's copy replaces (test_data_moves.py), and the global
-        # parameter receiver's call, which the device identity shares (test_device_identity.py).
+        # advance, which the track instrument's entry replaces (tests/test_players.py), and the
+        # global parameter receiver's call, which the device identity shares (test_device_identity.py).
         everything = set(profile['services']) - {'track_instrument'}
         for p in profile['patches']:
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e'):
-                self.assertEqual('symbols' in p, p['symbol'] in ('sdk_screen_advance', 'sdk_benchmark_run'))
-                if p['symbol'] != 'sdk_benchmark_run':
-                    self.assertEqual(hook_symbol(p, everything), p['symbol'])
+                self.assertEqual('symbols' in p, p['symbol'] == 'sdk_screen_advance')
+                self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
     def test_a_shared_hook_names_declared_services(self):
         profile = config()
@@ -210,9 +208,8 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # The track call, the compositor's loop advance, the benchmark and the global parameter
-        # receiver's call.
-        self.assertEqual(len(edits), 4)
+        # The track call, the compositor's loop advance and the global parameter receiver's call.
+        self.assertEqual(len(edits), 3)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()

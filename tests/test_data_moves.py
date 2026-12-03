@@ -169,12 +169,10 @@ class DataMoves(unittest.TestCase):
         self.assertEqual([(r['fill'], r['argument']) for r in covering], [(True, 0)])
 
     def test_sdk_source_names_moved_data_only_through_the_symbols(self):
-        # A raw literal in a block keeps reading the old range when fast_memory moves it. Two are kept on
-        # purpose: the plain benchmark's engine (a build with fast_memory enters benchmark_moved.cpp's copy
-        # instead) and the deprecated idle send hook's (fast_memory refuses idle).
+        # A raw literal in a block keeps reading the old range when fast_memory moves it. Only the
+        # deprecated idle send hook keeps its own (fast_memory refuses idle).
         self.assertEqual(sorted((path, text) for path, _line, text in dm.raw_references()),
-                         [('sdk/platform/opxy-1.2.1/benchmark.cpp', '0x84c696fc'),
-                          ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84c69824'),
+                         [('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84c69824'),
                           ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84ca9f40'),
                           ('sdk/platform/opxy-1.2.1/send_fx.cpp', '0x84caa040')])
 

@@ -3,8 +3,8 @@ with the CPU capabilities taken out of it.
 
 `without_capabilities` copies this checkout and removes from the copy everything the CPU capabilities
 (CPU_CAPABILITIES: the ones extensions/cpu names, and the deprecated idle) add: their registry entries (profiles/extensions.json), their firmware profile services and
-edits (profiles/opxy-1.2.1.json; for fast_memory also its data_moves and its handler on the benchmark hook, but not
-the data symbols every build defines), the SDK units of their services and the sources a unit capability chooses, the
+edits (profiles/opxy-1.2.1.json; for fast_memory also its data_moves, but not the data symbols every build
+defines), the SDK units of their services and the sources a unit capability chooses, the
 template placeholders their code generation fills (@IDLE_*@), and the two places tooling/native.py names them
 (UNIT_SOURCES, the load governor's profile check). Each removal must find what it removes, so a change to the
 capabilities that this copy no longer matches fails here, naming the step, rather than passing unseen.
@@ -87,16 +87,10 @@ def without_capabilities(root, target):
     for name in names:
         del profile['services'][name]
     if 'fast_memory' in names:
-        # Its blocks, and its handler on the benchmark hook every build applies. The data symbols stay:
-        # every build defines them, at stock's addresses without it (tooling/data_moves.py).
+        # Its blocks. The data symbols stay: every build defines them, at stock's addresses without it
+        # (tooling/data_moves.py).
         if not profile.pop('data_moves', None):
             raise AssertionError('without_capabilities: the profile has no data_moves')
-        shared = [p for p in profile['patches'] if 'fast_memory' in p.get('symbols', {})]
-        if len(shared) != 1:
-            raise AssertionError('without_capabilities: expected one hook with a fast_memory handler')
-        del shared[0]['symbols']['fast_memory']
-        if not shared[0]['symbols']:
-            del shared[0]['symbols']
     profile_path.write_text(json.dumps(profile, indent=2, ensure_ascii=False) + '\n', encoding='utf-8', newline='\n')
     # The copy's reviewed digest is its own profile's (tooling/pipeline.py reads it from builder/core.mjs).
     core = target / 'builder/core.mjs'

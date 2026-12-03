@@ -7,7 +7,8 @@
 // Stock OS 1.2.1 data the fast_memory capability can move into L1 data memory
 // (tooling/data_moves.py, docs/cpu-capabilities.md#fast_memory). Each name is a link-time
 // symbol (the profile's "data_symbols"): stock's own address, or its place in L1 in a build
-// with fast_memory, so one object serves both builds and a build without it is unchanged.
+// with fast_memory, so one object serves both builds and a build without it links the same as one
+// without the capability.
 // SDK code names an address in a moved block only through these (tests/test_data_moves.py);
 // assembly uses the two block symbols plus an offset.
 extern "C" {

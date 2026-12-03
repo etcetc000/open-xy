@@ -599,7 +599,7 @@ def sdk_plan(services, headers, linked, shared=False):
 
 # The SDK's shared objects, after every machine's. Sources are TEMPLATES/<unit>.cpp
 # or .s, except the generated units and the Blackfin runtime.
-SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_moved', 'benchmark_clock', 'voice_clock',
+SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_clock', 'voice_clock',
              'hook', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
@@ -693,8 +693,6 @@ SAMPLE_STUDIO_ASSET = 'content/display/sample_studio.svg'
 # registry, and the send hook with the record its effects' inits write (send_bus.hpp:
 # their adapters write it only in builds with idle).
 UNIT_SERVICES['send_fx'] = 'idle'
-# The benchmark for the engine object fast_memory moves, entered in place of the plain one's.
-UNIT_SERVICES['benchmark_moved'] = 'fast_memory'
 UNIT_SERVICES['idle_cut'] = 'idle'
 # Track mixing, the LFO pass check and the idle tape.
 UNIT_SERVICES.update(dict.fromkeys(('track_hooks', 'floor_hooks'), 'block_trims'))

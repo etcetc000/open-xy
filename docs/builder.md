@@ -404,7 +404,7 @@ by what each needs:
 - **data moves**: `fast_memory`'s fixed-byte edits, which the browser writes with
   the extension, its loader zero-fill records, which it adds after the module, and the
   data symbols, which every link defines where the selection keeps the data
-  (stock's addresses without it). Its unit, `benchmark_moved`, is held like the next.
+  (stock's addresses without it). It has no unit of its own.
 - **SDK units**: a capability whose hooks enter SDK code its service links
   (`block_trims`, `output_slack`): the kit holds those units' objects, compiled
   with the rest, and links them only with the extension. A unit capability

@@ -1870,10 +1870,7 @@
       "length": 4,
       "before": "fee3b16f",
       "symbol": "sdk_benchmark_run",
-      "call": true,
-      "symbols": {
-        "fast_memory": "sdk_benchmark_run_moved"
-      }
+      "call": true
     },
     {
       "kind": "hook",

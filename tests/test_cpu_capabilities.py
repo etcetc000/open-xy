@@ -28,9 +28,8 @@ CPU = {
     'block_trims': ({'0x8d511014': 'hook', '0x8d510f04': 'hook', '0x11a044e6': 'hook', '0x8d503878': 'hook',
                      '0x8d50fac4': 'hook'}, ('track_hooks', 'floor_hooks')),
     'output_slack': ({'0x8c0c6ffe': 'hook'}, ('dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks')),
-    # The 193 data moves (tests/test_data_moves.py checks each against its audited site) and the benchmark's
-    # copy for the moved engine, which the always-applied benchmark hook enters in a build with it.
-    'fast_memory': ({p['address']: 'move' for p in config()['patches'] if p['kind'] == 'move'}, ('benchmark_moved',)),
+    # The 193 data moves (tests/test_data_moves.py checks each against its audited site); no unit of its own.
+    'fast_memory': ({p['address']: 'move' for p in config()['patches'] if p['kind'] == 'move'}, ()),
 }
 FIXTURES = ROOT / 'tests/fixtures/machines'
 

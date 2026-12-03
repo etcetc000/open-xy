@@ -1526,9 +1526,9 @@ free: 508 below `mix_buses`, 92 between the blocks and 348 above.
 SDK code names an address in either block only through the data symbols: in
 C++ the arrays `stock.hpp` declares (the engine, its dry words and tempo,
 the two send buses), in assembly the two blocks' own symbols plus an offset
-(`stock_mix_buses + 0xb9c` for the tape bus). The SDK's benchmark and the
-deprecated idle send hook keep stock's literal address, because a symbol would
-change their code in a build without the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
+(`stock_mix_buses + 0xb9c` for the tape bus), in every build. Only the deprecated
+idle send hook keeps stock's literal addresses, so a build refuses idle together
+with the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
 `data_moves.raw_references` finds any other literal in a block's range in `sdk/`
 and `tests/test_data_moves.py` requires there are none; that scan is a heuristic
 for the literal forms its docstring lists, not a proof.

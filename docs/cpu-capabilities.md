@@ -53,7 +53,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
-| `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records, and its handler `sdk_benchmark_run_moved` on the benchmark hook every build applies (`8d5aec5a`) | `benchmark_moved` |
+| `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records | none |
 
 ## Budgets
 
@@ -76,7 +76,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
-| `fast_memory` | nothing of its own: stock's audio loop reads and writes its buses and engine state in L1 instead of through the data cache | none measured: the Functional-Sim has no cache, so it cannot show the saving; on a device it is not measured either ([fast_memory](#fast_memory)) | 956 (the benchmark's copy for the moved engine, run only by the benchmark command); RAM none in the module, 8,868 bytes of L1 data bank B |
+| `fast_memory` | nothing of its own: stock's audio loop reads and writes its buses and engine state in L1 instead of through the data cache | none measured: the Functional-Sim has no cache, so it cannot show the saving; on a device it is not measured either ([fast_memory](#fast_memory)) | 0; RAM none in the module, 8,868 bytes of L1 data bank B |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 
 ## Off means off
@@ -466,20 +466,22 @@ SDK code names an address in either block through link-time data symbols
 (`sdk/platform/opxy-1.2.1/stock.hpp`; the firmware profile's `data_symbols`): every
 link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
 the same objects serve both, and the builder places them per selection as `sdk.py build`
-does. Two SDK places keep stock's literal address instead, because a symbol would change
-their code in a build without the capability: the benchmark, whose `benchmark_moved` copy
-(the same source, compiled for the moved engine) the benchmark hook enters in a build with
-it, and the deprecated `idle` send hook, so a build refuses `idle` together with
-`fast_memory`.
+does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses
+`idle` together with `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
-symbols hold stock's addresses and `benchmark_moved` is not linked: an image with the CPU
-extension present and `fast_memory` off is byte for byte one without the extension
-(`tests/off_path_code.py`).
+symbols hold stock's addresses, and the capability links no code of its own. Proven in two
+parts: `tests/off_path_code.py` builds every test collection selecting no CPU capability and
+the same checkout with the capabilities taken out, and requires the same bytes; and
+`tests/test_cpu_capabilities.py` (`Switches`, `DataLayout`) shows that leaving `fast_memory`
+out of a selection applies none of its edits or fills and defines the data symbols at stock's
+addresses, as a build without the extension does.
 
 The data symbols are how the SDK reads this stock data in every build, with or without the
-capability. Introducing them changed one function against the SDK before them, once and for
-all builds: a sample engine's render, which inlines `audio_bpm_x10` and now reads the tempo
+capability. Introducing them changed code against the SDK before them, once and for all
+builds, in two places. The benchmark passes the engine through `stock_audio_engine`, which
+changes its register choice and order slightly; it is a diagnostic only the benchmark command
+runs. And a sample engine's render, which inlines `audio_bpm_x10` and now reads the tempo
 through `stock_audio_tempo`. Knowing that the symbol is not the voice's stack, the compiler
 zeroes the voice's parameter block from one word higher (60 bytes, not 64). The audio is
 bit-identical: the skipped word is the tempo the block holds, and on every path both versions
@@ -499,8 +501,7 @@ and the lines they held are free for other data. **Not measured**: the Functiona
 cache, so the saving is device-only, and no device benchmark from this repository has run
 with it.
 
-What it costs: no cycles of its own; 956 module bytes for the benchmark's copy; 8,868 bytes
-of bank B, which nothing else in the SDK uses. A project whose audio data already stays in
+What it costs: no cycles and no module bytes of its own; 8,868 bytes of bank B, which nothing else in the SDK uses. A project whose audio data already stays in
 the cache gains nothing and pays only that memory.
 
 What it risks, bluntly: any reference to a moved address the audit missed reads or writes
