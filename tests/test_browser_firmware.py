@@ -91,12 +91,15 @@ class BrowserFirmware(unittest.TestCase):
             reference.mkdir()
             (reference / 'selections-expanded.json').write_text(json.dumps([result]))
             (reference / 'hot-code-refusals.json').write_text(json.dumps([{'name': 'selection', 'reason': 'test'}]))
-            with patch.object(release, 'check_module', return_value=(b'module', {})),                     patch.object(release, 'check_numbers'),                     patch.object(release, 'assembled', return_value=(b'image', {})):
+            with patch.object(release, 'check_module', return_value=(b'module', {})), \
+                    patch.object(release, 'check_numbers'), \
+                    patch.object(release, 'source_selection_services', return_value=set()), \
+                    patch.object(release, 'assembled', return_value=(b'image', {})):
                 with patch.object(release.hot_code, 'run', side_effect=ValueError('hot_code: refused')):
-                    self.assertEqual(release.check_expanded(directory, kit, b'stock', b'label'), 1)
+                    self.assertEqual(release.check_expanded(directory, kit, b'stock', b'label', {}, {}), 1)
                 with patch.object(release.hot_code, 'run', return_value=(b'stepped', {})):
                     with self.assertRaisesRegex(ValueError, 'refused hot_code here and Python did not'):
-                        release.check_expanded(directory, kit, b'stock', b'label')
+                        release.check_expanded(directory, kit, b'stock', b'label', {}, {})
         self.assertEqual(release.hot_stepped(kit, b'stock', b'image', Path('x'), config(), {}, set(),
                                              {'hot_code': 0}), b'image')
 
