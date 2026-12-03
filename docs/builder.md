@@ -374,6 +374,10 @@ SDK 1.35 removed machine packs (`sdk.py kit --machine-pack` and the builder's ma
 unused, and every capability had to carry pack agreement. A personal kit is the way to build custom
 machines in the browser.
 
+A site can also list machines it does not publish, unlocked in the browser by a file the person owns
+and then selectable like its own (SDK 1.36, [encrypted site bundles](catalog.md#encrypted-site-bundles)).
+A site whose catalog lists none exports the kit it did before.
+
 With the [pinned native tools](build.md) and Clang++ for wasm32:
 
 ```powershell

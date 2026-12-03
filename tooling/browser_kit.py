@@ -8,6 +8,7 @@ Object ownership comes from the native build; presentation from machine.json.
 import argparse
 import base64
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,7 @@ from .adapters import aux_preset_files, catalog_entry
 from .catalog import official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
-from .machines import FIXED_NUMBERS, check_request
+from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
 from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
@@ -362,6 +363,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     moved = layout_objects(output, tools, compiler, profile, machines, built, sweep)
     if moved:
         kit['layoutObjects'] = moved
+    list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
     # Reference validation exercises every subset against GNU ld. Failure leaves
@@ -400,7 +402,8 @@ def write_builder(kit, output):
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
                "import {editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
-               "import {supportsDeviceApis} from './browser.mjs';\n")
+               "import {supportsDeviceApis} from './browser.mjs';\n"
+               "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
@@ -443,6 +446,13 @@ def write_builder(kit, output):
         bundled += 'const ' + variable + '=' + json.dumps(read(ROOT / 'sdk/browser' / file).decode('utf-8')) + ';\n'
     bundled += audition[len(audition_imports):].replace('export ', '') + '\nreturn Audition;\n})();\n'
     bundled += read(ROOT / 'builder/browser.mjs').decode('utf-8').replace('export ', '') + '\n'
+    # Encrypted site bundles (tooling/site_bundle.py): its own namespace, on the core's helpers.
+    bundle_source = read(ROOT / 'builder/site-bundle.mjs').decode('utf-8')
+    bundle_import = "import {decode64, requireThat, sha256} from './core.mjs';\n"
+    require(bundle_source.startswith(bundle_import), 'Unexpected browser imports: site-bundle.mjs')
+    bundle_exports = re.findall(r'^export (?:async )?(?:function|const) ([A-Za-z0-9_]+)', bundle_source, re.M)
+    bundled += ('const Bundles = (() => {\nconst {decode64, requireThat, sha256} = Core;\n' +
+                bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
          'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
@@ -469,6 +479,23 @@ def write_builder(kit, output):
     require('</script' not in bundled.lower(), 'Unsafe inline script boundary')
     html = html.replace('<!-- app -->', '<script type="module">' + bundled + '</script>')
     (output / 'builder.pending.html').write_text(html.replace('\r\n', '\n'), encoding='utf-8', newline='\n')
+
+
+def list_bundles(kit, personal, catalog=None):
+    """The site's reserved numbers (kit.reserved) and identity (kit.site), and the encrypted site bundles it lists
+    for this release (kit.bundles, tooling/site_bundle.py). The identity is of everything else, so a bundle made
+    against this kit (whose identity site_bundle.site_identity works out from the kit alone) names it; a personal
+    kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports the kit it did
+    before."""
+    from . import site_bundle
+    reserved = site_reserved(*([catalog] if catalog else []))
+    if reserved:
+        kit['reserved'] = reserved
+    listed = [] if personal else site_bundle.release_bundles(kit['version'], *([catalog] if catalog else []))
+    if listed:
+        kit['site'] = site_bundle.site_identity(kit)
+        kit['bundles'] = listed
+    return kit
 
 
 def main(argv=None):

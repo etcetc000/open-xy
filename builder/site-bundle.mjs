@@ -1,0 +1,181 @@
+import {decode64, requireThat, sha256} from './core.mjs';
+
+// Encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): machines a site lists
+// greyed out until the file that unlocks them is dropped, then spliced into the site's kit, so selection, link,
+// numbering, on-chip loader placement and hot code treat them as the site's own machines. An ownership check,
+// not DRM: anyone with the unlock file can unlock them, and the unlocked machines are in this browser's memory.
+export const BUNDLE_FORMAT = 'opxy-site-bundle/1';
+// The bundle file, as tooling.site_bundle.MAX_BUNDLE_BYTES bounds it, and the unlock file.
+export const BUNDLE_LIMIT = 64 * 1024 * 1024;
+export const UNLOCK_LIMIT = 64 * 1024 * 1024;
+const LISTING_MACHINES = 64;
+const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40};
+const KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+const MACHINE_ID = /^[a-z][a-z0-9_]{0,14}$/;
+const NOT_UNLOCKED = 'This file does not unlock these machines.';
+const check = requireThat;
+const utf8 = new TextEncoder();
+const encode64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
+const own = (value, key) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
+const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const printable = (value, limit, empty = false) => typeof value === 'string' && (empty || value.length > 0) &&
+  value.length <= limit && !/[\u0000-\u001f\u007f\ud800-\udfff]/.test(value);
+
+// Canonical JSON (sorted keys, no spaces), as tooling.site_bundle.canonical writes the listing: its strings and
+// integers only, so JSON.stringify's are Python's.
+export function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (plainObject(value))
+    return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+  check(typeof value === 'string' || Number.isInteger(value), 'Unsupported site bundle');
+  return JSON.stringify(value);
+}
+
+function validListedMachine(m) {
+  return plainObject(m) && Object.keys(m).every(k => ['id', 'name', 'kind', 'description', 'title'].includes(k)) &&
+    typeof m.id === 'string' && MACHINE_ID.test(m.id) && KINDS.includes(m.kind) && printable(m.name, TEXT_LIMITS.name) &&
+    printable(m.description, TEXT_LIMITS.description, true) && (m.title === undefined || printable(m.title, TEXT_LIMITS.machineTitle));
+}
+
+// A bundle file the site lists (kit.bundles): its public listing, IV and sealed payload. It must be made against
+// this very site kit (kit.site, tooling.site_bundle.site_identity): the one check before unlocking.
+export function readBundle(kit, bytes) {
+  check(bytes.length <= BUNDLE_LIMIT, 'This site bundle is too large.');
+  let document;
+  try { document = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); }
+  catch { throw new Error('Unsupported site bundle'); }
+  check(plainObject(document) && Object.keys(document).sort().join() === 'cipher,format,iv,machines,payload,site,title,unlock',
+    'Unsupported site bundle');
+  check(document.format === BUNDLE_FORMAT && document.cipher === 'AES-256-GCM', 'Unsupported site bundle');
+  check(typeof kit.site === 'string' && document.site === kit.site,
+    'This bundle was made for another release of this site.');
+  check(printable(document.title, TEXT_LIMITS.title), 'Unsupported site bundle');
+  check(Array.isArray(document.machines) && document.machines.length > 0 && document.machines.length <= LISTING_MACHINES &&
+    document.machines.every(validListedMachine) && new Set(document.machines.map(m => m.id)).size === document.machines.length,
+    'Unsupported site bundle');
+  const unlock = document.unlock;
+  check(plainObject(unlock) && Object.keys(unlock).sort().join() === 'kind,label,salt' && unlock.kind === 'file-sha256' &&
+    printable(unlock.label, TEXT_LIMITS.label) && typeof unlock.salt === 'string', 'Unsupported site bundle');
+  let salt, iv, sealed;
+  try { salt = decode64(unlock.salt); iv = decode64(document.iv); sealed = decode64(document.payload); }
+  catch { throw new Error('Unsupported site bundle'); }
+  check(salt.length >= 16 && salt.length <= 64 && iv.length === 12 && sealed.length >= 16, 'Unsupported site bundle');
+  const {iv: _iv, payload: _payload, ...listed} = document;
+  return {listing: listed, iv, sealed, salt};
+}
+
+// The bundle key from the unlock file's bytes: HKDF-SHA-256 of their SHA-256 with the listing's salt
+// (tooling.site_bundle.key). Only the 32-byte key leaves here; the file and its digest are never kept.
+export async function bundleKey(bundle, unlock) {
+  check(unlock.length > 0 && unlock.length <= UNLOCK_LIMIT, 'The unlock file must hold 1 byte to 64 MiB.');
+  const digest = await crypto.subtle.digest('SHA-256', unlock);
+  const material = await crypto.subtle.importKey('raw', digest, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    {name: 'HKDF', hash: 'SHA-256', salt: bundle.salt, info: utf8.encode(BUNDLE_FORMAT)}, material, 256));
+}
+
+// The bundle's payload under a key, checked against its listing; a wrong key, a changed payload and a changed
+// listing all fail the tag.
+export async function openBundle(bundle, keyBytes) {
+  let plain;
+  try {
+    const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+    plain = new Uint8Array(await crypto.subtle.decrypt(
+      {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
+  } catch { throw new Error(NOT_UNLOCKED); }
+  const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
+  check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
+    typeof payload.notices === 'string' &&
+    Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'l2'].includes(k)) &&
+    payload.machines.length === bundle.listing.machines.length &&
+    payload.machines.every((m, i) => plainObject(m) && ['id', 'name', 'kind', 'description', 'title']
+      .every(k => m[k] === bundle.listing.machines[i][k])), 'Unsupported site bundle');
+  return payload;
+}
+
+// The site kit (as served, before openKit) with a bundle's machines added after its own, as
+// tooling.site_bundle.splice adds them: their objects before the SDK's, their 4 MiB layout units, on-chip loader
+// plans and verdicts, and notices. Nothing of the site's is replaced; openKit then checks the whole as any kit.
+export function spliceBundle(kit, payload) {
+  const ids = new Set(payload.machines.map(m => m.id));
+  check(payload.machines.every(m => !kit.machines.some(x => x.id === m.id || x.prefix === m.prefix)),
+    'A bundle machine is already one of this site\'s machines.');
+  const owned = o => plainObject(o) && ids.has(o.owner) && typeof o.name === 'string' && o.name.startsWith(o.owner + '/') &&
+    o.service === undefined && o.extension === undefined && o.runtime === undefined;
+  check(payload.objects.every(owned) && [...ids].every(id => payload.objects.some(o => o.owner === id)) &&
+    payload.objects.every(o => !kit.objects.some(x => x.name === o.name)), 'Unsupported site bundle objects');
+  const at = kit.objects.findIndex(o => o.owner === null), shared = at < 0 ? kit.objects.length : at;
+  const spliced = {...kit, machines: [...kit.machines, ...payload.machines],
+    objects: [...kit.objects.slice(0, shared), ...payload.objects, ...kit.objects.slice(shared)],
+    notices: kit.notices + payload.notices};
+  if (payload.layoutObjects !== undefined) {
+    check(Array.isArray(payload.layoutObjects) && payload.layoutObjects.every(owned), 'Unsupported site bundle objects');
+    spliced.layoutObjects = {expanded: [...(kit.layoutObjects?.expanded ?? []), ...payload.layoutObjects]};
+  }
+  if (payload.l2 !== undefined) {
+    check(plainObject(kit.l2), 'This bundle carries on-chip loader plans, which this site does not.');
+    const parts = ['plans', 'left', 'verdicts'];
+    check(plainObject(payload.l2) && Object.keys(payload.l2).every(p => parts.includes(p)) &&
+      parts.every(p => payload.l2[p] === undefined || plainObject(payload.l2[p])) &&
+      ['plans', 'left'].every(p => Object.keys(payload.l2[p] ?? {}).every(id => ids.has(id))) &&
+      parts.every(p => Object.keys(payload.l2[p] ?? {}).every(k => !own(kit.l2[p], k))), 'Unsupported site bundle plans');
+    spliced.l2 = Object.fromEntries(parts.map(p => [p, {...(kit.l2[p] ?? {}), ...(payload.l2[p] ?? {})}]));
+  }
+  return spliced;
+}
+
+// Keys this browser keeps, by the salt they were derived with: a later release's bundle sealed with the same salt,
+// label and file opens with it too. At most 16, one per salt; never the unlock file or its digest.
+const KEY_STORE = 'opxy-site-bundle-keys';
+const KEPT_KEYS = 16;
+function keptKeys(storage) {
+  try {
+    const value = JSON.parse(storage?.getItem(KEY_STORE) ?? '{}');
+    return plainObject(value) ? Object.fromEntries(Object.entries(value).filter(([salt, key]) =>
+      typeof salt === 'string' && typeof key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(key))) : {};
+  } catch { return {}; }
+}
+function storeKeys(storage, keys) {
+  try { storage?.setItem(KEY_STORE, JSON.stringify(keys)); return Boolean(storage); } catch { return false; }
+}
+// The key kept for this bundle's salt, or null.
+export function keptBundleKey(storage, bundle) {
+  const key = keptKeys(storage)[bundle.listing.unlock.salt];
+  return key === undefined ? null : decode64(key);
+}
+// Keep a key that opened this bundle; whether this browser could keep it.
+export function rememberBundleKey(storage, bundle, key) {
+  const keys = keptKeys(storage), salt = bundle.listing.unlock.salt;
+  delete keys[salt];
+  keys[salt] = encode64(key);
+  const entries = Object.entries(keys);
+  return storeKeys(storage, Object.fromEntries(entries.slice(Math.max(0, entries.length - KEPT_KEYS))));
+}
+export function forgetBundleKey(storage, bundle) {
+  const keys = keptKeys(storage);
+  delete keys[bundle.listing.unlock.salt];
+  storeKeys(storage, keys);
+}
+
+// The listed bundles' machines, greyed out until unlocked (`unlocked` the bundles spliced in), as the list shows them.
+export function lockedMachines(bundles, unlocked = []) {
+  return bundles.filter(b => b.listing && !unlocked.includes(b)).flatMap(b => b.listing.machines.map(m => ({...m, bundle: b})));
+}
+
+// The bundle files a kit lists (kit.bundles), fetched beside the page and checked against their SHA-256; one that
+// is missing, changed or made for another site release is left out with its reason.
+export async function fetchBundles(kit, fetchFile = url => fetch(url, {cache: 'no-store'})) {
+  const out = [];
+  for (const entry of kit.bundles ?? []) {
+    try {
+      check(plainObject(entry) && /^bundles\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$/.test(entry.url) &&
+        /^[0-9a-f]{64}$/.test(entry.sha256), 'Invalid bundle entry');
+      const response = await fetchFile(entry.url);
+      check(response.ok, 'not found');
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      check(await sha256(bytes) === entry.sha256, 'changed since the site listed it');
+      out.push({id: entry.sha256, ...readBundle(kit, bytes)});
+    } catch (error) { out.push({id: entry?.sha256 ?? '', url: entry?.url, error: error.message}); }
+  }
+  return out;
+}

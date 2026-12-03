@@ -93,7 +93,7 @@ class Layouts(unittest.TestCase):
         self.assertEqual({name: identity for name, _kind, identity in fixed}, FIXED_NUMBERS)
         for case in cases['cases']:
             with self.subTest(case=case['name']):
-                run = lambda: number_layout(rules, fixed, case.get('layout'), case['machines'])
+                run = lambda: number_layout(rules, fixed, case.get('layout'), case['machines'], case.get('reserved', ()))
                 if 'error' in case:
                     with self.assertRaisesRegex(ValueError, case['error']):
                         run()

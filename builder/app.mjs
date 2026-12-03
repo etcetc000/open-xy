@@ -7,6 +7,7 @@ import * as Retained from '../sdk/browser/display.mjs';
 import * as Visuals from './visuals.mjs';
 import {editedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {supportsDeviceApis} from './browser.mjs';
+import * as Bundles from './site-bundle.mjs';
 
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
@@ -76,6 +77,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const roomHint = (message, then, ...selection) => (/[.!?]$/.test(message) ? message : message + '.') +
     (!checkingOs && fitsLarger(...selection) ? ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.` : '');
   let kit, stock, catalog, selected = [], selectedExtensions = [], extensionSettings = {}, inspected, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
+  // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
+  // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
+  let siteSource = null, siteBundles = [], unlockedBundles = [], bundleQueue = Promise.resolve(), bundleEpoch = 0;
   // The settings chosen for the selected extensions' capabilities: the link (a unit capability
   // chooses objects) and the OS edits both take them.
   const capabilitySettings = extensions => Object.fromEntries(Object.entries(extensionSettings).filter(([c]) =>
@@ -787,6 +791,37 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
       row.append(label, glyph, button, star); $('machines').append(row);
     });
+    renderLockedMachines();
+  }
+  // A site bundle's machines, locked: listed as the filters find them, never selectable or inspected, with the
+  // file that unlocks them. Once unlocked they are the kit's own machines, listed above.
+  function renderLockedMachines() {
+    const query = browsing.query.trim().toLowerCase();
+    for (const {bundle, ...m} of Bundles.lockedMachines(siteBundles, unlockedBundles)) {
+      if (browsing.favoritesOnly || browsing.keywords.length || browsing.kind !== 'all' && browsing.kind !== m.kind ||
+        query && !((m.title ?? m.name) + ' ' + m.name + ' ' + m.description).toLowerCase().includes(query)) continue;
+      const row = node('article', undefined, 'machine locked');
+      row.dataset.origin = 'locked';
+      const label = node('label'), input = node('input'); input.type = 'checkbox'; input.disabled = true;
+      input.setAttribute('aria-label', (m.title ?? m.name) + ' is locked'); label.append(input);
+      const info = node('div', undefined, 'machine-locked-info');
+      info.append(node('span', m.title ?? m.name, 'machine-name'), node('span', m.description, 'machine-desc'));
+      const meta = node('span', undefined, 'machine-meta');
+      meta.append(node('span', {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'}[m.kind]),
+        node('span', 'Locked', 'machine-origin'));
+      info.append(meta, node('span', 'Drop ' + bundle.listing.unlock.label + ' here to unlock ' + bundle.listing.title + '.',
+        'machine-unlock-prompt'));
+      const file = node('input'); file.type = 'file'; file.hidden = true;
+      file.onchange = e => { const chosen = e.target.files[0]; e.target.value = ''; return chosen ? unlockBundle(bundle, chosen) : undefined; };
+      const unlock = node('button', 'Unlock', 'machine-unlock'); unlock.type = 'button';
+      unlock.setAttribute('aria-label', 'Choose ' + bundle.listing.unlock.label + ' to unlock ' + (m.title ?? m.name));
+      unlock.onclick = () => file.click();
+      row.ondragover = e => e.preventDefault();
+      row.ondrop = e => { e.preventDefault(); const dropped = e.dataTransfer?.files?.[0]; if (dropped) unlockBundle(bundle, dropped); };
+      const glyph = node('span', undefined, 'machine-icon');
+      glyph.append(visuals.icon(m.kind));
+      row.append(label, glyph, info, unlock, file); $('machines').append(row);
+    }
   }
   function selectionNames() {
     return [...kit.machines.filter(m => selected.includes(m.id)),
@@ -1136,6 +1171,106 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const url = URL.createObjectURL(new Blob([JSON.stringify(layout, null, 2)], {type: 'application/json'}));
     const a = node('a'); a.href = url; a.download = 'layout.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  // Site bundles. Every unlock and forget runs in one queue, so the kit one makes is never replaced by another's
+  // older one; a new collection (bundleEpoch) drops whatever is still queued.
+  const bundleStorage = () => { try { return localStorage; } catch { return null; } };
+  function queueBundles(operation) {
+    const epoch = bundleEpoch, run = bundleQueue.then(() => epoch === bundleEpoch ? operation() : undefined);
+    bundleQueue = run.catch(() => {});
+    return run;
+  }
+  // The site's kit with these bundles spliced in, in listing order, opened as any kit is.
+  async function bundledKit(unlocked) {
+    const ordered = siteBundles.filter(b => unlocked.includes(b));
+    return core.openKit(ordered.reduce((source, b) => Bundles.spliceBundle(source, b.payload), siteSource));
+  }
+  // Use a kit with other unlocked bundles: the OS, memory choice and machine numbers stay; a selection keeps the
+  // machines still listed, and gets back saved ones that an unlock lists again.
+  function useBundledKit(value, unlocked) {
+    stopPreview(); ++previewRevision;
+    // An OS still being checked used the previous collection: it is loaded again.
+    if (checkingOs) {
+      ticket++; endOsCheck();
+      wizard.setFirmwareState('empty'); $('firmware-result').textContent = 'OS not loaded';
+      $('firmware').value = '';
+    }
+    kit = value; unlockedBundles = unlocked;
+    expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    selected = selected.filter(id => kit.machines.some(m => m.id === id));
+    try {
+      const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
+      if (saved) selected = [...selected, ...core.readSelection(kit, saved).selected.filter(id => !selected.includes(id))];
+    } catch { /* A malformed convenience save adds nothing. */ }
+    invalidate();
+    $('notices').textContent = kit.notices;
+    sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); recalculate();
+    inspect(kit.machines.some(m => m.id === inspected) ? inspected : kit.machines[0].id);
+    renderBundles();
+  }
+  // The bundles unlocked here, each with Forget unlock, and listed bundles left out with the reason.
+  function renderBundles() {
+    const rows = siteBundles.filter(b => b.listing && unlockedBundles.includes(b)).map(bundle => {
+      const row = node('p', bundle.listing.title + ' is unlocked in this browser. ', 'site-bundle');
+      const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
+      forget.onclick = () => forgetBundle(bundle);
+      row.append(forget);
+      return row;
+    });
+    const missing = siteBundles.filter(b => b.error).length;
+    if (missing) rows.push(node('p', `${missing} listed ${missing === 1 ? 'bundle' : 'bundles'} could not be loaded and ` +
+      `${missing === 1 ? 'is' : 'are'} left out: ` + siteBundles.filter(b => b.error).map(b => b.error).join('; '), 'site-bundle'));
+    $('site-bundles').replaceChildren(...rows);
+    $('site-bundles').hidden = !rows.length;
+  }
+  // The dropped file is read here only: its digest makes the key (Bundles.bundleKey), which this browser keeps
+  // for the bundle's salt; the file and its digest are never kept.
+  function unlockBundle(bundle, file) {
+    $('bundle-result').textContent = 'Checking ' + file.name + '…';
+    return queueBundles(async () => {
+      try {
+        const key = await Bundles.bundleKey(bundle, await readBounded(file, Bundles.UNLOCK_LIMIT));
+        bundle.payload = await Bundles.openBundle(bundle, key);
+        const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle];
+        useBundledKit(await bundledKit(unlocked), unlocked);
+        const kept = Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
+        $('bundle-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the list. ` +
+          (kept ? 'This browser keeps the unlock; Forget unlock removes it.' : 'This browser cannot keep the unlock: drop the file again after reloading.');
+      } catch (error) { $('bundle-result').textContent = error.message || String(error); }
+    });
+  }
+  function forgetBundle(bundle) {
+    // The key goes at once, so a reload never reopens the bundle, whatever is still queued.
+    Bundles.forgetBundleKey(bundleStorage(), bundle);
+    return queueBundles(async () => {
+      try {
+        const unlocked = unlockedBundles.filter(b => b !== bundle);
+        useBundledKit(unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource), unlocked);
+        $('bundle-result').textContent = bundle.listing.title + ' is locked again. Saved machine numbers are kept.';
+      } catch (error) { $('bundle-result').textContent = error.message || String(error); }
+    });
+  }
+  // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept: one whose kept key
+  // no longer opens it has that key dropped and stays locked.
+  function listBundles(data) {
+    return queueBundles(async () => {
+      const epoch = bundleEpoch, listed = await Bundles.fetchBundles(data);
+      if (epoch !== bundleEpoch) return;
+      siteBundles = listed;
+      const opened = [];
+      for (const bundle of listed.filter(b => b.listing)) {
+        const key = Bundles.keptBundleKey(bundleStorage(), bundle);
+        if (!key) continue;
+        try { bundle.payload = await Bundles.openBundle(bundle, key); opened.push(bundle); }
+        catch { Bundles.forgetBundleKey(bundleStorage(), bundle); }
+      }
+      if (epoch !== bundleEpoch) return;
+      if (opened.length) {
+        try { useBundledKit(await bundledKit(opened), opened); return; }
+        catch (error) { $('bundle-result').textContent = error.message || String(error); }
+      }
+      renderMachines(); renderBundles();
+    });
+  }
   async function loadCollectionData(data) {
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
@@ -1171,6 +1306,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('notices').textContent = kit.notices;
     $('notices').closest('details').hidden = false;
     sizeMachineSummary(); renderBrowsing(); renderMachines(); renderPresets(); renderExtensions(); inspect(kit.machines[0].id); recalculate();
+    // The bundles this site lists, unlocked again where this browser kept the key; a kit listing none fetches nothing.
+    siteSource = data; siteBundles = []; unlockedBundles = []; ++bundleEpoch;
+    $('bundle-result').textContent = ''; renderBundles();
+    if ((data.bundles ?? []).length) listBundles(data);
   }
   document.querySelector('.memory-bar').onclick = e => e.currentTarget.classList.toggle('open');
   try {

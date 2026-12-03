@@ -1,0 +1,323 @@
+"""Encrypted site bundles: sealing against a site kit, the splice, and reserved machine numbers."""
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from tooling import browser_kit, site_bundle
+from tooling.machines import FIXED_NUMBERS, assign_numbers, reserved_name, site_reserved
+
+ROOT = Path(__file__).resolve().parents[1]
+UNLOCK = b'a file its user owns\x00\xff' * 3
+SALT, IV = bytes(range(32)), bytes(range(100, 112))
+
+
+def site_kit():
+    machines = [dict(id='pluck', prefix='pluck', name='Pluck', kind='synth', origin='official', description='A plucked string',
+                     identity=dict(engine=None, page=None))]
+    return dict(format='opxy-browser-kit/1', version='0.0.8', sdk='c' * 64, fixed=FIXED_NUMBERS, linked=['pluck'],
+                machines=machines,
+                objects=[dict(name='pluck/voice.o', owner='pluck', bytes='AA==', sha256='0' * 64),
+                         dict(name='sdk/startup.o', owner=None, bytes='AQ==', sha256='1' * 64)],
+                notices='OP-XY SDK modules', hotCode=dict(format='plan', regions=[1]),
+                l2=dict(plans=dict(pluck=dict(code=[['pluck/voice.o', '.text.a']])), left={},
+                        verdicts={'sdk/startup.o .text 0': ''}))
+
+
+def combined_kit(site=None):
+    kit = copy.deepcopy(site or site_kit())
+    kit['machines'] += [dict(id='wisp', prefix='wisp', name='Wisp é', kind='synth', origin='personal', description='',
+                             title='Wisp pad', identity=dict(engine=None, page=None)),
+                        dict(id='glint', prefix='glint', name='Glint', kind='effect', origin='personal', description='An effect',
+                             identity=dict(effect=None, page=21))]
+    at = site_bundle.first_shared(kit['objects'])
+    kit['objects'][at:at] = [dict(name='wisp/voice.o', owner='wisp', bytes='Ag==', sha256='2' * 64),
+                             dict(name='glint/fx.o', owner='glint', bytes='Aw==', sha256='3' * 64)]
+    kit['l2']['plans']['wisp'] = dict(code=[['wisp/voice.o', '.text.b']])
+    kit['l2']['left']['glint'] = 'not served'
+    kit['l2']['verdicts']['wisp/voice.o .text.b 4'] = ''
+    kit['notices'] += '\n\nWisp (LICENSE)\n\nMIT'
+    kit['linked'] = ['pluck', 'wisp', 'glint']
+    return kit
+
+
+def node(script, *arguments):
+    """Runs a module script with builder/site-bundle.mjs's exports as `b`; its JSON output."""
+    source = "import * as b from './builder/site-bundle.mjs'; import {readFileSync} from 'node:fs';\n" + script
+    result = subprocess.run(['node', '--input-type=module', '-e', source, *map(str, arguments)], cwd=ROOT,
+                            capture_output=True, text=True, encoding='utf-8')
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+# The builder's unlock: reads the bundle against the site kit, derives the key from the unlock file, opens and
+# splices it; prints the spliced kit, the listing and the key, or the error.
+UNLOCK_SCRIPT = """
+const [kit, bundle, unlock] = process.argv.slice(1).map(path => new Uint8Array(readFileSync(path)));
+const site = JSON.parse(new TextDecoder().decode(kit));
+try {
+  const read = b.readBundle(site, bundle), key = await b.bundleKey(read, unlock);
+  const payload = await b.openBundle(read, key);
+  console.log(JSON.stringify({kit: b.spliceBundle(site, payload), listing: read.listing, key: Array.from(key)}));
+} catch (error) { console.log(JSON.stringify({error: error.message})); }
+"""
+
+
+def unlock_in_browser(site, data, unlock=UNLOCK):
+    with tempfile.TemporaryDirectory() as directory:
+        paths = [Path(directory) / name for name in ('kit.json', 'bundle.json', 'unlock')]
+        for path, value in zip(paths, (json.dumps(site).encode(), data, unlock)):
+            path.write_bytes(value)
+        return node(UNLOCK_SCRIPT, *paths)
+
+
+def sealed(site=None, combined=None, unlock=UNLOCK):
+    site = site or site_kit()
+    return site_bundle.seal(site, combined or combined_kit(site), unlock, 'your license file', salt=SALT, iv=IV)
+
+
+class CipherTests(unittest.TestCase):
+    def test_aes_gcm_and_hkdf_match_published_vectors(self):
+        # FIPS 197 C.3 (AES-256), GCM test cases 13 and 14 (McGrew and Viega), RFC 5869 A.1.
+        w = site_bundle._expand(bytes(range(32)))
+        self.assertEqual(site_bundle._encrypt(w, 0x00112233445566778899aabbccddeeff), 0x8ea2b7ca516745bfeafc49904b496089)
+        self.assertEqual(site_bundle.gcm_seal(bytes(32), bytes(12), b'').hex(), '530f8afbc74536b9a963b4f1c4cb738b')
+        self.assertEqual(site_bundle.gcm_seal(bytes(32), bytes(12), bytes(16)).hex(),
+                         'cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919')
+        okm = site_bundle.hkdf(b'\x0b' * 22, bytes(range(13)), bytes(range(0xf0, 0xfa)), 42)
+        self.assertEqual(okm.hex(), '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865')
+
+    def test_open_refuses_a_changed_tag_ciphertext_or_additional_data(self):
+        key = bytes(range(32))
+        data = site_bundle.gcm_seal(key, IV, b'x' * 40, b'listing')
+        self.assertEqual(site_bundle.gcm_open(key, IV, data, b'listing'), b'x' * 40)
+        for changed, aad in ((data[:-1] + bytes([data[-1] ^ 1]), b'listing'), (bytes([data[0] ^ 1]) + data[1:], b'listing'),
+                             (data, b'listinG'), (data[:15], b'listing')):
+            with self.subTest(aad=aad, size=len(changed)), self.assertRaisesRegex(ValueError, 'does not unlock'):
+                site_bundle.gcm_open(key, IV, changed, aad)
+
+    def test_the_key_comes_from_the_unlock_file_digest_and_salt(self):
+        self.assertEqual(site_bundle.key(UNLOCK, SALT),
+                         site_bundle.hkdf(hashlib.sha256(UNLOCK).digest(), SALT, b'opxy-site-bundle/1'))
+        self.assertNotEqual(site_bundle.key(UNLOCK, SALT), site_bundle.key(UNLOCK + b'.', SALT))
+        self.assertNotEqual(site_bundle.key(UNLOCK, SALT), site_bundle.key(UNLOCK, bytes(32)))
+
+
+class SealTests(unittest.TestCase):
+    def test_a_bundle_lists_its_machines_and_unseals_to_what_the_combined_kit_adds(self):
+        site, combined = site_kit(), combined_kit()
+        document = json.loads(sealed(site, combined))
+        self.assertEqual(document['site'], site_bundle.site_identity(site))
+        self.assertEqual(document['machines'], [
+            dict(id='wisp', name='Wisp é', kind='synth', description='', title='Wisp pad'),
+            dict(id='glint', name='Glint', kind='effect', description='An effect')])
+        self.assertEqual(document['unlock'], dict(kind='file-sha256', label='your license file',
+                                                  salt=base64.b64encode(SALT).decode()))
+        self.assertEqual(document['title'], 'Wisp é, Glint')
+        public, payload = site_bundle.unseal(sealed(site, combined), UNLOCK)
+        self.assertEqual(public, {k: v for k, v in document.items() if k not in ('iv', 'payload')})
+        self.assertEqual([m['id'] for m in payload['machines']], ['wisp', 'glint'])
+        self.assertEqual([o['name'] for o in payload['objects']], ['wisp/voice.o', 'glint/fx.o'])
+        self.assertEqual(payload['l2'], dict(plans=dict(wisp=combined['l2']['plans']['wisp']), left=dict(glint='not served'),
+                                             verdicts={'wisp/voice.o .text.b 4': ''}))
+        self.assertEqual(payload['notices'], '\n\nWisp (LICENSE)\n\nMIT')
+        # The splice is the combined kit, less the machines its own package linked.
+        spliced = site_bundle.splice(site, payload)
+        self.assertEqual({k: v for k, v in spliced.items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+        self.assertEqual(spliced['linked'], ['pluck'])
+
+    def test_the_unlock_file_its_bytes_and_its_listing_are_all_checked(self):
+        data = sealed()
+        with self.assertRaisesRegex(ValueError, 'does not unlock'):
+            site_bundle.unseal(data, UNLOCK + b'.')
+        document = json.loads(data)
+        for change in (dict(title='Other'), dict(site='0' * 64), dict(machines=document['machines'][:1])):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'does not unlock'):
+                site_bundle.unseal(json.dumps(dict(document, **change)).encode(), UNLOCK)
+
+    def test_a_bundle_is_refused_when_the_combined_kit_changes_the_sites_own_parts(self):
+        site = site_kit()
+        for name, change in (
+                ('SDK objects', lambda k: k['objects'][-1].update(sha256='9' * 64)),
+                ('hot-code plan', lambda k: k['hotCode'].update(regions=[2])),
+                ('a site machine', lambda k: k['machines'][0].update(description='Other')),
+                ('a site plan', lambda k: k['l2']['plans']['pluck'].update(code=[])),
+                ('a site verdict', lambda k: k['l2']['verdicts'].update({'sdk/startup.o .text 0': 'escapes'})),
+                ('an extension', lambda k: k.update(extensions=[dict(id='other')]))):
+            combined = combined_kit(site)
+            change(combined)
+            with self.subTest(name), self.assertRaisesRegex(ValueError, 'not the site kit with these machines added'):
+                sealed(site, combined)
+
+    def test_a_bundle_adds_machines_after_the_sites(self):
+        site = site_kit()
+        with self.assertRaisesRegex(ValueError, 'adds no machines'):
+            sealed(site, copy.deepcopy(site))
+        combined = combined_kit(site)
+        combined['machines'] = combined['machines'][1:] + combined['machines'][:1]
+        with self.assertRaisesRegex(ValueError, 'not the site kit'):
+            sealed(site, combined)
+
+    def test_site_identity_leaves_out_the_identity_and_the_listed_bundles(self):
+        kit = site_kit()
+        identity = site_bundle.site_identity(kit)
+        self.assertEqual(identity, hashlib.sha256(json.dumps(kit, separators=(',', ':')).encode()).hexdigest())
+        self.assertEqual(site_bundle.site_identity(dict(kit, site=identity, bundles=[dict(url='bundles/a.json')])), identity)
+        self.assertNotEqual(site_bundle.site_identity(dict(kit, version='0.0.9')), identity)
+
+    def test_listing_text_is_bounded_and_printable(self):
+        for title in ('', 'x' * 81, 'tab\there'):
+            with self.subTest(title=title), self.assertRaisesRegex(ValueError, 'printable'):
+                site_bundle.seal(site_kit(), combined_kit(), UNLOCK, 'label', title=title, salt=SALT, iv=IV)
+
+
+class BrowserTests(unittest.TestCase):
+    def test_the_builder_opens_a_seal_with_webcrypto_and_splices_it_as_python_does(self):
+        site, combined = site_kit(), combined_kit()
+        site['site'] = site_bundle.site_identity(site)
+        data = sealed(site, combined)
+        result = unlock_in_browser(site, data)
+        self.assertNotIn('error', result)
+        self.assertEqual(bytes(result['key']), site_bundle.key(UNLOCK, SALT))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertEqual(result['kit'], site_bundle.splice(site, payload))
+        self.assertEqual(result['listing'], json.loads(site_bundle.canonical(_public)))
+
+    def test_the_builder_refuses_a_wrong_file_another_site_or_a_changed_listing(self):
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        data = sealed(site)
+        self.assertEqual(unlock_in_browser(site, data, UNLOCK + b'.'), dict(error='This file does not unlock these machines.'))
+        self.assertEqual(unlock_in_browser(dict(site, site='0' * 64), data),
+                         dict(error='This bundle was made for another release of this site.'))
+        document = json.loads(data)
+        changed = json.dumps(dict(document, title='Changed')).encode()
+        self.assertEqual(unlock_in_browser(site, changed), dict(error='This file does not unlock these machines.'))
+
+    def test_the_builder_refuses_a_splice_that_would_replace_the_sites_own(self):
+        site = site_kit()
+        payload = site_bundle.carve(site, combined_kit(site))
+        for name, change, message in (
+                ('a site machine', lambda p: p['machines'][0].update(id='pluck', prefix='pluck'), 'already one of'),
+                ('an SDK object', lambda p: p['objects'].append(dict(name='sdk/startup.o', owner=None)), 'objects'),
+                ('a site plan', lambda p: p['l2']['plans'].update(pluck={}), 'plans'),
+                ('a site verdict', lambda p: p['l2']['verdicts'].update({'sdk/startup.o .text 0': 'x'}), 'plans')):
+            changed = copy.deepcopy(payload)
+            change(changed)
+            with self.subTest(name):
+                result = node("""
+const [kit, payload] = process.argv.slice(1).map(text => JSON.parse(text));
+try { b.spliceBundle(kit, payload); console.log('{}'); } catch (error) { console.log(JSON.stringify({error: error.message})); }
+""", json.dumps(site), json.dumps(changed))
+                self.assertIn(message, result.get('error', ''))
+
+    def test_kept_keys_are_by_salt_bounded_and_forgotten(self):
+        result = node("""
+const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+const bundle = salt => ({listing: {unlock: {salt}}});
+const key = n => new Uint8Array(32).fill(n);
+const kept = [];
+b.rememberBundleKey(storage, bundle('a'), key(1));
+kept.push(Array.from(b.keptBundleKey(storage, bundle('a'))));
+b.forgetBundleKey(storage, bundle('a'));
+kept.push(b.keptBundleKey(storage, bundle('a')));
+for (let n = 0; n < 20; n++) b.rememberBundleKey(storage, bundle('s' + n), key(n));
+const count = Object.keys(JSON.parse(store.get('opxy-site-bundle-keys'))).length;
+const refused = b.rememberBundleKey({getItem: () => null, setItem: () => { throw new Error('blocked'); }}, bundle('a'), key(1));
+console.log(JSON.stringify({kept, count, oldest: b.keptBundleKey(storage, bundle('s0')), refused}));
+""")
+        self.assertEqual(result, dict(kept=[[1] * 32, None], count=16, oldest=None, refused=False))
+
+
+class CatalogTests(unittest.TestCase):
+    def catalog(self, value):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'bundles.json'
+        path.write_text(json.dumps(value), encoding='utf-8')
+        return path
+
+    def test_a_release_lists_only_its_own_bundles(self):
+        entry = dict(url='bundles/extra.json', sha256='a' * 64, release='0.0.8')
+        path = self.catalog(dict(schema=1, reserved=[], bundles=[entry, dict(entry, release='0.0.7')]))
+        self.assertEqual(site_bundle.release_bundles('0.0.8', path), [dict(url='bundles/extra.json', sha256='a' * 64)])
+        self.assertEqual(site_bundle.release_bundles('0.0.9', path), [])
+        for bad in (dict(entry, url='../x.json'), dict(entry, sha256='A' * 64), dict(entry, release='next'),
+                    dict(entry, extra=1)):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Invalid bundle entry'):
+                site_bundle.release_bundles('0.0.8', self.catalog(dict(schema=1, bundles=[bad])))
+
+    def test_the_repository_reserves_nothing_and_lists_no_bundles(self):
+        self.assertEqual(json.loads((ROOT / 'catalog/bundles.json').read_text(encoding='utf-8')),
+                         dict(schema=1, reserved=[], bundles=[]))
+        self.assertEqual(site_reserved(), [])
+
+    def test_a_kit_without_reservations_or_bundles_is_unchanged(self):
+        kit = site_kit()
+        empty = self.catalog(dict(schema=1, reserved=[], bundles=[]))
+        self.assertEqual(json.dumps(browser_kit.list_bundles(copy.deepcopy(kit), False, empty)), json.dumps(kit))
+
+    def test_a_kit_names_its_reservations_identity_and_bundles(self):
+        reserved = [dict(machine=reserved_name('wisp'), numbers=dict(engine=250, page=250))]
+        entry = dict(url='bundles/extra.json', sha256='a' * 64, release='0.0.8')
+        kit = browser_kit.list_bundles(site_kit(), False, self.catalog(dict(schema=1, reserved=reserved, bundles=[entry])))
+        self.assertEqual(kit['reserved'], reserved)
+        self.assertEqual(kit['site'], site_bundle.site_identity(kit))
+        self.assertEqual(kit['bundles'], [dict(url='bundles/extra.json', sha256='a' * 64)])
+        # The identity covers the reservations; a personal kit lists no bundles and so names no identity.
+        self.assertNotEqual(kit['site'], site_bundle.site_identity(site_kit()))
+        personal = browser_kit.list_bundles(site_kit(), True, self.catalog(dict(schema=1, reserved=reserved, bundles=[entry])))
+        self.assertNotIn('bundles', personal)
+        self.assertNotIn('site', personal)
+
+
+class ReservedNumberTests(unittest.TestCase):
+    def test_a_machine_cannot_ask_for_other_numbers_than_its_reserved_ones(self):
+        # The numbering itself is tests/fixtures/numbers.json's (test_numbers.py, test_browser_kit.mjs).
+        from types import SimpleNamespace as Machine
+        reserved = [dict(machine=reserved_name('wisp'), numbers=dict(engine=250, page=250))]
+        with self.assertRaisesRegex(ValueError, 'has reserved numbers'):
+            assign_numbers([Machine(id='wisp', kind='synth', identity=dict(engine=251, page=None))], reserved=reserved)
+
+    def test_reserve_picks_the_top_free_numbers_and_leaves_the_sites_numbering_alone(self):
+        import sys
+        from types import SimpleNamespace as Machine
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from machine_fixtures import fixture
+        site = [fixture('probesynth'), fixture('probesample'), fixture('probefx')]
+        bundle = [Machine(id='wisp', kind='synth', identity=dict(engine=None, page=None)),
+                  Machine(id='glint', kind='effect', identity=dict(effect=None, page=21)),
+                  Machine(id='arp', kind='player', identity=dict(player=None, page=None))]
+        reserved = site_bundle.reservations(site, bundle, reserved=[])
+        rules = __import__('tooling.pipeline', fromlist=['config']).config()['identities']
+        self.assertEqual([r['machine'] for r in reserved], [reserved_name(i) for i in ('arp', 'glint', 'wisp')])
+        by = {r['machine']: r['numbers'] for r in reserved}
+        self.assertEqual(by[reserved_name('wisp')], dict(engine=max(n for n in range(rules['engine_none'] + 1, rules['engines'])
+                                                                     if n not in rules['stock_engines'] + rules['effects']),
+                                                         page=rules['pages'] - 3))
+        self.assertEqual(by[reserved_name('glint')], dict(effect=max(rules['effects']), page=rules['effect_page']))
+        self.assertEqual(by[reserved_name('arp')]['player'], max(rules['players']))
+        self.assertEqual(by[reserved_name('arp')]['page'], rules['pages'] - 2)
+        # The site's machines keep their numbers.
+        self.assertEqual(assign_numbers(site, reserved=reserved)[1], assign_numbers(site, reserved=[])[1])
+        with self.assertRaisesRegex(ValueError, 'already has reserved numbers'):
+            site_bundle.reservations(site, bundle[:1], reserved=reserved)
+
+    def test_reservations_are_checked(self):
+        rules = __import__('tooling.pipeline', fromlist=['config']).config()['identities']
+        from tooling.machines import check_reserved
+        good = dict(machine=reserved_name('wisp'), numbers=dict(engine=250, page=250))
+        self.assertEqual(check_reserved(rules, [good]), [good])
+        for bad in ([dict(good, machine='wisp')], [dict(good, numbers=dict(engine=250))], [good, good],
+                    [dict(good, numbers=dict(engine=True, page=250))]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check_reserved(rules, bad)
+
+if __name__ == '__main__':
+    unittest.main()

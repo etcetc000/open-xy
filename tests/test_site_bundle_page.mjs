@@ -1,0 +1,189 @@
+// Encrypted site bundles on the real builder page, over a minimal DOM: locked rows, unlock by file, the kept key,
+// Forget unlock, and one queue for unlocks and forgets. The bundle is sealed here with WebCrypto as
+// tooling/site_bundle.py seals it (tests/test_site_bundle.py checks the two agree).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import * as Core from '../builder/core.mjs';
+import * as Bundles from '../builder/site-bundle.mjs';
+import {createBuilder} from '../builder/app.mjs';
+
+const utf8 = new TextEncoder();
+const b64 = bytes => btoa(String.fromCharCode(...bytes));
+const SITE = 'a'.repeat(64);
+
+// A bundle sealed to `file` (bytes): its JSON bytes.
+async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE}) {
+  const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM',
+    machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
+    unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt)}};
+  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
+    objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
+  const read = {salt};
+  const key = await Bundles.bundleKey(read, file);
+  const iv = new Uint8Array(12).fill(3);
+  const cipher = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(Bundles.canonicalJson(listing))},
+    cipher, utf8.encode(JSON.stringify(payload))));
+  return utf8.encode(JSON.stringify({...listing, iv: b64(iv), payload: b64(sealed)}));
+}
+
+class Element {
+  hidden = false; disabled = false; textContent = ''; dataset = {}; children = [];
+  setAttribute(key, value) { this[key] = value; }
+  removeAttribute(key) { delete this[key]; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  addEventListener() {}
+  showModal() {} close() {} focus() {} click() {}
+  style = {setProperty() {}};
+  classList = {add() {}, toggle() {}};
+  get parentElement() { return new Element(); }
+  cloneNode() { return new Element(); }
+  querySelector() { return new Element(); }
+  querySelectorAll() { return []; }
+  closest() { return new Element(); }
+  reportValidity() { return true; }
+}
+
+async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
+  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
+  const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
+  const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset: {step: String(step)}}));
+  const pages = steps.map(el => Object.assign(new Element(), {dataset: {page: el.dataset.step}}));
+  const storage = new Map(Object.entries(stored)), held = {};
+  const gate = name => gates[name] ? new Promise(resolve => { gates[name] = false; held[name] = resolve; }) : null;
+  const files = new Map();
+  for (const b of bundles) {
+    b.bytes = await seal(b);
+    b.sha256 = await Core.sha256(b.bytes);
+    files.set(b.url, b);
+  }
+  const globals = {
+    document: {getElementById: $, addEventListener() {}, createElement: () => new Element(), baseURI: 'https://site.test/',
+      querySelectorAll: selector => ({'[data-page]': pages, '.steps button': steps, '[data-step]': steps}[selector] ?? []),
+      querySelector: selector => {
+        const step = /data-step="(\d)"/.exec(selector);
+        if (step) return steps[Number(step[1]) - 1];
+        const page = /data-page="(\d)"/.exec(selector);
+        return page ? pages[Number(page[1]) - 1] : new Element();
+      }},
+    window: {addEventListener() {}}, location: {hash: '', pathname: '/', search: ''}, history: {replaceState() {}},
+    localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: key => storage.delete(key)},
+    matchMedia: () => ({matches: true}), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    fetch: async url => {
+      await gate('fetch');
+      const b = files.get(String(url));
+      return b ? {ok: true, arrayBuffer: async () => b.bytes.slice().buffer} : {ok: false};
+    },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {value, configurable: true});
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[]}';
+  const catalog = utf8.encode(text);
+  const site = {format: 'opxy-browser-kit/1', version: '0.0.8', site: SITE, notices: 'Site',
+    machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal'}],
+    objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null}],
+    bundles: bundles.map(b => ({url: b.url, sha256: b.sha256})), profile: {experimental_memory: {}}};
+  const machine = m => ({controls: [], identity: {}, origin: 'personal', ...m});
+  const opened = [];
+  const fakeCore = {...Core,
+    openKit: async data => { await gate('open'); opened.push(data); return {...data, objects: [], extensions: [], machines: data.machines.map(machine)}; },
+    chosenByDefault: () => false, decode64: value => value ? Core.decode64(value) : catalog,
+    moduleBytes: () => 2048, offersExpandedMemory: () => false,
+    linkKit: () => ({segments: [], numbers: {}, sizes: {allocated: 0, available: 2048, initialized: 0, working: 0}}),
+    recoverFirmware: async () => ({stock: Uint8Array.of(1)}),
+  };
+  const wizard = {invalidate() {}, navigate() {}, previewLink: () => false, clearSourceBackup() {}, setFirmwareState() {},
+    supportsQuickInstall: () => false};
+  const started = createBuilder({core: fakeCore, wizardApi: {createWizard: () => wizard},
+    visuals: {reveal() {}, icon: () => new Element(), bundle: () => new Element(), graphicsExamples: () => ({elements: [], setGraphics() {}})},
+    supportsBrowser: () => true});
+  const tick = async (until = () => false) => { for (let i = 0; i < 400 && !until(); i++) await new Promise(r => setImmediate(r)); };
+  await tick(() => $('risk-form').onsubmit);
+  $('risk-acknowledgement').checked = true;
+  $('risk-form').onsubmit({preventDefault() {}});
+  const builder = await started;
+  await builder.loadCollection(site);
+  const file = bytes => ({name: 'file', size: bytes.length, arrayBuffer: async () => bytes.slice().buffer});
+  const lockedRows = () => $('machines').children.filter(row => row.dataset.origin === 'locked');
+  const page = {$, storage, held, gates, tick, opened,
+    locked: () => lockedRows().map(row => row.children[2].children[0].textContent),
+    listed: () => $('machines').children.filter(row => row.dataset.origin !== 'locked').map(row => row.children[2]?.dataset?.id),
+    kept: () => Object.keys(JSON.parse(storage.get('opxy-site-bundle-keys') ?? '{}')),
+    unlock: (title, bytes) => lockedRows().find(row => row.children[2].children.at(-1).textContent.endsWith(title + '.'))
+      .children[4].onchange({target: {files: [file(bytes)], value: ''}}),
+    forget: title => $('site-bundles').children.find(row => row.textContent.startsWith(title + ' ')).children.at(-1).onclick(),
+    result: () => $('bundle-result').textContent,
+    lastKit: () => opened.at(-1)};
+  return page;
+}
+
+const A = () => ({title: 'Bundle A', url: 'bundles/a.json', file: utf8.encode('file A'), ids: ['wisp', 'glint']});
+const B = () => ({title: 'Bundle B', url: 'bundles/b.json', file: utf8.encode('file B'), ids: ['moss'], salt: new Uint8Array(32).fill(9)});
+
+test('a listed bundle shows locked; its own file unlocks it into the site kit and the key is kept', async t => {
+  const page = await bundlePage(t, {bundles: [A()]});
+  await page.tick(() => page.locked().length);
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+  await page.unlock('Bundle A', utf8.encode('another file'));
+  assert.equal(page.result(), 'This file does not unlock these machines.');
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+  assert.deepEqual(page.kept(), []);
+  await page.unlock('Bundle A', A().file);
+  assert.deepEqual(page.locked(), []);
+  assert.match(page.result(), /^2 machines unlocked\. .*This browser keeps the unlock/);
+  // The splice: the bundle's machines after the site's, their objects before the SDK's.
+  assert.deepEqual(page.lastKit().machines.map(m => m.id), ['probe', 'wisp', 'glint']);
+  assert.deepEqual(page.lastKit().objects.map(o => o.name), ['probe/voice.o', 'wisp/voice.o', 'glint/voice.o', 'sdk/startup.o']);
+  assert.equal(page.lastKit().notices, 'Site\n\nBundle A');
+  assert.equal(page.kept().length, 1);
+  await page.forget('Bundle A');
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+  assert.deepEqual(page.kept(), []);
+  assert.equal(page.lastKit().machines.length, 1);
+});
+
+test('a kept key reopens its bundle on load; one that no longer opens it is dropped', async t => {
+  const first = await bundlePage(t, {bundles: [A()]});
+  await first.tick(() => first.locked().length);
+  await first.unlock('Bundle A', A().file);
+  const stored = Object.fromEntries(first.storage);
+  const again = await bundlePage(t, {bundles: [A()], stored});
+  await again.tick(() => again.lastKit()?.machines.length === 3);
+  assert.deepEqual(again.locked(), []);
+  // The same salt with another file's key (as a bundle resealed to another file): dropped, locked.
+  const other = await bundlePage(t, {bundles: [{...A(), file: utf8.encode('changed')}], stored});
+  await other.tick(() => other.locked().length);
+  assert.deepEqual(other.locked(), ['WISP', 'GLINT']);
+  assert.deepEqual(other.kept(), []);
+});
+
+test('unlocks and forgets run one at a time: Forget A while B is unlocking leaves A locked and B unlocked', async t => {
+  const page = await bundlePage(t, {bundles: [A(), B()]});
+  await page.tick(() => page.locked().length === 3);
+  await page.unlock('Bundle A', A().file);
+  page.gates.open = true;
+  const unlocking = page.unlock('Bundle B', B().file);
+  await page.tick(() => page.held.open);
+  const forgetting = page.forget('Bundle A');
+  // A's key goes at once, before the queued forget runs; B's is kept once its unlock is done.
+  assert.deepEqual(page.kept(), []);
+  page.held.open();
+  await Promise.all([unlocking, forgetting]);
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+  assert.deepEqual(page.lastKit().machines.map(m => m.id), ['probe', 'moss']);
+  assert.equal(page.kept().length, 1);
+});
+
+test('a bundle made for another site release, or changed since it was listed, stays out', async t => {
+  const page = await bundlePage(t, {bundles: [{...A(), site: 'b'.repeat(64)}]});
+  await page.tick(() => !page.$('site-bundles').hidden);
+  assert.deepEqual(page.locked(), []);
+  assert.match(page.$('site-bundles').children[0].textContent, /made for another release of this site/);
+});
