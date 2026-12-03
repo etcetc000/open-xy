@@ -347,7 +347,7 @@ test('packaging converts only selected screens and preserves the template, menu,
     assert.deepEqual(zip.subarray(start, start + size), grayscale[name]);
     offset = start + size;
   }
-  await assert.rejects(buildAssets(kit, ['probe', 'other'], catalog, {}, {graphics:'grayscale'}), /other graphics.*Unsupported SVG paint/);
+  await assert.rejects(buildAssets(kit, ['probe', 'other'], catalog, {}, {graphics:'grayscale'}), /Could not prepare Probe \(other\) graphics: Unsupported SVG paint/);
   await assert.rejects(buildAssets(kit, [], catalog, {}, {graphics:'grey'}), /Invalid machine graphics setting/);
   kit.screenTemplate += ' ';
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}), /Platform screen template differs/);

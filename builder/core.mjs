@@ -187,11 +187,15 @@ export function stockContentFile(profile, path) {
 }
 const RENAME = 'Stock can fail at boot when its own content is replaced or mixed with another’s. ' +
   'Rename it: names stock uses in content/ are refused, in any letter case.';
+// A machine as the builder names it to people: its title (SDK 1.32), else its name (else, unnamed, its ID).
+export const machineTitle = m => m.title ?? m.name ?? m.id;
+// A machine in a message that needs its exact ID too: its title, then the ID (once, when they are the same).
+export const machineLabel = m => machineTitle(m) === m.id ? m.id : `${machineTitle(m)} (${m.id})`;
 // A machine ID, whatever its kind: the rule is per ID (tooling.stock_content.check_identity).
-export function checkStockId(profile, id) {
+export function checkStockId(profile, id, label = id) {
   for (const path of machineContentPaths(id)) {
     const stock = stockContentFile(profile, path);
-    check(stock === null, `Machine ${id}: its ID names the OP-XY’s own ${stock}. ` + RENAME);
+    check(stock === null, `Machine ${label}: its ID names the OP-XY’s own ${stock}. ` + RENAME);
   }
 }
 // One file a package installs.
@@ -209,9 +213,9 @@ function checkNumbers(kit) {
   check(kit.fixed && typeof kit.fixed === 'object', 'Missing fixed machine numbers');
   check(new Set(kit.machines.map(m => m.id)).size === kit.machines.length, 'Duplicate machine');
   for (const m of kit.machines) {
-    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + m.id);
+    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + machineLabel(m));
     check(!Object.hasOwn(kit.fixed, m.id) || fits(m.identity, kit.fixed[m.id]),
-      'Fixed machine numbers differ: ' + m.id);
+      'Fixed machine numbers differ: ' + machineLabel(m));
   }
   // A site's reserved numbers (tooling.machines.check_reserved): valid, one list per machine, none a fixed one's.
   const reserved = kit.reserved ?? [];
@@ -222,7 +226,7 @@ function checkNumbers(kit) {
     'Invalid reserved machine numbers');
   for (const m of kit.machines) {
     const own = reserved.find(r => r.machine === reservationName(m.id));
-    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + m.id);
+    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + machineLabel(m));
   }
   numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, [], reserved);
 }
@@ -719,7 +723,7 @@ export async function openKit(kit) {
   // No more machines than the relocated engine table holds (tooling/stock_tables.py).
   check(kit.machines.length > 0 && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
   checkNumbers(kit);
-  for (const m of kit.machines) checkStockId(kit.profile, m.id);
+  for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
@@ -1383,7 +1387,7 @@ export function audioSections(objects, machines) {
   const work = [];
   for (const m of machines) {
     const [table, slots] = audioSlots(m);
-    check(defined.has(table), 'No method table for ' + m.id);
+    check(defined.has(table), 'No method table for ' + machineLabel(m));
     const [o, section, value] = defined.get(table);
     for (const offset of slots) {
       const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
@@ -1422,7 +1426,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // synth without them is refused (tooling/voice_heap.py).
   const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices && !kit.moduleVoices?.has(m.id));
   if (kit.experimental === true && heapSynths.length) {
-    const error = new Error(`${heapSynths.map(m => m.title ?? m.name).join(', ')} keep their voices in the stock heap, which ` +
+    const error = new Error(`${heapSynths.map(machineTitle).join(', ')} keep their voices in the stock heap, which ` +
       'the experimental memory makes smaller: build with standard memory.');
     error.heapVoices = true;
     throw error;
@@ -1497,7 +1501,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     const {plan, listed, reason: why} = l2Lookup(kit.l2, m.id);
     if (!plan) {
       // Every machine of a kind the loader serves has a plan or a reason in the kit's export (kit.l2).
-      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind), 'Invalid kit on-chip L2 plans: ' + m.id);
+      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind), 'Invalid kit on-chip L2 plans: ' + machineLabel(m));
       if (why) left.push({owner: m.id, reason: why});
       continue;
     }
@@ -1529,10 +1533,13 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
         // One pool for every machine's code, data and state: say who uses it.
         const used = new Map();
         for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${owner} ${(size / 1024).toFixed(1)} KiB`);
+        // Each machine by its title; the SDK's own code as shared code.
+        const named = owner => owner === 'sdk' ? 'shared code'
+          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
         // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
         const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
-        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(m => m.name).join(', ')} ` +
+        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
           `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
         const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
         error.capacity = true;  // callers can tell a selection that does not fit from other link errors
@@ -2199,7 +2206,7 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
   for (const machine of machines)
     for (const [path, preset] of Object.entries(presetFiles(machine))) {
       files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
-      owners[path] ??= 'Machine ' + machine.id;
+      owners[path] ??= 'Machine ' + machineLabel(machine);
     }
   // The device lists at most 64 aux presets, every aux machine's and the roles' inits together
   // (tooling.adapters.AUX_PRESETS).
@@ -2223,9 +2230,9 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
         const artwork = (m.fullCanvas === 1 ? CANVAS_SVG : baseSvg).replace('</svg>', fragment + header + '</svg>');
         files['content/display/' + m.asset] = utf8.encode(artwork);
       } catch (error) {
-        throw new Error('Could not prepare ' + m.id + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
+        throw new Error('Could not prepare ' + machineLabel(m) + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
       }
-      owners['content/display/' + m.asset] = 'Machine ' + m.id;
+      owners['content/display/' + m.asset] = 'Machine ' + machineLabel(m);
     }
   }
   // Stock's own content is never replaced; the menu file is stock's, extended.
