@@ -38,7 +38,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
 firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers)). There
+with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+`sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
@@ -71,7 +72,8 @@ the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
 carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
 and so does a machine pack; a heap synth from a pack exported by an earlier
-release has none, so the option refuses it.
+release has none, so the option refuses it. `sdk.py build --memory expanded`
+does not build those units yet, so it refuses a selection with heap voices.
 Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a

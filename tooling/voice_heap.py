@@ -41,9 +41,11 @@ def pool_bytes(resources):
     return resources['voiceBytes'] * (min(resources['voiceCapacity'], STOCK_SLOTS) + 1)
 
 
-# The module memory layouts a build may use: the standard 2 MiB reservation, and the
-# builder's experimental 4 MiB (builder/core.mjs memoryKit), which only the builder links.
-STANDARD, EXPANDED = 'standard', 'expanded'
+# The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
+# reservation, and the builder's experimental 4 MiB (builder/core.mjs memoryKit). Only the
+# builder places a heap synth's voices for the 4 MiB one; `sdk.py build --memory expanded`
+# refuses heap synths (native.configuration).
+from .memory import EXPANDED, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,
 # adapters.generate_registration), by plan step (native.plan).
 PLACED_STEPS = ('voice', 'registration')
