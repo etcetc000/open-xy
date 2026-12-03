@@ -48,6 +48,7 @@ struct Memory {
         for (u32 r = 0; r < count; ++r) regions.push_back({spans[r][0], std::vector<u16>(spans[r][1] / 2, 0)});
     }
     u16& operator[](u32 a) {
+        require(!(a & 1), "an odd halfword address");   // the loader moves whole halfwords: every address is even
         for (auto& r : regions)
             if (a - r.start < 2 * r.half.size()) return r.half[(a - r.start) / 2];
         return other[a];

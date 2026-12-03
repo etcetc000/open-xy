@@ -69,6 +69,19 @@ class CheckRunnerTests(unittest.TestCase):
             self.assertEqual(run_suite(require_all=False), 0)
 
 
+def running(pid):
+    """Whether a process runs (POSIX). An ended one waiting to be reaped (a zombie, where PID 1 reaps nothing) does
+    not."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
+    except (OSError, IndexError):
+        return True
+
+
 class ParallelSuiteTests(unittest.TestCase):
     """sdk.py check runs whole test modules in worker processes: a failure, an import error or a skip in any
     module reaches the result as the serial run reports it."""
@@ -91,6 +104,13 @@ class ParallelSuiteTests(unittest.TestCase):
                          '    def test_a(self):\n'
                          '        subprocess.run([sys.executable, "-c", "import sys; sys.stdin.read()"], timeout=20, check=True)\n',
         'test_dies_at_import.py': 'import os\nos._exit(3)\n',
+        # A module's leftover environment change does not reach the modules after it in its worker.
+        'test_a_leaves.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
+                            '    def test_a(self): os.environ["OPXY_CHECKS_LEFT"] = "left"; os.chdir("/")\n',
+        'test_b_finds.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
+                           '    def test_a(self):\n'
+                           '        self.assertNotIn("OPXY_CHECKS_LEFT", os.environ)\n'
+                           '        self.assertNotEqual(os.getcwd(), os.path.abspath("/"))\n',
         'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
                         'class T(unittest.TestCase):\n    def test_a(self): pass\n',
         # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
@@ -130,7 +150,21 @@ class ParallelSuiteTests(unittest.TestCase):
         (ok, run, _skipped), out = self.suite('test_pass.py', 'test_dies_at_import.py')
         self.assertFalse(ok)
         self.assertEqual(run, 0)
-        self.assertIn('a worker process ended while importing the test modules', out)
+        self.assertIn('worker processes kept ending while importing the test modules', out)
+
+    def test_each_module_starts_from_the_imports_state(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for name in ('test_a_leaves.py', 'test_b_finds.py'):
+                (Path(temp) / name).write_text(self.MODULES[name], encoding='utf-8')
+            with patch('builtins.print') as printed:
+                ok, run, _skipped = parallel_suite(temp, 1)  # one worker: both modules, in order
+        self.assertTrue(ok, printed.call_args_list)
+        self.assertEqual(run, 2)
+
+    def test_a_qualification_names_every_skip(self):
+        (_ok, _run, skipped), out = self.suite('test_pass.py', 'test_skip.py', name_skips=True)
+        self.assertEqual(skipped, 1)
+        self.assertIn('SKIPPED test_skip.T.test_a: no input', out)
 
     def test_tests_and_their_programs_read_an_empty_stdin(self):
         (ok, run, _skipped), out = self.suite('test_stdin.py')
@@ -163,9 +197,7 @@ class ParallelSuiteTests(unittest.TestCase):
             suite.send_signal(signal.SIGKILL)
             suite.wait()
             for _ in range(100):
-                try:
-                    os.kill(pid, 0)
-                except ProcessLookupError:
+                if not running(pid):
                     break
                 time.sleep(0.1)
             else:
@@ -189,9 +221,7 @@ class ParallelSuiteTests(unittest.TestCase):
                 self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
                 pid = int(child.read_text())
                 for _ in range(50):
-                    try:
-                        os.kill(pid, 0)
-                    except ProcessLookupError:
+                    if not running(pid):
                         break
                     time.sleep(0.1)
                 else:

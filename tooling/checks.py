@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -86,9 +87,9 @@ def run_module(start, name):
     try:
         suite = unittest.TestLoader().discover(str(start), pattern=name)
         result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
-        ok, run, skipped = result.wasSuccessful(), result.testsRun, len(result.skipped)
+        ok, run, skipped = result.wasSuccessful(), result.testsRun, [f'{t.id()}: {why}' for t, why in result.skipped]
     except BaseException as error:  # SystemExit from a module fixture too: the module fails, the worker goes on
-        ok, run, skipped = False, 0, 0
+        ok, run, skipped = False, 0, []
         stream.write(f'{name}: {type(error).__name__}: {error}\n')
     return dict(name=name, ok=ok, run=run, skipped=skipped, seconds=time.monotonic() - began,
                 report=stream.getvalue())
@@ -132,6 +133,8 @@ def worker(start):
 
     threading.Thread(target=read, daemon=True).start()
     unittest.TestLoader().discover(str(start))
+    # Each module starts from the state the imports left, whichever modules this worker ran before it.
+    environment, folder, temporary = dict(os.environ), os.getcwd(), tempfile.tempdir
     messages.write(MESSAGE + 'ready\n')
     messages.flush()
     while True:
@@ -142,6 +145,10 @@ def worker(start):
                 return 0
             busy.set()
         result = run_module(start, name)
+        os.environ.clear()
+        os.environ.update(environment)
+        os.chdir(folder)
+        tempfile.tempdir = temporary
         with arrived:
             busy.clear()
         messages.write(MESSAGE + json.dumps(result) + '\n')
@@ -149,7 +156,7 @@ def worker(start):
 
 
 def failed_module(name, why):
-    return dict(name=name, ok=False, run=0, skipped=0, seconds=0.0, report=f'{name}: {why}\n')
+    return dict(name=name, ok=False, run=0, skipped=[], seconds=0.0, report=f'{name}: {why}\n')
 
 
 def end_tree(process):
@@ -166,7 +173,7 @@ def end_tree(process):
     process.wait()
 
 
-def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
+def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False):
     """Every module matching pattern under start, spread over jobs worker processes, each module whole in one. A
     module whose worker dies fails, named, and a new worker takes the rest. At the timeout, or on an interrupt, every
     worker and what it started is ended, and modules not finished fail. Prints each failing module's report and a
@@ -179,6 +186,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
     began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
     lock, stop = threading.Lock(), threading.Event()
     unfinished = [f'still running or not started when the suite stopped after {timeout}s']
+    import_failures = [0]
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
 
     def record(result):
@@ -192,14 +200,24 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
                 return line[len(MESSAGE):].strip()
         return None  # the worker ended
 
+    def give_up(why):
+        with lock:
+            if not stop.is_set():
+                unfinished[0] = why
+        end_all()
+
     def slot():
         while not stop.is_set():
             with lock:
                 if not queue:
                     return
-            process = subprocess.Popen([sys.executable, '-m', 'tooling.checks', '_worker', str(start)], cwd=ROOT,
-                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8',
-                                       **options)
+            try:
+                process = subprocess.Popen([sys.executable, '-m', 'tooling.checks', '_worker', str(start)], cwd=ROOT,
+                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                           encoding='utf-8', **options)
+            except OSError as error:
+                give_up(f'not run: a worker process could not be started ({type(error).__name__}: {error})')
+                return
             with lock:
                 live.add(process)
                 stopped = stop.is_set()  # end_all ran while it started
@@ -207,31 +225,49 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
                 end_tree(process)
                 process.stdout.close()
                 return
-            clean, name = False, None
+            clean, name, sent, previous = False, None, False, None
             try:
                 if message(process) != 'ready':
-                    # It died importing the test modules (one exits or crashes at import): every worker would, so
-                    # the suite stops and says so once.
-                    if not stop.is_set():
-                        unfinished[0] = 'not run: a worker process ended while importing the test modules (run ' \
-                                        'with --jobs 1 to see which module ends it)'
-                        end_all()
-                    return
+                    # It ended importing the test modules. Once may be chance (memory, a signal); twice, a module
+                    # ends every worker at import: the suite stops and says so once.
+                    with lock:
+                        import_failures[0] += 1
+                        again = import_failures[0] < 2
+                    if not again:
+                        give_up('not finished: worker processes kept ending while importing the test modules (run '
+                                'with --jobs 1 to see which module ends them)')
+                        return
+                    continue
                 while True:
                     with lock:
                         name = queue.pop() if queue and not stop.is_set() else None
+                    sent = False
                     if name is None:
                         clean = True
                         break
+                    if process.poll() is not None:
+                        # It ended after its last answer: the module it ran fails, and this one goes to a new worker.
+                        with lock:
+                            queue.append(name)
+                        name = None
+                        if previous:
+                            record(failed_module(previous['name'], 'its worker process ended right after running it '
+                                                 '(an exit or crash from a thread, a child or atexit)'))
+                        break
                     process.stdin.write(name + '\n')
                     process.stdin.flush()
+                    sent = True
                     answer = message(process)
                     if answer is None:
                         break
-                    record(json.loads(answer))
+                    previous = json.loads(answer)
+                    record(previous)
                     name = None
             except OSError:  # its pipe closed: the worker ended
-                pass
+                if name is not None and not sent:  # before it had the module: a new worker runs it
+                    with lock:
+                        queue.append(name)
+                    name = None
             except Exception as error:  # an answer that could not be read: the module fails, a new worker goes on
                 if name is not None:
                     record(failed_module(name, f'its worker answered unreadably: {type(error).__name__}: {error}'))
@@ -279,7 +315,10 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
     failed = sorted((m for m in results if not m['ok']), key=lambda m: m['name'])
     for module in failed:
         print(f'\n=== {module["name"]} ===\n{module["report"]}', file=sys.stderr)
-    run, skipped = sum(m['run'] for m in results), sum(m['skipped'] for m in results)
+    if name_skips:
+        for skip in sorted(skip for m in results for skip in m['skipped']):
+            print(f'SKIPPED {skip}', file=sys.stderr)
+    run, skipped = sum(m['run'] for m in results), sum(len(m['skipped']) for m in results)
     slowest = ', '.join(f'{m["name"]} {m["seconds"]:.0f}s' for m in sorted(results, key=lambda m: -m['seconds'])[:5])
     print(f'Ran {run} tests in {len(names)} modules in {time.monotonic() - began:.1f}s with {jobs} processes '
           f'(skipped={skipped}). Slowest: {slowest}')
@@ -289,7 +328,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
 
 def run_suite(require_all=False, jobs=1):
     if jobs > 1:
-        ok, _run, skipped = parallel_suite(ROOT / 'tests', jobs)
+        ok, _run, skipped = parallel_suite(ROOT / 'tests', jobs, name_skips=require_all)
     else:
         suite = unittest.TestLoader().discover(str(ROOT / 'tests'))
         result = unittest.TextTestRunner(verbosity=1).run(suite)
