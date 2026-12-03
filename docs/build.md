@@ -256,7 +256,8 @@ ignores inherited fixture variables. A personal build doesn't need this step.
 A passing run on a clean checkout records its commit, the stock files, the
 Blackfin toolchain and compiler and the `--host-cxx` name in
 `local/checks/native-suite.json`, keeping only the latest pass. A kit's own
-passing check counts too; any other native run removes the record. `sdk.py kit` (and so `sdk.py release`) checks the package
+passing check counts too; any other run of the whole native suite removes the
+record, while a reused run leaves it. `sdk.py kit` (and so `sdk.py release`) checks the package
 it has just built without `sdk.py verify`: `sdk.py build` already recompiles
 every package it writes and compares the result. It runs the whole fixture
 suite unless you pass `--reuse-check` and that record matches, in which case it

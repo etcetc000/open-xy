@@ -97,18 +97,6 @@ def suite_record(options):
         return None
 
 
-def still_at(record):
-    """Whether the checkout is still the clean commit a record names (the tools were hashed before the run)."""
-    try:
-        status = subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, capture_output=True, text=True,
-                                errors='replace', check=True).stdout.strip()
-        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True,
-                              errors='replace', check=True).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return not status and head == record['commit']
-
-
 def save_record(record):
     """Replace the record in one step, so an interrupted or concurrent write never leaves half a file. A
     record that cannot be written only means the next kit runs the whole suite again."""
@@ -213,8 +201,8 @@ def main(argv=None, fresh_package=False, reuse=False):
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
-        if record and not still_at(record):
-            print('The checkout changed during the run: the pass is not recorded.')
+        if record and suite_record(args) != record:
+            print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this commit reuses it
             save_record(record)
         print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
