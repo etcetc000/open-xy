@@ -634,8 +634,9 @@ never its native routines) is named `.text.hotlist.<symbol>`. Then:
 - such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
   linked with any machine declaring `audioTransport`) one section per function, whether or not a machine lists
   anything, so the placement takes only the transport functions a machine's audio reaches rather than the whole
-  units. Its kit's and its machine packs' build record says so (`OPXY_HOT_CODE` among its defines), and the builder
-  imports a pack's listing machine only into a site built the same way;
+  units. Its kit's and its machine packs' build record says so (`OPXY_HOT_CODE` among its defines), and since every
+  machine's own units compile one section per function in such a collection, listed or not, the builder imports a
+  pack's machines only into a site built the same way (both offering `hot_code`, or neither);
 - the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
   cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
   everywhere or removed. A stale list never places nothing silently.

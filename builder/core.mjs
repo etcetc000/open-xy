@@ -2272,12 +2272,13 @@ export async function importMachinePack(base, pack) {
     check([...activeServices(base.profile, [m])].every(s => pack.build.services.includes(s)) &&
       own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
       'Invalid machine build');
-    // A machine listing hot functions compiles its own units one section per function exactly when its build offers
-    // hot_code (tooling.native.hot_code_offered, HOT_CODE_DEFINE in the build's defines): a native build of this
-    // site's collection with it compiles them as the site's build does, which the pack's must match.
+    // Every machine compiles its own C++ units one section per function exactly when its build offers hot_code
+    // (tooling.native.hot_code_offered, HOT_CODE_DEFINE in the build's defines), whether or not it lists hot
+    // functions: a native build of this site's collection with it compiles them as the site's build does, which the
+    // pack's must match.
     const packHot = pack.build.defines.includes(HOT_CODE_DEFINE), siteHot = base.build.defines.includes(HOT_CODE_DEFINE);
-    check(!m.hotFunctions || packHot === siteHot,
-      `${m.id} lists hot functions, and its pack was exported from a collection that ` +
+    check(packHot === siteHot,
+      `${m.id} comes from a pack exported from a collection that ` +
       (packHot ? 'offers' : 'does not offer') + ' hot code, which this site ' + (siteHot ? 'offers' : 'does not') +
       '. Ask its author for a pack exported from a collection that ' + (siteHot ? 'offers' : 'does not offer') +
       ' hot code too.');
