@@ -132,6 +132,10 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     build = native.machine_build(profile, m)
     if any(build.values()):
         entry['build'] = build
+    # A machine listing hot functions (native.hot_functions): its own objects depend on whether its build offered
+    # hot_code (native.function_sections), so a machine pack's extends only a site built the same way.
+    if native.hot_functions(m) is not None:
+        entry['hotFunctions'] = True
     entry['presetDefaults'] = m.preset_defaults
     # A machine that takes over aux tracks: its preset files, which the builder installs as they are.
     aux_presets = aux_preset_files(m)

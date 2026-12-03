@@ -505,6 +505,33 @@ test('packs and sites without a valid build record are refused', async () => {
   }
 });
 
+// A machine listing hot functions compiles its own units one section per function exactly when its build offers
+// hot_code (tooling.native.function_sections, the build record's functionSections): it imports only into a site built
+// the same way. A machine without a list imports either way.
+test('a pack machine listing hot functions imports only into a site built as its pack was', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) {
+    const {base, pack} = await kindsFixture();
+    if (site) base.build.functionSections = true;
+    if (author) pack.build.functionSections = true;
+    await importMachinePack(structuredClone(base), structuredClone(pack));
+    pack.machines[0].hotFunctions = true;
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${pack.machines[0].id} lists hot functions, and ` +
+      `its pack was exported from a collection that ${author ? 'offers' : 'does not offer'} hot code`), String(site));
+  }
+  for (const sections of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (sections) base.build.functionSections = pack.build.functionSections = true;
+    pack.machines[0].hotFunctions = true;
+    await importMachinePack(base, pack);
+  }
+  for (const [change, error] of [[(b, p) => { p.machines[0].hotFunctions = 1; }, /Invalid machine hot functions/],
+    [(b, p) => { p.build.functionSections = false; }, /Unsupported machine pack/],
+    [(b, p) => { b.build.functionSections = 'yes'; }, /Invalid kit build|Export its kit again/]]) {
+    const {base, pack} = await kindsFixture(); change(base, pack);
+    await assert.rejects(importMachinePack(base, pack), error, change.toString());
+  }
+});
+
 test('pack drum kits, players and aux machines are checked as their kinds are built', async () => {
   for (const [change, error] of [
     // A kit has eight controls on positions; a player's menu number is a stock player type's.

@@ -132,6 +132,15 @@ def hot_code_on(machines, profile):
             build_settings(machines).get(hot_code.SERVICE, 0) == 1)
 
 
+def function_sections(machines, services):
+    """Whether a build compiles the units of each machine listing hot functions (hot_functions) and the SDK's audio
+    snapshot transport (SPLIT_UNITS) one code section per function: when its collection offers hot_code, an extension
+    selecting it (in `services`, the build's active ones) and the collection supplying the plan, at 0 or 1 alike, since a
+    site kit exported at 0 offers 1 with the same objects (builder/hot_code.mjs). Never otherwise: a collection without
+    a plan compiles and links as if no machine listed any."""
+    return hot_code.SERVICE in services and hot_code.SERVICE in collection_inputs(machines)
+
+
 def sdk_unit_defines(profile, machines):
     """The defines every SDK unit of a build compiles with (machines' own units take none of them)."""
     defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(profile, service_users(machines)) else ()
@@ -453,8 +462,14 @@ def shared_build(profile, machines):
     importMachinePack, carried_variants): its
     objects then link as a native build of the site's collection with that machine does."""
     defines = sdk_unit_defines(profile, machines)
-    return dict(services=sorted(active_services(profile, service_users(machines))), defines=list(defines),
-                headers=[h for h in SHARED_HEADERS if includes_header(machines, h)])
+    services = active_services(profile, service_users(machines))
+    build = dict(services=sorted(services), defines=list(defines),
+                 headers=[h for h in SHARED_HEADERS if includes_header(machines, h)])
+    # Its SDK transport and its listed machines' units compiled one section per function (function_sections): a
+    # machine pack's listed machine extends only a site built the same way (core.mjs importMachinePack).
+    if function_sections(machines, services):
+        build['functionSections'] = True
+    return build
 
 
 def machine_build(profile, m):
@@ -1271,12 +1286,14 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # hot_code at 1: the audio code placed first (place_audio_code), from the objects as every build compiles them.
     placing = hot_code_on(machines, profile)
 
-    # A machine listing hot functions (hot_functions): the names each of its units defines, checked once all are built.
+    # A machine listing hot functions (hot_functions), in a collection offering hot_code (function_sections): the
+    # names each of its units defines, checked once all are built. Without the plan, its list is not read.
+    split = function_sections(machines, active_services(profile, service_users(machines)))
     hot_found = {}
 
     def cxx(source, obj, m=None):
         unit_defines = defines if m is None else own_unit_defines(m)
-        hot = None if m is None else hot_functions(m)
+        hot = None if m is None or not split else hot_functions(m)
         found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
         if hot is not None:
             names, functions = hot_found.setdefault(m.id, (set(), set()))
@@ -1303,7 +1320,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj.write_bytes(normalize_object(read(obj)))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
-        if hot_functions(m) is not None:
+        if split and hot_functions(m) is not None:
             check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
     # Before any link: one that leaves some machines out (linked_machines) can't see their clash.
     one_definition([(owner, read(directory / name)) for name, owner in object_owners(machines, profile).items()],
@@ -1342,8 +1359,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
-# The SDK units a build with listed hot functions compiles one section per function (sdk_unit_source): the audio
-# snapshot transport, which every block's audio of a machine with audioTransport calls.
+# The SDK units a build offering hot_code compiles one section per function (function_sections, sdk_unit_source): the
+# audio snapshot transport, which every block's audio of a machine with audioTransport calls.
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
 
@@ -1355,10 +1372,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     (unit_sources). A site kit's variants (kit_variants) make the same units for other defines,
     headers and services."""
     chosen_sources = chosen_sources or {}
-    # A build with a machine that lists hot functions (hot_functions) compiles the audio snapshot transport's units
-    # one section per function too, so the audio code placement takes only the functions a machine's audio reaches,
-    # not the whole units. Every other build compiles them as before.
-    split = any(hot_functions(m) is not None for m in machines)
+    # A build offering hot_code (function_sections) compiles the audio snapshot transport's units one section per
+    # function, whatever its machines list, so the audio code placement takes only the functions a machine's audio
+    # reaches, not the whole units. Every other build compiles them as before.
+    split = function_sections(machines, services)
 
     def source(folder, step):
         def cxx(path):

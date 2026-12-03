@@ -1842,7 +1842,7 @@ function safeArtwork(text) {
 }
 const PACK_MACHINE_KEYS = new Set(['id', 'name', 'kind', 'prefix', 'description', 'identity', 'controls', 'positions',
   'pages', 'catalog', 'origin', 'features', 'build', 'presetDefaults', 'presets', 'auxPresets', 'icon', 'artwork',
-  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices']);
+  'grayscaleArtwork', 'asset', 'fullCanvas', 'preview', 'shiftRow', 'heapVoices', 'hotFunctions']);
 // Each kind's fewest controls (tooling.definitions.CONTROLS; at most 8) and whether a slot may
 // be absent, at no position (a synth's or a note player's).
 const PACK_CONTROLS = {synth:[4, true], drum:[8, false], sample:[1, false], effect:[1, false], player:[4, true]};
@@ -1970,6 +1970,7 @@ function checkPackMachine(m, fixed = {}) {
   check(m.grayscaleArtwork === undefined || typeof m.artwork === 'string', 'Invalid machine artwork');
   check(m.heapVoices === undefined || m.kind === 'synth' && Number.isInteger(m.heapVoices) && m.heapVoices > 0,
     'Invalid machine heap voices');
+  check(m.hotFunctions === undefined || m.hotFunctions === true, 'Invalid machine hot functions');
   // What it adds to its build's SDK objects beyond its services (tooling.native.machine_build):
   // only its kind's defines, the kit controls' exactly with that feature, and shared headers.
   const build = m.build ?? {defines:[], headers:[]};
@@ -1980,11 +1981,13 @@ function checkPackMachine(m, fixed = {}) {
     build.defines.includes('-DOPXY_KIT_CONTROLS=1') === features.includes('kitControls') &&
     (m.build === undefined || build.defines.length + build.headers.length > 0), 'Invalid machine build');
 }
-// What shaped a kit's or a pack's objects (tooling.native.shared_build).
+// What shaped a kit's or a pack's objects (tooling.native.shared_build): with functionSections, a build offering
+// hot_code, whose SDK transport and listed machines' units are compiled one section per function.
 function validBuild(build) {
   const names = list => Array.isArray(list) && list.length <= 64 && list.every(v => typeof v === 'string');
   return Boolean(build) && typeof build === 'object' && !Array.isArray(build) &&
-    Object.keys(build).sort().join() === 'defines,headers,services' &&
+    Object.keys(build).filter(key => key !== 'functionSections').sort().join() === 'defines,headers,services' &&
+    (build.functionSections === undefined || build.functionSections === true) &&
     names(build.services) && names(build.defines) && names(build.headers);
 }
 // The SDK unit defines in the order a build gives them (tooling.native.DEFINE_ORDER).
@@ -2016,8 +2019,9 @@ export function variantBuild(site, carried, machines) {
   }
   const added = services.size > new Set(site.services).size || defines.size > new Set(site.defines).size ||
     headers.size > new Set(site.headers).size;
+  // Whether the site's units are compiled one section per function is the site's (tooling.native.function_sections).
   return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
-    headers:PACK_HEADERS.filter(h => headers.has(h))}};
+    headers:PACK_HEADERS.filter(h => headers.has(h)), ...(site.functionSections ? {functionSections:true} : {})}};
 }
 // A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
 // and each something a pack machine may add (checkPackMachine); the link order of every SDK object
@@ -2158,6 +2162,14 @@ export async function importMachinePack(base, pack) {
     check([...activeServices(base.profile, [m])].every(s => pack.build.services.includes(s)) &&
       own.defines.every(d => pack.build.defines.includes(d)) && own.headers.every(h => pack.build.headers.includes(h)),
       'Invalid machine build');
+    // A machine listing hot functions compiles its own units one section per function exactly when its build offers
+    // hot_code (tooling.native.function_sections): a native build of this site's collection with it compiles them as
+    // the site's build does, which the pack's must match.
+    check(!m.hotFunctions || Boolean(pack.build.functionSections) === Boolean(base.build.functionSections),
+      `${m.id} lists hot functions, and its pack was exported from a collection that ` +
+      (pack.build.functionSections ? 'offers' : 'does not offer') + ' hot code, which this site ' +
+      (base.build.functionSections ? 'offers' : 'does not') + '. Ask its author for a pack exported from a collection ' +
+      'that ' + (base.build.functionSections ? 'offers' : 'does not offer') + ' hot code too.');
     if (m.catalog === '') return m;
     const entry = JSON.parse(m.catalog.trim().slice(1)), indent = '\n            ';
     const numbered = ['effect', 'player'].includes(m.kind);

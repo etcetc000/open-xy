@@ -81,6 +81,13 @@
       "machines": [{"kind": "drum", "services": ["drums", "octaves", "played_pad", "samples"], "defines": [], "headers": []},
                    {"kind": "drum", "services": ["drums", "kit_controls", "octaves", "samples"], "defines": ["-DOPXY_KIT_CONTROLS=1"], "headers": []}],
       "expected": {"refused": [1, "service", "kit_controls"]}
+    },
+    {
+      "name": "a site offering hot code keeps its one section per function in the build it becomes",
+      "site": {"services": ["drums", "hot_code", "octaves", "players", "samples"], "defines": [], "headers": [], "functionSections": true},
+      "carried": {"services": ["track_instrument"], "defines": [], "headers": ["control_interaction"]},
+      "machines": [{"kind": "player", "services": ["octaves", "players", "track_instrument"], "defines": [], "headers": []}],
+      "expected": {"target": {"services": ["drums", "hot_code", "octaves", "players", "samples", "track_instrument"], "defines": [], "headers": [], "functionSections": true}}
     }
   ]
 }

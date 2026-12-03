@@ -1,18 +1,20 @@
 """A machine's hot functions (docs/cpu-capabilities.md#hot-functions): the optional hot-functions.json, the compile of
 a machine that has it (one code section per function, its listed functions' sections renamed), the check that every
 listed name still names a function, and the audio code placement (hot_code at 1) taking the listed sections, in the
-native build and in the browser builder alike. A machine without the file compiles and links as before.
+native build and in the browser builder alike. Only a collection offering hot_code (an extension selecting it, the
+collection's plan) reads a list; any other compiles and links as if no machine had one.
 """
 import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-from off_path_code import toolchain
-from tooling import native
+from off_path_code import FIXTURES, toolchain
+from tooling import hot_code, native
 from tooling.pipeline import ROOT
 
 
@@ -101,10 +103,13 @@ class Compile(unittest.TestCase):
         self.assertEqual(args[1:len(native.CXX_FLAGS) + 3], [*native.CXX_FLAGS, '-ffunction-sections', '-DX=1'])
         self.assertTrue(marked)
 
-    def test_every_compile_of_a_machine_unit_passes_its_list(self):
+    def test_every_compile_of_a_machine_unit_passes_its_list_only_when_hot_code_is_offered(self):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        self.assertIn("split = function_sections(machines, active_services(profile, service_users(machines)))", source)
+        self.assertIn("hot = None if m is None or not split else hot_functions(m)", source)
         self.assertIn("compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)", source)
-        self.assertIn('check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
+        self.assertIn('if split and hot_functions(m) is not None:\n'
+                      '            check_hot_functions(m, *hot_found.get(m.id, (set(), set())))', source)
 
     @unittest.skipUnless(toolchain(), 'No Blackfin compiler (set OPXY_TEST_COMPILER)')
     def test_a_listed_function_gets_its_own_renamed_section(self):
@@ -127,11 +132,48 @@ class Compile(unittest.TestCase):
                          ['.text', '.text.hotlist.probe_render', '.text.probe_cold'])
 
 
+def offering(machines, plan=True):
+    """A machine list as a collection carrying a hot-code plan (or none)."""
+    return native.Collection(machines, inputs={hot_code.SERVICE: Path('plan.json')} if plan else {})
+
+
+class Offered(unittest.TestCase):
+    def test_only_a_collection_with_the_capability_and_its_plan(self):
+        listed = machine(self, ['probe_render'])
+        for machines, services, split in ((offering([listed]), {hot_code.SERVICE}, True),
+                                          (offering([]), {hot_code.SERVICE}, True),
+                                          (offering([listed], plan=False), {hot_code.SERVICE}, False),
+                                          (offering([listed]), set(), False), ([listed], {hot_code.SERVICE}, False)):
+            with self.subTest(services=services, plan=bool(native.collection_inputs(machines))):
+                self.assertEqual(native.function_sections(machines, services), split)
+
+    def test_the_build_record_says_so_and_a_pack_variant_keeps_it(self):
+        from tooling import machine_pack
+        from tooling.pipeline import config
+        profile = config()
+        plain = native.shared_build(profile, [])
+        self.assertNotIn('functionSections', plain)
+        with mock.patch.object(native, 'function_sections', return_value=True):
+            site = native.shared_build(profile, [])
+        self.assertIs(site['functionSections'], True)
+        none = dict(services=[], defines=[], headers=[])
+        adds = [dict(services=[], defines=[], headers=['control_interaction'])]
+        self.assertEqual(machine_pack.variant_build(site, dict(none, headers=['control_interaction']), adds),
+                         dict(target=dict(services=site['services'], defines=[], headers=['control_interaction'],
+                                          functionSections=True)))
+        self.assertNotIn('functionSections', machine_pack.variant_build(
+            plain, dict(none, headers=['control_interaction']), adds)['target'])
+
+
 class Transport(unittest.TestCase):
-    def test_the_snapshot_transport_splits_only_in_a_build_with_a_list(self):
+    def test_the_snapshot_transport_splits_only_when_hot_code_is_offered_whatever_the_lists(self):
         listed, plain = machine(self, ['probe_render']), machine(self)
-        for machines, split in (([plain], False), ([plain, listed], True), ([], False)):
-            source = native.sdk_unit_source(machines, ('-DX=1',), [], set(), '0.0.0')
+        for machines, services, split in ((offering([plain]), {hot_code.SERVICE}, True),
+                                          (offering([plain, listed]), {hot_code.SERVICE}, True),
+                                          ([plain, listed], {hot_code.SERVICE}, False),
+                                          (offering([plain, listed], plan=False), {hot_code.SERVICE}, False),
+                                          (offering([listed]), set(), False), ([], set(), False)):
+            source = native.sdk_unit_source(machines, ('-DX=1',), [], services, '0.0.0')
             for step, path in (('telemetry_protocol', native.TEMPLATES + 'telemetry/protocol.cpp'),
                                ('telemetry_native', native.TEMPLATES + 'telemetry_native.cpp')):
                 with self.subTest(step=step, split=split):
@@ -177,6 +219,58 @@ class Placement(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
         self.assertEqual([tuple(x) for x in json.loads(result.stdout)], self.HOT)
+
+
+@unittest.skipUnless(toolchain(), 'No Blackfin compiler (set OPXY_TEST_COMPILER)')
+class Image(unittest.TestCase):
+    """sdk.py compile of a machine listing a hot function: a collection without a hot-code plan links the module of the
+    same machine without the file, byte for byte, with no CPU extension and with hot_code selected at 0; one with the
+    plan compiles the listed function in its own renamed section."""
+    HOT = 'probesynth_hot_probe'
+
+    def machine(self, listed):
+        root = Path(tempfile.mkdtemp(prefix='hot-functions-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        folder = root / 'probesynth'
+        shutil.copytree(FIXTURES / 'probesynth', folder)
+        with (folder / 'engine.cpp').open('a', encoding='utf-8') as f:
+            f.write(f'\nextern "C" int {self.HOT}(int x) {{ return x * 3 + 1; }}\n')
+        if listed:
+            (folder / native.HOT_FUNCTIONS).write_text(json.dumps({'schema': 1, 'functions': [self.HOT]}),
+                                                       encoding='utf-8')
+        return folder
+
+    def compile(self, folder, capabilities=None, plan=None):
+        from test_hot_code import settings_extension
+        root = Path(tempfile.mkdtemp(prefix='hot-functions-out-'))
+        self.addCleanup(shutil.rmtree, root, ignore_errors=True)
+        data = {'schema': 1, 'machines': [{'path': str(folder)}]}
+        if capabilities is not None:
+            data['extensions'] = [{'path': str(settings_extension(self, capabilities, {'hot_code': 0}))}]
+        if plan is not None:
+            (root / 'plan.json').write_text(json.dumps(plan), encoding='utf-8')
+            data['hot_code'] = 'plan.json'
+        (root / 'collection.json').write_text(json.dumps(data), encoding='utf-8')
+        out = root / 'out'
+        result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(toolchain() / 'bin'),
+                                 '--compiler', str(toolchain()), '--out', str(out), '--profiling', 'off',
+                                 '--collection', str(root / 'collection.json')],
+                                cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+        return out
+
+    def test_without_a_plan_the_list_changes_no_byte_and_with_one_it_is_placed(self):
+        from test_hot_code import PLAN
+        plain, listed = self.machine(False), self.machine(True)
+        for capabilities in (None, ['load_governor', 'hot_code']):
+            with self.subTest(capabilities=capabilities):
+                a, b = self.compile(plain, capabilities), self.compile(listed, capabilities)
+                for name in ('module.bin', 'module.elf'):
+                    self.assertEqual((b / name).read_bytes(), (a / name).read_bytes(), name)
+        offered = self.compile(listed, ['load_governor', 'hot_code'], PLAN)
+        objdump = native.tool_paths(toolchain() / 'bin')['objdump']
+        headers = ''.join(native.execute([objdump, '-h', o]) for o in offered.rglob('*.o') if 'probesynth' in o.parts)
+        self.assertIn(native.HOT_SECTION + self.HOT, headers)
 
 
 if __name__ == '__main__':

@@ -609,22 +609,26 @@ and at 1, profiling on and off, and a machine pack's machine at 1, against `sdk.
 
 A machine may list the functions of its own C++ units that run while it plays, in `hot-functions.json` in its
 folder: `{"schema": 1, "functions": ["<symbol>", ...]}`, each the function's symbol as the compiler writes it (C++
-names mangled), without the leading underscore the C ABI adds. Such a machine's own units (its sources and its
-generated adapter units; never the SDK's, never its native routines) compile with `-ffunction-sections`, one code
-section per function, and each listed function's section is named `.text.hotlist.<symbol>`. Then:
+names mangled), without the leading underscore the C ABI adds. The list takes effect only in a collection that offers
+`hot_code`: an extension selecting it and the collection naming its plan, at 0 or at 1 alike (a site kit exported at
+0 offers 1 with the same objects). There, such a machine's own units (its sources and its generated adapter units;
+never the SDK's, never its native routines) compile with `-ffunction-sections`, one code section per function, and
+each listed function's section is named `.text.hotlist.<symbol>`. Then:
 
 - with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
   in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
   the head of the module's code instead of spread through whole units;
-- a build with such a machine also compiles the SDK's audio snapshot transport (`telemetry_protocol`,
-  `telemetry_native`, linked with any machine declaring `audioTransport`) one section per function, so the placement
-  takes only the transport functions a machine's audio reaches rather than the whole units; every build without a
-  listed machine compiles them as before;
+- such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
+  linked with any machine declaring `audioTransport`) one section per function, whether or not a machine lists
+  anything, so the placement takes only the transport functions a machine's audio reaches rather than the whole
+  units. Its kit's and its machine packs' build record says so (`functionSections`), and the builder imports a pack's
+  listing machine only into a site built the same way;
 - the build stops when a listed name is not a function of the machine's own units in its own code section: renamed,
   cloned by the compiler (`name.isra.0`, `name.part.3`, `name.constprop.1`, which the message names), inlined
   everywhere or removed. A stale list never places nothing silently.
 
 The file is the machine's: a kit and a machine pack carry the objects it shaped, so the builder places the same
-sections. Its cost: that machine's image changes in every build, `hot_code` at 0 too (its units' code is laid out
-function by function). A machine without the file compiles, links and places exactly as before
+sections. Its cost: in a collection offering `hot_code`, the image changes at 0 too (the listed machines' and the
+transport's code is laid out function by function), since the objects cannot depend on the setting the builder
+chooses. A collection without a plan compiles, links and places exactly as if no machine had the file, byte for byte
 (`tests/test_hot_functions.py`).
