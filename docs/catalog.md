@@ -111,10 +111,11 @@ show a short notice about support and possible instability or unexpected audio.
 
 ## Encrypted site bundles
 
-SDK 1.36. A site can list machines it does not publish: the builder shows them in its
-normal machine list, greyed out and not selectable, with a label naming the
-file that unlocks them. Once someone drops that file on one of them, the
-machines become ordinary machines of the site: they can be part of any
+SDK 1.36. A site can list machines it does not publish: the builder shows them in a
+section of their own on its machines page, greyed out and not selectable, under
+one banner naming the file that unlocks them. Once someone drops that file on
+the section (or chooses it there), the machines become ordinary machines of the
+site: they can be part of any
 selection, and the builder numbers, links and places them exactly as it does
 the site's own (on-chip loader plans and hot code included). Nothing is built
 per selection in advance.
@@ -162,7 +163,11 @@ missing or changed file, or one made for another release, is left out. The
 list in this repository is empty, and a site that reserves no numbers and lists
 no bundles exports the kit it did before.
 
-`--title` names the bundle (by default, its machines' names). `--salt` takes an
+`--title` names the bundle (by default, its machines' names). `--tag` gives it
+a short tag, at most 16 characters, which the builder shows on each of its
+machines' cards and on the bundle's source filter (by default, the title). A
+`catalog/bundles.json` entry may carry its own `"tag"`, which the builder shows
+in place of the listing's, without sealing the bundle again. `--salt` takes an
 earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
 the same salt, label and file lets every browser that unlocked the earlier one
 open it without the file. `seal` reads the unlock file once to take its SHA-256
