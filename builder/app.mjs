@@ -84,6 +84,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // with the imported machine pack (importedPack) and every unlocked sealed pack (withPacks).
   // packsListed: whether the site's listed packs have all been listed (listSealedPacks).
   let sealedPacks = [], importedPack = null, packsListed = false;
+  // The tail of the queue every sealed-pack operation runs in (serially).
+  let packQueue = Promise.resolve();
   // Where unlocks are kept (core.rememberSealedKey): none when the browser refuses storage.
   const unlockStorage = () => { try { return localStorage; } catch { return null; } };
   // The settings chosen for the selected extensions' capabilities: the link (a unit capability
@@ -158,6 +160,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (builderPreview && ![2, 3, 5].includes(step)) {
       builderPreview = false;
       history.replaceState(null, '', location.pathname + location.search);
+      reopenKeptPacks();
       ready();
       if (!acknowledged) { showEntryGate(); return; }
     }
@@ -242,6 +245,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       }
     } else if (!acknowledged) showEntryGate();
     else if (leavingMachines) navigate(1);
+    if (leavingMachines) reopenKeptPacks();
     if (builderPreview || leavingMachines) ready();
   }
   window.addEventListener('hashchange', openPreviewLink);
@@ -1013,7 +1017,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // every collection load runs here, one at a time and each to completion, so no operation ever
   // sees another half done and none is cancelled. Each one that changes the packs ends by making
   // the collection from them (withPacks).
-  let packQueue = Promise.resolve();
   function serially(operation) {
     const run = packQueue.then(operation);
     packQueue = run.catch(() => {});
@@ -1086,14 +1089,21 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('sealed-packs').replaceChildren(...rows);
   }
   // In a queued operation: a sealed pack (`id` its core.sealedPackId), listed once per file. Its
-  // machines show locked until unlocked, or open at once with a key this browser kept
-  // (core.reopenSealedPack), joining the packs already imported; the key is then kept for it.
+  // machines show locked until unlocked, or open at once with a key this browser kept (reopenPack).
   async function listPack(sealed, digest, id) {
     if (sealedPacks.some(p => p.digest === digest)) return;
     const pack = {sealed, digest, id, contents:null};
     sealedPacks = [...sealedPacks, pack];
     renderMachines(); renderSealedPacks();
-    if (builderPreview || !core.hasSealedKey(unlockStorage(), sealed)) return;
+    await reopenPack(pack);
+  }
+  // In a queued operation: a listed, locked pack opened with a key this browser kept
+  // (core.reopenSealedPack), joining the packs already imported; the key is then kept for it.
+  // Not in a preview, which leaves the collection as the site has it: leaving one reopens them
+  // (reopenKeptPacks).
+  async function reopenPack(pack) {
+    const {sealed, id} = pack;
+    if (builderPreview || pack.contents || !core.hasSealedKey(unlockStorage(), sealed)) return;
     try {
       const reopened = await core.reopenSealedPack(unlockStorage(), sealed, id);
       if (!reopened) return;
@@ -1113,6 +1123,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch (error) {
       console.warn('open-xy: ' + sealed.title + ' did not open: ' + (error.message || error));
     } finally { renderSealedPacks(); renderMachines(); }
+  }
+  // Leaving a preview: the listed packs this browser keeps unlocked open, in the queue.
+  function reopenKeptPacks() {
+    const base = baseKit;
+    return serially(async () => {
+      if (!baseKit || base !== baseKit) return;
+      for (const pack of sealedPacks) await reopenPack(pack);
+    });
   }
   // The site's listed sealed packs, fetched beside it; one that is missing or changed is left out.
   // Each is listed in the queue, and the last operation marks the site's packs listed.
