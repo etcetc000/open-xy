@@ -10,7 +10,9 @@ bytes and its SDK units are not linked. Every edit carries
 the stock bytes it replaces (`before`), and the build refuses an image whose site
 differs (`tooling/firmware.py` `assemble`). `fast_helpers` is the exception: it
 has no site and no unit of its own, and its two units are linked either way, from
-the plain sources when it is off ([below](#fast_helpers)).
+the plain sources when it is off ([below](#fast_helpers)). So is `hot_code`, a step
+of `sdk.py build` on the built image with a setting of its own, 0 (off) or 1
+([below](#hot_code)).
 
 The build capabilities are chosen when the firmware is built, by `sdk.py build` or the
 builder: `sdk.py settings apply` refuses them. The builder offers every one but `idle`
@@ -29,9 +31,9 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects six:
-`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants` and
-`fast_helpers`, the last at its setting 0, off. It does not select `idle`, which is
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects seven:
+`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
+`fast_helpers` and `hot_code`, the last two at their setting 0, off. It does not select `idle`, which is
 [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
 same fast helpers setting and profiling. A collection that wants only some of the
@@ -53,6 +55,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
+| `hot_code` (a setting, 0 off or 1 on; default 0) | none in the profile: at 1 a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
 
 ## Budgets
 
@@ -76,6 +79,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
+| `hot_code` | the plan's stock regions, from L1 code memory instead of through the code cache; stock Drumline's synthesis from DDR | the Functional-Sim has no cache, so it cannot show the gain: a few cycles more a block there (the entry jumps and bridges). On a device: not measured ([hot_code](#hot_code)) | 0; 12,304 bytes of the reservation's free tail for Drumline's code |
 
 ## Off means off
 
@@ -507,3 +511,102 @@ CCES, so CI skips it), `8d5bf5ec`'s own answers and stock's note pitch on 24,576
 inputs with booted and with random tables, stock against the edits, equal on every
 input. The whole-image runs above are not in this repository. To print the call's
 figures: `python tests/sim_cycles.py`.
+
+## hot_code
+
+**Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
+(`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
+extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
+collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
+
+A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
+`OPXY_HOT_CODE` and every machine C++ unit with `-ffunction-sections`, at 0 as at 1, so one set of objects serves
+both settings (`tests/test_hot_code.py` compiles both and compares every object). Only the relink that places audio
+code and the step run at 1. Its image at 0 therefore differs from the one without the capability (whole loads in
+place of halves, one function per section); a collection without a plan compiles exactly as without it. A browser
+kit does not carry an offering collection yet (`sdk.py kit` refuses one).
+
+What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
+- moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
+  loader record in the module reservation's free tail, unchanged but for its three near calls (bridged back into
+  L1) and with its method slot and jump table pointed at the copy;
+- copies each region of the plan into the freed slot: stock code that runs every block, or for every voice,
+  whatever the project. The DDR original stays as it is but for an 8-byte jump to the copy at its entry, so every
+  caller, hook return and table works unchanged. In a copy, a PC-relative call or jump that leaves the region goes
+  through an 8-byte absolute bridge (or straight to another copy);
+- links each machine's audio code first: every machine C++ unit compiles with `-ffunction-sections` (in an offering
+  collection, at 0 too), and the module
+  is linked again with the code its audio entries reach by direct calls (each machine's render, an effect's
+  process, a player's audio calls, and what they call directly, SDK and arithmetic helpers included) ahead of all
+  other code, contiguous, so it shares the code cache with as little else as the link allows. Nothing names a
+  machine or a function: the order comes from the first link. Calls through pointers are not followed.
+
+The plan (format `opxy-hot-code/1`): the firmware (`opxy-1.2.1`), then each region's `entry`, `end`, optional
+`subs` (more entries inside it) and the sha256 of **stock's** bytes there, so one plan serves every build of a
+firmware version; optional `direct_calls`, stock L1 functions whose absolute calls to a copied entry are pointed at
+the copy. Which regions are worth copying is found by tracing stock's audio on a simulator and ranking code by the
+cache lines it saves per byte. No plan is in this repository.
+
+Checks, each of which stops the build (`tooling/hot_code.py`, `tooling/l1_decode.py`):
+- the plan's regions hold stock's bytes, but for the build's own edits: a hook (one branch or call of the region,
+  to its SDK function), or fixed bytes that are whole instructions (`load_governor`'s edits in the governor
+  routines), never in an entry's 8 bytes;
+- every instruction reachable in a region decodes, none is PC-dependent (PC-relative indirect jumps, loop-register
+  writes, return-address reads, returns from interrupts, exceptions, unknown encodings), no conditional branch or
+  hardware loop leaves it, and it names no address of its own code;
+- nothing anywhere in the loaded image can reach the 7 bytes after an entry: no branch of the region, no data
+  word, 64-bit immediate, half-immediate pair, PC-relative transfer or short branch names them; a short-branch
+  pattern is accepted only where decoding from a function the plan vouches for shows it is an operand;
+- nothing outside the moved group names an address inside it but its method slot and jump table, and the module's
+  whole loads of its render (the Drumline page extension's call of stock's render, `drumline.cpp`): each a 64-bit
+  immediate load that decoding its module function reaches, pointed at the render's new place;
+- the module never builds an address in stock's L1 code from halves: no halfword pair of the module reservation
+  (code, operands, data, stored records and fills) reads as a high-half load of that page, nor as a 16-bit load
+  that a shift makes into an address of the slot. In a collection offering it, every SDK unit compiles with
+  `OPXY_HOT_CODE` (`-DOPXY_HOT_CODE=1`, and `--defsym` for assembly), under which SDK code loads every stock L1
+  address whole (`stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
+  `tests/test_stock_l1_sources.py`), as stock does, so the scan reads each one exactly. A machine that loads one in
+  halves is refused, named by function and object;
+- `verify` then re-reads the output: every changed byte is accounted for, each copy decodes as its original but for
+  the reported fix-ups, the slot holds nothing else, and the moved group, its pointers and the module's loads of its
+  render are as reported.
+
+The package keeps the image before the step (`analysis/linked-os.ldr`), the plan as the build read it, byte for
+byte (`analysis/hot-code-plan.json`), and the pinned plan, report and verification (`analysis/hot-code.json`);
+`sdk.py verify` rebuilds from the package's copy of the plan, so the collection's file may move or change after
+the build. `sdk.py settings show` does not read it from an image (as `fast_helpers`).
+
+Off (not selected, or at 0 in a collection without a plan): no step runs, every unit compiles as without it (no
+`OPXY_HOT_CODE`: stock L1 addresses are built as before, in halves), the module links with the reviewed script, and
+the image is byte for byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
+builds them; `tests/test_stock_l1_loads.py` compiles every fixed SDK unit both ways).
+
+What it saves: code-cache misses of the copied stock code, which then runs from L1 code memory, and of the audio
+code linked first. **Not measured**: the simulator has no cache, so it shows only the cost, a few cycles a block for
+the entry jumps and bridges (in runs outside this repository the build without it was 0.02 % to 0.06 % of a block
+faster). The gain, if any, is on the device only.
+
+What it costs: stock Drumline's synthesis runs from DDR through the cache, so a Drumline track is slower; 12,304
+bytes of the module reservation (a collection that leaves less free stops: "no room for Drumline"). Each copied
+entry costs one absolute jump, each bridge another.
+
+What it risks, bluntly:
+- **A boot halt or a crash, on the device only.** The step patches stock code that runs at boot and every block. Its
+  checks read the code statically: an address computed at run time, a data word at an offset that is not a multiple
+  of 4, a reference through the core-local view of L1 code (0xFFA0xxxx), data words and 64-bit forms in fill
+  records, and hand-written assembly beyond the byte patterns are not seen. Any of these reaching an entry window or
+  the old Drumline code would jump into the middle of an instruction. No build with it has run on a device from this
+  repository.
+- **Guarded pages.** Every reference the module makes to stock's L1 code page must be a whole load. A machine or
+  extension whose code builds one in halves stops the build; the SDK's own sources are held to it by tests.
+- A collection with the Drumline page extension: its render loads stock's Drumline render whole, and the step points
+  that load at the render's new place, so it follows the move.
+- The 64-bit immediate load has run in module code only in builds outside this repository.
+
+Tests: `tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
+checks, and with the Blackfin tools and a stock OS a fixture build with a Drumline page and a master processor, off
+and on: without it byte-identical to the branch's base tree, off byte-identical to without it, on placing a
+one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
+pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
+gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
+`tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`.

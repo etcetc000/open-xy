@@ -1,8 +1,8 @@
 {
   "id": "cpu",
   "name": "CPU (experimental)",
-  "description": "Experimental: block trims, output slack, boot fix, governor, pitch constants, fast helpers (off).",
-  "note": "Experimental. Governor on: cuts later, misses bursts. Fast helpers off, 1 on.",
+  "description": "Experimental: block trims, output slack, boot fix, governor, pitch constants; fast helpers and hot code (off).",
+  "note": "Experimental. Governor on: cuts later, misses bursts. Fast helpers, hot code off; 1 on.",
   "claims": [],
   "actions": [],
   "capabilities": [
@@ -11,9 +11,11 @@
     "output_slack",
     "load_governor",
     "pitch_constants",
-    "fast_helpers"
+    "fast_helpers",
+    "hot_code"
   ],
   "settings": {
-    "fast_helpers": 0
+    "fast_helpers": 0,
+    "hot_code": 0
   }
 }
