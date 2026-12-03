@@ -208,6 +208,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     if 'experimental_memory' not in profile or not moved:
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
+    offered = hot_code_offered(machines, profile)
     built = {}
     for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
         for m in moved:
@@ -217,8 +219,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
                 obj = child(Path(directory) / memory, name)
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 source = adapter_source(obj.parent, m, step, sweep, services, memory)
-                compile_cxx(gcc['cxx'], tools['as'], str(source), obj, includes(m), own_unit_defines(m))
-                obj.write_bytes(normalize_object(read(obj)))
+                compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+                obj.write_bytes(finish_machine_object(read(obj), m, step))
                 require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
                 if memory == voice_heap.STANDARD:
                     require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
@@ -395,6 +397,29 @@ def own_unit_defines(m):
     player that reads its track instrument (adapters.player_instrument: one declaring
     resources.trackInstrument, or SDK 1.25 to 1.30), Controls.instrument; none otherwise."""
     return (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
+
+
+def compile_machine_cxx(gcc, tools, m, source, obj, offered):
+    """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
+    its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
+    one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
+    and layout_objects both compile machine units with it, so the 4 MiB layout's rebuild for standard memory
+    gives back the native build's object. Returns compile_cxx's result."""
+    return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+                       (hot_functions(m) or ()) if offered else None)
+
+
+def finish_machine_object(data, m, step):
+    """A machine unit's compiled object as every build keeps it: normalized (normalize_object), and for a
+    romFloat machine's compiled units with the ROM's entries as the targets of its float operations and maths
+    functions (rom_float.rename_imports): every object of it, audio code included, so its audio follows the
+    ROM's results (docs/api.md#rom-float, which states how they differ from a host's). Its native routines
+    keep libgcc's helpers and have no maths functions: nothing checks that they leave the argument area the
+    ROM's functions write. compile_collection and layout_objects both finish machine objects with it."""
+    data = normalize_object(data)
+    if rom_float.declares(m.definition) and not step.startswith('native:'):
+        data = rom_float.rename_imports(data)
+    return data
 
 
 def sdk_defines(machines):
@@ -1493,12 +1518,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
 
-    def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else own_unit_defines(m)
+    def cxx(source, obj, m):
         # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
-        hot = None if m is None or not offered else (hot_functions(m) or ())
-        found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
-        if hot:
+        found = compile_machine_cxx(gcc, tools, m, source, obj, offered)
+        if offered and hot_functions(m):
             names, functions = hot_found.setdefault(m.id, (set(), set()))
             names.update(found[0])
             functions.update(found[1])
@@ -1533,14 +1556,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
-        data = normalize_object(read(obj))
-        # A romFloat machine's compiled float operations and maths functions call the ROM's
-        # entries: every object of it, audio code included, so its audio follows the ROM's results
-        # (docs/api.md#rom-float, which states how they differ from a host's). Its native routines keep libgcc's helpers and have no maths functions: nothing
-        # checks that they leave the argument area the ROM's functions write.
-        if m is not None and rom_float.declares(m.definition) and not step.startswith('native:'):
-            data = rom_float.rename_imports(data)
-        obj.write_bytes(data)
+        obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
         if offered and hot_functions(m) is not None:

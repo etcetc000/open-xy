@@ -423,7 +423,7 @@ class Services(unittest.TestCase):
     def test_only_a_build_with_such_a_kit_compiles_the_shared_units_with_the_define(self):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
         self.assertIn("defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(", source)
-        self.assertIn("defines if m is None else own_unit_defines(m)", source)
+        self.assertIn("source, obj, includes(m), own_unit_defines(m),", source)
         # A machine's own units never see it: they take their own machine's defines alone.
         from tooling import native
         from machine_fixtures import fixture
