@@ -211,7 +211,7 @@ class Records(unittest.TestCase):
         longs = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.long'))
         shorts = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.short'))
         self.assertEqual(4 * longs + 2 * shorts, l2_loader.records_bytes(blobs))
-        self.assertIn('.Ladr0, 0, 0, 0', text)
+        self.assertIn('.Lpat0, 2, .Ladr0\n', text)   # the record ends at its addresses (l2_loader.hpp Blob)
         # A segment record is 8 bytes (l2_loader.hpp Segment: u32 source, u16 bytes, u16 offset).
         self.assertIn('    .long 0x8d100000\n    .short 8, 64', text)
         self.assertEqual(l2_loader.records_bytes(blobs) -

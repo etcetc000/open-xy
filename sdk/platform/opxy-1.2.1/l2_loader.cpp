@@ -102,12 +102,18 @@ const ll::Platform platform = {flag, store, copy, half, flush, in_use};
 #ifdef OPXY_L2_WIDE
 // l2_wide: the second range (0x08040000, 256 KB, banks 2 and 3 of L2) is used only after this board shows it is there.
 // The image's page tables map it on both boards (tooling/l2_loader.py PAGE_EDITS); the chip of each board is checked
-// here, on the board that runs the loader, once, before its first load: both page tables hold the entry, the L2
-// controller reports the two banks powered, writable and set up (ECC initialised or off), and a word written at the
-// range's start and 8 KB in changes nothing at the same offset of stock's boot scratch at 0x08000000, which nothing
-// uses after boot (no alias: memory that is not there; a smaller part would wrap 0x08040000 onto 0x08000000). Any of these failing leaves the second range unused (State::wide 2): the loader then works in
-// the first range alone, as without l2_wide. A few hundred cycles; it holds no thread.
-const u32 kL2Ctl = 0x20008000, kL2Actl = 0x20008004, kL2Istat = 0x20008038, kL2Pctl = 0x2000803c, kRcuMsg = 0x20000060;
+// here, on the board that runs the loader, once, before its first load, and the range is touched only after every
+// register check passes: the chip's ID names the BF70x family (JTAG ID 0x280A, the vendor's manufacturer code; the
+// revision is ignored; one OP-XY read 0x2280A0CB), both page tables hold the entry, and the L2 controller reports
+// banks 2 and 3 powered (no shut-down bit), writable (no access-control bit) and initialised (their own bits in the
+// initialisation status: no boot-wide "L2 initialised" message and no ECC-off bit stands in for them; the same OP-XY
+// read all eight set). The family ID does not tell a 1 MB part from a 256 KB one: the bank bits do. Then a word
+// written at the range's start and 8 KB in must change nothing at the same offset of stock's boot scratch at
+// 0x08000000, which nothing uses after boot (no alias: a part whose L2 ends at 256 KB would wrap 0x08040000 onto
+// 0x08000000). Any of these failing leaves the second range unused (State::wide 2): the loader then works in the
+// 64 KB arena of the first range alone, as without l2_wide. A few hundred cycles; it holds no thread.
+const u32 kL2Actl = 0x20008004, kL2Istat = 0x20008038, kL2Pctl = 0x2000803c, kIdCode = 0x20048000;
+const u32 kFamilyMask = 0x0fffffffu, kFamily = 0x0280a0cbu;   // JTAG ID and manufacturer bits of the ID code
 const u32 kDcplbAddr = 0x1fc00100, kDcplbData = 0x1fc00200, kIcplbAddr = 0x1fc01100, kIcplbData = 0x1fc01200;
 const u32 kWide = 0x08040000, kWideBanks = 0x0c, kScratch = 0x08000000;
 bool mapped(u32 addresses, u32 data) {
@@ -119,9 +125,10 @@ bool mapped(u32 addresses, u32 data) {
 void line(u32 at) { __asm__ __volatile__("FLUSHINV [%0]; SSYNC;" : : "a"(at) : "memory"); }
 void wide_check() {
     if (sdk_l2_state.wide) return;
-    const u32 ready = ((word(kRcuMsg) >> 22) & 1 ? 0xffu : word(kL2Istat)) | (word(kL2Ctl) & 0xffu), pctl = word(kL2Pctl);
-    bool ok = mapped(kDcplbAddr, kDcplbData) && mapped(kIcplbAddr, kIcplbData) && !(((pctl >> 16) | pctl) & kWideBanks) &&
-              !(word(kL2Actl) & kWideBanks) && !(~ready & kWideBanks);
+    const u32 pctl = word(kL2Pctl);
+    bool ok = (word(kIdCode) & kFamilyMask) == kFamily && mapped(kDcplbAddr, kDcplbData) && mapped(kIcplbAddr, kIcplbData) &&
+              !(((pctl >> 16) | pctl) & kWideBanks) && !(word(kL2Actl) & kWideBanks) &&
+              (word(kL2Istat) & kWideBanks) == kWideBanks;
     static const u32 offsets[2] = {0, 0x1ffc};
     for (u32 k = 0; ok && k < 2; ++k) {
         const u32 low = kScratch + offsets[k], high = kWide + offsets[k];
@@ -257,12 +264,12 @@ void sdk_l2_tick() {
     for (u32 k = 0; k < ll::kSlots; ++k)
         stock[k] = k < 8 ? word(kEngines + 4 * k) : word(kRequested + 4 * ll::track_of(k));
     bool post;
-    // A lingering blob (in use at its drain) is re-checked by a job every 16th tick.
+    // A lingering blob (in use at its drain), or a held machine whose blocker went idle, gets a job every 16th tick.
     static u32 ticks;
     {
         Masked m;
         post = ll::reconcile(sdk_l2_state, sdk_l2_table, stock);
-        if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state);
+        if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state, sdk_l2_table, platform);
     }
     if (post) post_job();
 }

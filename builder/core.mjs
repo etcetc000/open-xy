@@ -1194,7 +1194,7 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
 }
 export function l2RecordsData(blobs, at) {
-  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 56 + 8 * b.segments.length +
+  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 8 * b.segments.length +
     12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length, 0);
   const out = new Uint8Array(size), d = view(out);
   let p = 0;
@@ -1203,15 +1203,15 @@ export function l2RecordsData(blobs, at) {
   let offset = p + 4 * blobs.length;
   const bodies = blobs.map(b => {
     const here = offset;
-    offset += 56 + 8 * b.segments.length + 12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length;
+    offset += 44 + 8 * b.segments.length + 12 * b.entries.length + 4 * b.patches.length + 8 * b.addresses.length;
     return here;
   });
   for (const o of bodies) u32(at + o);
   blobs.forEach((b, i) => {
-    const seg = bodies[i] + 56, ent = seg + 8 * b.segments.length, pat = ent + 12 * b.entries.length,
+    const seg = bodies[i] + 44, ent = seg + 8 * b.segments.length, pat = ent + 12 * b.entries.length,
       adr = pat + 4 * b.patches.length;
     for (const v of [b.number, b.cls, b.bytes, b.segments.length, at + seg, b.entries.length, at + ent,
-      b.patches.length, at + pat, b.addresses.length, at + adr, 0, 0, 0]) u32(v);
+      b.patches.length, at + pat, b.addresses.length, at + adr]) u32(v);
     for (const [s, n, off] of b.segments) { u32(s); u16(n); u16(off); }
     for (const [w, o, off] of b.entries) { u32(w); u32(o); u32(off); }
     for (const [off, v] of b.patches) { u16(off); u16(v); }

@@ -599,8 +599,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
-                               for k in range(len(tables)) if k in kept or k in full or not refs[k]],
-                  saving=0, rank=0, info=0)
+                               for k in range(len(tables)) if k in kept or k in full or not refs[k]])
     return record, None
 
 
@@ -626,8 +625,8 @@ def plans(program, machines):
 
 
 def finalize_all(found, left, proven, link, order, wide=False):
-    """The records for the machines `order` names, in that order: (blobs, left). The loader serves them smallest
-    first when the arena is short (each record's saving and rank are 0: no machine declares what its blob saves)."""
+    """The records for the machines `order` names, in that order: (blobs, left). The loader serves the selected
+    machines in slot order (l2_loader.hpp)."""
     blobs, left = [], [dict(x) for x in left if x['owner'] in order]
     for owner in order:
         if owner not in found:
@@ -655,19 +654,18 @@ def records_data(blobs, at, wide=False):
     head = len(out) + 4 * len(blobs)
     bodies, offset = [], head
     for b in blobs:
-        n = 56 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
+        n = 44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
         bodies.append(offset)
         offset += n
     for offset in bodies:
         put('I', at + offset)
     for b, offset in zip(blobs, bodies):
-        seg = offset + 56
+        seg = offset + 44
         ent = seg + 8 * len(b['segments'])
         pat = ent + 12 * len(b['entries'])
         adr = pat + 4 * len(b['patches'])
-        put('14I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
-            len(b['patches']), at + pat, len(b['addresses']), at + adr, b.get('saving', 0), b.get('rank', 0),
-            b.get('info', 0))
+        put('11I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
+            len(b['patches']), at + pat, len(b['addresses']), at + adr)
         for s, n, off in b['segments']:
             put('IHH', s, n, off)
         for w, o, off in b['entries']:
@@ -682,7 +680,7 @@ def records_data(blobs, at, wide=False):
 
 def records_bytes(blobs, wide=False):
     head = 4 + 8 * len(arena(wide)) + 4 * len(blobs)
-    return head + sum(56 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) +
+    return head + sum(44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) +
                       8 * len(b['addresses']) for b in blobs)
 
 
@@ -698,8 +696,7 @@ def records_text(blobs, wide=False):
     for k, b in enumerate(blobs):
         lines += [f'.Lblob{k}:    /* {b["owner"]} */',
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
-                  f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}, '
-                  f'{b.get("saving", 0)}, {b.get("rank", 0)}, {b.get("info", 0)}']
+                  f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
         require(all(0 <= n <= 0xffff and 0 <= off <= 0xffff for _s, n, off in b['segments']),
                 f"{b['owner']}: a segment's length or offset does not fit 16 bits (l2_loader.hpp Segment)")

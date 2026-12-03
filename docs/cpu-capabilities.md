@@ -77,7 +77,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
-| `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | 10,996 (code and its records: 2,328 of records for five blobs); RAM 6,672 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
+| `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | about 11 KB (code and its records: 2,268 of records for five blobs; re-measured at the next full check); RAM 2,816 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
 | `l2_wide` | nothing: the loader's second range | not measured | a 4-byte larger loader state, its check and 8 more bytes of records; 256 KB of L2 above stock's, which stock does not use |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 
@@ -567,7 +567,9 @@ or a complete, flushed copy. An eviction stores the DDR originals first and wait
 flips of the audio task's block flag before anything writes the freed space, so no block
 that read an old word can still be running there. A machine with a voice or an effect
 still alive in stock's state (its voice pool, its effect words) is never evicted; its
-copy lingers and is taken back if it is selected again. Only the DSP board loads; on the
+copy lingers and is taken back if it is selected again. A newly selected machine that only a
+live machine's space could take stays in DDR (held) until that machine goes idle; the tick
+then posts a job that loads it. Only the DSP board loads; on the
 GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
 there (the USB benchmark runs on the GUI board).
 
@@ -596,8 +598,8 @@ show the gain. An earlier version of this loader, without the copied tables, ran
 outside this repository; its figures are not reported here. A device A/B (the same roster
 with and without it, profiling on) is the measurement.
 
-What it costs, on the build of the catalog machines above with only it on: 10,996 module bytes (the loader, its
-hooks and 2,328 bytes of records), 6,672 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
+What it costs, on the build of the catalog machines above with only it on: about 11 KB of module (the loader, its
+hooks and 2,268 bytes of records; re-measured at the next full check), 2,816 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
 get a blob (fm2op 3,488 bytes, timestretch 40,512, ringmod 2,592, karplus 6,976, pingpong 2,240, with 13 tables
 copied and none kept in DDR); macroosc has none (its render calls a function the hot set does not copy, inside a
@@ -640,9 +642,12 @@ overlapping). Both boards install the same tables at start-up, so the range is m
 copied at boot.
 
 The chip of each board is checked where the loader runs, once, before its first load (`l2_loader.cpp` `wide_check`):
-both tables hold the entry, the L2 controller reports the two banks powered, writable and set up, and a word written
-at the range's start and 8 KB in leaves stock's boot scratch at `08000000` unchanged (a smaller part would wrap onto
-it). If any of these fails, the second range stays unused and the loader works in the first alone. The benchmark's
+the chip's ID code names the BF70x family, both tables hold the entry, and the L2 controller reports banks 2 and 3
+powered, writable and initialised by their own bits in its initialisation status (no boot-wide "L2 initialised" flag
+or ECC-off bit stands in for them). The family ID does not tell a 1 MB part from a 256 KB one; the bank bits do. Only
+then is the range touched: a word written at its start and 8 KB in must leave stock's boot scratch at `08000000`
+unchanged (a smaller part would wrap onto it). If any of these fails, the second range stays unused and the loader
+works in the first range's 64 KB arena alone, as without `l2_wide`; a part without the banks always does. The benchmark's
 loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
 
 What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it

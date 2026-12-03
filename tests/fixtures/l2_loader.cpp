@@ -147,11 +147,7 @@ void build(u32 count) {
         ents[i].push_back({kVt + 16 * i, original, 4});
         f_store(kVt + 16 * i, original);
         blobs[i] = {i < 12 ? 40 + i : 60 + i, i < 12 ? 0u : 1u, bytes, static_cast<u32>(segs[i].size()), segs[i].data(),
-                    1, ents[i].data(), static_cast<u32>(pats[i].size()), pats[i].data(), 0, nullptr, 0, 0, 0};
-        // What it is worth (l2_loader.hpp Blob): a saving, its rank per byte, a source and now and then a priority.
-        blobs[i].saving = next() % 3000;
-        blobs[i].rank = (blobs[i].saving << 16) / bytes;
-        blobs[i].info = (next() % 4) | (next() % 9 == 0 ? 1u << 8 : 0u);
+                    1, ents[i].data(), static_cast<u32>(pats[i].size()), pats[i].data(), 0, nullptr};
     }
     table = static_cast<ll::Table*>(std::malloc(sizeof(ll::Table) + count * sizeof(void*)));
     table->count = count;
@@ -273,9 +269,8 @@ int main() {
             require(j == ll::kNone || j == i || s.at[j] || s.missed[j] || s.count.evictions > before, "a slot lost its load");
         }
         job();
-        // The next job keeps it, unless its plan displaced it for a clearly better-ranked machine (the fixture's ranks
-        // are random; with one range that happens): then it is counted as displaced in this generation.
-        require(s.at[i] != 0 || s.displaced[i] == s.generation + 1, "the next job evicted the selected machine");
+        // The next job keeps it: a selected machine is never evicted for another selected one.
+        require(s.at[i] != 0, "the next job evicted the selected machine");
     }
     require(would_miss > 0 && focused_evictions > 0, "the focus scenario never filled the arena");
     std::printf("focus ok: %u full-arena rounds, %u evictions\n", would_miss, focused_evictions);
@@ -327,11 +322,11 @@ int main() {
         job();
     }
     require(quiet > 0 && reloads > 0 && s.count.unchanged > 0, "the re-apply scenario did not exercise both paths");
-    // Rank order: over random selections from a settled arena, the job's result saves at least as much as
-    // serving the same selections first come (slot order, no displacement) and as much as its own rank-order plan;
-    // a settled arena with nothing changed does nothing more (no thrash), however often a job runs; every blob lies in
-    // one range (invariants). Displacements happen and are counted.
-    u32 better = 0, displaced_rounds = 0;
+    // Slot order: over random selections from a settled arena, a machine that stays selected and was in the arena
+    // stays there (no selected machine is evicted for another), every selected machine ends loaded or missed, and a
+    // settled arena with nothing changed does nothing more (no thrash), however often a job runs; every blob lies in
+    // one range (invariants).
+    u32 kept_rounds = 0;
     for (u32 round = 0; round < 2000; ++round) {
         const u32 changes = 1 + next() % 4;
         for (u32 c = 0; c < changes; ++c) {
@@ -339,34 +334,26 @@ int main() {
             ll::request(s, *table, tracks[k], k < 8 ? 40 + next() % 13 : (next() % 5 == 0 ? 60 + count - 1 : 72 + next() % 8));
         }
         s.pending = 0;
-        u32 want[ll::kSlots];
-        bool referenced[ll::kMaxBlobs] = {};
+        bool resident[ll::kMaxBlobs] = {}, referenced[ll::kMaxBlobs] = {};
         for (u32 k = 0; k < ll::kSlots; ++k) {
-            want[k] = ll::find(*table, s.wanted[k], ll::class_of(k));
-            if (want[k] != ll::kNone) referenced[want[k]] = true;
+            const u32 i = ll::find(*table, s.wanted[k], ll::class_of(k));
+            if (i != ll::kNone) referenced[i] = true;
         }
-        const bool none[ll::kMaxBlobs] = {};
-        const u32 first_come = ll::dry_saving(s, *table, want, referenced, none, false);
-        const u32 by_rank = ll::dry_saving(s, *table, want, referenced, none, true);
-        const u32 d0 = s.count.displaced;
+        for (u32 j = 0; j < count; ++j) resident[j] = s.at[j] && !s.leaving[j] && referenced[j];
         job();
-        u32 total = 0;
-        for (u32 j = 0; j < count; ++j) if (s.at[j] && !s.leaving[j] && referenced[j]) total += blobs[j].saving;
-        require(total >= first_come, "rank order saved less than first come");
-        require(total >= (by_rank > first_come ? by_rank : first_come), "the job saved less than its plan");
-        if (total > first_come) ++better;
-        if (s.count.displaced > d0) ++displaced_rounds;
+        for (u32 j = 0; j < count; ++j) {
+            if (resident[j]) { require(s.at[j] && !s.leaving[j], "a selected machine was evicted for another"); ++kept_rounds; }
+            if (referenced[j]) require((s.at[j] && !s.leaving[j]) || s.missed[j] == s.generation + 1,
+                                       "a selected machine neither loaded nor missed");
+        }
         // Nothing changed: jobs run again (a request elsewhere bumps the generation) do nothing more.
-        const u32 l0 = s.count.loads, e0 = s.count.evictions;
         for (u32 again = 0; again < 3; ++again) { s.generation = s.generation + 1; job(); }
         const u32 l1 = s.count.loads, e1 = s.count.evictions;
         for (u32 again = 0; again < 3; ++again) { s.generation = s.generation + 1; job(); }
         require(s.count.loads == l1 && s.count.evictions == e1, "the arena changed with nothing selected differently (thrash)");
-        (void)l0; (void)e0;
     }
-    require(better > 0 && displaced_rounds > 0, "the rank scenario never beat first come or never displaced");
-    std::printf("rank ok: 2000 rounds, %u better than first come, %u with a displacement, %u displaced in all\n",
-                better, displaced_rounds, s.count.displaced);
+    require(kept_rounds > 0, "the slot-order scenario never kept a selected machine");
+    std::printf("slot order ok: 2000 rounds, %u selected machines kept in place\n", kept_rounds);
     std::printf("re-apply ok: %u unchanged requests, %u reloads after eviction\n", quiet, reloads);
 
     // In use. Random selections with random machines alive (voices held across changes, effects on sends);
@@ -410,12 +397,19 @@ int main() {
         s.pending = 0;
         job();
         require(s.count.evictions == e0, "a blob was evicted while every machine was alive");
-        bool any_unloaded = false;
+        // A selected machine left out that would fit were the machines no slot selects idle was held (the selected
+        // ones never make room for it).
+        bool referenced[ll::kMaxBlobs] = {}, none[ll::kMaxBlobs] = {}, gone[ll::kMaxBlobs];
+        for (u32 k = 0; k < ll::kSlots; ++k) {
+            const u32 i = ll::find(*table, s.wanted[k], ll::class_of(k));
+            if (i != ll::kNone) referenced[i] = true;
+        }
+        bool any_blocked = false;
         for (u32 k = 0; k < 8; ++k) {
             const u32 i = ll::find(*table, s.wanted[k], 0);
-            if (i != ll::kNone && !s.at[i] && blobs[i].bytes <= kA0n) any_unloaded = true;
+            if (i != ll::kNone && !s.at[i] && ll::decide(s, *table, i, referenced, none, ll::kNone, gone)) any_blocked = true;
         }
-        require(!any_unloaded || s.count.held > h0, "a newcomer blocked by live blobs was not counted held");
+        require(!any_blocked || s.count.held > h0, "a newcomer blocked by live blobs was not counted held");
     }
     for (u32 m = 0; m < 256; ++m) alive[m] = false;
     // A machine on two tracks is loaded once; while a voice of it is alive, a newcomer cannot take its place even
@@ -467,12 +461,42 @@ int main() {
         require(ll::reconcile(s, *table, stock) && s.wanted[6] == 49, "a held value was not requested");
         // The kick: a lingering blob gets a job; none while one is pending, a drain runs, or nothing lingers.
         s.pending = 0; s.leaving[3] = 1;
-        require(ll::kick(s) && s.pending == 1 && !ll::kick(s), "the kick posted wrongly");
+        require(ll::kick(s, *table, plat) && s.pending == 1 && !ll::kick(s, *table, plat), "the kick posted wrongly");
         s.pending = 0; s.draining = 1;
-        require(!ll::kick(s), "a kick during a drain");
+        require(!ll::kick(s, *table, plat), "a kick during a drain");
         s.draining = 0; s.leaving[3] = 0;
-        require(!ll::kick(s), "a kick with nothing lingering");
+        require(!ll::kick(s, *table, plat), "a kick with nothing lingering");
     }
+    // A held newcomer is retried once what was in its way goes idle: a track switches from A to B while A's voices
+    // ring and the arena is full, so B is held; while A lives the tick posts nothing; once A is idle the tick's kick
+    // posts a job (bumping the generation, so the miss is tried again) and the job loads B.
+    {
+        reset();
+        for (u32 m = 0; m < 256; ++m) alive[m] = true;   // every voice rings: nothing is ever evicted
+        u32 b = ll::kNone;
+        for (u32 round = 0; round < 400 && b == ll::kNone; ++round) {
+            const u32 k = next() % ll::kSlots;
+            ll::request(s, *table, tracks[k], k < 8 ? 40 + next() % 12 : 72 + next() % 8);
+            s.pending = 0;
+            job();
+            for (u32 i = 0; i < blobs.size(); ++i)
+                if (s.held[i] == s.generation + 1 && !s.at[i]) b = i;
+        }
+        require(b != ll::kNone, "the held scenario never held a newcomer");
+        require(!s.leaving[b], "a held machine is leaving");
+        const u32 k0 = s.count.kicks, g0 = s.generation;
+        for (u32 tick = 0; tick < 4; ++tick) require(!ll::kick(s, *table, plat), "a kick while every blocker lives");
+        require(s.count.kicks == k0 && s.generation == g0 && !s.pending, "a blocked kick changed the state");
+        for (u32 m = 0; m < 256; ++m) alive[m] = false;
+        require(ll::kick(s, *table, plat) && s.pending == 1 && s.count.retried == 1 && s.generation == g0 + 1,
+                "no kick once the held machine's blocker went idle");
+        require(!ll::kick(s, *table, plat), "a second kick while one is pending");
+        s.pending = 0;
+        job();
+        require(s.at[b] && !s.leaving[b], "the kicked job did not load the held machine");
+        require(!ll::kick(s, *table, plat), "a kick with nothing held or lingering");
+    }
+    std::printf("held retry ok\n");
     std::printf("reconcile ok\n");
 
     // Re-adoption. make_lingering: random changes until a blob not in `keep` is left lingering (a voice of its
@@ -521,7 +545,7 @@ int main() {
         const u32 i = make_lingering(); keep[i] = true;
         const u32 at = s.at[i];
         for (u32 n = 0; n < 200; ++n) {
-            if (ll::kick(s)) job();
+            if (ll::kick(s, *table, plat)) job();
             s.pending = 0;
             if (n % 3 == 0) { const u32 k = 1 + next() % 7; ll::request(s, *table, k, pick(k)); s.pending = 0; job(); }
             require(s.at[i] == at && s.leaving[i], "a copy in use forever was freed or moved");
@@ -543,7 +567,7 @@ int main() {
         reset();
         const u32 j = make_lingering();
         alive[blobs[j].number & 255] = false;
-        require(ll::kick(s), "no kick for a lingering blob");
+        require(ll::kick(s, *table, plat), "no kick for a lingering blob");
         job();
         require(!s.at[j] && !s.leaving[j], "an idle lingering copy was not freed by the kicked job");
         const u32 loads1 = s.count.loads, re1 = s.count.readopted;
@@ -560,7 +584,7 @@ int main() {
         require(!s.leaving[b] && s.at[b] == at_b && s.leaving[a] && s.at[a] == at_a && s.count.readopted == re2 + 1,
                 "with two lingering copies the wrong one was re-adopted");
         keep[a] = false; keep[b] = false; alive[blobs[a].number & 255] = false;
-        require(ll::kick(s), "no kick for the other lingering blob");
+        require(ll::kick(s, *table, plat), "no kick for the other lingering blob");
         job();
         require(!s.at[a] && !s.leaving[a], "the other lingering copy was not freed once idle");
         // 5. Lingering and reconcile in the same tick: stock's own word names the machine (a change the hook did not
@@ -571,12 +595,12 @@ int main() {
         u32 stock[ll::kSlots];
         for (u32 k = 0; k < ll::kSlots; ++k) stock[k] = s.wanted[k];
         stock[blobs[c].cls == 0 ? 7 : 9] = blobs[c].number;   // track 7 / send 15
-        const bool kicked = ll::kick(s);
+        const bool kicked = ll::kick(s, *table, plat);
         require(!ll::reconcile(s, *table, stock), "one tick reconciled");
         ll::reconcile(s, *table, stock);
         require(kicked && s.pending && s.wanted[blobs[c].cls == 0 ? 7 : 9] == blobs[c].number,
                 "the tick's kick and reconcile did not leave one job for the machine");
-        // Exactly the lingering copies selected now and not displaced in this plan are re-adopted in the job: c and
+        // Exactly the lingering copies selected now and not missed in this generation are re-adopted in the job: c and
         // the copies make_lingering left selected (counted here, at least c; the count must be exact: "at least
         // one" would hide a double re-adoption or one of a blob that should be skipped).
         u32 expect5 = 0;
@@ -617,9 +641,9 @@ int main() {
             invariants();
             job();
             if (live) {
-                // Re-adopted in place; it may only be leaving again if this plan displaced it once more.
-                require(s.count.readopted >= re + 1 && s.at[v] == at_v &&
-                        (!s.leaving[v] || s.displaced[v] == s.generation + 1), "a live drained copy was not re-adopted");
+                // Re-adopted in place, and selected, so it is not chosen to leave again.
+                require(s.count.readopted >= re + 1 && s.at[v] == at_v && !s.leaving[v],
+                        "a live drained copy was not re-adopted");
                 ++race_live;
             } else {
                 require(s.count.readopted == re, "an idle drained copy was re-adopted");
@@ -629,14 +653,14 @@ int main() {
             alive[blobs[v].number & 255] = false;
         }
         require(race_live > 0 && race_idle > 0, "the drain race was not exercised both ways");
-        // 7. A machine displaced in this generation's plan (missed for the generation) is not re-adopted in it.
+        // 7. A machine missed in this generation is not re-adopted in it (a request changes the picture first).
         reset();
         const u32 d = make_lingering(); keep[d] = true;
         s.wanted[blobs[d].cls == 0 ? 5 : 8] = blobs[d].number;
         s.missed[d] = s.generation + 1;
         const u32 re4 = s.count.readopted;
         s.pending = 0; job();
-        require(s.leaving[d] && s.count.readopted == re4, "a machine displaced in this plan was re-adopted");
+        require(s.leaving[d] && s.count.readopted == re4, "a machine missed in this generation was re-adopted");
         keep[d] = false;
         std::printf("re-adoption ok: in use forever, selected again while lingering and after freeing, two copies, "
                     "reconcile; drain race %u in use (re-adopted), %u idle (freed)\n", race_live, race_idle);
