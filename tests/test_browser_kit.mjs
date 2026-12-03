@@ -380,6 +380,18 @@ test('two sealed packs unlock together, and both open again after a reload', asy
   await assert.rejects(importMachinePack(base, combineMachinePacks([a, a])), /Duplicate machine identity|Invalid machine objects/);
 });
 
+test('a machine title names it in the builder: imported, searched and sorted by it', async () => {
+  const {base, pack} = await packFixture();
+  pack.machines.find(m => m.id === 'custom').title = 'Custom Title';
+  const candidate = await importMachinePack(base, pack);
+  assert.equal(candidate.machines.find(m => m.id === 'custom').title, 'Custom Title');
+  const machines = [{id:'zed', name:'zed', kind:'player', description:'', title:'Alpha Player'},
+    {id:'bee', name:'bee', kind:'player', description:''}];
+  assert.deepEqual(browseMachines(machines, {query:'alpha player'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {query:'zed'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {sort:'name'}).map(({m}) => m.id), ['zed', 'bee']);
+});
+
 test('machine packs reject catalog replacement, runtime changes and malformed imported machines atomically', async () => {
   const {base, pack} = await packFixture(), before = structuredClone(base);
   const changes = [
@@ -394,6 +406,7 @@ test('machine packs reject catalog replacement, runtime changes and malformed im
     p => { p.machines[0].icon = '\"/><image href="https://evil.test"/>'; },
     p => { p.machines[0].catalog = ', {"type":"a","default_params":[]}'; },
     p => { p.machines[0].absent = {custom_ready:'kit_absent'}; },
+    p => { p.machines[0].title = ''; }, p => { p.machines[0].title = 'x'.repeat(41); }, p => { p.machines[0].title = 7; },
     p => { p.machines = []; p.objects = []; },
     p => { p.objects[0].bytes = p.objects[1].bytes; },
     p => { p.objects[0].sha256 = '0'.repeat(64); }, p => { p.objects[1].owner = 'custom'; },
@@ -625,7 +638,7 @@ function asKind(m, kind) {
 // Every kind a native build makes, with the services each uses linked by the site.
 async function kindsFixture() {
   const {base, pack} = await packFixture();
-  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux']);
+  await withServices(base, ['samples', 'drums', 'octaves', 'players', 'control', 'aux', 'aux_menu']);
   pack.machines.push({...pack.machines[0], id:'third', prefix:'third', asset:'third.svg'});
   pack.objects.push(await capsuleOf('third/voice.o', 'third', 'third_record'));
   asKind(pack.machines[0], 'drum'); asKind(pack.machines[1], 'player'); asKind(pack.machines[2], 'aux');
@@ -875,7 +888,7 @@ async function variantFixture() {
   base.variants = {
     build:{services:['kit_controls', 'played_pad', 'track_instrument'], defines:[KIT, ME], headers:[CI]},
     order:['sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/kit_controls.o', 'sdk/played_pad.o',
-      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o'],
+      'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o'],
     shapes:{[CI]:['sdk/startup.o']},
     serviceFallbacks:{kit_controls:{sdk_drum_kit_unpack:'kit_absent'}},
     objects:[
@@ -915,7 +928,7 @@ test("a pack machine needing what the site's variants carry swaps them in for ev
   assert.deepEqual(candidate.build, {...base.build, services:[...base.build.services, 'kit_controls'].sort(), defines:[KIT]});
   assert.deepEqual(candidate.objects.map(o => o.name), ['a/voice.o', 'sitep/player_object.o', 'custom/voice.o',
     'another/voice.o', 'third/voice.o', 'sdk/memory.o', 'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o',
-    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o',
+    'sdk/kit_controls.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o',
     'sdk/runtime/_divsi3.o']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/memory.o'), ['share_kit']);
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start']);
@@ -953,7 +966,7 @@ test("a pack player declaring its track instrument links the carried unit alone,
   assert.deepEqual(symbolsOf(candidate, 'sdk/startup.o'), ['start_ci']);
   assert.deepEqual(candidate.objects.map(o => o.name).filter(name => name.startsWith('sdk/')), ['sdk/memory.o',
     'sdk/startup.o', 'sdk/samples.o', 'sdk/drums.o', 'sdk/octaves.o', 'sdk/players.o', 'sdk/track_instrument.o',
-    'sdk/control.o', 'sdk/aux.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
+    'sdk/control.o', 'sdk/aux.o', 'sdk/aux_menu.o', 'sdk/absent.o', 'sdk/runtime/_divsi3.o']);
   assert.ok(!candidate.objects.some(o => o.name === 'sdk/played_pad.o' || o.name === 'sdk/kit_controls.o'));
   assert.equal(candidate.serviceFallbacks, undefined);
   // Only a selection with that player links its service; every selection links the reshaped startup.
@@ -1779,6 +1792,19 @@ test('SDK objects of a profile service link only when a selected machine uses it
   assert.deepEqual(linked.objects.map(o=>o.name),['a.o']); assert.equal(linked.services.size,0);
   k.machines.push({...machine('b',46,7),kind:'sample'});
   assert.throws(()=>linkKit(k,['a','b']),/Duplicate global symbol: entry/);
+});
+test('checkpoint storage and control support follow the selected extension and machines', () => {
+  const k = fixture();
+  k.definitions.kit_absent = k.profile.module_base;
+  k.extensions = [{id:'checkpoint', claims:['metronome_checkpoint'], actions:['checkpoint']}];
+  const omitted = linkKit(k, ['a']);
+  assert.equal(omitted.services.has('checkpoint'), false);
+  const enabled = linkKit(k, ['a'], null, ['checkpoint']);
+  assert.equal(enabled.services.has('checkpoint'), true);
+  assert.equal(enabled.services.has('checkpoint_control'), false);
+  k.machines[0].features = ['trackControl'];
+  assert.equal(linkKit(k, ['a'], null, ['checkpoint']).services.has('checkpoint_control'), true);
+  assert.equal(linkKit(k, ['a']).services.has('checkpoint_control'), false);
 });
 test('track control and hidden pages use the control service, whose entry points fall back while unused', () => {
   const k=fixture(), o=k.objects[0];
