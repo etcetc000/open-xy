@@ -1,5 +1,6 @@
 import argparse
 import ast
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -79,7 +80,14 @@ class ParallelSuiteTests(unittest.TestCase):
                         '    def test_a(self): self.fail("the failing check")\n',
         'test_broken.py': 'import missing_module_for_the_test\n',
         'test_crash.py': 'import os, unittest\nclass T(unittest.TestCase):\n    def test_a(self): os._exit(3)\n',
-        'test_hang.py': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self): time.sleep(60)\n',
+        # Hangs, with a program of its own running: the timeout ends both.
+        'test_hang.py': 'import os, subprocess, sys, time, unittest\nclass T(unittest.TestCase):\n'
+                        '    def test_a(self):\n'
+                        '        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])\n'
+                        '        open(os.environ["OPXY_CHECKS_CHILD"], "w").write(str(child.pid))\n'
+                        '        time.sleep(120)\n',
+        'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
+                        'class T(unittest.TestCase):\n    def test_a(self): pass\n',
         # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
         'test_a_sets.py': 'import os\nos.environ["OPXY_CHECKS_PROBE"] = "set at import"\n',
         'test_b_reads.py': 'import os, unittest\nclass T(unittest.TestCase):\n'
@@ -113,13 +121,30 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertIn('test_crash.py: its worker process died', out)
         self.assertIn('FAILED: test_crash.py', out)
 
-    def test_a_module_running_past_the_timeout_fails_and_its_worker_is_stopped(self):
-        began = time.monotonic()
-        (ok, run, _skipped), out = self.suite('test_pass.py', 'test_hang.py', timeout=5)
-        self.assertLess(time.monotonic() - began, 30)
+    def test_a_module_exiting_from_a_fixture_fails_and_the_others_still_report(self):
+        (ok, _run, _skipped), out = self.suite('test_exit.py', 'test_fail.py', 'test_pass.py')
         self.assertFalse(ok)
-        self.assertEqual(run, 2)
-        self.assertIn('test_hang.py: still running or not started when the suite stopped after 5s', out)
+        self.assertIn('FAILED: test_exit.py, test_fail.py', out)
+
+    def test_a_module_running_past_the_timeout_fails_and_what_it_started_is_ended(self):
+        with tempfile.TemporaryDirectory() as temp:
+            child = Path(temp) / 'child'
+            began = time.monotonic()
+            with patch.dict(os.environ, OPXY_CHECKS_CHILD=str(child)):
+                (ok, _run, _skipped), out = self.suite('test_hang.py', timeout=10)
+            self.assertLess(time.monotonic() - began, 60)
+            self.assertFalse(ok)
+            self.assertIn('test_hang.py: still running or not started when the suite stopped after 10s', out)
+            if os.name != 'nt':  # the hung test's own program was ended with its worker
+                pid = int(child.read_text())
+                for _ in range(50):
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.1)
+                else:
+                    self.fail(f'process {pid} started by the hung test still runs')
 
     def test_every_worker_imports_every_module_first(self):
         (ok, _run, _skipped), out = self.suite('test_a_sets.py', 'test_b_reads.py')

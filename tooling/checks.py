@@ -1,13 +1,12 @@
 """Contributor checks. Public mode needs no firmware and never uses private fixtures."""
 import argparse
-from concurrent.futures import ProcessPoolExecutor, TimeoutError as FuturesTimeout, as_completed
-from concurrent.futures.process import BrokenProcessPool
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from .formats import require
@@ -48,24 +47,23 @@ def fixture_environment(options, inherited):
 
 
 # A hang guard, not a budget: with every fixture the suite compiles and links whole collections and runs stock code
-# on a simulator (about 31 minutes on the release host), so each step gets an hour. The parallel suite stops its own
-# workers a minute before, so none outlives the step.
+# on a simulator (about 31 minutes on the release host), so each step gets an hour. The parallel suite ends its
+# workers, and whatever they started, a minute before.
 STEP_TIMEOUT = 3600
 SUITE_TIMEOUT = STEP_TIMEOUT - 60
-# ProcessPoolExecutor's limit on Windows.
-WINDOWS_WORKERS = 61
+# Prefix of a worker's messages to the parallel suite, on a stream of their own (test output goes to stderr).
+MESSAGE = 'opxy-check-worker '
 
 
 def default_jobs():
-    """One process per CPU this process may use (affinity and container limits included)."""
+    """One process per CPU this process may use (its affinity; a container's CPU quota is not seen: pass --jobs)."""
     if hasattr(os, 'process_cpu_count'):
         count = os.process_cpu_count()
     elif hasattr(os, 'sched_getaffinity'):
         count = len(os.sched_getaffinity(0))
     else:
         count = os.cpu_count()
-    count = max(1, count or 1)
-    return min(count, WINDOWS_WORKERS) if sys.platform == 'win32' else count
+    return max(1, count or 1)
 
 
 def jobs_value(text):
@@ -75,85 +73,151 @@ def jobs_value(text):
     return value
 
 
-def start_worker(start):
-    # The serial run imports every test module before running any, so one module's import-time settings hold for
-    # all (machine_fixtures resolves tempfile's directory, which machine_at needs): each worker imports them too.
-    unittest.TestLoader().discover(str(start))
-
-
 def run_module(start, name):
-    """One test module, in a worker process: its counts and the runner's report of what failed."""
+    """One test module: its counts and the runner's report of what failed."""
     began = time.monotonic()
     stream = io.StringIO()
     try:
         suite = unittest.TestLoader().discover(str(start), pattern=name)
         result = unittest.TextTestRunner(stream=stream, verbosity=1).run(suite)
         ok, run, skipped = result.wasSuccessful(), result.testsRun, len(result.skipped)
-    except Exception as error:  # an import or discovery error fails the module, as it fails the serial suite
+    except BaseException as error:  # SystemExit from a module fixture too: the module fails, the worker goes on
         ok, run, skipped = False, 0, 0
         stream.write(f'{name}: {type(error).__name__}: {error}\n')
     return dict(name=name, ok=ok, run=run, skipped=skipped, seconds=time.monotonic() - began,
                 report=stream.getvalue())
 
 
+def worker(start):
+    """A parallel suite's worker: imports every test module first, as the serial run does (one module's import-time
+    settings hold for all: machine_fixtures resolves tempfile's directory, which machine_at needs), then runs each
+    module named on stdin and answers on the original stdout. Everything else written to stdout, by the tests or the
+    programs they start, goes to stderr."""
+    messages = os.fdopen(os.dup(1), 'w', encoding='utf-8')
+    sys.stdout.flush()
+    os.dup2(2, 1)
+    unittest.TestLoader().discover(str(start))
+    messages.write(MESSAGE + 'ready\n')
+    messages.flush()
+    for line in sys.stdin:
+        messages.write(MESSAGE + json.dumps(run_module(start, line.strip())) + '\n')
+        messages.flush()
+
+
 def failed_module(name, why):
     return dict(name=name, ok=False, run=0, skipped=0, seconds=0.0, report=f'{name}: {why}\n')
 
 
-def stop_workers(pool):
-    """Ends a pool's workers now, a module still running in one included."""
-    kill = getattr(pool, 'kill_workers', None)  # Python 3.14
-    if kill:
-        kill()
+def end_tree(process):
+    """Ends a worker and every process it started (each worker leads its own process group)."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True)
     else:
-        for process in list((getattr(pool, '_processes', None) or {}).values()):
-            process.kill()
-    pool.shutdown(wait=False, cancel_futures=True)
-
-
-def run_pool(start, names, jobs, deadline, done):
-    """Runs names over jobs workers, adding each result to done. Returns 'ok', 'broken' (a worker died, which ends
-    the pool: the modules not in done did not finish) or 'timeout'."""
-    pool = ProcessPoolExecutor(max_workers=jobs, initializer=start_worker, initargs=(str(start),))
-    futures = [pool.submit(run_module, start, name) for name in names]
-    try:
-        for future in as_completed(futures, timeout=max(0.0, deadline - time.monotonic())):
-            try:
-                result = future.result()
-            except BrokenProcessPool:
-                stop_workers(pool)
-                for other in futures:  # modules that finished before the break keep their results
-                    if other.done() and not other.cancelled() and other.exception() is None:
-                        done.setdefault(other.result()['name'], other.result())
-                return 'broken'
-            done[result['name']] = result
-            print('.' if result['ok'] else 'F', end='', flush=True)
-    except FuturesTimeout:
-        stop_workers(pool)
-        return 'timeout'
-    pool.shutdown()
-    return 'ok'
+        import signal
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    process.kill()
+    process.wait()
 
 
 def parallel_suite(start, jobs, pattern='test_*.py', timeout=SUITE_TIMEOUT):
-    """Every module matching pattern under start, spread over jobs worker processes (each module whole, in one
-    process). A worker that dies breaks the pool: the modules it left unfinished run again one per process, so the
-    one that crashes is named. Modules still running at the timeout fail, and their workers are stopped. Prints each
-    failing module's report and a summary; returns (ok, tests run, tests skipped)."""
+    """Every module matching pattern under start, spread over jobs worker processes, each module whole in one. A
+    module whose worker dies fails, named, and a new worker takes the rest. At the timeout, or on an interrupt, every
+    worker and what it started is ended, and modules not finished fail. Prints each failing module's report and a
+    summary; returns (ok, tests run, tests skipped)."""
     names = sorted(path.name for path in Path(start).glob(pattern))
     jobs = max(1, min(jobs, len(names) or 1))
-    if sys.platform == 'win32':
-        jobs = min(jobs, WINDOWS_WORKERS)
-    began, done = time.monotonic(), {}
-    deadline = began + timeout
-    state = run_pool(start, names, jobs, deadline, done)
-    if state == 'broken':
-        for name in [n for n in names if n not in done]:
-            if run_pool(start, [name], 1, deadline, done) == 'timeout':
-                break
-            if name not in done:
-                done[name] = failed_module(name, 'its worker process died while running it (a crash or exit)')
-                print('F', end='', flush=True)
+    began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
+    lock, stop = threading.Lock(), threading.Event()
+    options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
+
+    def record(result):
+        with lock:
+            done[result['name']] = result
+        print('.' if result['ok'] else 'F', end='', flush=True)
+
+    def message(process):
+        for line in process.stdout:
+            if line.startswith(MESSAGE):
+                return line[len(MESSAGE):].strip()
+        return None  # the worker ended
+
+    def slot():
+        while not stop.is_set():
+            with lock:
+                if not queue:
+                    return
+            process = subprocess.Popen([sys.executable, '-m', 'tooling.checks', '_worker', str(start)], cwd=ROOT,
+                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding='utf-8',
+                                       **options)
+            with lock:
+                live.add(process)
+                stopped = stop.is_set()  # end_all ran while it started
+            if stopped:
+                end_tree(process)
+                process.stdout.close()
+                return
+            clean, name = False, None
+            try:
+                if message(process) != 'ready':
+                    with lock:
+                        name = queue.pop() if queue and not stop.is_set() else None
+                    if name:
+                        record(failed_module(name, 'a worker process could not start'))
+                        name = None
+                    continue
+                while True:
+                    with lock:
+                        name = queue.pop() if queue and not stop.is_set() else None
+                    if name is None:
+                        clean = True
+                        break
+                    process.stdin.write(name + '\n')
+                    process.stdin.flush()
+                    answer = message(process)
+                    if answer is None:
+                        break
+                    record(json.loads(answer))
+                    name = None
+            except OSError:  # its pipe closed: the worker ended
+                pass
+            finally:
+                if name is not None and not clean and not stop.is_set():
+                    record(failed_module(name, 'its worker process died while running it (a crash or exit)'))
+                with lock:
+                    live.discard(process)
+                try:
+                    process.stdin.close()  # a worker with nothing more to run exits
+                    if clean:
+                        process.wait(timeout=60)
+                except (OSError, subprocess.TimeoutExpired):
+                    clean = False
+                if not clean:  # it died, could not start or was stopped: end what it left running
+                    end_tree(process)
+                process.stdout.close()
+
+    def end_all():
+        with lock:
+            stop.set()
+            running = list(live)
+        for process in running:
+            end_tree(process)
+
+    threads = [threading.Thread(target=slot, daemon=True) for _ in range(jobs)]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(max(0.0, began + timeout - time.monotonic()))
+        if any(thread.is_alive() for thread in threads):
+            end_all()
+    except BaseException:  # Ctrl+C: nothing keeps running
+        end_all()
+        raise
+    for thread in threads:
+        thread.join()
     for name in names:
         if name not in done:
             done[name] = failed_module(name, f'still running or not started when the suite stopped after {timeout}s')
@@ -231,6 +295,8 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] == ['_worker']:
+        raise SystemExit(worker(sys.argv[2]))
     if sys.argv[1:2] == ['_suite']:
         suite = argparse.ArgumentParser(prog='tooling.checks _suite')
         suite.add_argument('--require-all', action='store_true')
