@@ -119,7 +119,8 @@ build without it is unchanged. The package's `manifest.json` and `layout.json`
 record it as the builder does, so a later build with that `--layout` keeps it
 unless `--memory standard` says otherwise; its OS equals the builder's for the
 same selection, and `sdk.py profile benchmark` takes its profiling packages. It
-refuses heap voices, as the builder does.
+refuses heap voices: the builder keeps them in module memory with this option,
+but a native build does not make the units for that yet.
 
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check

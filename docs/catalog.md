@@ -202,7 +202,11 @@ combined selection. After a site release, its author needs to export a matching
 pack. Checks do not certify an author's native code, measure CPU or establish
 device recovery. The format is a single stored `machines.json` entry in ZIP,
 identified as `opxy-machine-pack/2`; use the exporter rather than assembling it
-by hand.
+by hand. A pack with a synth whose voices go to the stock heap also carries
+that synth's voice and registration units for the experimental 4 MiB memory
+(`layoutObjects`, always both), so the site keeps its voices in module memory
+there ([memory and limits](api.md#memory-and-limits)); a pack with only one of
+them is refused.
 
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
