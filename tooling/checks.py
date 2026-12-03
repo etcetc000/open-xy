@@ -160,7 +160,8 @@ def failed_module(name, why):
 
 
 def end_tree(process):
-    """Ends a worker and every process it started (each worker leads its own process group)."""
+    """Ends a worker and the processes it started: its process group on POSIX (a program a test puts in a session of
+    its own is outside it), its live process tree on Windows (taskkill /T finds no children once the worker exited)."""
     if os.name == 'nt':
         subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True)
     else:
@@ -206,6 +207,32 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
                 unfinished[0] = why
         end_all()
 
+    def blame(ended, name, previous):
+        """A worker ended abnormally: fails the module it shows, and runs the one it never received again."""
+        after = previous['name'] if previous else None
+        if ended == 'running':
+            record(failed_module(name, 'its worker process died while running it' +
+                                 (f' (or right after {after})' if after else '') + ' (a crash or exit)'))
+        elif ended in ('import', 'between') and after is None:
+            # Before any answer: while importing the test modules. Once may be chance (memory, a signal); twice, a
+            # module ends every worker at import, and the suite stops and says so once.
+            with lock:
+                if name is not None:
+                    queue.append(name)
+                import_failures[0] += 1
+                again = import_failures[0] < 2
+            if not again:
+                give_up('not finished: worker processes kept ending while importing the test modules (run with '
+                        '--jobs 1 to see which module ends them)')
+        elif ended == 'between':
+            with lock:
+                if name is not None:
+                    queue.append(name)
+            record(failed_module(after, 'its worker process ended after running it (an exit or crash from a '
+                                        'thread, a child or atexit)'))
+        else:
+            record(failed_module(after or 'a worker process', f'its worker process {ended}'))
+
     def slot():
         while not stop.is_set():
             with lock:
@@ -225,63 +252,53 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
                 end_tree(process)
                 process.stdout.close()
                 return
-            clean, name, sent, previous = False, None, False, None
+            name, previous, ended = None, None, None
             try:
                 if message(process) != 'ready':
-                    # It ended importing the test modules. Once may be chance (memory, a signal); twice, a module
-                    # ends every worker at import: the suite stops and says so once.
-                    with lock:
-                        import_failures[0] += 1
-                        again = import_failures[0] < 2
-                    if not again:
-                        give_up('not finished: worker processes kept ending while importing the test modules (run '
-                                'with --jobs 1 to see which module ends them)')
-                        return
-                    continue
-                while True:
+                    ended = 'import'
+                while not ended:
                     with lock:
                         name = queue.pop() if queue and not stop.is_set() else None
-                    sent = False
                     if name is None:
-                        clean = True
                         break
                     if process.poll() is not None:
-                        # It ended after its last answer: the module it ran fails, and this one goes to a new worker.
-                        with lock:
-                            queue.append(name)
-                        name = None
-                        if previous:
-                            record(failed_module(previous['name'], 'its worker process ended right after running it '
-                                                 '(an exit or crash from a thread, a child or atexit)'))
+                        ended = 'between'  # after its last answer, before this module reached it
                         break
-                    process.stdin.write(name + '\n')
-                    process.stdin.flush()
-                    sent = True
+                    try:
+                        process.stdin.write(name + '\n')
+                        process.stdin.flush()
+                    except OSError:
+                        ended = 'between'
+                        break
                     answer = message(process)
                     if answer is None:
+                        ended = 'running'
                         break
-                    previous = json.loads(answer)
+                    try:
+                        previous = json.loads(answer)
+                    except ValueError as error:
+                        previous = failed_module(name, f'its worker answered unreadably: {error}')
                     record(previous)
                     name = None
-            except OSError:  # its pipe closed: the worker ended
-                if name is not None and not sent:  # before it had the module: a new worker runs it
-                    with lock:
-                        queue.append(name)
-                    name = None
-            except Exception as error:  # an answer that could not be read: the module fails, a new worker goes on
-                if name is not None:
-                    record(failed_module(name, f'its worker answered unreadably: {type(error).__name__}: {error}'))
-                    name = None
+                if not ended:
+                    # Nothing more to run: the worker exits, as a serial run's process would, or its module fails.
+                    process.stdin.close()
+                    try:
+                        code = process.wait(timeout=10)
+                        if code:
+                            ended = f'exited with code {code} after its last module'
+                    except subprocess.TimeoutExpired:
+                        ended = 'did not exit after its last module (a thread or child it waits for)'
+            except OSError:  # its pipes closed: it ended
+                ended = 'running' if name is not None else 'between'
             finally:
-                if name is not None and not clean and not stop.is_set():
-                    record(failed_module(name, 'its worker process died while running it (a crash or exit)'))
+                if ended and not stop.is_set():
+                    blame(ended, name, previous)
                 try:
-                    process.stdin.close()  # a worker with nothing more to run exits
-                    if clean:
-                        process.wait(timeout=10)
-                except (OSError, subprocess.TimeoutExpired):
-                    clean = False
-                if not clean:  # it died, could not start, would not exit or was stopped: end what it left running
+                    process.stdin.close()
+                except OSError:
+                    pass
+                if ended or stop.is_set():  # end whatever it left running
                     end_tree(process)
                 with lock:  # listed until it has exited, so end_all can still end it
                     live.discard(process)

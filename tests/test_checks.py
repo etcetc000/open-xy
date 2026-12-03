@@ -111,6 +111,11 @@ class ParallelSuiteTests(unittest.TestCase):
                            '    def test_a(self):\n'
                            '        self.assertNotIn("OPXY_CHECKS_LEFT", os.environ)\n'
                            '        self.assertNotEqual(os.getcwd(), os.path.abspath("/"))\n',
+        'test_exits_late.py': 'import atexit, os, unittest\nclass T(unittest.TestCase):\n'
+                              '    def test_a(self): atexit.register(os._exit, 3)\n',
+        'test_kills_soon.py': 'import os, threading, time\n'
+                              'threading.Thread(target=lambda: (time.sleep(0.5), os._exit(4)), daemon=True).start()\n',
+        'test_slow.py': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self): time.sleep(2)\n',
         'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
                         'class T(unittest.TestCase):\n    def test_a(self): pass\n',
         # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
@@ -165,6 +170,17 @@ class ParallelSuiteTests(unittest.TestCase):
         (_ok, _run, skipped), out = self.suite('test_pass.py', 'test_skip.py', name_skips=True)
         self.assertEqual(skipped, 1)
         self.assertIn('SKIPPED test_skip.T.test_a: no input', out)
+
+    def test_a_worker_failing_after_its_last_module_fails_that_module(self):
+        (ok, _run, _skipped), out = self.suite('test_exits_late.py')
+        self.assertFalse(ok)
+        self.assertIn('test_exits_late.py: its worker process exited with code 3 after its last module', out)
+
+    def test_a_module_that_soon_ends_every_worker_ends_the_suite_too(self):
+        began = time.monotonic()
+        (ok, _run, _skipped), out = self.suite('test_slow.py', 'test_kills_soon.py')
+        self.assertLess(time.monotonic() - began, 60)
+        self.assertFalse(ok)
 
     def test_tests_and_their_programs_read_an_empty_stdin(self):
         (ok, run, _skipped), out = self.suite('test_stdin.py')
