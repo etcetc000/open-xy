@@ -2,6 +2,7 @@
 import argparse
 import json
 import hashlib
+import importlib.metadata
 import os
 from pathlib import Path
 import shutil
@@ -61,6 +62,7 @@ def folder_fingerprint(folder):
     """A digest of every file's relative path and contents under a tools folder."""
     folder, digest, files, seen = Path(folder).resolve(), hashlib.sha256(), [], set()
     for top, directories, names in os.walk(folder, followlinks=True):  # bundles link folders, too
+        directories.sort()  # the same bundle reaches a linked folder by the same path every time
         real = os.path.realpath(top)
         if real in seen:  # a link loop, or a folder already reached another way
             directories[:] = []
@@ -128,7 +130,10 @@ def suite_record(options):
         if git('status', '--porcelain'):
             return None
         compiler = Path(options.compiler).resolve()
-        return dict(commit=git('rev-parse', 'HEAD'),
+        # test_stock_l1_loads compares against the tree this branch starts from.
+        base = subprocess.run(['git', 'merge-base', 'HEAD', 'origin/staging'], cwd=ROOT, capture_output=True,
+                              text=True, errors='replace').stdout.strip()
+        return dict(commit=git('rev-parse', 'HEAD'), base=base,
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
                     # The default toolchain (local/toolchain/bin) lies inside the compiler bundle: hashed once.
@@ -139,7 +144,8 @@ def suite_record(options):
                     host_cxx=host_compiler(options.host_cxx), cces=cces_tools(), node=tool_version('node', '--version'),
                     wasm=wasm_tools(),
                     # The interpreter and the environment whose packages the suite imports.
-                    python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve())])
+                    python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve()),
+                            sorted(f'{d.metadata["Name"]}=={d.version}' for d in importlib.metadata.distributions())])
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 

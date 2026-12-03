@@ -253,10 +253,13 @@ need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
-A passing run on a clean checkout records its commit, stock files, the Blackfin
-tools, the host and WASM compilers, CCES's simulator, Node and Python in
-`local/checks/native-suite.json`; after changing anything else on the host the
-tests use, run the check again. `sdk.py kit` (and so `sdk.py release`) checks
+A passing run on a clean checkout records in `local/checks/native-suite.json`
+its commit and merge base with `origin/staging`, the stock files, the whole
+Blackfin toolchain and compiler, the host C++ driver with its `cc1plus`, `as`
+and `ld`, the WASM `clang++` and `wasm-ld`, CCES's `ccblkfn.exe`,
+`chipfactory.exe` and BF707 `.ldf`, Node, and Python with its installed
+packages. After updating anything else the tests use, such as the host C++
+libraries or other CCES files, run the check again. `sdk.py kit` (and so `sdk.py release`) checks
 the package it has just built, without `sdk.py verify`: `sdk.py build` already
 recompiles every package it writes and compares the result. When the suite
 already passed on this commit with the same inputs, the kit runs only
