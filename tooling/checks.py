@@ -141,7 +141,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     require(not packages, f'The parallel suite runs only top-level test modules; run --jobs 1 or move {packages}')
     jobs = max(1, min(jobs, len(names) or 1))
     began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
-    lock, stop = threading.Lock(), threading.Event()
+    lock, stop, ended = threading.Lock(), threading.Event(), set()
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
 
@@ -159,6 +159,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             live.add(process)
             stopped = stop.is_set()  # end_all ran while it started
         if stopped:
+            ended.add(process)
             end_tree(process)
         code = process.wait()
         with lock:
@@ -168,7 +169,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             result = json.loads(out.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             result = None
-        if stop.is_set() and code:
+        if process in ended:
             return failed(name, f'still running when the suite stopped after {timeout}s')
         if result is None:
             return failed(name, f'its process ended with code {code} before reporting (a crash or exit)')
@@ -183,7 +184,10 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
                 if not queue:
                     return
                 name = queue.pop()
-            result = run(name)
+            try:
+                result = run(name)
+            except Exception as error:  # the suite's own error: the module fails with it, the others go on
+                result = failed(name, f'the suite could not run it ({type(error).__name__}: {error})')
             with lock:
                 done[name] = result
             print('.' if result['ok'] else 'F', end='', flush=True)
@@ -192,6 +196,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         with lock:
             stop.set()
             running = list(live)
+            ended.update(running)
         for process in running:
             end_tree(process)
 
