@@ -261,69 +261,112 @@ def first_shared(objects):
     return next((i for i, o in enumerate(objects) if o.get('owner') is None), len(objects))
 
 
-def additive(site, machines, entry, at):
-    """Whether one of a bundle's SDK objects only adds to the site, as builder/site-bundle.mjs spliceBundle requires:
-    a service unit for a service only bundle machines use (every kind or feature that turns it on is one of theirs and
-    no site machine's, and the site has no unit for it), or an arithmetic runtime member defining nothing the site
-    defines; placed among the SDK's objects, after every machine's. A selection of site machines alone then links
-    exactly as before the unlock."""
+def object_names(data):
+    """The global symbols one kit object defines and those it imports, as builder/core.mjs readObject reads them
+    (and with its bounds)."""
     from .runtime import symbols
-    o = entry.get('object') if isinstance(entry, dict) and set(entry) == {'at', 'object'} else None
-    if not (isinstance(o, dict) and o.get('owner', 0) is None and isinstance(o.get('name'), str) and
-            o['name'].startswith('sdk/') and 'extension' not in o and isinstance(o.get('bytes'), str) and
-            isinstance(entry['at'], int) and not isinstance(entry['at'], bool) and entry['at'] >= at and
-            all(x['name'] != o['name'] for x in site['objects'])):
-        return False
-    traits = lambda ms: {t for m in ms for t in [m.get('kind'), *m.get('features', [])]}
-    if o.get('runtime') is True:
-        defined = set(site.get('definitions', {}))
-        for x in site['objects']:
-            defined |= symbols(base64.b64decode(x['bytes']))[0]
-        return 'service' not in o and o['name'].startswith('sdk/runtime/') and             not symbols(base64.b64decode(o['bytes']))[0] & defined
-    users = site.get('profile', {}).get('services', {}).get(o.get('service'))
-    return 'runtime' not in o and isinstance(o.get('service'), str) and isinstance(users, list) and bool(users) and         all(u in traits(machines) and u not in traits(site['machines']) for u in users) and         all(x.get('service') != o['service'] for x in site['objects'])
+    require(52 <= len(data) <= 1024 * 1024, 'Object size outside bounds')
+    return symbols(data)
 
 
 def splice(site, payload):
     """The site kit with a bundle's machines (its decrypted payload), as builder/site-bundle.mjs spliceBundle makes
-    it, with the same refusals of anything that would change the site's own parts."""
+    it, refusing what it refuses with the same messages (tests/fixtures/site_bundle_splices.json): anything that
+    would replace or shadow the site's own parts, so a selection of site machines alone links as before."""
     kit = copy.deepcopy(site)
-    ids = {m['id'] for m in payload['machines']}
-    require(all(x['id'] != m['id'] and x.get('prefix') != m.get('prefix') for m in payload['machines'] for x in kit['machines']),
+    machines = payload['machines']
+    ids = {m['id'] for m in machines}
+    require(all(x['id'] != m['id'] and x.get('prefix') != m.get('prefix') for m in machines for x in kit['machines']),
             "A bundle machine is already one of this site's machines.")
     names = {o['name'] for o in kit['objects']}
-    require(all(o.get('owner') in ids and o['name'].startswith(o['owner'] + '/') and o['name'] not in names and
-                not {'service', 'extension', 'runtime'} & set(o) for o in payload['objects']),
-            'Unsupported site bundle objects')
-    kit['machines'] = kit['machines'] + payload['machines']
+
+    def owned(o):
+        return (isinstance(o, dict) and o.get('owner') in ids and isinstance(o.get('name'), str) and
+                o['name'].startswith(o['owner'] + '/') and not {'service', 'extension', 'runtime'} & set(o))
+    require(all(owned(o) for o in payload['objects']) and
+            all(any(o['owner'] == i for o in payload['objects']) for i in ids) and
+            all(o['name'] not in names for o in payload['objects']), 'Unsupported site bundle objects')
     at = first_shared(kit['objects'])
+    kit['machines'] = kit['machines'] + machines
     kit['objects'] = kit['objects'][:at] + payload['objects'] + kit['objects'][at:]
-    if payload.get('layoutObjects'):
-        kit['layoutObjects'] = dict(expanded=(kit.get('layoutObjects') or {}).get('expanded', []) + payload['layoutObjects'])
-    if payload.get('l2'):
-        require('l2' in kit, 'The bundle carries on-chip loader plans; this site kit has none')
-        require(all(k not in kit['l2'].get(part, {}) for part in ('plans', 'left', 'verdicts')
-                    for k in payload['l2'].get(part, {})), 'Unsupported site bundle plans')
-        kit['l2'] = {part: dict(kit['l2'].get(part, {}), **payload['l2'].get(part, {})) for part in ('plans', 'left', 'verdicts')}
     kit['notices'] = kit['notices'] + payload['notices']
-    # The SDK's additions for these machines (additive): service units and arithmetic runtime members at their place
-    # in the combined kit's link order, the stock addresses they name, the fallbacks for those services' entry points.
-    shared = payload.get('shared', [])
-    first = first_shared(kit['objects'])
-    require(all(additive(site, payload['machines'], e, first) for e in shared) and
-            all(a['at'] < b['at'] for a, b in zip(shared, shared[1:])), 'Unsupported site bundle objects')
-    for entry in shared:
-        require(entry['at'] <= len(kit['objects']), 'Unsupported site bundle objects')
-        kit['objects'].insert(entry['at'], entry['object'])
-    if payload.get('definitions'):
-        require(all(k not in kit['definitions'] for k in payload['definitions']), 'Unsupported site bundle definitions')
-        kit['definitions'] = dict(kit['definitions'], **payload['definitions'])
-    if payload.get('serviceFallbacks'):
-        fallbacks = copy.deepcopy(kit.get('serviceFallbacks', {}))
-        for service, entries in payload['serviceFallbacks'].items():
-            require(all(k not in fallbacks.get(service, {}) for k in entries), 'Unsupported site bundle fallbacks')
-            fallbacks[service] = dict(fallbacks.get(service, {}), **entries)
-        kit['serviceFallbacks'] = fallbacks
+    if 'layoutObjects' in payload:
+        require(isinstance(payload['layoutObjects'], list) and all(owned(o) for o in payload['layoutObjects']),
+                'Unsupported site bundle objects')
+        expanded = (kit.get('layoutObjects') or {}).get('expanded', [])
+        kit['layoutObjects'] = dict(expanded=expanded + payload['layoutObjects'])
+    if 'l2' in payload:
+        require(isinstance(kit.get('l2'), dict),
+                'This bundle carries on-chip loader plans, which this site does not.')
+        parts = ('plans', 'left', 'verdicts')
+        l2 = payload['l2']
+        require(isinstance(l2, dict) and set(l2) <= set(parts) and all(isinstance(l2[p], dict) for p in l2) and
+                all(k in ids for p in ('plans', 'left') for k in l2.get(p, {})) and
+                all(k not in kit['l2'].get(p, {}) for p in parts for k in l2.get(p, {})),
+                'Unsupported site bundle plans')
+        kit['l2'] = {p: dict(kit['l2'].get(p, {}), **l2.get(p, {})) for p in parts}
+
+    # The SDK's additions for these machines (see spliceBundle): service units for services only bundle machines
+    # turn on, arithmetic runtime members, each after every machine's objects; the stock addresses they name and the
+    # fallbacks for their services' entry points. A member's globals and a stock address name nothing the site
+    # already names (taken).
+    def fallback_names(fallbacks):
+        return {k for entries in (fallbacks if isinstance(fallbacks, dict) else {}).values()
+                for k in (entries if isinstance(entries, dict) else {})}
+    taken = []
+
+    def site_names():
+        if not taken:
+            found = set(kit.get('definitions', {}))
+            found |= fallback_names(kit.get('serviceFallbacks')) | fallback_names(payload.get('serviceFallbacks'))
+            for o in site['objects']:
+                found.update(*object_names(base64.b64decode(o['bytes'])))
+            taken.append(found)
+        return taken[0]
+
+    def traits(group):
+        return {t for m in group for t in [m.get('kind'), *m.get('features', [])]}
+
+    def additive(o):
+        if o.get('runtime') is True:
+            return ('service' not in o and o['name'].startswith('sdk/runtime/') and
+                    not object_names(base64.b64decode(o['bytes']))[0] & site_names())
+        users = kit.get('profile', {}).get('services', {}).get(o.get('service'))
+        return ('runtime' not in o and isinstance(o.get('service'), str) and
+                isinstance(users, list) and bool(users) and
+                all(u in traits(machines) and u not in traits(site['machines']) for u in users) and
+                all(x.get('service') != o['service'] for x in site['objects']))
+
+    if 'shared' in payload:
+        shared, objects = payload['shared'], kit['objects']
+        first = first_shared(objects)
+        require(isinstance(shared, list) and all(
+            isinstance(e, dict) and set(e) == {'at', 'object'} and type(e['at']) is int and e['at'] >= first and
+            (i == 0 or e['at'] > shared[i - 1]['at']) and isinstance(e['object'], dict) and
+            'owner' in e['object'] and e['object']['owner'] is None and isinstance(e['object'].get('name'), str) and
+            e['object']['name'].startswith('sdk/') and 'extension' not in e['object'] and
+            isinstance(e['object'].get('bytes'), str) and additive(e['object']) and
+            all(o['name'] != e['object']['name'] for o in objects)
+            for i, e in enumerate(shared)), 'Unsupported site bundle objects')
+        kit['objects'] = list(objects)
+        for entry in shared:
+            require(entry['at'] <= len(kit['objects']), 'Unsupported site bundle objects')
+            kit['objects'].insert(entry['at'], entry['object'])
+    if 'definitions' in payload:
+        definitions = payload['definitions']
+        require(isinstance(definitions, dict) and all(
+            type(v) is int and k not in site_names() for k, v in definitions.items()),
+            'Unsupported site bundle definitions')
+        kit['definitions'] = dict(kit.get('definitions', {}), **definitions)
+    if 'serviceFallbacks' in payload:
+        had = kit.get('serviceFallbacks', {})
+        fallbacks = payload['serviceFallbacks']
+        require(isinstance(fallbacks, dict) and all(
+            isinstance(entries, dict) and
+            all(isinstance(v, str) and k not in had.get(service, {}) for k, v in entries.items())
+            for service, entries in fallbacks.items()), 'Unsupported site bundle fallbacks')
+        kit['serviceFallbacks'] = {**had, **{service: {**had.get(service, {}), **entries}
+                                             for service, entries in fallbacks.items()}}
     return kit
 
 
@@ -361,8 +404,11 @@ def carve(site, combined):
     # Additions to the SDK's part, never changes: service units and runtime members the site kit lacks, stock
     # addresses and fallbacks it does not name.
     names = {o['name'] for o in site['objects']}
-    shared = [dict(at=i, object=o) for i, o in enumerate(combined['objects'])
-              if o.get('owner') is None and o['name'] not in names and (o.get('service') or o.get('runtime'))]
+    added = [(i, o) for i, o in enumerate(combined['objects']) if o.get('owner') is None and o['name'] not in names]
+    other = [o['name'] for _i, o in added if not (o.get('service') or o.get('runtime'))]
+    require(not other, 'The combined kit adds SDK objects a bundle cannot carry (neither a service unit nor a '
+                       'runtime member): ' + ', '.join(other))
+    shared = [dict(at=i, object=o) for i, o in added]
     if shared:
         payload['shared'] = shared
     definitions = {k: v for k, v in combined.get('definitions', {}).items() if k not in site.get('definitions', {})}

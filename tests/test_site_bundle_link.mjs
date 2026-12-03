@@ -67,3 +67,28 @@ test('a selection of site machines alone links byte for byte the same module aft
   // With the bundle machine selected, its service's unit links too.
   assert.ok(linkKit(after, ['a', 'w']).objects.some(o => o.name === 'sdk/track_instrument.o'));
 });
+
+// The shared table of bundles both splices refuse, each with its message (tests/test_site_bundle.py runs it against
+// tooling/site_bundle.py splice).
+test('the splice refuses every case of the shared table with its message', () => {
+  const table = JSON.parse(readFileSync(new URL('./fixtures/site_bundle_splices.json', import.meta.url), 'utf8'));
+  const made = value => {
+    if (Array.isArray(value)) return value.map(made);
+    if (value === null || typeof value !== 'object') return value;
+    const out = Object.fromEntries(Object.entries(value).filter(([k]) => k !== 'elf').map(([k, v]) => [k, made(v)]));
+    if (value.elf) out.bytes = Buffer.from(elf(value.elf.defined, value.elf.imports)).toString('base64');
+    return out;
+  };
+  const edited = edits => {
+    const kits = structuredClone({site: table.site, payload: table.payload});
+    for (const [op, path, value] of edits) {
+      const parent = path.slice(0, -1).reduce((at, key) => at[key], kits);
+      if (op === 'delete') Array.isArray(parent) ? parent.splice(path.at(-1), 1) : delete parent[path.at(-1)];
+      else parent[path.at(-1)] = value;
+    }
+    return [made(kits.site), made(kits.payload)];
+  };
+  assert.deepEqual(spliceBundle(...edited([])).machines.map(m => m.id), ['pluck', 'wisp', 'glint']);
+  for (const {name, message, edits} of table.refused)
+    assert.throws(() => spliceBundle(...edited(edits)), error => error.message === message, name);
+});

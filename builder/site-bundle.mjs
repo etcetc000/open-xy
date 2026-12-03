@@ -125,18 +125,23 @@ export function spliceBundle(kit, payload) {
   // The SDK's additions for these machines, never changes to the site's, so a selection of site machines alone links
   // exactly as before the unlock: service units for services only bundle machines use (every kind or feature that
   // turns the service on is a bundle machine's and no site machine's, so no site selection links them), and
-  // arithmetic runtime members defining nothing the site defines (one is linked only when a selected object calls
-  // it), each at its place among the SDK's objects, after every machine's; the stock addresses they name and the
-  // fallbacks for those services' entry points.
+  // arithmetic runtime members (one is linked only when a selected object calls it), each at its place among the
+  // SDK's objects, after every machine's; the stock addresses they name and the fallbacks for those services' entry
+  // points. A member's globals and a stock address name nothing the site already names (taken), so no site object
+  // resolves to them.
+  const fallbackNames = fallbacks => Object.values(plainObject(fallbacks) ? fallbacks : {})
+    .flatMap(entries => Object.keys(plainObject(entries) ? entries : {}));
+  let names = null;
+  const taken = () => names ??= new Set([...Object.keys(kit.definitions ?? {}),
+    ...fallbackNames(kit.serviceFallbacks), ...fallbackNames(payload.serviceFallbacks),
+    ...kit.objects.flatMap(o => readObject(decode64(o.bytes)).symbols.filter(s => s.binding === 1 && s.name).map(s => s.name))]);
   if (payload.shared !== undefined) {
     const traits = machines => new Set(machines.flatMap(m => [m.kind, ...(m.features ?? [])]));
     const theirs = traits(payload.machines), site = traits(kit.machines);
-    const defined = new Set([...Object.keys(kit.definitions ?? {}), ...kit.objects.flatMap(o =>
-      readObject(decode64(o.bytes)).symbols.filter(s => s.section && s.binding === 1).map(s => s.name))]);
     const additive = o => {
       if (o.runtime === true)
         return o.service === undefined && o.name.startsWith('sdk/runtime/') && readObject(decode64(o.bytes)).symbols
-          .every(s => !(s.section && s.binding === 1 && s.name) || !defined.has(s.name));
+          .every(s => !(s.section && s.binding === 1 && s.name) || !taken().has(s.name));
       const users = kit.profile?.services?.[o.service];
       return typeof o.service === 'string' && o.runtime === undefined && Array.isArray(users) && users.length > 0 &&
         users.every(u => theirs.has(u) && !site.has(u)) && !kit.objects.some(x => x.service === o.service);
@@ -157,7 +162,7 @@ export function spliceBundle(kit, payload) {
   }
   if (payload.definitions !== undefined) {
     check(plainObject(payload.definitions) && Object.entries(payload.definitions).every(([k, v]) =>
-      Number.isInteger(v) && !own(kit.definitions, k)), 'Unsupported site bundle definitions');
+      Number.isInteger(v) && !taken().has(k)), 'Unsupported site bundle definitions');
     spliced.definitions = {...kit.definitions, ...payload.definitions};
   }
   if (payload.serviceFallbacks !== undefined) {

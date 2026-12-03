@@ -17,9 +17,11 @@ UNLOCK = b'a file its user owns\x00\xff' * 3
 SALT, IV = bytes(range(32)), bytes(range(100, 112))
 
 
-def elf(*names):
-    """A tiny Blackfin relocatable object defining each global in `names` (as tests/test_browser_kit.mjs elf), base64."""
-    names = names or ('entry',)
+def elf(*defined, imports=()):
+    """A tiny Blackfin relocatable object defining each global in `defined`, then importing each in `imports` (as
+    tests/test_browser_kit.mjs elf), base64."""
+    defined = defined or ('entry',)
+    names = (*defined, *imports)
     symtab = 56
     strtab = symtab + 16 * (len(names) + 1)
     strings = b'\0' + b'\0'.join(n.encode() for n in names) + b'\0'
@@ -37,7 +39,10 @@ def elf(*names):
     name = 1
     for i, n in enumerate(names):
         entry = symtab + 16 * (i + 1)
-        struct.pack_into('<IIIBBH', data, entry, name, 0, 4, 0x12, 0, 1)
+        if i < len(defined):
+            struct.pack_into('<IIIBBH', data, entry, name, 0, 4, 0x12, 0, 1)
+        else:
+            struct.pack_into('<IIIBBH', data, entry, name, 0, 0, 0x10, 0, 0)
         name += len(n) + 1
     data[strtab:strtab + len(strings)] = strings
     data[at:at + len(section_names)] = section_names
@@ -55,8 +60,10 @@ def site_kit():
     return dict(format='opxy-browser-kit/1', version='0.0.8', profile=profile, fixed=FIXED_NUMBERS, linked=['pluck'],
                 machines=machines,
                 objects=[dict(name='pluck/voice.o', owner='pluck', bytes=elf('pluck_voice'), sha256='0' * 64),
-                         dict(name='sdk/control.o', owner=None, service='control', bytes=elf('sdk_control'), sha256='6' * 64),
-                         dict(name='sdk/startup.o', owner=None, bytes=elf('sdk_startup'), sha256='1' * 64),
+                         dict(name='sdk/control.o', owner=None, service='control', bytes=elf('sdk_control', imports=['sdk_control_kept_write']),
+                              sha256='6' * 64),
+                         dict(name='sdk/startup.o', owner=None, bytes=elf('sdk_startup', imports=['stock_startup', 'sdk_machine_records']),
+                              sha256='1' * 64),
                          dict(name='sdk/runtime/_divsi3.o', owner=None, runtime=True, bytes=elf('__divsi3'), sha256='7' * 64)],
                 notices='OP-XY SDK modules', definitions=dict(stock_startup=0x8d000000),
                 serviceFallbacks=dict(control={'sdk_control_kept_write': 'kit_absent'}), hotCode=dict(format='plan', regions=[1]),
@@ -87,16 +94,31 @@ def combined_kit(site=None):
     return kit
 
 
-# Bundle SDK objects that would change what a selection of site machines alone links, each refused: a unit for a
-# service a site machine turns on (or the site already has a unit for), one placed among the machines' objects, and a
-# runtime member defining a symbol the site defines.
-SHADOWING = (
-    ('a unit for a site service', lambda p: p['shared'].__setitem__(0, dict(p['shared'][0], object=dict(
-        p['shared'][0]['object'], name='sdk/control_extra.o', service='control'))), 'objects'),
-    ('a unit before machine objects', lambda p: p['shared'].__setitem__(0, dict(p['shared'][0], at=0)), 'objects'),
-    ('a runtime member redefining the site', lambda p: p['shared'].__setitem__(1, dict(p['shared'][1], object=dict(
-        p['shared'][1]['object'], bytes=elf('__divsi3')))), 'objects'),
-)
+def splice_cases():
+    """The shared table of bundles both splices refuse (tests/fixtures/site_bundle_splices.json): the site kit, the
+    payload, and each case's edits with its message; tests/test_site_bundle_link.mjs runs the same in the browser."""
+    table = json.loads((ROOT / 'tests/fixtures/site_bundle_splices.json').read_text(encoding='utf-8'))
+
+    def made(value):
+        if isinstance(value, dict):
+            out = {k: made(v) for k, v in value.items() if k != 'elf'}
+            if 'elf' in value:
+                out['bytes'] = elf(*value['elf']['defined'], imports=value['elf']['imports'])
+            return out
+        return [made(v) for v in value] if isinstance(value, list) else value
+
+    def edited(case):
+        kits = dict(site=copy.deepcopy(table['site']), payload=copy.deepcopy(table['payload']))
+        for op, path, *value in case['edits']:
+            parent = kits
+            for key in path[:-1]:
+                parent = parent[key]
+            if op == 'delete':
+                del parent[path[-1]]
+            else:
+                parent[path[-1]] = value[0]
+        return made(kits['site']), made(kits['payload'])
+    return edited(dict(edits=[])), [(case['name'], case['message'], *edited(case)) for case in table['refused']]
 
 
 def node(script, *arguments):
@@ -201,20 +223,26 @@ class SealTests(unittest.TestCase):
 
     def test_a_bundle_is_refused_when_the_combined_kit_changes_the_sites_own_parts(self):
         site = site_kit()
-        for name, change in (
-                ('SDK objects', lambda k: next(o for o in k['objects'] if o['name'] == 'sdk/startup.o').update(sha256='9' * 64)),
-                ('hot-code plan', lambda k: k['hotCode'].update(regions=[2])),
-                ('a site machine', lambda k: k['machines'][0].update(description='Other')),
-                ('a site plan', lambda k: k['l2']['plans']['pluck'].update(code=[])),
-                ('a site verdict', lambda k: k['l2']['verdicts'].update({'sdk/startup.o .text 0': 'escapes'})),
-                ('an extension', lambda k: k.update(extensions=[dict(id='other')])),
-                ('a stock address', lambda k: k['definitions'].update(stock_startup=1)),
-                ('a fallback', lambda k: k['serviceFallbacks']['control'].update(sdk_control_kept_write='other')),
-                ('an SDK unit without a service', lambda k: k['objects'].insert(-1, dict(name='sdk/extra.o', owner=None)))):
+        changed = 'The combined kit is not the site kit with these machines added'
+        for name, change, message in (
+                ('SDK objects', lambda k: next(o for o in k['objects'] if o['name'] == 'sdk/startup.o').update(sha256='9' * 64),
+                 changed),
+                ('hot-code plan', lambda k: k['hotCode'].update(regions=[2]), changed),
+                ('a site machine', lambda k: k['machines'][0].update(description='Other'), changed),
+                ('a site plan', lambda k: k['l2']['plans']['pluck'].update(code=[]), changed),
+                ('a site verdict', lambda k: k['l2']['verdicts'].update({'sdk/startup.o .text 0': 'escapes'}), changed),
+                ('an extension', lambda k: k.update(extensions=[dict(id='other')]), changed),
+                ('a stock address', lambda k: k['definitions'].update(stock_startup=1), changed),
+                ('a fallback', lambda k: k['serviceFallbacks']['control'].update(sdk_control_kept_write='other'), changed),
+                ('an SDK unit without a service', lambda k: k['objects'].insert(-1, dict(name='sdk/extra.o', owner=None)),
+                 'The combined kit adds SDK objects a bundle cannot carry (neither a service unit nor a runtime member)'
+                 ': sdk/extra.o')):
             combined = combined_kit(site)
             change(combined)
-            with self.subTest(name), self.assertRaisesRegex(ValueError, 'not the site kit with these machines added|Unsupported site bundle'):
-                sealed(site, combined)
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as refused:
+                    sealed(site, combined)
+                self.assertEqual(str(refused.exception).split(';')[0], message)
 
     def test_a_bundle_adds_machines_after_the_sites(self):
         site = site_kit()
@@ -260,35 +288,6 @@ class BrowserTests(unittest.TestCase):
         document = json.loads(data)
         changed = json.dumps(dict(document, title='Changed')).encode()
         self.assertEqual(unlock_in_browser(site, changed), dict(error='This file does not unlock these machines.'))
-
-    def test_the_builder_refuses_a_splice_that_would_replace_the_sites_own(self):
-        site = site_kit()
-        payload = site_bundle.carve(site, combined_kit(site))
-        for name, change, message in (
-                ('a site machine', lambda p: p['machines'][0].update(id='pluck', prefix='pluck'), 'already one of'),
-                ('an SDK object', lambda p: p['objects'].append(dict(name='sdk/startup.o', owner=None)), 'objects'),
-                ('a site plan', lambda p: p['l2']['plans'].update(pluck={}), 'plans'),
-                ('a site verdict', lambda p: p['l2']['verdicts'].update({'sdk/startup.o .text 0': 'x'}), 'plans'),
-                ('a site SDK object', lambda p: p['shared'].append(dict(at=9, object=dict(name='sdk/startup.o', owner=None,
-                                                                                          service='x'))), 'objects'),
-                ('an unserviced SDK object', lambda p: p['shared'].append(dict(at=9, object=dict(name='sdk/new.o', owner=None))),
-                 'objects'),
-                ('a site address', lambda p: p['definitions'].update(stock_startup=1), 'definitions'),
-                ('a site fallback', lambda p: p['serviceFallbacks'].update(control={'sdk_control_kept_write': 'x'}),
-                 'fallbacks'),
-                *SHADOWING):
-            changed = copy.deepcopy(payload)
-            change(changed)
-            with self.subTest(name):
-                if name in dict((n, 0) for n, _c, _m in SHADOWING):
-                    # Python's splice refuses the same.
-                    with self.assertRaisesRegex(ValueError, 'Unsupported site bundle objects'):
-                        site_bundle.splice(site, changed)
-                result = node("""
-const [kit, payload] = process.argv.slice(1).map(text => JSON.parse(text));
-try { b.spliceBundle(kit, payload); console.log('{}'); } catch (error) { console.log(JSON.stringify({error: error.message})); }
-""", json.dumps(site), json.dumps(changed))
-                self.assertIn(message, result.get('error', ''))
 
     def test_kept_keys_are_by_salt_bounded_and_forgotten(self):
         result = node("""
@@ -349,6 +348,17 @@ class CatalogTests(unittest.TestCase):
         personal = browser_kit.list_bundles(site_kit(), True, self.catalog(dict(schema=1, reserved=reserved, bundles=[entry])))
         self.assertNotIn('bundles', personal)
         self.assertNotIn('site', personal)
+
+
+class SpliceTableTests(unittest.TestCase):
+    def test_the_splice_refuses_every_case_of_the_shared_table_with_its_message(self):
+        (site, payload), cases = splice_cases()
+        self.assertEqual([m['id'] for m in site_bundle.splice(site, payload)['machines']], ['pluck', 'wisp', 'glint'])
+        for name, message, site, payload in cases:
+            with self.subTest(name):
+                with self.assertRaises(ValueError) as refused:
+                    site_bundle.splice(site, payload)
+                self.assertEqual(str(refused.exception), message)
 
 
 class SiteFeatureTests(unittest.TestCase):

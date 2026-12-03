@@ -139,8 +139,10 @@ python -m tooling.site_bundle seal --site <site>/kit.json --combined <combined>/
 combined kit (only the record of which machines each package linked may
 differ). The bundle may only add: its machines, and what the SDK builds for
 them alone, which a selection links only with one of them selected: service
-units (each tagged with its service), arithmetic runtime members, the stock
-addresses those name and the fallbacks for their entry points. The SDK's shared
+units (each tagged with its service, for a service only its machines turn on),
+arithmetic runtime members, the stock addresses those name and the fallbacks
+for their entry points. A runtime member or stock address may not use a name
+the site already defines, imports or resolves through a fallback. The SDK's shared
 units, hot-code plan, extensions and every site machine's entry, objects and
 on-chip loader plan must be the site's own. A selection with bundle machines
 therefore links as a native build (`sdk.py build`) of the combined collection
@@ -188,6 +190,10 @@ exactly as in a collection with such a machine:
   editors, which is empty, so it edits as stock does.
 - `control_interaction`: `synth_controls` always records the last control
   touched; nothing reads it without such a synth.
+
+The repository's tests compile each feature's units in their "on" form but do
+not link them; that a selection without such a machine links is checked when
+the site is exported, by the all-selections link check every kit gets.
 
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
