@@ -1064,7 +1064,7 @@ test('kept unlocks open only once the notice is acknowledged: not in a preview, 
   // A preview shows the site's collection: the pack stays locked.
   await page.tick();
   assert.deepEqual(page.locked(), ['a1']);
-  assert.match(page.rows()[0].textContent, /stays unlocked in this browser/);
+  assert.match(page.rows()[0].textContent, /stays unlocked in this browser and opens again when you continue/);
   // Leaving it lands on the notice: nothing is imported behind it.
   globalThis.location.hash = '';
   page.listeners.hashchange();

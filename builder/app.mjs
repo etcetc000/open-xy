@@ -1054,9 +1054,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const others = packsListed ? core.otherSealedKeys(storage, sealedPacks.map(p => p.id)) : 0;
     $('sealed-packs').hidden = kept.length === 0 && others === 0;
     const rows = kept.map(pack => {
-      // A pack removed with the imported machines is locked until the next visit opens it again.
+      // A pack removed with the imported machines is locked until the next visit opens it again; one
+      // still locked in a preview or before the notice opens when the person continues (reopenPack).
       const row = node('p', pack.sealed.title + (pack.contents ? ' is unlocked in this browser. '
-        : ' stays unlocked in this browser and opens again on your next visit. '), 'sealed-pack');
+        : pack.removed ? ' stays unlocked in this browser and opens again on your next visit. '
+        : ' stays unlocked in this browser and opens again when you continue. '), 'sealed-pack');
       const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
       forget.onclick = () => packOperation(async () => {
         if (!sealedPacks.includes(pack)) return;
@@ -1091,7 +1093,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('sealed-packs').replaceChildren(...rows);
   }
   // In a queued operation: a sealed pack (`id` its core.sealedPackId), listed once per file. Its
-  // machines show locked until unlocked, or open at once with a key this browser kept (reopenPack).
+  // machines show locked until unlocked, or open with a key this browser kept when reopenPack's
+  // conditions allow (not in a preview, after the notice, not removed this visit).
   async function listPack(sealed, digest, id) {
     if (sealedPacks.some(p => p.digest === digest)) return;
     const pack = {sealed, digest, id, contents:null};
