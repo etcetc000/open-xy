@@ -76,6 +76,9 @@ permission to put private files in the checkout.
 python sdk.py check
 ```
 
+The Python checks run whole test modules in parallel, one process per CPU;
+`--jobs 1` runs them in a single process, as plain `unittest` does.
+
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles

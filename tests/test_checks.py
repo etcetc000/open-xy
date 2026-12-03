@@ -4,7 +4,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from tooling.checks import FIXTURES, fixture_environment, run_suite
+from tooling.checks import FIXTURES, fixture_environment, parallel_suite, run_suite
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,3 +65,41 @@ class CheckRunnerTests(unittest.TestCase):
             result.skipped = [('case', 'missing input')]
             self.assertEqual(run_suite(require_all=True), 1)
             self.assertEqual(run_suite(require_all=False), 0)
+
+
+class ParallelSuiteTests(unittest.TestCase):
+    """sdk.py check runs whole test modules in worker processes: a failure, an import error or a skip in any
+    module reaches the result as the serial run reports it."""
+    MODULES = {
+        'test_pass.py': 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): pass\n    def test_b(self): pass\n',
+        'test_skip.py': 'import unittest\nclass T(unittest.TestCase):\n'
+                        '    @unittest.skip("no input")\n    def test_a(self): pass\n',
+        'test_fail.py': 'import unittest\nclass T(unittest.TestCase):\n'
+                        '    def test_a(self): self.fail("the failing check")\n',
+        'test_broken.py': 'import missing_module_for_the_test\n',
+    }
+
+    def suite(self, *names):
+        with tempfile.TemporaryDirectory() as temp:
+            for name in names:
+                (Path(temp) / name).write_text(self.MODULES[name], encoding='utf-8')
+            with patch('builtins.print') as printed:
+                result = parallel_suite(temp, 2)
+        return result, ' '.join(str(arg) for call in printed.call_args_list for arg in call.args)
+
+    def test_counts_and_skips_are_the_modules_together(self):
+        (ok, run, skipped), _out = self.suite('test_pass.py', 'test_skip.py')
+        self.assertEqual((ok, run, skipped), (True, 3, 1))
+
+    def test_a_failing_or_unimportable_module_fails_the_suite_and_is_named(self):
+        for name, text in (('test_fail.py', 'the failing check'), ('test_broken.py', 'missing_module_for_the_test')):
+            with self.subTest(name=name):
+                (ok, _run, _skipped), out = self.suite('test_pass.py', name)
+                self.assertFalse(ok)
+                self.assertIn(name, out)
+                self.assertIn(text, out)
+
+    def test_require_all_still_rejects_a_skip(self):
+        with patch('tooling.checks.parallel_suite', return_value=(True, 3, 1)):
+            self.assertEqual(run_suite(require_all=True, jobs=2), 1)
+            self.assertEqual(run_suite(require_all=False, jobs=2), 0)
