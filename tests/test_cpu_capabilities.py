@@ -414,8 +414,8 @@ class Extensions(unittest.TestCase):
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
                          ('cpu', 'CPU (experimental)',
                           ('boot_log_fix', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                           'fast_helpers', 'l2_loader'),
-                          False, {'fast_helpers': 0, 'l2_loader': 0}))
+                           'fast_helpers', 'l2_loader', 'l2_wide'),
+                          False, {'fast_helpers': 0, 'l2_loader': 0, 'l2_wide': 0}))
         for key in ('description', 'note'):
             self.assertIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)

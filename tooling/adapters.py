@@ -24,7 +24,7 @@ from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, TRACK_INSTRUMENT_SDK, exte
 SHIFT_SLOT = 8
 from .formats import require
 from .stock_tables import REGISTRATION as RELOCATED
-from .voice_heap import on_heap, placement
+from .voice_heap import STANDARD, on_heap, placement
 from . import track_stage
 
 TEMPLATES = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -114,10 +114,11 @@ def idle_values(m, drum, idle, output_frames='opxy::block_frames', voice_of_held
             .replace('@VOICE_OF_HELD@', voice_of_held).replace('@SETTLES@', settles) for key, text in pieces.items()}
 
 
-def generate_voice(directory, m, sweep=False, idle=False):
+def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     """The native machine object, method table and voice pool for a synth. In a sweep
     build (benchmark.cpp.in) its voices render with the swept controls while a sweep run
-    of this machine is active; other builds' voices never look."""
+    of this machine is active; other builds' voices never look. `memory` is the module
+    memory layout, which places a large voice pool (voice_heap.py)."""
     if sweep:
         declarations = ('// A profiling build\'s control sweep (benchmark.cpp.in): while set for this machine\'s\n'
                         '// engine, its voices render with these controls instead of their track\'s.\n'
@@ -145,7 +146,7 @@ def generate_voice(directory, m, sweep=False, idle=False):
     values.pop('PEAK')
     values.pop('RELEASE_CALLBACK')
     # Where a synth's voices live: module memory, or a heap arena for a large pool (voice_heap.py).
-    values.update(placement(m))
+    values.update(placement(m, memory))
     # A synth's track stage (track_stage.py): nothing for a synth without one.
     values.update(track_stage.adapter_values(m, bool(synth_shift(m.definition))))
     release = m.definition['resources'].get('releaseCallback', 0)
@@ -926,8 +927,9 @@ namespace opxy { namespace binding { inline void snapshot_levels(DisplayInput&) 
 '''
 
 
-def generate_registration(directory, m):
-    """A machine's stock record (and own screen) for the SDK's checked registration."""
+def generate_registration(directory, m, memory=STANDARD):
+    """A machine's stock record (and own screen) for the SDK's checked registration, in the
+    module memory layout `memory` (a synth with heap voices reserves them as it registers)."""
     p, effect = m.prefix, m.kind == 'effect'
     name = m.native_name.encode('ascii')
     require(1 <= len(name) <= 15 and b'\0' not in name, 'Unsupported inline engine name')
@@ -960,7 +962,7 @@ def generate_registration(directory, m):
         entries[p + '_ready()'] = f'sdk_effect_ready(&record, {screen})'
     else:
         entries[p + '_register()'] = 'sdk_register_engine(&record)'
-        if on_heap(m):
+        if on_heap(m, memory):
             # A synth with heap voices reserves their arena as it first registers on the audio
             # role at boot (voice_heap.hpp); an unselected synth in a browser kit never reserves.
             declarations.append(f'opxy::u32 {p}_voice_heap_reserve() __asm__("{p}_voice_heap_reserve");')
@@ -982,9 +984,13 @@ def generate_registration_stock(directory):
     return expand('registration_stock.cpp.in', RELOCATED, Path(directory) / 'registration_stock.cpp')
 
 
-def generate_screen_order(directory):
+def generate_screen_order(directory, *, input_overlay=False):
     """The compositor traversal over the relocated screen slots."""
-    return expand('screen_order.cpp.in', RELOCATED, Path(directory) / 'screen_order.cpp')
+    values = dict(RELOCATED, INPUT_FRAME_DECLARATION='', INPUT_FRAME_CALL='')
+    if input_overlay:
+        values['INPUT_FRAME_DECLARATION'] = 'void sdk_input_monitor_frame(opxy::u32, opxy::u32) __asm__("sdk_input_monitor_frame");\n'
+        values['INPUT_FRAME_CALL'] = '    if (cursor->page == 0 || (cursor->page == 63 && selected == 63)) sdk_input_monitor_frame(cursor->page, selected);\n'
+    return expand('screen_order.cpp.in', values, Path(directory) / 'screen_order.cpp')
 
 
 def generate_screen(directory, m):

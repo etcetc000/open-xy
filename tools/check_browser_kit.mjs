@@ -3,7 +3,7 @@ import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {referenceLink, capacityInputs, requireCapacityRejection} from './browser_link_reference.mjs';
+import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused} from './browser_link_reference.mjs';
 import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
@@ -44,14 +44,19 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   let linked;
   try { linked = linkKit(memory.kit, selected, numbering, extensions, settings); }
   catch (error) {
-    // Heap voices with experimental memory: refused before any link, by design.
+    // Heap voices with experimental memory and no units built for it (kit.layoutObjects: kits exported
+    // with heap synths carry them, but a collection with a synth from an earlier pack may not):
+    // refused before any link, by design.
     if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
+    // Sample Studio without a sample engine or Drumline page 2: refused before any link, by design.
+    if (error.needsSamples === true) { console.log('Sample Studio refused without a sample engine:', selected.join(' + ')); return; }
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.
     if (error.capacity !== true || memory.suffix || layouts.length !== 2) throw error;
-    let expanded;
-    try { expanded = linkKit(layouts[1].kit, selected, numbering, extensions, settings); }
-    catch (refusal) { if (refusal.heapVoices === true) return; throw refusal; }
+    // The standard objects, laid out in the larger region so that they link: the 4 MiB layout's
+    // own units for a heap synth (memoryKit) keep its voices in module memory, which the standard
+    // build keeps in the stock heap, so GNU must reject what the standard build links.
+    const expanded = linkKit({...kit, profile: layouts[1].kit.profile}, selected, numbering, extensions, settings);
     const inputs = capacityInputs(expanded, layouts[1].kit.profile, kit.profile);
     const excess = expanded.sizes.allocated - moduleBytes(kit.profile);
     let rejection;
@@ -91,10 +96,9 @@ for (const mask of checkedSelections(kit.machines, kit.linked)) {
 // and fits the larger.
 if (layouts.length > 1) {
   const all = kit.machines.map(m => m.id);
-  // The whole collection's allocated bytes with an extension choice, or null when it does
-  // not fit; any other link error is a real defect and fails the check.
-  const link = (k, extensions) => { try { return linkKit(k, all, null, extensions).sizes.allocated; }
-    catch (error) { if (error.capacity === true || error.heapVoices === true) return null; throw error; } };
+  // The whole collection's allocated bytes with an extension choice, or null when the builder
+  // refuses it by design; any other link error is a real defect and fails the check.
+  const link = (k, extensions) => allocatedOrRefused(k, all, extensions);
   // One link per choice, at the larger memory: it needs more than standard memory when
   // its allocation exceeds the standard module region.
   const tried = extensionChoices(kit).map(c => ({c, larger: link(layouts[1].kit, c)}));

@@ -43,9 +43,48 @@ class Escape(unittest.TestCase):
         self.assertIn('stored', low(code))
 
     def test_call_argument_and_return_escape(self):
-        self.assertIn('argument register at a call', low(module(('f', PAIR + ['R0 = P2', 'CALL 0x8d000100', 'RTS']),
+        # The callee leaves it in R0, so the caller returns it.
+        self.assertIn('result register at a return', low(module(('f', PAIR + ['R0 = P2', 'CALL 0x8d000100', 'RTS']),
                                                                  ('g', ['RTS']))))
         self.assertIn('result register at a return', low(module(('f', PAIR + ['R0 = P2', 'RTS']))))
+
+    def test_a_callee_that_only_reads_its_argument_keeps_it(self):
+        # The callee reads through the address and clears R0 before returning: the address never outlives the call.
+        reads = ('g', ['P0 = R1', 'R2 = [P0 + 0x8]', 'R0 = 0 (X)', 'R1 = R0', 'RTS'])
+        self.assertIsNone(low(module(('f', PAIR + ['R1 = P2', 'CALL 0x8d000100', 'R0 = [P2]', 'RTS']), reads)))
+        # Through a second callee too.
+        g = ('g', ['LINK 0x0', 'CALL 0x8d000200', 'R0 = 0 (X)', 'UNLINK', 'RTS'])
+        h = ('h', ['P0 = R1', 'R3 = [P0]', 'R0 = 0 (X)', 'R1 = R0', 'RTS'])
+        self.assertIsNone(low(module(('f', PAIR + ['R1 = P2', 'CALL 0x8d000100', 'RTS']), g, h)))
+
+    def test_a_callee_that_lets_its_argument_escape(self):
+        call = ('f', PAIR + ['R1 = P2', 'CALL 0x8d000100', 'RTS'])
+        stored = low(module(call, ('g', ['[P5 + 0x10] = R1', 'R0 = 0 (X)', 'RTS'])))
+        self.assertIn('argument register at a call', stored)
+        self.assertIn('stored', stored)
+        returned = low(module(call, ('g', ['R0 = R1', 'RTS'])))
+        self.assertIn('result register at a return', returned)          # the caller returns it in turn
+        # A copy the callee leaves in R0 or R1 is followed on in the caller: read through, it stays proven; stored,
+        # it escapes there.
+        back = ('g', ['R0 = R1', 'RTS'])
+        self.assertIsNone(low(module(('f', PAIR + ['R1 = P2', 'CALL 0x8d000100', 'P0 = R0', 'R3 = [P0]', 'R0 = 0 (X)',
+                                                   'R1 = R0', 'RTS']), back)))
+        self.assertIn('stored', low(module(('f', PAIR + ['R1 = P2', 'CALL 0x8d000100', '[P5] = R0', 'R0 = 0 (X)',
+                                                         'R1 = R0', 'RTS']), back)))
+        # A cycle of calls, and an indirect call, keep the table in DDR.
+        cycle = low(module(call, ('g', ['LINK 0x0', 'CALL 0x8d000100', 'R0 = 0 (X)', 'UNLINK', 'RTS'])))
+        self.assertIn('cycle', cycle)
+        self.assertIn('argument register at a call', low(module(('f', PAIR + ['R1 = P2', 'CALL (P3)', 'RTS']))))
+        # A callee entered other than at its start, or not a whole function, fails closed.
+        self.assertIn('no whole function', low(module(('f', PAIR + ['R1 = P2', 'CALL 0x8d000104', 'RTS']),
+                                                      ('g', ['NOP', 'R0 = 0 (X)', 'RTS']))))
+
+    def test_a_frame_address_is_not_followed_into_a_callee(self):
+        # Rule b: a callee given an address of the frame could read a spilled copy through it, which no flow follows.
+        f = ('f', ['LINK 0x20'] + PAIR + ['[SP + 0x18] = P2', 'R0 = SP', 'R0 += 0x10', 'CALL 0x8d000100',
+                                          'P0 = [SP + 0x18]', 'R0 = [P0]', 'UNLINK', 'RTS'])
+        g = ('g', ['P0 = R0', 'R1 = [P0]', 'R0 = 0 (X)', 'R1 = R0', 'RTS'])
+        self.assertIn('rule b fails', low(module(f, g)))
 
     def test_redefinition_by_both_halves_kills(self):
         code = module(('f', PAIR + ['R0 = [P2]', 'P2.H = 0x7fff', 'P2.L = 0x8000', 'R7 = P2', '[P5] = R7', 'RTS']))

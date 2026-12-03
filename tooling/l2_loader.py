@@ -72,6 +72,33 @@ RING_SITES = (0x8c0ba0e8, 0x8c0ba1b8, 0x8c0ba90c, 0x8c0ba992, 0x8c0ba9a6, 0x8c0c
 # The arena: 4 KiB aligned above the ring's start, 256-byte aligned below its end (guards of 0x30c and 0x104 bytes).
 ARENA_START, ARENA_END = 0x08025000, 0x08034c00
 ARENA = ((ARENA_START, ARENA_END),)
+# The l2_wide capability (a switch beside l2_loader): L2 above stock's 256 KB. Stock's page tables map none of it and
+# have room for no more entries, so its four edits merge each table's two 256 KB boot-ROM entries into one 1 MB entry
+# (0x04000000, the same attributes; the ROM is 0x04000000-0x0407FFFF) and give the freed entry to one 256 KB page of
+# L2 at WIDE_START, L1-cacheable like stock's own L2 (data: write-back, read/write; instruction: as stock's L2). Both
+# boards install the same tables at start-up (cplb_init), so the range is mapped wherever audio runs; the loader uses it
+# only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
+WIDE_SERVICE = 'l2_wide'
+WIDE_START, WIDE_END = 0x08040000, 0x08080000
+# A blob's segments and patches are 16-bit offsets (l2_loader.hpp Segment): no blob is larger than this.
+BLOB_LIMIT = 0x10000
+# The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
+TABLE_CAP = 16384
+# (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
+PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
+              (0x840af330, (0x04040000, 0x00040085), (WIDE_START, 0x0004109d)),
+              (0x840af3a8, (0x04000000, 0x00043005), (0x04000000, 0x00053005)),
+              (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
+
+
+def arena(wide=False):
+    """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
+    return ARENA + (((WIDE_START, WIDE_END),) if wide else ())
+
+
+def wide_edits():
+    """The l2_wide capability's edits (for the profile): [(address, stock bytes, edited bytes)]."""
+    return [(at, struct.pack('<II', *before), struct.pack('<II', *after)) for at, before, after in PAGE_EDITS]
 # Stock's CPLB tables as the image installs them (cplb_init, 0x11a0b714): (start, data word) pairs to 0xffffffff.
 DCPLB_TABLE, ICPLB_TABLE = 0x840af2f0, 0x840af370
 PAGE = {0: 1 << 10, 1: 4 << 10, 2: 16 << 10, 3: 64 << 10, 4: 256 << 10, 5: 1 << 20, 6: 4 << 20, 7: 16 << 20, 8: 64 << 20,
@@ -111,6 +138,10 @@ def check_profile(profile):
         require(p['length'] == 8 and p.get('build') is True and opcode & 0xfffe == 0xda00 and tail == 0 and
                 (high << 16 | low) == RING[0] and after == ring_instruction(opcode & 1, RING_HOME),
                 'An l2_loader ring edit changes more than the ring\'s address')
+    wide = [p for p in profile['patches'] if p.get('service') == WIDE_SERVICE]
+    require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in wide] == wide_edits() and
+            all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in wide),
+            'Unexpected l2_wide page-table edits')
     hooks = sorted((p['address'], p['symbol']) for p in edits if p['kind'] == 'hook')
     require(hooks == [('0x8d50e740', 'sdk_l2_change_hook'), ('0x8d57c9ea', 'sdk_l2_note_hook')] and
             len(edits) == len(moves) + 2, 'Unexpected l2_loader hooks')
@@ -169,29 +200,44 @@ def page_table(image, blocks, at):
         at += 8
 
 
-def check_pages(stock):
-    """The arena as stock's tables map it: every byte in a valid instruction page cacheable in L1, and in a valid
-    data page cacheable in L1 (write-back or write-through) that may be read. Returns the pages used. So the loader's
-    flush (data lines written back and invalidated, instruction lines invalidated) is what makes a copy visible."""
-    blocks = ldr(stock)
+def wide_tables(stock):
+    """Stock's image with the l2_wide edits made to its page tables (each checked against stock's bytes)."""
+    blocks, out = ldr(stock), bytearray(stock)
+    for at, before, after in wide_edits():
+        offset = mapped_offset(blocks, at, 8)
+        require(bytes(out[offset:offset + 8]) == before, f'{at:#x}: not the page-table entry l2_wide edits')
+        out[offset:offset + 8] = after
+    return bytes(out)
+
+
+def check_pages(stock, wide=False):
+    """The arena as stock's tables map it (with l2_wide, as its edits leave them): every byte in a valid instruction
+    page cacheable in L1, and in a valid data page cacheable in L1 (write-back or write-through) that may be read; no
+    two entries of a table overlap (an access there would hit both). Returns the pages used. So the loader's flush
+    (data lines written back and invalidated, instruction lines invalidated) is what makes a copy visible."""
+    image = wide_tables(stock) if wide else stock
+    blocks = ldr(image)
     pages = {}
     for name, at in (('data', DCPLB_TABLE), ('instruction', ICPLB_TABLE)):
-        entries = page_table(stock, blocks, at)
+        entries = page_table(image, blocks, at)
+        spans = sorted((s, s + n) for s, n, _w in entries)
+        require(all(spans[k][1] <= spans[k + 1][0] for k in range(len(spans) - 1)), f'{name} page table: overlapping pages')
         used = []
-        line = ARENA_START
-        while line < ARENA_END:
-            hit = [e for e in entries if e[0] <= line < e[0] + e[1]]
-            require(len(hit) == 1, f'{name} page table: {len(hit)} pages cover {line:#x}')
-            start, size, word = hit[0]
-            cprops = (word >> 12) & 7
-            if name == 'data':
-                require(word & 1 and word & 4 and cprops in (1, 3, 5, 7),
-                        f'L2 at {line:#x} is not a valid, readable, L1-cacheable data page ({word:#x})')
-            else:
-                require(word & 1 and word & 4 and cprops & 1,
-                        f'L2 at {line:#x} is not a valid, readable, L1-cacheable instruction page ({word:#x})')
-            used.append(dict(start=f'{start:#x}', bytes=size, word=f'{word:#010x}'))
-            line = start + size
+        for first, end in arena(wide):
+            line = first
+            while line < end:
+                hit = [e for e in entries if e[0] <= line < e[0] + e[1]]
+                require(len(hit) == 1, f'{name} page table: {len(hit)} pages cover {line:#x}')
+                start, size, word = hit[0]
+                cprops = (word >> 12) & 7
+                if name == 'data':
+                    require(word & 1 and word & 4 and cprops in (1, 3, 5, 7),
+                            f'L2 at {line:#x} is not a valid, readable, L1-cacheable data page ({word:#x})')
+                else:
+                    require(word & 1 and word & 4 and cprops & 1,
+                            f'L2 at {line:#x} is not a valid, readable, L1-cacheable instruction page ({word:#x})')
+                used.append(dict(start=f'{start:#x}', bytes=size, word=f'{word:#010x}'))
+                line = start + size
         pages[name] = used
     return pages
 
@@ -420,7 +466,7 @@ def verdicts(plan, link, code):
     return {key: (l2_escape.escapes(code, site) or '') for key, site, _k in _table_refs(plan, link)}
 
 
-def finalize(plan, proven, link, capacity):
+def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     """One machine's blob record from its plan, its table verdicts and a link, or (None, reason). The browser
     builder's l2Finalize (builder/core.mjs) is the same function; tests/test_l2_loader.py compares them."""
     segments = []
@@ -444,6 +490,8 @@ def finalize(plan, proven, link, capacity):
     for obj, name, value, size, label in plan['tables']:
         at = link.section(obj, name)
         tables.append(None if at is None else (at[0] + value, size, obj, label))
+    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take.
+    over = {k for k, t in enumerate(tables) if t and t[1] > table_cap}
 
     def table_of(target):
         return next((k for k, t in enumerate(tables) if t and target is not None and t[0] <= target < t[0] + t[1]), None)
@@ -461,7 +509,9 @@ def finalize(plan, proven, link, capacity):
             site = address + off
             k = table_of(target)
             if k is not None:
-                if (obj, name) in own and kind in (6, 7) and \
+                if k in over:
+                    kept.add(k)
+                elif (obj, name) in own and kind in (6, 7) and \
                         link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
                     refs[k].append((site, kind == 7, target, _site_key(obj, name, off)))
                 else:
@@ -545,11 +595,11 @@ def finalize(plan, proven, link, capacity):
                   tables=[dict(name=label, object=obj, address=s, bytes=n, offset=off) for s, n, off, obj, label in copied],
                   tables_kept=[dict(name=plan['tables'][k][4], object=plan['tables'][k][0], bytes=plan['tables'][k][3],
                                     reason=escaped[k] if k in escaped
+                                    else f'over {table_cap} bytes' if k in over
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
-                               for k in range(len(tables)) if k in kept or k in full or not refs[k]],
-                  saving=0, rank=0, info=0)
+                               for k in range(len(tables)) if k in kept or k in full or not refs[k]])
     return record, None
 
 
@@ -574,14 +624,15 @@ def plans(program, machines):
     return found, left
 
 
-def finalize_all(found, left, proven, link, order):
-    """The records for the machines `order` names, in that order: (blobs, left). The loader serves them smallest
-    first when the arena is short (each record's saving and rank are 0: no machine declares what its blob saves)."""
+def finalize_all(found, left, proven, link, order, wide=False):
+    """The records for the machines `order` names, in that order: (blobs, left). The loader serves the selected
+    machines in slot order (l2_loader.hpp)."""
     blobs, left = [], [dict(x) for x in left if x['owner'] in order]
     for owner in order:
         if owner not in found:
             continue
-        record, reason = finalize(found[owner], proven, link, ARENA_END - ARENA_START)
+        record, reason = (finalize(found[owner], proven, link, BLOB_LIMIT, l2_hot.TABLE_LIMIT) if wide else
+                          finalize(found[owner], proven, link, ARENA_END - ARENA_START))
         if reason:
             left.append(dict(owner=owner, reason=reason))
         else:
@@ -592,30 +643,29 @@ def finalize_all(found, left, proven, link, order):
     return blobs, left
 
 
-def records_data(blobs, at):
+def records_data(blobs, at, wide=False):
     """The records as the bytes the link places at `at` (records_text, assembled and relocated): the browser
     builder writes the same bytes (builder/core.mjs l2Records)."""
     out = bytearray()
     put = lambda fmt, *v: out.extend(struct.pack('<' + fmt, *v))
     put('I', len(blobs))
-    for origin, end in ARENA:
+    for origin, end in arena(wide):
         put('II', origin, end - origin)
     head = len(out) + 4 * len(blobs)
     bodies, offset = [], head
     for b in blobs:
-        n = 56 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
+        n = 44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) + 8 * len(b['addresses'])
         bodies.append(offset)
         offset += n
     for offset in bodies:
         put('I', at + offset)
     for b, offset in zip(blobs, bodies):
-        seg = offset + 56
+        seg = offset + 44
         ent = seg + 8 * len(b['segments'])
         pat = ent + 12 * len(b['entries'])
         adr = pat + 4 * len(b['patches'])
-        put('14I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
-            len(b['patches']), at + pat, len(b['addresses']), at + adr, b.get('saving', 0), b.get('rank', 0),
-            b.get('info', 0))
+        put('11I', b['number'], b['cls'], b['bytes'], len(b['segments']), at + seg, len(b['entries']), at + ent,
+            len(b['patches']), at + pat, len(b['addresses']), at + adr)
         for s, n, off in b['segments']:
             put('IHH', s, n, off)
         for w, o, off in b['entries']:
@@ -624,30 +674,29 @@ def records_data(blobs, at):
             put('HH', off, value)
         for off, high, target in b['addresses']:
             put('HHI', off, high, target)
-    require(len(out) == records_bytes(blobs), 'Records size')
+    require(len(out) == records_bytes(blobs, wide), 'Records size')
     return bytes(out)
 
 
-def records_bytes(blobs):
-    head = 4 + 8 * len(ARENA) + 4 * len(blobs)
-    return head + sum(56 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) +
+def records_bytes(blobs, wide=False):
+    head = 4 + 8 * len(arena(wide)) + 4 * len(blobs)
+    return head + sum(44 + 8 * len(b['segments']) + 12 * len(b['entries']) + 4 * len(b['patches']) +
                       8 * len(b['addresses']) for b in blobs)
 
 
-def records_text(blobs):
+def records_text(blobs, wide=False):
     """The records unit: the table the loader reads (l2_loader.hpp Table, Blob, Segment, Entry, Patch, Address)."""
     nl = chr(10)
     lines = [f"/* Generated by tooling/l2_loader.py: the l2_loader capability's records ({len(blobs)} blobs). */",
              f'.section {RECORDS_SECTION},"aw",@progbits', '.align 4', f'.global {TABLE}', f'.type {TABLE}, STT_OBJECT',
              f'{TABLE}:', f'    .long {len(blobs)}']
-    for origin, end in ARENA:
+    for origin, end in arena(wide):
         lines.append(f'    .long {origin:#x}, {end - origin}')
     lines += [f'    .long .Lblob{k}' for k in range(len(blobs))]
     for k, b in enumerate(blobs):
         lines += [f'.Lblob{k}:    /* {b["owner"]} */',
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
-                  f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}, '
-                  f'{b.get("saving", 0)}, {b.get("rank", 0)}, {b.get("info", 0)}']
+                  f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
         require(all(0 <= n <= 0xffff and 0 <= off <= 0xffff for _s, n, off in b['segments']),
                 f"{b['owner']}: a segment's length or offset does not fit 16 bits (l2_loader.hpp Segment)")
@@ -679,8 +728,8 @@ def apply(segments_bytes, blob_record, at=0):
     return bytes(out)
 
 
-def report(blobs, left, records_size, address):
-    return dict(format='opxy-l2-loader/1', arena=[[f'{a:#x}', f'{b:#x}'] for a, b in ARENA],
+def report(blobs, left, records_size, address, wide=False):
+    return dict(format='opxy-l2-loader/1', arena=[[f'{a:#x}', f'{b:#x}'] for a, b in arena(wide)],
                 ring_home=f'{RING_HOME:#x}', records_address=f'{address:#x}', records_bytes=records_size,
                 blobs=[dict(owner=b['owner'], number=b['number'], cls=b['cls'], bytes=b['bytes'],
                             code_bytes=b['code_bytes'], segments=len(b['segments']), entries=len(b['entries']),

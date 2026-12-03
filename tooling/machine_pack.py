@@ -42,6 +42,11 @@ def write(kit, output, notices=None, l2=None):
     part = loader_part(kit, owners, kit.get('l2') if l2 is None else l2)
     if part is not None:
         pack['l2'] = part
+    # A heap voice synth's units for the experimental 4 MiB layout (browser_kit.layout_objects), which
+    # the site links in place of its standard ones with that layout (core.mjs memoryKit).
+    moved = [o for o in kit.get('layoutObjects', {}).get('expanded', []) if o['owner'] in owners]
+    if moved:
+        pack['layoutObjects'] = dict(expanded=moved)
     data = json.dumps(pack, separators=(',', ':'), ensure_ascii=True).encode('utf-8')
     require(len(data) + 124 <= MAX_PACK_BYTES, 'Machine pack exceeds 64 MiB')
     path = Path(output) / 'machines.zip'

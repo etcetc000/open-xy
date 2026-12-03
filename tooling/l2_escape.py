@@ -574,7 +574,7 @@ def step(text, tainted, ctx, at=None):
     """The taint after one instruction, or a reason string (the address escapes or the code is not classified).
     Taint holds register keys and stack slots ('S:k', k bytes above SP; 'S:?' once SP moved after a spill). Every
     read uses the taint from before the instruction (parallel issue); the writes of all sub-ops then apply."""
-    start, last, starts, frame, code = ctx
+    start, last, starts, frame, code, stack, returns = ctx
     t = text.upper()
     if not t or 'ILLEGAL' in t or t.startswith('.WORD') or t.startswith('.BYTE'):
         return 'an instruction objdump cannot decode'
@@ -592,7 +592,14 @@ def step(text, tainted, ctx, at=None):
             return f'an indirect call through a tainted register: {text}'
         if o.kind in ('call', 'icall'):
             if tainted & ARGS:
-                return f'in an argument register at a call: {sorted(tainted & ARGS)}'
+                # A direct call's callee may take the address as an argument when its own flow proves it stays
+                # there: only read through, never stored, passed on unproven or returned (callee_keeps).
+                # Not for a frame address (rule b): a callee could read a spill through it, which no flow follows.
+                reason, back = callee_keeps(code, o.target, tainted & ARGS, stack) \
+                    if o.kind == 'call' and not frame.following_frame else ('not followed', set())
+                if reason:
+                    return f'in an argument register at a call: {sorted(tainted & ARGS)} ({reason})'
+                adds |= back          # the result register halves the callee may return it in
             if slots:
                 if o.kind == 'icall' or 'S:?' in slots:
                     return 'a spilled copy live at a call whose argument area is unknown'
@@ -606,7 +613,9 @@ def step(text, tainted, ctx, at=None):
             continue
         if o.kind == 'ret':
             if tainted & RESULT:
-                return f'in a result register at a return: {sorted(tainted & RESULT)}'
+                if returns is None:
+                    return f'in a result register at a return: {sorted(tainted & RESULT)}'
+                returns |= tainted & RESULT   # a followed callee: its caller goes on following them
             continue
         if o.kind == 'jump':
             target = o.target
@@ -717,13 +726,15 @@ def loop_edges(code, start, last):
     return edges
 
 
-def flow(code, function, origin, seed, frame):
-    """The forward data-flow from the instruction at `origin` (taint `seed` after it) over the function's control
-    flow: None when nothing escapes, else the reason."""
+def flow(code, function, origin, seed, frame, stack=(), entry=False, returns=None):
+    """The forward data-flow from the instruction at `origin` (taint `seed` after it; with `entry`, before it) over
+    the function's control flow: None when nothing escapes, else the reason. `stack`: the callers being followed
+    (callee_keeps); `returns`, when given, collects the result register halves that hold the address at a return
+    instead of refusing them (a followed callee's caller then goes on following them)."""
     start, last = function
     loops = loop_edges(code, start, last)
-    ctx = (start, last, code.starts, frame, code)
-    state, work, first = {}, [(origin, None)], True
+    ctx = (start, last, code.starts, frame, code, stack, returns)
+    state, work, first = {}, [(origin, set(seed) if entry else None)], not entry
     while work:
         a, incoming = work.pop()
         if first:
@@ -749,6 +760,50 @@ def flow(code, function, origin, seed, frame):
 
 
 _frames = {}
+# How many calls deep an address is followed into callees (callee_keeps); deeper, or a cycle, keeps the table in DDR.
+CALLEE_DEPTH = 4
+
+
+def checked(code, start, last):
+    """Why a function cannot be analysed (entered inside, undecodable, an indirect jump), or None."""
+    for a in code.body(start, last):
+        if a != start and a in code.entered_inside():
+            return 'its function is entered other than at its start'
+        u = code.insn[a].upper()
+        if 'ILLEGAL' in u or u.startswith('.WORD'):
+            return 'an instruction objdump cannot decode'
+        if re.search(r'\bJUMP(\.[SLX])?\s*\(\s*(PC\s*\+\s*)?P[0-5]\s*\)', u):
+            return 'an indirect jump in its function'
+    return None
+
+
+def frame_of(code, start, last):
+    key = (id(code), start)
+    if key not in _frames or _frames[key][0] is not code:
+        _frames[key] = (code, Frame(code, start, last))
+    return _frames[key][1]
+
+
+def callee_keeps(code, target, keys, stack):
+    """(None, the result register halves it may return the address in) when a direct callee entered with the address
+    in the argument register halves `keys` is proven, by the same flow from its first instruction, to keep it: used
+    only as a load base in its registers (or spilled under the frame rules), never stored or passed on unproven; a
+    copy left in R0 or R1 at its return goes back to the caller, which goes on following it. The address then never
+    outlives the caller's own proof: the loader evicts a blob only while its machine does not run. Else (the reason,
+    None). A cycle of calls, or calls deeper than CALLEE_DEPTH, fail closed."""
+    f = code.function_of(target) if target is not None else None
+    if f is None or f[0] != target:
+        return 'a callee that is no whole function', None
+    if target in stack or len(stack) >= CALLEE_DEPTH:
+        return 'callees followed too deep or in a cycle', None
+    start, last, _name = f
+    reason = checked(code, start, last)
+    if reason:
+        return f'callee {target:#x}: {reason}', None
+    back = set()
+    reason = flow(code, (start, last), start, keys, frame_of(code, start, last), stack + (target,), entry=True,
+                  returns=back)
+    return (f'callee {target:#x}: {reason}', None) if reason else (None, back)
 
 
 def escapes(code, site):
@@ -761,14 +816,9 @@ def escapes(code, site):
     if f is None:
         return 'the address pair is in no function'
     start, last, _name = f
-    for a in code.body(start, last):
-        if a != start and a in code.entered_inside():
-            return 'its function is entered other than at its start'
-        u = code.insn[a].upper()
-        if 'ILLEGAL' in u or u.startswith('.WORD'):
-            return 'an instruction objdump cannot decode'
-        if re.search(r'\bJUMP(\.[SLX])?\s*\(\s*(PC\s*\+\s*)?P[0-5]\s*\)', u):
-            return 'an indirect jump in its function'
+    reason = checked(code, start, last)
+    if reason:
+        return reason
     pair = code.insn[instruction_at].split('||')[0]
     m = re.match(r'^\s*([RPIMBL][0-7]|FP)\.([LH])\s*=', pair, re.I) or \
         re.match(r'^\s*([RPIMBL][0-7]|FP)\s*=\s*-?0x[0-9a-f]+\s*\(([ZX])\)\s*$', pair, re.I)
@@ -776,7 +826,4 @@ def escapes(code, site):
         return 'the address pair does not write a register half'
     # `X = imm (Z)` writes the low half (and clears the high one, which the pair's other half then writes).
     seed = {m.group(1).upper() + '.' + ('L' if m.group(2).upper() in ('Z', 'X') else m.group(2).upper())}
-    key = (id(code), start)
-    if key not in _frames or _frames[key][0] is not code:
-        _frames[key] = (code, Frame(code, start, last))
-    return flow(code, (start, last), instruction_at, seed, _frames[key][1])
+    return flow(code, (start, last), instruction_at, seed, frame_of(code, start, last), (start,))

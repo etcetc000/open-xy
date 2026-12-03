@@ -2,7 +2,6 @@
 import copy
 import json
 from pathlib import Path
-import re
 import subprocess
 import sys
 import zipfile
@@ -10,11 +9,12 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tooling.formats import elf32, ldr, mapped_offset, require, sha
-from tooling import extensions, screen, startup_label, stock_tables
-from tooling.adapters import catalog_defaults
+from tooling import extensions, screen, startup_label
+from tooling.adapters import aux_preset_files, catalog_defaults
 from tooling.firmware import active_services, assemble, hook_instruction, hook_symbol, patch_active
 from tooling.machines import number_layout
-from tooling.native import configuration, number_suffixes, package_collection
+from tooling.memory import expanded_profile
+from tooling.native import Collection, configuration, number_suffixes, package_collection, service_users
 
 
 def check_startup_label(module, symbols, base, expected):
@@ -40,39 +40,8 @@ def check_fallbacks(module, symbols, base):
             'Fallback differs from its source')
 
 
-def expanded_profile(profile):
-    """The reviewed experimental 4 MiB layout (builder/core.mjs expandedProfile), applied independently."""
-    x = profile['experimental_memory']
-    require(isinstance(x, dict) and set(x) == {'module_base', 'reserved_bytes', 'heap_after'} and
-            isinstance(x['heap_after'], str) and re.fullmatch('[0-9a-f]{16}', x['heap_after']) is not None,
-            'Experimental memory layout is inconsistent')
-    # Checked here too, with the stock instruction decoder, rather than trusted.
-    opcode, heap = stock_tables.decode('imm32', bytes.fromhex(x['heap_after']))
-    heaps = [p for p in profile['patches'] if p['kind'] == 'heap']
-    end = profile['module_base'] + profile['reserved_bytes']
-    mib = 1024 * 1024
-    require(len(heaps) == 2 and
-            all(type(x[k]) is int for k in ('module_base', 'reserved_bytes')) and
-            (profile['module_base'] - profile['heap_fill_base']) % mib == 0 and
-            x['reserved_bytes'] > profile['reserved_bytes'] and x['reserved_bytes'] % mib == 0 and
-            x['module_base'] + x['reserved_bytes'] == end == profile['heap_fill_base'] + profile['heap_fill_bytes'] and
-            profile['heap_fill_base'] < x['module_base'] and heap == x['module_base'] - profile['heap_fill_base'] and
-            heap % mib == 0 and profile['reserved_bytes'] % mib == 0 and
-            all(stock_tables.decode('imm32', bytes.fromhex(p['before'])) == (opcode, profile['heap_fill_bytes']) and
-                stock_tables.decode('imm32', bytes.fromhex(p['after'])) == (opcode, profile['module_base'] - profile['heap_fill_base'])
-                for p in heaps), 'Experimental memory layout is inconsistent')
-    expanded = copy.deepcopy(profile)
-    del expanded['experimental_memory']  # the derived profile is the layout itself
-    expanded.update(module_base=x['module_base'], reserved_bytes=x['reserved_bytes'])
-    for patch in expanded['patches']:
-        if patch['kind'] == 'heap':
-            patch['after'] = x['heap_after']
-    return expanded
-
-
 def selection_services(kit, result):
-    """The services a selection links (builder/core.mjs activeServices): its machines' kinds
-    and declared features, its extensions, and their processor or Drumline page."""
+    """The services a selection links (builder/core.mjs activeServices)."""
     selected = [m for m in kit['machines'] if m['id'] in result['selected']]
     chosen = [e for e in kit.get('extensions', []) if e['id'] in result['extensions']]
     # A switch (l2_loader) adds its service only at its setting 1 (tooling/extensions.py active_capabilities).
@@ -84,10 +53,19 @@ def selection_services(kit, result):
                            (['extension'] if any(e.get('linked', True) for e in chosen) else []) +
                            [c for e in chosen for c in e.get('capabilities', [])
                             if c not in switches or values.get(c) == 1] +
+                           (['inputMonitor'] if any('monitor_input' in e.get('actions', []) for e in chosen) else []) +
                            # kit.json names it master_processor; older kits, master_filter (core.mjs processorOf).
-                           (['master_filter'] if any(e.get('master_processor') or e.get('master_filter')
-                                                     for e in chosen) else []) +
-                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []))
+                           (['master_filter'] if any(e.get('master_processor') or e.get('master_filter') for e in chosen) else []) +
+                           (['live_input'] if any(e.get('live_input') for e in chosen) else []) +
+                           (['drumline_page'] if any(e.get('drumline_page') for e in chosen) else []) +
+                           # A Sample Studio extension adds its editor and player (core.mjs linkKit: kind sampleStudio).
+                           (['sampleStudio'] if any(e.get('sample_studio') for e in chosen) else []))
+
+
+def source_selection_services(profile, result, machines_by_id, extension_sources):
+    selected = Collection((machines_by_id[ident] for ident in result['selected']),
+                          (extension_sources[ident] for ident in result['extensions']))
+    return active_services(profile, service_users(selected))
 
 
 def selection_settings(kit, result):
@@ -165,7 +143,7 @@ def check_numbers(kit, result, symbols):
     return numbers
 
 
-def check_expanded(directory, kit, stock, boot_label):
+def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources):
     """GNU-linked 4 MiB modules: their symbols and sizes, and Python's LDR equal to the browser's."""
     results = directory / 'reference/selections-expanded.json'
     # A profile with the layout must pass its checks here (named errors) before its results are required.
@@ -178,12 +156,42 @@ def check_expanded(directory, kit, stock, boot_label):
         prefix = directory / 'reference' / result['name']
         module, symbols = check_module(prefix, result, reviewed, boot_label)
         check_numbers(kit, result, symbols)  # every 4 MiB build, the whole collection included
-        services = selection_services(kit, result)
-        values = selection_settings(kit, result)
+        services = source_selection_services(reviewed, result, machines_by_id, extension_sources)
         for profiling, suffix in ((True, '.ldr'), (False, '.profiling-off.ldr')):
-            require(assembled(stock, module, symbols, reviewed, services, profiling, values) == prefix.with_suffix(suffix).read_bytes(),
-                    'Python/browser firmware differs (experimental memory): ' + result['name'] + suffix)
+            require(assembled(stock, module, symbols, reviewed, services, profiling, selection_settings(kit, result)) == prefix.with_suffix(suffix).read_bytes(),
+                    'Python/browser firmware differs (experimental memory): ' + suffix)
     return len(selections)
+
+
+def extension_files(prefix, chosen, extension_sources):
+    """The files the chosen extensions add to a selection's directory, checked against their sources."""
+    files = {}
+    for identity in chosen:
+        extension = extension_sources[identity]
+        if extension.master_filter is not None:
+            path = extension.root / extension.master_filter['artwork']
+            name = 'content/display/' + path.name
+            art = extensions.validate_master_artwork(path)
+            require((prefix / name).read_bytes() == art, 'Extension artwork differs')
+            files[name] = art
+        if extension.sample_studio:
+            # The builder installs a Sample Studio extension's page artwork as it is.
+            name = 'content/display/' + extensions.SAMPLE_STUDIO_ARTWORK
+            art = (extension.root / extensions.SAMPLE_STUDIO_ARTWORK).read_bytes()
+            require((prefix / name).read_bytes() == art, 'Sample Studio artwork differs')
+            files[name] = art
+    return files
+
+
+def check_zip(prefix, expected_files):
+    """The selection's ZIP holds exactly the expected files, byte for byte."""
+    with zipfile.ZipFile(prefix.with_suffix('.zip')) as archive:
+        names = set(archive.namelist())
+        require(names == set(expected_files) and archive.testzip() is None,
+                f'Invalid ZIP file {prefix.name}.zip: extra {sorted(names - set(expected_files))}, '
+                f'missing {sorted(set(expected_files) - names)}')
+        for name, data in expected_files.items():
+            require(archive.read(name) == data, 'ZIP payload differs')
 
 
 def verify_generated(directory, stock_file, content):
@@ -191,7 +199,7 @@ def verify_generated(directory, stock_file, content):
     kit = json.loads((directory / 'kit.json').read_text(encoding='utf-8'))
     # Definitions of the machines the kit was built from, wherever they live.
     collection = configuration(package_collection(directory / 'source'))[1]
-    definitions = {m.id: m.definition for m in collection}
+    machines_by_id = {m.id: m for m in collection}
     extension_sources = {e.id: e for e in collection.extensions}
     stock = stock_file.read_bytes()
     require(sha(stock) == kit['profile']['stock_sha256'], 'Unexpected stock input')
@@ -226,7 +234,7 @@ def verify_generated(directory, stock_file, content):
         prefix = directory / 'reference' / result['name']
         module, symbols = check_module(prefix, result, kit['profile'], boot_label)
         numbers = check_numbers(kit, result, symbols)
-        services = selection_services(kit, result)
+        services = source_selection_services(kit['profile'], result, machines_by_id, extension_sources)
         values = selection_settings(kit, result)
         modes = {}
         for profiling in (True, False):
@@ -248,7 +256,7 @@ def verify_generated(directory, stock_file, content):
         catalog = json.loads((content / 'op1_factory.json').read_bytes())
         for machine in selected:
             if not machine['catalog']:
-                continue  # an aux machine is no instrument: it has no menu entry (builder/core.mjs presetPath)
+                continue  # Aux machines have no stock instrument menu entry.
             key = {'effect': 'fx_types', 'player': 'seq_types'}.get(machine['kind'], 'engine_types')
             entry = json.loads(machine['catalog'].strip().lstrip(','))
             # An effect's or player's menu entry carries this selection's number, which
@@ -262,13 +270,12 @@ def verify_generated(directory, stock_file, content):
         require(json.loads(actual_catalog) == catalog, 'Browser catalog differs')
         expected_files = {'os.ldr': expected, 'content/op1_factory.json': actual_catalog}
         for machine in selected:
-            if not machine['catalog']:
-                # An aux machine's presets are the files the kit generated (tooling.adapters.aux_preset_files).
-                for name, text in machine.get('auxPresets', {}).items():
-                    data = (prefix / name).read_bytes()
-                    require(json.loads(data) == json.loads(text), 'Aux preset differs: ' + name)
-                    expected_files[name] = data
-            elif machine['kind'] in ('synth', 'drum', 'sample'):
+            source = machines_by_id[machine['id']]
+            for name, preset in aux_preset_files(source).items():
+                data = (prefix / name).read_bytes()
+                require(json.loads(data) == json.loads(preset), 'Aux preset differs: ' + name)
+                expected_files[name] = data
+            if machine['catalog'] and machine['kind'] in ('synth', 'drum', 'sample'):
                 name = 'content/presets/' + machine['id'] + '/default.json'
                 data = (prefix / name).read_bytes()
                 preset = json.loads(data)
@@ -276,7 +283,7 @@ def verify_generated(directory, stock_file, content):
                 if 'default' in own:
                     require(preset == own['default'], 'Machine preset differs: default')
                 else:
-                    definition = definitions[machine['id']]
+                    definition = source.definition
                     defaults = [16384] * 8 if machine['kind'] == 'drum' else catalog_defaults(definition)
                     entry = json.loads(machine['catalog'].strip().lstrip(','))
                     require(preset['type'] == entry['type'] and preset['platform'] == 'OP-XY' and
@@ -295,19 +302,9 @@ def verify_generated(directory, stock_file, content):
                                      kit=machine['kind'] == 'drum')
                 require((prefix / name).read_bytes() == art, 'Browser artwork differs')
                 expected_files[name] = art
-        for identity in result['extensions']:
-            extension = extension_sources[identity]
-            if extension.master_filter is not None:
-                path = extension.root / extension.master_filter['artwork']
-                name = 'content/display/' + path.name
-                art = extensions.validate_master_artwork(path)
-                require((prefix / name).read_bytes() == art, 'Extension artwork differs')
-                expected_files[name] = art
-        with zipfile.ZipFile(prefix.with_suffix('.zip')) as archive:
-            require(set(archive.namelist()) == set(expected_files) and archive.testzip() is None, 'Invalid ZIP file')
-            for name, data in expected_files.items():
-                require(archive.read(name) == data, 'ZIP payload differs')
-    expanded = check_expanded(directory, kit, stock, boot_label)
+        expected_files.update(extension_files(prefix, result['extensions'], extension_sources))
+        check_zip(prefix, expected_files)
+    expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources)
     print('Independent GNU/Python verification passed for the checked selections (module, symbols, BSS, LDR, assets, ZIP)'
           + (f', and {expanded} at the experimental 4 MiB layout (module, symbols, BSS, LDR).' if expanded else '.'))
 

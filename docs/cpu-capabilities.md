@@ -29,9 +29,9 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects seven:
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects eight:
 `boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
-`fast_helpers` and `l2_loader`, the last two at their setting 0, off. It does not select
+`fast_helpers`, `l2_loader` and `l2_wide`, the last three at their setting 0, off. It does not select
 `idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of
 a kit's whole collection there is byte for byte `sdk.py build` of that collection with
 `cpu` at the same fast helpers and on-chip L2 settings and profiling. A collection that wants only some of the
@@ -54,6 +54,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
 | `l2_loader` (setting 1 only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
+| `l2_wide` (setting 1 only, with `l2_loader`) | four 8-byte entries of stock's page tables (`840af328`, `840af330`, `840af3a8`, `840af3b0`): the boot ROM as one 1 MB page, L2 `08040000`..`08080000` as a 256 KB page ([below](#l2_wide)) | none: the `l2_loader` unit compiled with its second range |
 
 ## Budgets
 
@@ -76,7 +77,8 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
-| `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | 10,996 (code and its records: 2,328 of records for five blobs); RAM 6,672 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
+| `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | about 11 KB (code and its records: 2,268 of records for five blobs; re-measured at the next full check); RAM 2,816 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
+| `l2_wide` | nothing: the loader's second range | not measured | a 4-byte larger loader state, its check and 8 more bytes of records; 256 KB of L2 above stock's, which stock does not use |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 
 ## Off means off
@@ -567,7 +569,9 @@ or a complete, flushed copy. An eviction stores the DDR originals first and wait
 flips of the audio task's block flag before anything writes the freed space, so no block
 that read an old word can still be running there. A machine with a voice or an effect
 still alive in stock's state (its voice pool, its effect words) is never evicted; its
-copy lingers and is taken back if it is selected again. Only the DSP board loads; on the
+copy lingers and is taken back if it is selected again. A newly selected machine that only a
+live machine's space could take stays in DDR (held) until that machine goes idle; the tick
+then posts a job that loads it. Only the DSP board loads; on the
 GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
 there (the USB benchmark runs on the GUI board).
 
@@ -580,9 +584,12 @@ empty records table, finds each served machine's hot set (`tooling/l2_hot.py`: t
 functions reachable from its vtable's audio slots, as whole input sections), lays out its
 blob (`tooling/l2_loader.py`: DDR segments keeping their address modulo a cache line, the
 relative calls between them patched, calls out of the blob through veneers), copies a
-constant table of at most 2,048 bytes with it only when `tooling/l2_escape.py` proves that
-every use of the table's address stays a load base (no address is stored, passed or
-returned), writes the records and links again. The second link must leave code, constant
+constant table of at most 16 KiB with it only when `tooling/l2_escape.py` proves that
+every use of the table's address stays a load base (no address is stored or returned, and
+one passed to a direct call is followed into the callee, which must keep it the same way;
+a copy the callee leaves in R0 or R1 is followed on in the caller; an address of the
+caller's own frame is never followed), writes the records and links again. A table that
+does not fit beside its blob's code in the arena stays in DDR. The second link must leave code, constant
 data and initialised data where the first put them, and the records computed from it must
 be the same. A machine whose code the analysis cannot follow, or whose blob is larger than
 the arena, has no blob and runs from DDR, as without the capability; the compile report
@@ -593,8 +600,8 @@ show the gain. An earlier version of this loader, without the copied tables, ran
 outside this repository; its figures are not reported here. A device A/B (the same roster
 with and without it, profiling on) is the measurement.
 
-What it costs, on the build of the catalog machines above with only it on: 10,996 module bytes (the loader, its
-hooks and 2,328 bytes of records), 6,672 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
+What it costs, on the build of the catalog machines above with only it on: about 11 KB of module (the loader, its
+hooks and 2,268 bytes of records; re-measured at the next full check), 2,816 bytes of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
 get a blob (fm2op 3,488 bytes, timestretch 40,512, ringmod 2,592, karplus 6,976, pingpong 2,240, with 13 tables
 copied and none kept in DDR); macroosc has none (its render calls a function the hot set does not copy, inside a
@@ -619,3 +626,41 @@ waits two flips; the tick's reconcile; the GUI board ignoring all but the benchm
 synchronous load, which evicts and completes its drain without flips. `test_l2_escape.py`:
 the table proof's accepted and refused patterns. Off means off: `test_off_path_code.py`
 removes it with the others.
+
+### l2_wide
+
+**In the `cpu` extension at setting 0, off; needs `l2_loader` at 1.** A switch like `l2_loader`: at 0 the image is byte
+for byte the one without it. **Not yet offered by the builder** (a kit does not carry it). At 1 the loader gets a
+second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
+maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
+
+What it changes in stock: its two page tables (data `840af2f0`, instruction `840af370`) have no free entry, and the
+chip's page sizes go from 256 KB to 1 MB, so no page above stock's L2 fits beside its own. Each table's two 256 KB
+entries for the boot ROM (`04000000`, `04040000`; the ROM is `04000000`..`0407FFFF`) become one 1 MB entry with the
+same attributes, and the freed entry maps `08040000` as a 256 KB page, L1-cacheable like stock's own L2 (data
+write-back, read and write; instruction as stock's L2). Four 8-byte edits of stock's table data, nothing else
+(`tooling/l2_loader.py` `PAGE_EDITS`; checked against a stock image: `check_pages` with the edits, no two entries
+overlapping). Both boards install the same tables at start-up, so the range is mapped wherever audio runs; nothing is
+copied at boot.
+
+The chip of each board is checked where the loader runs, once, before its first load (`l2_loader.cpp` `wide_check`):
+the chip's ID code names the BF70x family, both tables hold the entry, and the L2 controller reports banks 2 and 3
+powered, writable and initialised by their own bits in its initialisation status (no boot-wide "L2 initialised" flag
+or ECC-off bit stands in for them). The family ID does not tell a 1 MB part from a 256 KB one; the bank bits do. Only
+then is the range touched: a word written at its start and 8 KB in must leave stock's boot scratch at `08000000`
+unchanged (a smaller part would wrap onto it). If any of these fails, the second range stays unused and the loader
+works in the first range's 64 KB arena alone, as without `l2_wide`; a part without the banks always does. The benchmark's
+loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
+
+What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it
+(`TABLE_CAP`), and a blob may take up to 64 KiB (its 16-bit offsets). Tables the address proof keeps in DDR stay there:
+more space does not change that.
+
+When it loads and evicts: as `l2_loader` (above). The machines the project's tracks and sends select are loaded when
+the project loads or a track's machine changes; a machine is evicted only to make room for a newly selected one, and
+only a machine no track or send selects. With the second range, every machine of a typical project fits, so nothing is
+evicted while it plays: the benchmark's eviction count (metric 16) shows it.
+
+What it risks: a page-table entry stock never had. If the boot ROM ever reads past `0407FFFF`, it now reads instead of
+faulting. A board whose chip lacks the memory keeps the entry mapped but unused. **Never run on a device from this
+repository.**

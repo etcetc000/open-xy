@@ -150,7 +150,8 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument'}
         for p in profile['patches']:
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4'):
-                self.assertEqual('symbols' in p, p['symbol'] == 'sdk_screen_advance')
+                if p['symbol'] != 'sdk_screen_advance':
+                    self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
     def test_a_shared_hook_names_declared_services(self):
@@ -209,9 +210,9 @@ class TrackCall(unittest.TestCase):
                                  json.dumps([profile['services'], [*edits, *bad]])],
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
-        # The track call, the compositor's loop advance, the global parameter receiver's call and the background
-        # service's tick.
-        self.assertEqual(len(edits), 4)
+        # The track call, the compositor's loop advance, the global parameter receiver's call, the background
+        # service's tick and the two shared aux menu hooks.
+        self.assertEqual(len(edits), 6)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
