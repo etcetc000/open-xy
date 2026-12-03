@@ -85,6 +85,7 @@ class FreshPackageTests(unittest.TestCase):
                  patch('tooling.checks.fixture_environment', return_value=({}, True)), \
                  patch('tooling.checks.require_release_host'), patch('builtins.print'), \
                  patch('tooling.checks.suite_record', return_value=current), \
+                 patch('tooling.checks.still_at', return_value=True), \
                  patch('tooling.checks.subprocess.run') as run:
                 status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
                                       '--toolchain', 't', '--compiler', 'c'], fresh_package=fresh_package)

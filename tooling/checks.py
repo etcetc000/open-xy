@@ -49,19 +49,24 @@ def fixture_environment(options, inherited):
     return env, True
 
 
+def file_digest(path):
+    digest = hashlib.sha256()
+    with Path(path).open('rb') as data:
+        for block in iter(lambda: data.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def folder_fingerprint(folder):
     """A digest of every file's relative path and contents under a tools folder."""
     folder, digest = Path(folder).resolve(), hashlib.sha256()
     for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-        digest.update(path.relative_to(folder).as_posix().encode('utf-8') + b'\0')
-        with path.open('rb') as data:
-            for block in iter(lambda: data.read(1 << 20), b''):
-                digest.update(block)
+        digest.update(f'{path.relative_to(folder).as_posix()}\0{file_digest(path)}\n'.encode('utf-8'))
     return digest.hexdigest()
 
 
 def tool_version(*command):
-    """A host tool's resolved path and --version output, or None when it does not run."""
+    """A host tool's resolved path, contents digest and --version output, or None when it does not run."""
     executable = shutil.which(command[0])
     if not executable:
         return None
@@ -70,7 +75,8 @@ def tool_version(*command):
                                 timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    return [str(Path(executable).resolve()), result.stdout.strip()]
+    resolved = Path(executable).resolve()
+    return [str(resolved), file_digest(resolved), result.stdout.strip()]
 
 
 def wasm_tools():
@@ -108,9 +114,22 @@ def suite_record(options):
                     compiler=folder_fingerprint(compiler),
                     host_cxx=tool_version(options.host_cxx, '--version'), node=tool_version('node', '--version'),
                     wasm=wasm_tools(),
-                    python=[str(Path(sys.executable).resolve()), sys.version])
+                    # The interpreter and the environment whose packages the suite imports.
+                    python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve())])
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+
+
+def still_at(record):
+    """Whether the checkout is still the clean commit a record names (the tools were hashed before the run)."""
+    try:
+        status = subprocess.run(['git', 'status', '--porcelain'], cwd=ROOT, capture_output=True, text=True,
+                                errors='replace', check=True).stdout.strip()
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=ROOT, capture_output=True, text=True,
+                              errors='replace', check=True).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return not status and head == record['commit']
 
 
 def save_record(record):
@@ -201,7 +220,7 @@ def main(argv=None, fresh_package=False):
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
-        if record and suite_record(args) == record:  # a later kit export of this commit reuses it
+        if record and still_at(record):  # a later kit export of this commit reuses it
             save_record(record)
         print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
                            'native package verified; all fixture tests required.' if native else
