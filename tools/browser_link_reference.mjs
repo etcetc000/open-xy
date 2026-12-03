@@ -49,8 +49,8 @@ export function run(file, args, options = {}) {
     }));
 }
 
-// How many checks the release check runs at once: OPXY_RELEASE_JOBS, or one per CPU the process may use, at most
-// `most` (a check that holds the whole kit in each worker caps its default to bound memory).
+// How many checks the release check runs at once: OPXY_RELEASE_JOBS as given, or one per CPU the process may use, at
+// most `most`. A check whose workers each hold the whole kit caps the result itself (check_browser_firmware.mjs).
 export function releaseJobs(env = process.env, most = Infinity) {
   const jobs = env.OPXY_RELEASE_JOBS;
   assert.ok(jobs === undefined || /^[1-9][0-9]*$/.test(jobs), 'OPXY_RELEASE_JOBS is a whole number, at least 1');

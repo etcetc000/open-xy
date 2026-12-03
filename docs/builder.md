@@ -481,8 +481,9 @@ The export checks that:
   largest choice.
   A unit capability's other value is checked with its extension alone and with
   the largest extension choice that holds it. Links run one per CPU at once (by
-  default at most 16) and firmware checks at most 8, since each holds the whole
-  kit. `OPXY_RELEASE_JOBS` sets the count for both, within the firmware limit;
+  default at most 16) and firmware checks in at most 8 workers, since each holds
+  the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
+  firmware workers up to 8;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

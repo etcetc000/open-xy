@@ -415,7 +415,8 @@ def verify_generated(directory, stock_file, content, jobs=None):
     source_suffix = '.ldr' if source_profiling else '.profiling-off.ldr'
     require(everything.with_suffix(source_suffix).read_bytes() == (directory / 'source/candidate/os.ldr').read_bytes(),
             'Browser firmware for the linked machines differs from the native package')
-    # A forked worker inherits the loaded context; a spawned one (Windows, macOS) loads its own.
+    # A worker started by fork inherits the loaded context; one started by spawn or forkserver (Windows, macOS,
+    # Linux from Python 3.14) loads its own.
     _worker['context'] = context
     workers = (ProcessPoolExecutor(jobs, initializer=_start_worker, initargs=(directory, stock_file, content))
                if jobs > 1 else nullcontext())

@@ -92,7 +92,7 @@ for (const mask of checkedSelections(kit.machines, kit.linked)) {
   const selected = kit.machines.filter((_, i) => mask & selectionBit(i)).map(m => m.id);
   // A mask runs to 78 digits: a short digest names the selection stably and keeps paths short.
   const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
-  // Each choice keeps its index in the full list (extensionChoices) in names, as before the list was capped.
+  // Each check is named by its choice's index in extensionChoices(kit).
   const {all, checked} = checkedChoices(kit, mask === linkedMask);
   for (const choice of checked)
   for (const numbering of mask === linkedMask ? [null, native] : [null])
