@@ -723,6 +723,31 @@ export function moduleLoad(view, at, functions, module = null) {
   }
 }
 
+// Cheap candidate filter after unplace(): stock is restored, but module loads
+// of the moved renderer still contain its new address. Only allow that operand
+// difference at a decoded load in the freshly linked candidate's own functions.
+// This is not authentication: recovery must still reconstruct the entire image.
+export function matchesUnplacedModule(candidate, payload, functions, profile, home) {
+  if (candidate.length !== payload.length) return false;
+  if (equalBytes(candidate, payload)) return true;
+  const base = profile.module_base, entry = h(profile.hot_code.method_entry);
+  const moved = home + entry - h(profile.hot_code.slot[0]);
+  const view = {read(address, count) {
+    require(address >= base && address + count <= base + candidate.length, 'candidate read outside module');
+    return candidate.subarray(address - base, address - base + count);
+  }};
+  let normalized = payload;
+  for (let at = 0; at + 8 <= candidate.length; at += 2) {
+    if ((candidate[at + 1] !== 0xd8 && candidate[at + 1] !== 0xda) ||
+        u16(candidate, at + 2) * 65536 + u16(candidate, at + 4) !== entry ||
+        u16(payload, at + 2) * 65536 + u16(payload, at + 4) !== moved ||
+        !moduleLoad(view, base + at, functions, [base, base + candidate.length])) continue;
+    if (normalized === payload) normalized = payload.slice();
+    normalized.set(candidate.subarray(at + 2, at + 6), at + 2);
+  }
+  return equalBytes(candidate, normalized);
+}
+
 export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {readLdr, header}, sha, claims) {
   const [loSlot, hiSlot] = facts.slot;
   const view = new View(raw, readLdr), stock = new View(stockRaw, readLdr), vread = view.read.bind(view);
