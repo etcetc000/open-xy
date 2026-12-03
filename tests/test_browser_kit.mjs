@@ -574,6 +574,31 @@ test('packs and sites without a valid build record are refused', async () => {
   }
 });
 
+// Every machine compiles its own units one section per function exactly when its build offers hot_code
+// (tooling.native.hot_code_offered: the build record's defines hold OPXY_HOT_CODE), whether or not it lists hot
+// functions: a pack's machines import only into a site built the same way, named by the first of them.
+const HOT = '-DOPXY_HOT_CODE=1';
+test('pack machines import only into a site that offers hot code exactly when their pack collection did', async () => {
+  for (const [site, author] of [[true, false], [false, true]]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (site) base.build.defines.push(HOT);
+    if (author) pack.build.defines.push(HOT);
+    if (listed) pack.machines[0].hotFunctions = true;
+    await assert.rejects(importMachinePack(base, pack), new RegExp(`${pack.machines[0].id} comes from a pack exported ` +
+      `from a collection that ${author ? 'offers' : 'does not offer'} hot code, which this site ` +
+      `${site ? 'offers' : 'does not'}`), `site ${site}, listed ${listed}`);
+  }
+  for (const hot of [false, true]) for (const listed of [false, true]) {
+    const {base, pack} = await kindsFixture();
+    if (hot) { base.build.defines.push(HOT); pack.build.defines.push(HOT); }
+    if (listed) pack.machines[0].hotFunctions = true;
+    await importMachinePack(base, pack);
+  }
+  const {base, pack} = await kindsFixture();
+  pack.machines[0].hotFunctions = 1;
+  await assert.rejects(importMachinePack(base, pack), /Invalid machine hot functions/);
+});
+
 test('pack drum kits, players and aux machines are checked as their kinds are built', async () => {
   for (const [change, error] of [
     // A kit has eight controls on positions; a player's menu number is a stock player type's.
@@ -2351,4 +2376,48 @@ test("the on-chip loader's kit data is read by own key, so a machine ID like con
   assert.deepEqual(l2Lookup(l2, 'b'), {plan: undefined, listed: true, reason: 'no audio entry found'});
   const own = JSON.parse('{"plans":{"constructor":{"owner":"constructor"}},"left":{},"verdicts":{}}');
   assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
+});
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
+  // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
+  // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
+  const k = fixture();
+  const cold = {...readObject(elf('sdk_cold')), name: 'sdk/cold.o', owner: null};
+  cold.sections[1] = {...cold.sections[1], data: new Uint8Array(64), size: 64};
+  // a's own cold function comes before its render in its object, as a section of its own.
+  const text = (index, name, size) => ({index, name, group: 'text', type: 1, flags: 6, alignment: 4, size,
+    data: Uint8Array.from({length: size}, (_, i) => [0, 96, 16, 0][i % 4])});
+  const data = (index, name, size) => ({index, name, group: 'data', type: 1, flags: 3, alignment: 4, size, data: new Uint8Array(size)});
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0}, text(1, '.text.a_cold', 32),
+    text(2, '.text.a_render', 4), data(3, '.data', 12), data(4, '.data.number', 4)],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 2},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 3},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 4},
+    {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
+  relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  k.objects = [cold, render];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
+    settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const link = (hot, l2) => linkKit(k, ['a'], null, ['cpu'], {hot_code: hot, l2_loader: l2});
+  const base = k.profile.module_base;
+  const off = link(0, 0), placed = link(1, 0), loader = link(0, 1), both = link(1, 1);
+  assert.equal(off.globals.get('a_render'), base + 96);
+  assert.equal(loader.globals.get('a_render'), base + 96);
+  assert.equal(placed.globals.get('a_render'), base);
+  assert.equal(both.globals.get('a_render'), base);
+  assert.deepEqual(both.codePlacement.order, [['a/voice.o', '.text.a_render']]);
+  assert.equal(loader.codePlacement, undefined);
+  // The blob copies the render from where each link put it, and the vtable word it repoints names that address.
+  for (const [linked, at] of [[loader, base + 96], [both, base]]) {
+    assert.equal(linked.l2.blobs.length, 1);
+    assert.deepEqual(linked.l2.blobs[0].segments[0].slice(0, 2), [at, 4]);
+    assert.equal(linked.l2.blobs[0].entries[0][1], at);
+  }
+  // Code and data stand where the placed link alone put them; only the records follow.
+  assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
 });

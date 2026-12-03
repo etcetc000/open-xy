@@ -8,11 +8,14 @@ image adds a module record; place moves the group to the reservation's free tail
 the slot.
 """
 import hashlib
+import json
 import struct
+import subprocess
 import unittest
 
 from tooling import hot_code
 from tooling.formats import header
+from tooling.pipeline import ROOT
 
 L1, SLOT, METHOD, TABLE, CODE, MODULE = 0x11a00000, 0x11a00100, 0x84000000, 0x84000010, 0x8d500000, 0x8d000000
 GROUP = struct.pack('<H', 0x0010) * 128            # RTS everywhere: decodable, names nothing
@@ -54,6 +57,32 @@ class PlaceAndVerify(unittest.TestCase):
         self.assertTrue(SLOT <= clone < SLOT + 0x100)
         self.assertEqual(self.report['entry_jumps'], {hex(CODE): hex(clone)})
         hot_code.verify(self.linked, self.placed, self.stock, self.report, self.facts, PINNED)
+
+    def test_verify_refuses_a_home_on_a_claim_on_both_sides(self):
+        # A claim (the on-chip loader's moved log ring, say) over the home that place chose without it: verify
+        # refuses that image when given the claim; placed with the claim, the home lies below it and verifies.
+        # builder/hot_code.mjs verify does the same with the same claim.
+        home = int(self.report['drumline']['moved_to'], 16)
+        claim = [(home + 4, home + 0x100)]
+        with self.assertRaisesRegex(ValueError, 'home overlaps a claim'):
+            hot_code.verify(self.linked, self.placed, self.stock, self.report, self.facts, PINNED, claim)
+        placed, report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), PINNED, self.facts, claims=claim)
+        self.assertLessEqual(int(report['drumline']['moved_to'], 16) + self.facts.home_bytes, claim[0][0])
+        hot_code.verify(self.linked, placed, self.stock, report, self.facts, PINNED, claim)
+        script = ("import {verify, Facts} from './builder/hot_code.mjs';\n"
+                  "import {readLdr} from './builder/core.mjs';\n"
+                  "const [linked, placed, stock, report, plan, profile, claims] = JSON.parse(process.argv[1]);\n"
+                  "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex')), facts = new Facts(profile);\n"
+                  "const run = c => { try { verify(bytes(linked), bytes(placed), bytes(stock), report, facts, plan, readLdr, c);"
+                  " return ''; } catch (e) { return e.message; } };\n"
+                  "console.log(JSON.stringify([run([]), run(claims)]));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script,
+                                 json.dumps([self.linked.hex(), self.placed.hex(), self.stock.hex(), self.report, PINNED,
+                                             PROFILE, claim])], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        without, with_claim = json.loads(result.stdout)
+        self.assertEqual(without, '')
+        self.assertIn('home overlaps a claim', with_claim)
 
     def tamper(self, address, data):
         view = hot_code.hc.View(self.placed, hot_code.ldr)
@@ -110,6 +139,48 @@ class PlaceAndVerify(unittest.TestCase):
 
 H = lambda *h: struct.pack('<%dH' % len(h), *h)
 HALF = 'loads P2.H = 0x11a0, the high half of the moved group\'s L1 page'
+
+
+class Unplace(unittest.TestCase):
+    """unplace gives the image place started from, in Python and in the builder (builder/hot_code.mjs), for a region
+    whose copy has a call fixed up through a bridge in its entry window."""
+    # CALL CODE + 0x40 (outside the region), NOP x13, RTS: 32 bytes.
+    CALLING = struct.pack('<HH', 0xe300, 0x0020) + struct.pack('<H', 0) * 13 + struct.pack('<H', 0x0010)
+
+    def setUp(self):
+        self.stock = calling_image()
+        self.linked = calling_image(bytes(0x100))
+        self.plan = {'regions': [dict(entry=hex(CODE), end=hex(CODE + len(self.CALLING)), subs=[],
+                                      sha256=hashlib.sha256(self.CALLING).hexdigest(), dismissed=[])]}
+        self.placed, self.report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), self.plan, hot_code.Facts(PROFILE))
+
+    def test_python_gives_back_the_linked_image(self):
+        self.assertEqual(len(self.report['fixups']), 1)
+        self.assertEqual(hot_code.unplace(self.placed, self.plan, PROFILE), self.linked)
+
+    def test_the_builder_gives_back_the_same(self):
+        script = ("import {unplace} from './builder/hot_code.mjs';\n"
+                  "import {readLdr, header} from './builder/core.mjs';\n"
+                  "const [image, plan, profile] = JSON.parse(process.argv[1]);\n"
+                  "const out = unplace(Uint8Array.from(Buffer.from(image, 'hex')), plan, profile, {readLdr, header});\n"
+                  "console.log(Buffer.from(out).toString('hex'));")
+        profile = dict(PROFILE, module_base=MODULE)
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps([self.placed.hex(), self.plan, profile])],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(bytes.fromhex(result.stdout.strip()), self.linked)
+
+
+def calling_image(module=b''):
+    """image() with Unplace.CALLING as the stock code region."""
+    records = [(L1, bytes(0x100) + GROUP + bytes(0x400 - 0x100 - len(GROUP))),
+               (METHOD, struct.pack('<4I', SLOT, 0, 0, 0) + struct.pack('<I', SLOT + 4) + bytes(12)),
+               (CODE, Unplace.CALLING + bytes(0x100 - len(Unplace.CALLING)))]
+    body = header(0x0104, MODULE, 0x10000, 0) + b''.join(header(1, a, len(d), 0) + d for a, d in records)
+    if module:
+        body += header(4, MODULE, len(module), 0) + module
+    body += header(0x8004, 0, 0, 0)
+    return header(0x5004, 0x1000, 0, len(body)) + body
 
 
 def with_records(module, *records):
@@ -201,6 +272,35 @@ class StrictPage(unittest.TestCase):
         other = H(0xda0a, SLOT >> 16, (SLOT + 4) & 0xffff, 0, 0x0062, 0x0010)  # a jump-table entry, not the render
         with self.assertRaisesRegex(ValueError, 'reference into Drumline: imm64'):
             self.place(image(other + bytes(0x100 - len(other))), functions=frozenset({MODULE}))
+
+    def test_the_builder_points_the_render_load_at_the_move_the_same_way(self):
+        # builder/hot_code.mjs place and verify on the same image and function starts: the same image and module loads
+        # as Python's, and verify refuses the load once it no longer names the moved render.
+        code = H(0xda0a, SLOT >> 16, SLOT & 0xffff, 0, 0x0062, 0x0010)
+        linked = image(code + bytes(0x100 - len(code)))
+        placed, report = self.place(linked, functions=frozenset({MODULE}))
+        script = ("import {place, verify, Facts, sha256Sync, View} from './builder/hot_code.mjs';\n"
+                  "import {readLdr, header} from './builder/core.mjs';\n"
+                  "const [linked, stock, symbols, functions, plan, profile] = JSON.parse(process.argv[1]);\n"
+                  "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex'));\n"
+                  "const facts = new Facts(profile), raw = bytes(linked), stockRaw = bytes(stock);\n"
+                  "const [image, report] = place(raw, stockRaw, new Map(Object.entries(symbols)), new Set(functions), plan,"
+                  " facts, [], {readLdr, header}, sha256Sync, []);\n"
+                  "verify(raw, image, stockRaw, report, facts, plan, readLdr);\n"
+                  "const view = new View(image, readLdr), moved = image.slice(), at = report.drumline.module_loads.map(Number)[0];\n"
+                  "for (const [o, lo, n] of view.pieces(at + 4, 2)) moved.set([0x34, 0x12].slice(lo - at - 4, lo - at - 4 + n), o);\n"
+                  "let refused = '';\n"
+                  "try { verify(raw, moved, stockRaw, report, facts, plan, readLdr); } catch (e) { refused = e.message; }\n"
+                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.drumline.module_loads, refused]));")
+        profile = dict(PROFILE, module_base=MODULE)
+        result = subprocess.run(['node', '--input-type=module', '-e', script,
+                                 json.dumps([linked.hex(), self.stock.hex(), SYMBOLS, [MODULE], PINNED, profile])],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        image_hex, loads, refused = json.loads(result.stdout)
+        self.assertEqual(bytes.fromhex(image_hex), placed)
+        self.assertEqual(loads, report['drumline']['module_loads'])
+        self.assertIn('is not of the moved render', refused)
 
     def test_a_split_load_written_the_old_way_is_refused_and_says_what_to_do(self):
         # sdk_sample_slice_send as GCC compiled a cast integer: P2.H = 0x11a0; R2 = R1 + R3; P2.L = 0x0ec0;
