@@ -253,16 +253,13 @@ need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
-A passing run on a clean checkout records in `local/checks/native-suite.json`
-its commit and merge base with `origin/staging`, the stock files, the whole
-Blackfin toolchain and compiler, the host C++ driver with its `cc1plus`, `as`
-and `ld`, the WASM `clang++` and `wasm-ld`, CCES's `ccblkfn.exe`,
-`chipfactory.exe` and BF707 `.ldf`, Node, and Python with its installed
-packages. After updating anything else the tests use, such as the host C++
-libraries or other CCES files, run the check again. `sdk.py kit` (and so `sdk.py release`) checks
-the package it has just built, without `sdk.py verify`: `sdk.py build` already
-recompiles every package it writes and compares the result. When the suite
-already passed on this commit with the same inputs, the kit runs only
-the package's own tests (`tests/test_native_package.py`). Otherwise it runs the
-whole fixture suite and records the pass. Only the latest pass is kept, so run
-the check on the commit you release last, before releasing it.
+A passing run on a clean checkout records its commit, the stock files and the
+Blackfin toolchain and compiler in `local/checks/native-suite.json`, keeping
+only the latest pass. `sdk.py kit` (and so `sdk.py release`) checks the package
+it has just built without `sdk.py verify`: `sdk.py build` already recompiles
+every package it writes and compares the result. It runs the whole fixture
+suite unless you pass `--reuse-check` and that record matches, in which case it
+runs only the package's own tests (`tests/test_native_package.py`). The record
+covers nothing else on the host, such as the host C++ compiler, CCES, Node,
+Clang or Python packages: pass `--reuse-check` only when none of those changed
+since the check.

@@ -70,12 +70,11 @@ class CheckRunnerTests(unittest.TestCase):
 
 
 class FreshPackageTests(unittest.TestCase):
-    """sdk.py kit checks the package it just built (fresh_package): no second rebuild, and the native
-    suite only when this commit has not passed it with the same inputs."""
-    RECORD = {'commit': 'c' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't', 'compiler': 'c',
-              'host_cxx': 'g++'}
+    """sdk.py kit checks the package it just built (fresh_package): no second rebuild. With --reuse-check
+    (reuse) the native suite runs only when this commit has not passed it with the same inputs."""
+    RECORD = {'commit': 'c' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't', 'compiler': 'c'}
 
-    def check(self, fresh_package=True, saved=None, current=RECORD):
+    def check(self, fresh_package=True, saved=None, current=RECORD, reuse=True):
         with tempfile.TemporaryDirectory() as temp:
             record = Path(temp) / 'native-suite.json'
             if saved is not None:
@@ -88,7 +87,8 @@ class FreshPackageTests(unittest.TestCase):
                  patch('tooling.checks.still_at', return_value=True), \
                  patch('tooling.checks.subprocess.run') as run:
                 status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
-                                      '--toolchain', 't', '--compiler', 'c'], fresh_package=fresh_package)
+                                      '--toolchain', 't', '--compiler', 'c'], fresh_package=fresh_package,
+                                     reuse=reuse and fresh_package)
                 written = json.loads(record.read_text(encoding='utf-8')) if record.exists() else None
         commands = [[str(part) for part in call.args[0]] for call in run.call_args_list]
         return status, commands, written
@@ -98,6 +98,12 @@ class FreshPackageTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(len(commands), 1)
         self.assertEqual(commands[0][-4:], ['_suite', '--require-all', '--pattern', PACKAGE_TESTS])
+
+    def test_without_reuse_a_matching_pass_still_runs_the_whole_suite(self):
+        status, commands, _written = self.check(saved=self.RECORD, reuse=False)
+        self.assertEqual(status, 0)
+        self.assertFalse(any('verify' in command for command in commands))
+        self.assertEqual(commands[-1][-2:], ['_suite', '--require-all'])
 
     def test_without_a_matching_pass_the_whole_suite_runs_without_a_second_rebuild(self):
         for saved in (None, dict(self.RECORD, commit='d' * 40)):
@@ -175,7 +181,7 @@ class KitCheckTests(unittest.TestCase):
         arguments = main.call_args.args[0]
         self.assertEqual(arguments[0], '--native-package')
         self.assertEqual(arguments[-2:], ['--host-cxx', 'cxx'])
-        self.assertEqual(main.call_args.kwargs, {'fresh_package': True})
+        self.assertEqual(main.call_args.kwargs, {'fresh_package': True, 'reuse': False})
 
     def test_a_failed_or_refused_check_fails_the_export(self):
         for outcome in (1, SystemExit(2)):

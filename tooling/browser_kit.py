@@ -509,6 +509,10 @@ def main(argv=None):
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--reuse-check', action='store_true',
+                        help='if sdk.py check --native-package passed on this clean commit with the same stock files '
+                             'and Blackfin tools, run only the package tests; you vouch that nothing else the tests '
+                             'use on this host has changed since')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
@@ -539,7 +543,7 @@ def main(argv=None):
         if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
             try:
                 status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
-                                     fresh_package=True)
+                                     fresh_package=True, reuse=args.reuse_check)
             except SystemExit as error:  # its argument parser refused the options
                 status = error.code
             require(status == 0, 'The release checks failed (above)')

@@ -354,7 +354,9 @@ beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
 behind. With `--deploy`, `--dry-run` does everything except publish; without
 `--deploy` it stops after the kit. `--toolchain` and `--compiler` name the
-pinned tools when they are not in `local/toolchain`.
+pinned tools when they are not in `local/toolchain`. `--reuse-check` skips the
+fixture suite when this commit already passed it
+([release verification](build.md#release-verification)).
 `--out` must be a new folder outside every checkout; the kit and the site are
 written inside it.
 

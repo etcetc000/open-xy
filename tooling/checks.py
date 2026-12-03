@@ -2,10 +2,8 @@
 import argparse
 import json
 import hashlib
-import importlib.metadata
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import unittest
@@ -74,75 +72,21 @@ def folder_fingerprint(folder):
     return digest.hexdigest()
 
 
-def tool_version(*command):
-    """A host tool's resolved path, contents digest and --version output, or None when it does not run."""
-    executable = shutil.which(command[0])
-    if not executable:
-        return None
-    try:
-        result = subprocess.run([executable, *command[1:]], capture_output=True, text=True, errors='replace',
-                                timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    resolved = Path(executable).resolve()
-    return [str(resolved), file_digest(resolved), result.stdout.strip()]
-
-
-def host_compiler(name):
-    """The host C++ driver and the compiler proper, assembler and linker it runs."""
-    found = {'driver': tool_version(name, '--version')}
-    for part in ('cc1plus', 'as', 'ld'):
-        located = tool_version(name, f'-print-prog-name={part}')
-        program = located and shutil.which(located[2])
-        found[part] = program and file_digest(program)
-    return found
-
-
-def cces_tools():
-    """The CrossCore Embedded Studio files the simulator tests run (tests/test_floor_hooks.py: CCES)."""
-    cces = Path('C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
-    return {name: file_digest(cces / name) if (cces / name).is_file() else None
-            for name in ('ccblkfn.exe', 'System/chipfactory.exe', 'Blackfin/ldf/ADSP-BF707.ldf')}
-
-
-def wasm_tools():
-    """Every WASM preview compiler the tests may pick (OPXY_WASM_CXX, clang++ on PATH, the Windows LLVM
-    default) and the wasm-ld beside each one or on PATH."""
-    compilers = [os.environ.get('OPXY_WASM_CXX'), 'clang++', 'C:/Program Files/LLVM/bin/clang++.exe']
-    found = {}
-    for name in filter(None, compilers):
-        version = tool_version(name, '--version')
-        if version:
-            found[version[0]] = version
-            linker = Path(version[0]).with_name('wasm-ld' + Path(version[0]).suffix)
-            found[str(linker)] = tool_version(str(linker), '--version')
-    found['wasm-ld'] = tool_version('wasm-ld', '--version')
-    return found
-
-
 def suite_record(options):
-    """What a native suite's result depends on, or None when the checkout has local changes."""
+    """The commit, stock files and Blackfin tools a native suite ran with, or None when the checkout has
+    local changes or an input cannot be read. Host tools are not recorded: reusing a pass is the
+    maintainer's call (sdk.py kit --reuse-check)."""
     def git(*arguments):
         return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, errors='replace',
                               check=True).stdout.strip()
-    # Anything that cannot be read only means no reuse: the whole suite runs, as without a record.
     try:
         if git('status', '--porcelain'):
             return None
-        compiler = Path(options.compiler).resolve()
-        # test_stock_l1_loads compares against the tree this branch starts from.
-        base = subprocess.run(['git', 'merge-base', 'HEAD', 'origin/staging'], cwd=ROOT, capture_output=True,
-                              text=True, errors='replace').stdout.strip()
-        return dict(commit=git('rev-parse', 'HEAD'), base=base,
+        return dict(commit=git('rev-parse', 'HEAD'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
-                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(compiler),
-                    host_cxx=host_compiler(options.host_cxx), cces=cces_tools(), node=tool_version('node', '--version'),
-                    wasm=wasm_tools(),
-                    # The interpreter and the environment whose packages the suite imports.
-                    python=[str(Path(sys.executable).resolve()), sys.version, str(Path(sys.prefix).resolve()),
-                            sorted(f'{d.metadata.get("Name")}=={d.version}' for d in importlib.metadata.distributions())])
-    except Exception:  # pylint: disable=broad-except -- an input that cannot be read only means no reuse
+                    toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler))
+    except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
@@ -155,9 +99,7 @@ def still_at(record):
                               errors='replace', check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return False
-    base = subprocess.run(['git', 'merge-base', 'HEAD', 'origin/staging'], cwd=ROOT, capture_output=True,
-                          text=True, errors='replace').stdout.strip()
-    return not status and head == record['commit'] and base == record['base']
+    return not status and head == record['commit']
 
 
 def save_record(record):
@@ -194,11 +136,11 @@ def run_suite(require_all=False, pattern='test_*.py'):
     return 0 if result.wasSuccessful() else 1
 
 
-def main(argv=None, fresh_package=False):
+def main(argv=None, fresh_package=False, reuse=False):
     """fresh_package: only sdk.py kit, whose package it has just built from this checkout, passes it. It skips
-    the independent rebuild (sdk.py build recompiled and compared the package), and when the native suite
-    passed on this clean commit with the same inputs, runs only the package tests
-    (docs/build.md#release-verification)."""
+    the independent rebuild (sdk.py build recompiled and compared the package). reuse (kit --reuse-check): when
+    the native suite passed on this clean commit with the same stock files and Blackfin tools, run only the
+    package tests (docs/build.md#release-verification)."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in (*FIXTURES, 'toolchain'):
         parser.add_argument('--' + name.replace('_', '-'), type=Path)
@@ -215,7 +157,7 @@ def main(argv=None, fresh_package=False):
             env['OPXY_TEST_HOST_CXX'] = args.host_cxx
         if args.compiler and not native:
             raise ValueError('Compiler arguments require all native qualification inputs')
-        if args.fresh_package and not native:
+        if (fresh_package or reuse) and not native:
             raise ValueError('A fresh package check requires all native qualification inputs')
         def run(label, command):
             print(f'\n{label}', flush=True)
@@ -229,7 +171,10 @@ def main(argv=None, fresh_package=False):
             raise ValueError('Native verification needs --compiler')
         # Recorded only on a clean checkout; a kit reads it, any native check refreshes it.
         record = suite_record(args) if native else None
-        if args.fresh_package and passed_before(record):
+        if reuse and not passed_before(record):
+            print('No passing native check on this clean commit with these stock files and tools '
+                  f'({RECORD}): running the whole suite.')
+        if reuse and passed_before(record):
             print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
                   f'({RECORD}): checking only the package.')
             run('Package checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--require-all',
