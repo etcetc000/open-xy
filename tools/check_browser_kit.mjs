@@ -51,9 +51,8 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
   let linked;
   try { linked = linkKit(memory.kit, selected, numbering, extensions, settings); }
   catch (error) {
-    // Heap voices with experimental memory and no units built for it (kit.layoutObjects: kits exported
-    // with heap synths carry them, but a collection with a synth from an earlier pack may not):
-    // refused before any link, by design.
+    // Heap voices with experimental memory and no units built for it (kit.layoutObjects, which kits
+    // exported with heap synths carry): refused before any link, by design.
     if (error.heapVoices === true && memory.suffix) { console.log('Heap voices refused with experimental memory:', selected.join(' + ')); return; }
     // Sample Studio without a sample engine or Drumline page 2: refused before any link, by design.
     if (error.needsSamples === true) { console.log('Sample Studio refused without a sample engine:', selected.join(' + ')); return; }

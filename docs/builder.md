@@ -370,9 +370,9 @@ Domains & Routes → Add → Custom Domain**; see the
 
 ## Export a kit
 
-To distribute custom machines for import into the site's catalog, see
-[machine packs](catalog.md#import-custom-machines). They are exported with
-`--personal --machine-pack` and pass the same native and browser checks as a personal kit.
+SDK 1.35 removed machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
+unused, and every capability had to carry pack agreement. A personal kit is the way to build custom
+machines in the browser.
 
 With the [pinned native tools](build.md) and Clang++ for wasm32:
 
@@ -422,7 +422,7 @@ by what each needs:
   runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
   a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
   audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
-  build`'s byte for byte, profiling on or off, machine-pack machines included
+  build`'s byte for byte, profiling on or off
   (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
   plan: a kit exported from a collection that names one carries it (`hotCode`);
   a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked

@@ -9,8 +9,8 @@ SVG_NUMERIC = {'viewBox', 'd', 'points', 'transform', 'x', 'y', 'x1', 'y1', 'x2'
 NUMBER = r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)'
 SVG_INHERITED = {'fill', 'stroke', 'stroke-width', 'font-family', 'font-size', 'style'}
 # A machine's artwork (panel.svg.fragment, as its page shows it) and its grayscale variant, in bytes,
-# on every path: native builds, previews, kits and pack imports (builder/core.mjs ARTWORK_LIMIT,
-# sdk/browser/display.mjs and graphics.mjs). A bound on what the tools read, not a device limit.
+# on every path: native builds, previews and kits (sdk/browser/display.mjs and graphics.mjs). A bound
+# on what the tools read, not a device limit.
 ARTWORK_LIMIT = 128 * 1024
 
 def validate_xml(data):

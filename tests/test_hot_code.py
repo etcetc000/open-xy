@@ -202,12 +202,12 @@ class Home(unittest.TestCase):
 
     def test_a_kit_takes_a_collection_offering_it(self):
         # The site offers 1 from the same objects it builds at 0 (tests/test_browser_kit_export.py): no refusal, and
-        # its build record carries the hot-code define every SDK unit compiled with.
+        # every SDK unit compiles with the hot-code define.
         self.assertFalse(hasattr(browser_kit, 'refuse_hot_code_plan'))
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'], None, PLAN)))
-        self.assertIn(native.HOT_CODE_DEFINE, native.shared_build(profile, machines)['defines'])
+        self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'])))
-        self.assertNotIn(native.HOT_CODE_DEFINE, native.shared_build(profile, machines)['defines'])
+        self.assertNotIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
 
 
 class Placement(unittest.TestCase):

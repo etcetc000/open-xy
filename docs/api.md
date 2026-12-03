@@ -70,9 +70,8 @@ The builder's experimental 4 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
 the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
-carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices)),
-and so does a machine pack; a heap synth from a pack exported by an earlier
-release has none, so the option refuses it. `sdk.py build --memory expanded`
+carries the synth's units built for this ([heap voices](abi-1.2.1.md#synth-voices));
+a heap synth without them is refused with the option. `sdk.py build --memory expanded`
 builds those units the same way, so its module and OS equal the builder's.
 Nothing changes with standard memory.
 
@@ -768,10 +767,7 @@ the identity; others are unchanged. The service adds a check to each pass of
 stock's main loop (on the audio processor it returns at once) and to each of
 stock's global parameter messages the audio processor receives, and sends the
 identity 32 times, at most once a second, from when it is read ([firmware
-ABI](abi-1.2.1.md#device-identity)). A machine pack may add a machine
-declaring `"deviceIdentity": 1` only to a site whose own catalog already links
-its `device_identity` and `parameter_receive` services ([machine
-packs](catalog.md#import-custom-machines)).
+ABI](abi-1.2.1.md#device-identity)).
 
 ## ROM float
 
@@ -886,11 +882,6 @@ calls leave the build. A screen spends most of its float time in these calls:
 the SDK's test fixture's screen (probefloat) took 22,435 cycles a frame with
 software float and 4,790 (79 % less) with the key, drawing the same frames (no catalog machine's screen uses float yet). Each call counts its routine's
 measured stack in the [audio stack bound](abi-1.2.1.md#boot-rom-float-routines).
-A machine pack cannot add a machine declaring `"romFloat": 1` to a site yet:
-`sdk.py` refuses to export such a pack (`--machine-pack`), naming the key,
-since site kits do not carry the ROM's entries and addresses for pack machines
-yet.
-
 ## Track control
 
 A synth can steer other tracks (SDK 1.9). A build without such a machine (or
@@ -1995,7 +1986,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.34 and builds 1.0 to 1.34 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.35 and builds 1.0 to 1.35 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |

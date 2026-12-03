@@ -111,7 +111,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
 # boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py). 1.33 is
 # left to open drafts that claim it.
-SDK_VERSION = (1, 34)
+# 1.35 removes machine packs (sdk.py kit --machine-pack and the builder's machine ZIP import): unused,
+# and every capability had to carry pack agreement. Machines build as before.
+SDK_VERSION = (1, 35)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -121,7 +123,7 @@ ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # installs beside its init preset; default.json replaces the generated one.
 # builder/core.mjs checks them again. Stock's preset browser lists a folder of any length
 # (its scan adds each preset to a growing list, with no count; stock's own factory folders
-# hold up to 28): PRESET_COUNT only bounds a kit's and a machine pack's size (64 x 16 KiB).
+# hold up to 28): PRESET_COUNT only bounds a kit's size (64 x 16 KiB).
 PRESET_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,23}')
 PRESET_COUNT = 64
 PRESET_BYTES = 16 * 1024

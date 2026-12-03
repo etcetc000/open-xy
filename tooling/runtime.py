@@ -174,33 +174,6 @@ def normalize_member(data):
     return bytes(out)
 
 
-def strip_metadata(data):
-    """A normalized member (normalize_member) without the bytes of its non-allocated PROGBITS
-    sections (debug information, comments, discarded relocations), which no linker places:
-    each keeps its index and name with no contents, so symbols, relocations and every
-    allocated section's bytes are the same and a link of it gives the same image."""
-    symbols(data)
-    require(struct.unpack_from('<H', data, 44)[0] == 0, 'Expected a relocatable object without program headers')
-    sections = elf_sections(data)
-    out, headers = bytearray(data[:52]), []
-    for _at, h in sections:
-        h = list(h)
-        if h[1] == 1 and not h[2] & 2:
-            h[5] = 0
-        if h[1] in (0, 8) or not h[5]:
-            h[4] = 0
-        else:
-            alignment = max(h[8], 1)
-            out += bytes(-len(out) % alignment)
-            h[4], out = len(out), out + data[h[4]:h[4] + h[5]]
-        headers.append(h)
-    out += bytes(-len(out) % 4)
-    struct.pack_into('<I', out, 32, len(out))
-    for h in headers:
-        out += struct.pack('<10I', *h)
-    return bytes(out)
-
-
 def select(objects, candidates, absolute=()):
     """Select a deterministic arithmetic closure; unknown imports remain errors at link."""
     defined, undefined = set(absolute), set()
