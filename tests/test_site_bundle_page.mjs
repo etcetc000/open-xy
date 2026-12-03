@@ -104,7 +104,11 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}} = {}) {
   const started = createBuilder({core: fakeCore, wizardApi: {createWizard: () => wizard},
     visuals: {reveal() {}, icon: () => new Element(), bundle: () => new Element(), graphicsExamples: () => ({elements: [], setGraphics() {}})},
     supportsBrowser: () => true});
-  const tick = async (until = () => false) => { for (let i = 0; i < 400 && !until(); i++) await new Promise(r => setImmediate(r)); };
+  // Until the condition holds (WebCrypto runs off the event loop, so by time, not turns), or a bounded few turns.
+  const tick = async (until = null) => {
+    const end = Date.now() + 10000;
+    for (let i = 0; until ? !until() && Date.now() < end : i < 400; i++) await new Promise(r => setImmediate(r));
+  };
   await tick(() => $('risk-form').onsubmit);
   $('risk-acknowledgement').checked = true;
   $('risk-form').onsubmit({preventDefault() {}});

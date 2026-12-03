@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 from tooling import browser_kit, site_bundle
-from tooling.machines import FIXED_NUMBERS, assign_numbers, reserved_name, site_reserved
+from tooling.machines import FIXED_NUMBERS, assign_numbers, reserved_name, site_features, site_reserved
 
 ROOT = Path(__file__).resolve().parents[1]
 UNLOCK = b'a file its user owns\x00\xff' * 3
@@ -23,7 +23,8 @@ def site_kit():
                 machines=machines,
                 objects=[dict(name='pluck/voice.o', owner='pluck', bytes='AA==', sha256='0' * 64),
                          dict(name='sdk/startup.o', owner=None, bytes='AQ==', sha256='1' * 64)],
-                notices='OP-XY SDK modules', hotCode=dict(format='plan', regions=[1]),
+                notices='OP-XY SDK modules', definitions=dict(stock_startup=0x8d000000),
+                serviceFallbacks=dict(control={'sdk_control_kept_write': 'kit_absent'}), hotCode=dict(format='plan', regions=[1]),
                 l2=dict(plans=dict(pluck=dict(code=[['pluck/voice.o', '.text.a']])), left={},
                         verdicts={'sdk/startup.o .text 0': ''}))
 
@@ -42,6 +43,11 @@ def combined_kit(site=None):
     kit['l2']['verdicts']['wisp/voice.o .text.b 4'] = ''
     kit['notices'] += '\n\nWisp (LICENSE)\n\nMIT'
     kit['linked'] = ['pluck', 'wisp', 'glint']
+    # What the SDK adds for them alone: a service unit and a runtime member, a stock address, a fallback.
+    kit['objects'][-1:-1] = [dict(name='sdk/wisp_service.o', owner=None, service='wisp_service', bytes='BA==', sha256='4' * 64)]
+    kit['objects'].append(dict(name='sdk/runtime/_mul_df.o', owner=None, runtime=True, bytes='BQ==', sha256='5' * 64))
+    kit['definitions']['stock_wisp_call'] = 0x8d000010
+    kit['serviceFallbacks'] = dict(kit['serviceFallbacks'], wisp_service={'sdk_wisp_begin': 'kit_absent'})
     return kit
 
 
@@ -126,6 +132,10 @@ class SealTests(unittest.TestCase):
         self.assertEqual(payload['l2'], dict(plans=dict(wisp=combined['l2']['plans']['wisp']), left=dict(glint='not served'),
                                              verdicts={'wisp/voice.o .text.b 4': ''}))
         self.assertEqual(payload['notices'], '\n\nWisp (LICENSE)\n\nMIT')
+        self.assertEqual([(e['at'], e['object']['name']) for e in payload['shared']],
+                         [(3, 'sdk/wisp_service.o'), (5, 'sdk/runtime/_mul_df.o')])
+        self.assertEqual(payload['definitions'], dict(stock_wisp_call=0x8d000010))
+        self.assertEqual(payload['serviceFallbacks'], dict(wisp_service={'sdk_wisp_begin': 'kit_absent'}))
         # The splice is the combined kit, less the machines its own package linked.
         spliced = site_bundle.splice(site, payload)
         self.assertEqual({k: v for k, v in spliced.items() if k != 'linked'},
@@ -144,12 +154,15 @@ class SealTests(unittest.TestCase):
     def test_a_bundle_is_refused_when_the_combined_kit_changes_the_sites_own_parts(self):
         site = site_kit()
         for name, change in (
-                ('SDK objects', lambda k: k['objects'][-1].update(sha256='9' * 64)),
+                ('SDK objects', lambda k: next(o for o in k['objects'] if o['name'] == 'sdk/startup.o').update(sha256='9' * 64)),
                 ('hot-code plan', lambda k: k['hotCode'].update(regions=[2])),
                 ('a site machine', lambda k: k['machines'][0].update(description='Other')),
                 ('a site plan', lambda k: k['l2']['plans']['pluck'].update(code=[])),
                 ('a site verdict', lambda k: k['l2']['verdicts'].update({'sdk/startup.o .text 0': 'escapes'})),
-                ('an extension', lambda k: k.update(extensions=[dict(id='other')]))):
+                ('an extension', lambda k: k.update(extensions=[dict(id='other')])),
+                ('a stock address', lambda k: k['definitions'].update(stock_startup=1)),
+                ('a fallback', lambda k: k['serviceFallbacks']['control'].update(sdk_control_kept_write='other')),
+                ('an SDK unit without a service', lambda k: k['objects'].insert(-1, dict(name='sdk/extra.o', owner=None)))):
             combined = combined_kit(site)
             change(combined)
             with self.subTest(name), self.assertRaisesRegex(ValueError, 'not the site kit with these machines added'):
@@ -207,7 +220,14 @@ class BrowserTests(unittest.TestCase):
                 ('a site machine', lambda p: p['machines'][0].update(id='pluck', prefix='pluck'), 'already one of'),
                 ('an SDK object', lambda p: p['objects'].append(dict(name='sdk/startup.o', owner=None)), 'objects'),
                 ('a site plan', lambda p: p['l2']['plans'].update(pluck={}), 'plans'),
-                ('a site verdict', lambda p: p['l2']['verdicts'].update({'sdk/startup.o .text 0': 'x'}), 'plans')):
+                ('a site verdict', lambda p: p['l2']['verdicts'].update({'sdk/startup.o .text 0': 'x'}), 'plans'),
+                ('a site SDK object', lambda p: p['shared'].append(dict(at=9, object=dict(name='sdk/startup.o', owner=None,
+                                                                                          service='x'))), 'objects'),
+                ('an unserviced SDK object', lambda p: p['shared'].append(dict(at=9, object=dict(name='sdk/new.o', owner=None))),
+                 'objects'),
+                ('a site address', lambda p: p['definitions'].update(stock_startup=1), 'definitions'),
+                ('a site fallback', lambda p: p['serviceFallbacks'].update(control={'sdk_control_kept_write': 'x'}),
+                 'fallbacks')):
             changed = copy.deepcopy(payload)
             change(changed)
             with self.subTest(name):
@@ -255,8 +275,9 @@ class CatalogTests(unittest.TestCase):
 
     def test_the_repository_reserves_nothing_and_lists_no_bundles(self):
         self.assertEqual(json.loads((ROOT / 'catalog/bundles.json').read_text(encoding='utf-8')),
-                         dict(schema=1, reserved=[], bundles=[]))
+                         dict(schema=1, features=[], reserved=[], bundles=[]))
         self.assertEqual(site_reserved(), [])
+        self.assertEqual(site_features(), ())
 
     def test_a_kit_without_reservations_or_bundles_is_unchanged(self):
         kit = site_kit()
@@ -275,6 +296,77 @@ class CatalogTests(unittest.TestCase):
         personal = browser_kit.list_bundles(site_kit(), True, self.catalog(dict(schema=1, reserved=reserved, bundles=[entry])))
         self.assertNotIn('bundles', personal)
         self.assertNotIn('site', personal)
+
+
+class SiteFeatureTests(unittest.TestCase):
+    """The SDK features a site builds its shared units for (catalog/bundles.json "features")."""
+    def catalog(self, features):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / 'bundles.json'
+        path.write_text(json.dumps(dict(schema=1, features=features)), encoding='utf-8')
+        return path
+
+    def plan(self, features):
+        """A fixture collection's shared-unit defines, header forms and fallbacks with these site features."""
+        import sys
+        from unittest import mock
+        from tooling import native
+        from tooling.pipeline import config
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from machine_fixtures import fixture
+        machines = [fixture('probesynth'), fixture('probesample'), fixture('probefx')]
+        profile = config()
+        catalog = self.catalog(features) if features is not None else ROOT / 'catalog/missing.json'
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with mock.patch('tooling.machines.BUNDLE_CATALOG', catalog):
+            services = native.active_services(profile, native.service_users(machines))
+            defines, headers = native.sdk_unit_defines(profile, machines), native.shared_headers(machines)
+            # How every SDK unit of the build is made: its source (a generated one's text), include paths and flags.
+            source = native.sdk_unit_source(machines, defines, headers, services, '0.0.1')
+            units = {}
+            for _name, m, step in native.plan(machines, profile):
+                if m is None:
+                    made = source(Path(folder.name), step)
+                    path = Path(made[1]).resolve()
+                    generated = path.is_relative_to(Path(folder.name).resolve())
+                    # A generated source by its name and text; the build folder itself is per call.
+                    units[step] = ((made[0], path.name if generated else made[1], *made[2:]),
+                                   path.read_text(encoding='utf-8') if generated else None)
+            return (defines, headers, native.service_fallbacks(services, native.master_shared(machines)), units)
+
+    def test_no_features_builds_as_before(self):
+        # An empty list, or no catalog, is the build without the mechanism: nothing a shared unit compiles with,
+        # no header form and no fallback changes.
+        before = self.plan(None)
+        self.assertEqual(self.plan([]), before)
+        defines, headers, fallbacks, units = before
+        self.assertTrue(units)
+        self.assertNotIn('-DOPXY_KIT_CONTROLS=1', defines)
+        self.assertNotIn('-DOPXY_MODEL_EDIT=1', defines)
+        self.assertNotIn('control_interaction', headers)
+        self.assertNotIn('kit_controls', fallbacks)
+
+    def test_each_feature_builds_its_shared_units_and_stubs_its_calls(self):
+        defines, headers, fallbacks, _ = self.plan(['kit_controls'])
+        self.assertIn('-DOPXY_KIT_CONTROLS=1', defines)
+        self.assertNotIn('-DOPXY_MODEL_EDIT=1', defines)
+        # Its calls resolve to the stub in a selection without such a kit, as in a collection with one.
+        self.assertEqual(set(fallbacks['kit_controls'].values()), {'kit_absent'})
+        defines, headers, fallbacks, _ = self.plan(['model_edit'])
+        self.assertIn('-DOPXY_MODEL_EDIT=1', defines)
+        self.assertNotIn('kit_controls', fallbacks)
+        defines, headers, _, units = self.plan(['control_interaction'])
+        self.assertNotEqual(units['synth_controls'], self.plan([])[3]['synth_controls'])
+        self.assertIn('control_interaction', headers)
+        self.assertEqual(defines, self.plan([])[0])
+
+    def test_features_are_checked(self):
+        for bad in (['other'], ['kit_controls', 'kit_controls'], 'kit_controls'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Site features'):
+                site_features(self.catalog(bad))
+        self.assertEqual(site_features(self.catalog(['model_edit', 'kit_controls'])), ('kit_controls', 'model_edit'))
 
 
 class ReservedNumberTests(unittest.TestCase):

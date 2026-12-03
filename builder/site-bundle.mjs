@@ -86,7 +86,8 @@ export async function openBundle(bundle, keyBytes) {
   const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&
-    Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'l2'].includes(k)) &&
+    Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'l2', 'shared', 'definitions',
+      'serviceFallbacks'].includes(k)) &&
     payload.machines.length === bundle.listing.machines.length &&
     payload.machines.every((m, i) => plainObject(m) && ['id', 'name', 'kind', 'description', 'title']
       .every(k => m[k] === bundle.listing.machines[i][k])), 'Unsupported site bundle');
@@ -120,6 +121,37 @@ export function spliceBundle(kit, payload) {
       ['plans', 'left'].every(p => Object.keys(payload.l2[p] ?? {}).every(id => ids.has(id))) &&
       parts.every(p => Object.keys(payload.l2[p] ?? {}).every(k => !own(kit.l2[p], k))), 'Unsupported site bundle plans');
     spliced.l2 = Object.fromEntries(parts.map(p => [p, {...(kit.l2[p] ?? {}), ...(payload.l2[p] ?? {})}]));
+  }
+  // The SDK's additions for these machines, never changes to the site's: service units and arithmetic runtime members
+  // at their place in the link order (linked only with a selected machine using the service, or calling the
+  // member), the stock addresses they name and the fallbacks for those services' entry points.
+  if (payload.shared !== undefined) {
+    const objects = spliced.objects;
+    check(Array.isArray(payload.shared) && payload.shared.every((e, i) => plainObject(e) &&
+      Object.keys(e).sort().join() === 'at,object' && Number.isInteger(e.at) && e.at >= 0 &&
+      (i === 0 || e.at > payload.shared[i - 1].at) && plainObject(e.object) && e.object.owner === null &&
+      typeof e.object.name === 'string' && e.object.name.startsWith('sdk/') && e.object.extension === undefined &&
+      (typeof e.object.service === 'string' || e.object.runtime === true) &&
+      !objects.some(o => o.name === e.object.name)), 'Unsupported site bundle objects');
+    spliced.objects = [...objects];
+    for (const e of payload.shared) {
+      check(e.at <= spliced.objects.length, 'Unsupported site bundle objects');
+      spliced.objects.splice(e.at, 0, e.object);
+    }
+  }
+  if (payload.definitions !== undefined) {
+    check(plainObject(payload.definitions) && Object.entries(payload.definitions).every(([k, v]) =>
+      Number.isInteger(v) && !own(kit.definitions, k)), 'Unsupported site bundle definitions');
+    spliced.definitions = {...kit.definitions, ...payload.definitions};
+  }
+  if (payload.serviceFallbacks !== undefined) {
+    const had = kit.serviceFallbacks ?? {};
+    check(plainObject(payload.serviceFallbacks) && Object.entries(payload.serviceFallbacks).every(([service, entries]) =>
+      plainObject(entries) && Object.entries(entries).every(([k, v]) => typeof v === 'string' && !own(had[service], k))),
+      'Unsupported site bundle fallbacks');
+    spliced.serviceFallbacks = {...had};
+    for (const [service, entries] of Object.entries(payload.serviceFallbacks))
+      spliced.serviceFallbacks[service] = {...(had[service] ?? {}), ...entries};
   }
   return spliced;
 }

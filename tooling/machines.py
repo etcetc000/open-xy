@@ -908,6 +908,28 @@ def site_reserved(path=None):
     return check_reserved(config()['identities'], value.get('reserved', []))
 
 
+# SDK features a site may build its shared units for though none of its own machines asks (catalog/bundles.json
+# "features"): those an encrypted site bundle's machines use. Each is a declared opt-in whose calls resolve to the
+# link-time stub (kit_absent) in a selection without a machine using it, as they do in a collection with such a
+# machine: kit_controls (OPXY_KIT_CONTROLS, the drum-kit controls' calls in the shared drum units), model_edit
+# (OPXY_MODEL_EDIT, the shared drum editor's call into a kit's model editor) and control_interaction
+# (synth_controls with the last control touched captured). A site that declares none builds as before.
+SITE_FEATURES = ('control_interaction', 'kit_controls', 'model_edit')
+
+
+def site_features(path=None):
+    """The SDK features this site builds its shared units for (catalog/bundles.json "features"), () without any."""
+    path = Path(path or BUNDLE_CATALOG)
+    if not path.exists():
+        return ()
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and value.get('schema') == 1, 'Unsupported bundle catalog: ' + str(path))
+    features = value.get('features', [])
+    require(isinstance(features, list) and all(f in SITE_FEATURES for f in features) and
+            len(set(features)) == len(features), 'Site features must be distinct, among: ' + ', '.join(SITE_FEATURES))
+    return tuple(sorted(features))
+
+
 def with_reserved(fixed, reserved, names):
     """The fixed list ([(name, kind, identity)]) with the reserved numbers held too: by the machine among `names`
     (a layout's or the machines being numbered) whose reserved_name they give, else by a placeholder ('#' and the

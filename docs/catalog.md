@@ -137,18 +137,40 @@ python -m tooling.site_bundle seal --site <site>/kit.json --combined <combined>/
 
 `seal` refuses unless the site kit with the bundle spliced in is exactly the
 combined kit (only the record of which machines each package linked may
-differ): the SDK objects, hot-code plan, extensions and every site
-machine's entry, objects and on-chip loader plan must be the site's own. A
-selection with bundle machines therefore links as a native build
-(`sdk.py build`) of the combined collection does. The bundle's machines may use
-only what the site's collection already builds.
+differ). The bundle may only add: its machines, and what the SDK builds for
+them alone, which a selection links only with one of them selected: service
+units (each tagged with its service), arithmetic runtime members, the stock
+addresses those name and the fallbacks for their entry points. The SDK's shared
+units, hot-code plan, extensions and every site machine's entry, objects and
+on-chip loader plan must be the site's own. A selection with bundle machines
+therefore links as a native build (`sdk.py build`) of the combined collection
+does.
+
+### Site features
+
+A few SDK features are built into shared units for a whole collection as soon as
+one machine uses them. A site builds those units for its bundles' machines by
+declaring the features in `catalog/bundles.json` `"features"`:
+
+| Feature | Shared units |
+|---|---|
+| `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
+| `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
+| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
+
+Each is a declared opt-in: in a selection without a machine using it, its calls
+resolve to the link-time stub (`kit_absent`), exactly as in a collection with
+such a machine. With an empty list a site builds as before, byte for byte. With
+a feature on, every image the site builds changes once, in GUI paths only (the
+drum units' edit and key handling, the GUI tick, a synth's control turn); that
+cost is unmeasured.
 
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
 lists each bundle for the one site release it was made for (at most 16 per
 release):
 
 ```json
-{"schema": 1, "reserved": [], "bundles": [{"url": "bundles/extra-machines.json", "sha256": "<64 hex digits>", "release": "0.0.8"}]}
+{"schema": 1, "features": [], "reserved": [], "bundles": [{"url": "bundles/extra-machines.json", "sha256": "<64 hex digits>", "release": "0.0.8"}]}
 ```
 
 `sdk.py release --bundles <folder>` publishes each listed file at its `url`
@@ -201,7 +223,7 @@ A bundle is one JSON document, identified as `opxy-site-bundle/1`:
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters) and the key `salt` (base64) |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, and their notices |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, stock addresses, fallbacks) |
 
 The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
 the salt, and `opxy-site-bundle/1` as info. Every key except `iv` and

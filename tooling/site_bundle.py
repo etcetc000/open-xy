@@ -4,8 +4,12 @@ browser by a file the person owns, then selectable like the site's own machines 
 A bundle is made against ONE site kit (tooling/browser_kit.py), from a second kit exported the same way from the
 site's collection with the bundle's machines added after the site's (`combined`). It carries what the combined kit
 has beyond the site's: those machines' kit entries, their objects (and their 4 MiB layout units), their on-chip
-loader plans and verdicts, and their notices. Everything else (SDK objects, hot-code plan, extensions, profile)
-must already be the site's: seal() refuses a bundle whose splice into the site kit is not exactly the combined kit,
+loader plans and verdicts, and their notices; and what the SDK adds for them alone: service units and arithmetic
+runtime members a selection links only with such a machine, the stock addresses they name and the fallbacks for
+their entry points. Nothing of the site's may change (its SDK objects, hot-code plan, extensions, profile, its
+machines and theirs): the site builds its shared units for the bundle's SDK features (catalog/bundles.json
+"features", tooling/machines.py site_features) and reserves its machines' numbers. seal() refuses a bundle whose
+splice into the site kit is not exactly the combined kit,
 the record of which machines the package linked aside. The builder's splice (builder/site-bundle.mjs spliceBundle) is
 splice() here, so a selection with the bundle's machines links as a native build of the combined collection does.
 
@@ -50,7 +54,7 @@ LISTING_MACHINES = 64
 # Kit keys outside the site identity: the identity itself and the bundles the site lists.
 UNSIGNED_KEYS = ('site', 'bundles')
 # Kit keys a splice changes: everything else is the site's own.
-SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'l2', 'notices')
+SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
 # Kit keys the combined kit may differ in without the splice: the machines its own package linked
 # (check_browser_kit's reference selection), which a site kit keeps.
 IGNORED_KEYS = ('linked',)
@@ -269,6 +273,18 @@ def splice(site, payload):
         require('l2' in kit, 'The bundle carries on-chip loader plans; this site kit has none')
         kit['l2'] = {part: dict(kit['l2'].get(part, {}), **payload['l2'].get(part, {})) for part in ('plans', 'left', 'verdicts')}
     kit['notices'] = kit['notices'] + payload['notices']
+    # The SDK's own additions for these machines: service units and arithmetic runtime members, each at its place in
+    # the combined kit's link order (a selection links them only with a machine using the service, or calling the
+    # member), the stock addresses they name, and the fallbacks for those services' entry points.
+    for entry in payload.get('shared', []):
+        kit['objects'].insert(entry['at'], entry['object'])
+    if payload.get('definitions'):
+        kit['definitions'] = dict(kit['definitions'], **payload['definitions'])
+    if payload.get('serviceFallbacks'):
+        fallbacks = copy.deepcopy(kit.get('serviceFallbacks', {}))
+        for service, entries in payload['serviceFallbacks'].items():
+            fallbacks[service] = dict(fallbacks.get(service, {}), **entries)
+        kit['serviceFallbacks'] = fallbacks
     return kit
 
 
@@ -303,6 +319,22 @@ def carve(site, combined):
                  for part in ('plans', 'left', 'verdicts')}
         if any(extra.values()):
             payload['l2'] = extra
+    # Additions to the SDK's part, never changes: service units and runtime members the site kit lacks, stock
+    # addresses and fallbacks it does not name.
+    names = {o['name'] for o in site['objects']}
+    shared = [dict(at=i, object=o) for i, o in enumerate(combined['objects'])
+              if o.get('owner') is None and o['name'] not in names and (o.get('service') or o.get('runtime'))]
+    if shared:
+        payload['shared'] = shared
+    definitions = {k: v for k, v in combined.get('definitions', {}).items() if k not in site.get('definitions', {})}
+    if definitions:
+        payload['definitions'] = definitions
+    had = site.get('serviceFallbacks', {})
+    fallbacks = {service: {k: v for k, v in entries.items() if k not in had.get(service, {})}
+                 for service, entries in combined.get('serviceFallbacks', {}).items()}
+    fallbacks = {service: entries for service, entries in fallbacks.items() if entries}
+    if fallbacks:
+        payload['serviceFallbacks'] = fallbacks
     drop = lambda kit: {k: v for k, v in kit.items() if k not in UNSIGNED_KEYS + IGNORED_KEYS}
     wrong = differences(drop(splice(site, payload)), drop(combined))
     require(not wrong, "The combined kit is not the site kit with these machines added; it differs at " +
@@ -367,7 +399,7 @@ def release_bundles(version, path=None):
     if not path.exists():
         return []
     value = json.loads(path.read_text(encoding='utf-8'))
-    require(isinstance(value, dict) and value.get('schema') == 1 and set(value) <= {'schema', 'reserved', 'bundles'} and
+    require(isinstance(value, dict) and value.get('schema') == 1 and set(value) <= {'schema', 'features', 'reserved', 'bundles'} and
             isinstance(value.get('bundles', []), list), 'Unsupported bundle catalog: ' + str(path))
     for b in value.get('bundles', []):
         require(isinstance(b, dict) and set(b) == {'url', 'sha256', 'release'} and isinstance(b['url'], str) and

@@ -27,7 +27,7 @@ from .contributors import validate_source_boundary
 from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
-from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
+from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
 from .memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
 from .memory import summary as memory_label
@@ -148,7 +148,9 @@ def sdk_unit_defines(profile, machines):
     """The defines every SDK unit of a build compiles with (machines' own units take none of them): with
     HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects are built as the
     native build's are."""
-    defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(profile, service_users(machines)) else ()
+    # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
+    kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
+    defines = (KIT_CONTROLS_DEFINE,) if kit else ()
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
@@ -422,8 +424,9 @@ def finish_machine_object(data, m, step):
 
 
 def sdk_defines(machines):
-    """The SDK 1.25 define a build's machines ask for: none for a build without a modelEdit kit."""
-    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) else ()
+    """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
+    without a modelEdit kit."""
+    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
 
 
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
@@ -526,6 +529,13 @@ def includes(m=None):
     if m is not None:
         paths += [m.source(extra) for extra in m.includes]
     return paths
+
+
+def shared_headers(machines):
+    """The header-tied units and shared-unit forms a build's machines include (SHARED_HEADERS), and the last control
+    touched where its site declares it (site_features): synth_controls is then always built with it captured."""
+    return [h for h in SHARED_HEADERS if includes_header(machines, h) or
+            h == 'control_interaction' and 'control_interaction' in site_features()]
 
 
 def includes_header(machines, header):
@@ -907,7 +917,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')
     if 'track_stage' in services:
         fallbacks['mixer'] = {'sdk_mixer_begin': 'kit_absent'}
-    if 'kit_controls' in services:
+    # Also where the site declares them (site_features): its shared drum units then call them in every build.
+    if 'kit_controls' in services or 'kit_controls' in site_features():
         fallbacks['kit_controls'] = dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent')
     if 'device_identity' in services:
         # The global parameter receiver's next step after the device identity's
@@ -1261,7 +1272,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
-    sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
+    sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
                                active_services(profile, service_users(machines)), version, chosen_sources)
     sdk_asm = sdk_assembler_flags(defines)
 
@@ -1281,7 +1292,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     input_features = 'motion_runtime' in services
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
-                                     [h for h in SHARED_HEADERS if includes_header(machines, h)],
+                                     shared_headers(machines),
                                      services, version, chosen_sources, input_features=False)
 
     def build_plain_aux(step, obj):
@@ -1489,7 +1500,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     gcc = compiler_paths(compiler)
     services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
-                             [h for h in SHARED_HEADERS if includes_header(machines, h)], services, version,
+                             shared_headers(machines), services, version,
                              unit_sources(machines, profile))
     objects = {}
     for unit in ('l2_loader', 'l2_loader_hooks'):
