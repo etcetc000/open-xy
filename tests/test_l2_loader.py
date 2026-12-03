@@ -140,6 +140,50 @@ class Records(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_blob_over_64_kib(self):
+        # With l2_wide a blob may pass 64 KiB (32-bit record offsets): a 72 KiB code section whose last instruction
+        # calls out of the blob (a veneer), and a 48 KiB table after it. The patch, the table and its address records
+        # sit past 64 KiB; both builders make the same records, and the loader's writes land where the offsets say.
+        big = copy.deepcopy(FAKE)
+        size = 72 * 1024
+        big['plan']['code'] = [['m.o', '.text.a']]
+        big['plan']['tables'] = [['m.o', '.rodata.t', 0, 48 * 1024, 'tab']]
+        big['sections'] = [['m.o', '.text.a', 0x8d000000, size], ['m.o', '.rodata.t', 0x8d100000, 48 * 1024],
+                           ['m.o', '.data.vt', 0x8d200000, 8]]
+        call, out, far = 0x8d000000 + size - 8, 0x8d300000, 0x8d100000 + 0x100
+        big['relocations'] = {'m.o|.text.a': [[size - 6, 10, out], [size - 14, 6, far], [size - 10, 7, far]],
+                              'm.o|.data.vt': [[4, 18, 0x8d000000]]}
+        span = ((out - call) >> 1) & 0xffffff
+        big['halves'] = {call: 0xe300 | span >> 16, call + 2: span & 0xffff, 0x8d000000 + size - 14: far & 0xffff,
+                         0x8d000000 + size - 10: far >> 16}
+        big['words'] = {0x8d200004: 0x8d000000}
+        big['verdicts'] = {f'm.o|.text.a|{size - 14}': '', f'm.o|.text.a|{size - 10}': ''}
+        blob, reason = l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big), l2_loader.BLOB_LIMIT,
+                                          l2_hot.TABLE_LIMIT)
+        self.assertIsNone(reason)
+        self.assertGreater(blob['bytes'], 0x10000)
+        self.assertEqual(blob['veneers'], 1)
+        self.assertEqual([t['bytes'] for t in blob['tables']], [48 * 1024])
+        self.assertTrue(all(off > 0xffff for off, _h, _t in blob['addresses']))
+        self.assertTrue(all(off > 0xffff for off, _v in blob['patches']))
+        # Without l2_wide (the 64,512-byte arena) it has none.
+        self.assertIsNone(l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big),
+                                             l2_loader.ARENA_END - l2_loader.ARENA_START)[0])
+        at = l2_loader.WIDE_START
+        self.assertEqual(blob['segments'][0][2], 0)
+        image = l2_loader.apply([bytes(n) for _s, n, _o in blob['segments']], blob, at)
+        copy_at = at + blob['tables'][0]['offset'] + 0x100
+        self.assertEqual(struct.unpack_from('<H', image, size - 14)[0], copy_at & 0xffff)
+        self.assertEqual(struct.unpack_from('<H', image, size - 10)[0], copy_at >> 16)
+        js = FAKE_JS.replace('link, 0x08034c00 - 0x08025000)', f'link, {l2_loader.BLOB_LIMIT}, {l2_hot.TABLE_LIMIT})')
+        self.assertNotEqual(js, FAKE_JS)
+        data = json.dumps({**big, 'halves': {str(k): v for k, v in big['halves'].items()},
+                           'words': {str(k): v for k, v in big['words'].items()}})
+        run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
     def test_map(self):
         found = l2_loader.input_sections(MAP)
         self.assertEqual(found[('sdk/startup.o', '.text')], (0x8d0d0380, 0x40))
@@ -212,12 +256,19 @@ class Records(unittest.TestCase):
         shorts = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.short'))
         self.assertEqual(4 * longs + 2 * shorts, l2_loader.records_bytes(blobs))
         self.assertIn('.Lpat0, 2, .Ladr0\n', text)   # the record ends at its addresses (l2_loader.hpp Blob)
-        # A segment record is 8 bytes (l2_loader.hpp Segment: u32 source, u16 bytes, u16 offset).
-        self.assertIn('    .long 0x8d100000\n    .short 8, 64', text)
+        # Every record member is 32 bits (l2_loader.hpp): a segment 12 bytes, a patch 8, an address 12.
+        self.assertIn('    .long 0x8d100000, 8, 64', text)
+        self.assertNotIn('.short', text)
         self.assertEqual(l2_loader.records_bytes(blobs) -
-                         l2_loader.records_bytes([dict(b, segments=[]) for b in blobs]), 8 * 3)
+                         l2_loader.records_bytes([dict(b, segments=[]) for b in blobs]), 12 * 3)
+        self.assertEqual(l2_loader.records_bytes(blobs) -
+                         l2_loader.records_bytes([dict(b, patches=[]) for b in blobs]), 8 * 3)
+        self.assertEqual(l2_loader.records_bytes(blobs) -
+                         l2_loader.records_bytes([dict(b, addresses=[]) for b in blobs]), 12 * 2)
         header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
-        self.assertIn('struct Segment { u32 source; u16 bytes, offset; };', header)
+        self.assertIn('struct Segment { u32 source, bytes, offset; };', header)
+        self.assertIn('struct Patch { u32 offset, value; };', header)
+        self.assertIn('struct Address { u32 offset, high, target; };', header)
         self.assertIn('const u32 kRanges = 1;', header)
         self.assertIn('#ifdef OPXY_L2_WIDE' + chr(10) + '// The arena', header)
         self.assertIn('const u32 kRanges = 2;', header)
@@ -229,11 +280,13 @@ class Records(unittest.TestCase):
         self.assertEqual(l2_loader.records_data(blobs, 0x8d400000, True)[:20],
                          struct.pack('<5I', 2, l2_loader.ARENA_START, l2_loader.ARENA_END - l2_loader.ARENA_START,
                                      l2_loader.WIDE_START, l2_loader.WIDE_END - l2_loader.WIDE_START))
+        # A segment past 64 KiB has a record; one past the largest blob (l2_wide's range) has none.
+        self.assertIn('.long 0x8d000100, 70000, 0', l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 70000, 0)])]))
         with self.assertRaises(ValueError):
-            l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 0x10000, 0)])])
+            l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, l2_loader.BLOB_LIMIT + 32, 0)])])
         # bfin-elf-as reads `.align n` as n bytes: the records' words need 4.
         self.assertNotIn('.align 2', text)
-        self.assertEqual(text.count('.align 4'), 1 + len(blobs))
+        self.assertEqual(text.count('.align 4'), 1)
         # The empty table (the first link's) is the count and the arena.
         self.assertEqual(l2_loader.records_bytes([]), 4 + 8)
         self.assertIn(f'    .long {l2_loader.ARENA_START:#x}, {l2_loader.ARENA_END - l2_loader.ARENA_START}',
@@ -581,11 +634,15 @@ class Callees(unittest.TestCase):
 
     def test_the_switch_callee_is_copied_and_the_fixed_one_is_a_long_call(self):
         plan = self.found['callee']
-        switch = [t for t in plan['tables'] if t[4].endswith(':switch0')]
+        switch = [plan['tables'][k] for group in plan['switches'] for k in group]
         self.assertEqual(len(switch), 1)
         self.assertEqual(switch[0][3], 8 * 4)                 # eight cases
-        self.assertEqual(plan['switches'], [[switch[0][4]]])
-        self.assertEqual([t for _f, t in plan['loop_calls_out']], ['_native_count'])
+        # The switch's table is named by index in the plan's `switches`; the long call inside the loop is in the
+        # compile report only.
+        self.assertEqual(sorted(plan), ['cls', 'code', 'number', 'owner', 'slots', 'switches', 'tables', 'vtable'])
+        self.assertEqual(plan['switches'], [[plan['tables'].index(switch[0])]])
+        looped = l2_loader.loop_calls(self.program, self.machines)
+        self.assertEqual({k: [t for _f, t in v] for k, v in looped.items()}, {'callee': ['_native_count']})
 
     def test_a_call_out_of_a_fixed_object_is_still_refused(self):
         self.assertEqual([x['owner'] for x in self.left], ['outcall'])
@@ -598,9 +655,13 @@ class Callees(unittest.TestCase):
         self.assertIsNone(reason)
         return plan, blob
 
+    @staticmethod
+    def switch_label(plan):
+        return plan['tables'][plan['switches'][0][0]][4]
+
     def case_words(self, plan, blob, at):
         """The copied jump table's words for arena address `at`, and its DDR words, or None when it stayed in DDR."""
-        label = plan['switches'][0][0]
+        label = self.switch_label(plan)
         obj, name, value, size, _ = next(t for t in plan['tables'] if t[4] == label)
         ddr = self.link.section(obj, name)[0] + value
         segments = [self.link.image.read(start, n) for start, n, _off in blob['segments']]
@@ -612,7 +673,7 @@ class Callees(unittest.TestCase):
     def test_the_jump_table_names_the_copy_when_proven(self):
         from tooling import l2_escape
         plan, blob = self.blob(l2_escape.Code(self.text))
-        self.assertIn(plan['switches'][0][0], [t['name'] for t in blob['tables']])
+        self.assertIn(self.switch_label(plan), [t['name'] for t in blob['tables']])
         at = l2_loader.ARENA_START
         copied, ddr = self.case_words(plan, blob, at)
         runs = [(s, s + n, off) for s, n, off in blob['segments'][:len(blob['segments']) - len(blob['tables'])]]
@@ -625,8 +686,8 @@ class Callees(unittest.TestCase):
         code = l2_escape.Code(self.text)
         code.dispatch = type('NoDispatch', (dict,), {'setdefault': lambda self, k, v: v})()
         plan, blob = self.blob(code)
-        self.assertNotIn(plan['switches'][0][0], [t['name'] for t in blob['tables']])
-        kept = next(t for t in blob['tables_kept'] if t['name'] == plan['switches'][0][0])
+        self.assertNotIn(self.switch_label(plan), [t['name'] for t in blob['tables']])
+        kept = next(t for t in blob['tables_kept'] if t['name'] == self.switch_label(plan))
         self.assertIn('indirect jump', kept['reason'])
         copied, _ddr = self.case_words(plan, blob, l2_loader.ARENA_START)
         self.assertIsNone(copied)

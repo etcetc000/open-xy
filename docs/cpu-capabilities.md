@@ -766,7 +766,8 @@ works in the first range's 64 KB arena alone, as without `l2_wide`; a part witho
 loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
 
 What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it
-(`TABLE_CAP`), and a blob may take up to 64 KiB (its 16-bit offsets). Tables the address proof keeps in DDR stay there:
+(`TABLE_CAP`), and a blob may take up to the second range's 256 KiB (its records' offsets are 32-bit: 12 bytes a
+segment, 8 a patch, 12 an address record, 4 more each than 16-bit offsets took, with or without `l2_wide`). Tables the address proof keeps in DDR stay there:
 more space does not change that.
 
 When it loads and evicts: as `l2_loader` (above). The machines the project's tracks and sends select are loaded when
