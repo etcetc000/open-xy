@@ -68,13 +68,10 @@ def main(argv=None):
             env['OPXY_TEST_HOST_CXX'] = args.host_cxx
         if args.compiler and not native:
             raise ValueError('Compiler arguments require all native qualification inputs')
-        def run(label, command):
+        def run(label, command, timeout=3600):
             print(f'\n{label}', flush=True)
-            # A hang guard, not a budget: with every fixture the suite compiles and links
-            # whole collections and runs stock code on a simulator (about 31 minutes on the
-            # release host), so each step gets an hour.
             subprocess.run([str(x) for x in command], cwd=ROOT, env=env,
-                           check=True, timeout=3600)
+                           check=True, timeout=timeout)
 
         node_tests = sorted((ROOT / 'tests').glob('test_*.mjs'))
         if node_tests:
@@ -88,7 +85,11 @@ def main(argv=None):
                  '--toolchain', args.toolchain.resolve(), '--compiler', args.compiler.resolve()])
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
-        run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])])
+        # Native fixtures rebuild whole collections and include a simulator check
+        # that alone allows 90 minutes. Keep a finite guard for the complete suite
+        # without cutting off those checks at the public suite's one-hour limit.
+        run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', *(['--require-all'] if native else [])],
+            timeout=10800 if native else 3600)
         print('\nPASS: ' + ('native package verified; all fixture tests required.' if native else
                            'public source checks; private tests explicitly skipped.'))
         print('Host checks only: device timing, behavior and recovery are not covered.')
