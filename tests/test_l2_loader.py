@@ -460,8 +460,32 @@ class Loader(unittest.TestCase):
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue(result.stdout.startswith('ok'), result.stdout)
-                # With the second range every machine fits: loaded once, never evicted (the pressure cases run without).
-                self.assertIn('wide ok:' if defines else 're-adoption ok:', result.stdout)
+                # With the second range every machine fits: loaded once, never evicted (the pressure cases run without);
+                # refused, the same pressure stays in the first range.
+                self.assertIn('wide refused ok:' if defines else 're-adoption ok:', result.stdout)
+                if defines:
+                    self.assertIn('wide ok:', result.stdout)
+
+    def test_the_refused_case_catches_placement_that_ignores_the_refusal(self):
+        # The fixture's refused case fails against a loader whose placement takes the second range whatever
+        # wide_check decided (l2_loader.hpp usable made always true): the test would see that mistake.
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
+        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        honest = 'inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }'
+        self.assertIn(honest, source)
+        with tempfile.TemporaryDirectory(prefix='l2-loader-mutant-') as folder:
+            (Path(folder) / 'l2_loader.hpp').write_text(source.replace(
+                honest, 'inline bool usable(const State&, u32) { return true; }'), encoding='utf-8')
+            binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DOPXY_L2_WIDE=1', '-I' + folder,
+                       str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn('wide ok:', result.stdout)        # usable: the mutant behaves the same
+            self.assertNotIn('wide refused ok:', result.stdout)
+            self.assertRegex(result.stderr, 'second range|outside the arena')
 
 
 class Build(unittest.TestCase):

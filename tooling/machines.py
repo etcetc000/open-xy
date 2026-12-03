@@ -1053,12 +1053,17 @@ def assign_numbers(machines, layout=None, fixed=None):
 def read_collection(path=None, extra=(), extensions=()):
     """A collection file's entries, resolved: each machine's absolute folder
     ({"path": ...}) and each extension's ({"extension": ...}), relative to the
-    file. Machine folders in `extra` and extension folders in `extensions` follow."""
+    file. Machine folders in `extra` and extension folders in `extensions` follow.
+
+    A collection may also name a file a build capability reads (COLLECTION_INPUTS,
+    docs/cpu-capabilities.md): {"hot_code": "<plan>"}, relative to it, which the build
+    reads only with that capability on."""
     entries = []
     if path is not None:
         path = Path(path)
         value = json.loads(path.read_text(encoding='utf-8'))
-        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <= {'schema', 'machines', 'extensions'}
+        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <=
+                {'schema', 'machines', 'extensions', *COLLECTION_INPUTS}
                 and value['schema'] == 1 and isinstance(value['machines'], list) and
                 isinstance(value.get('extensions', []), list), 'Unsupported collection file: ' + str(path))
         for kind, key in (('machines', 'path'), ('extensions', 'extension')):
@@ -1066,8 +1071,18 @@ def read_collection(path=None, extra=(), extensions=()):
                 require(isinstance(entry, dict) and set(entry) == {'path'} and isinstance(entry['path'], str),
                         'Collection entries are {"path": ...}, the SDK\'s own extensions (extensions/cpu) included')
                 entries.append({key: str((path.parent / entry['path']).resolve())})
+        for key in COLLECTION_INPUTS:
+            if key in value:
+                require(isinstance(value[key], str) and (path.parent / value[key]).is_file(),
+                        f'A collection names its {key} file beside it: {value[key]}')
+                entries.append({key: str((path.parent / value[key]).resolve())})
     return (entries + [{'path': str(Path(folder).resolve())} for folder in extra] +
             [{'extension': str(Path(folder).resolve())} for folder in extensions])
+
+
+# Files a collection names for a build capability: the hot-code plan (tooling/hot_code.py,
+# docs/cpu-capabilities.md#hot_code).
+COLLECTION_INPUTS = ('hot_code',)
 
 
 def collection(entries=None, layout=None):

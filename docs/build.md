@@ -118,9 +118,9 @@ more from the stock application heap and may be unstable under heavy use
 build without it is unchanged. The package's `manifest.json` and `layout.json`
 record it as the builder does, so a later build with that `--layout` keeps it
 unless `--memory standard` says otherwise; its OS equals the builder's for the
-same selection, and `sdk.py profile benchmark` takes its profiling packages. It
-refuses heap voices: the builder keeps them in module memory with this option,
-but a native build does not make the units for that yet.
+same selection, heap voices included (they go to module memory with this option,
+[heap voices](api.md#memory-and-limits)), and `sdk.py profile benchmark` takes its
+profiling packages.
 
 `python sdk.py compile --machine <folder> --out <out>` then builds the module
 alone, without stock files, and prints each machine's memory use: a quick check
