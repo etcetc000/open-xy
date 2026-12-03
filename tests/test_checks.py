@@ -90,6 +90,7 @@ class ParallelSuiteTests(unittest.TestCase):
         'test_stdin.py': 'import subprocess, sys, unittest\nclass T(unittest.TestCase):\n'
                          '    def test_a(self):\n'
                          '        subprocess.run([sys.executable, "-c", "import sys; sys.stdin.read()"], timeout=20, check=True)\n',
+        'test_dies_at_import.py': 'import os\nos._exit(3)\n',
         'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
                         'class T(unittest.TestCase):\n    def test_a(self): pass\n',
         # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
@@ -125,6 +126,12 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertIn('test_crash.py: its worker process died', out)
         self.assertIn('FAILED: test_crash.py', out)
 
+    def test_a_module_ending_every_worker_at_import_stops_the_suite_once(self):
+        (ok, run, _skipped), out = self.suite('test_pass.py', 'test_dies_at_import.py')
+        self.assertFalse(ok)
+        self.assertEqual(run, 0)
+        self.assertIn('a worker process ended while importing the test modules', out)
+
     def test_tests_and_their_programs_read_an_empty_stdin(self):
         (ok, run, _skipped), out = self.suite('test_stdin.py')
         self.assertTrue(ok, out)
@@ -144,10 +151,14 @@ class ParallelSuiteTests(unittest.TestCase):
                                       'parallel_suite(sys.argv[1], 1)', temp], cwd=ROOT,
                                      env=dict(os.environ, OPXY_CHECKS_CHILD=str(child)),
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(suite.wait)
+            self.addCleanup(suite.kill)
             for _ in range(300):
                 if child.exists() and child.read_text():
                     break
                 time.sleep(0.1)
+            else:
+                self.fail('the running test did not start its program')
             pid = int(child.read_text())
             suite.send_signal(signal.SIGKILL)
             suite.wait()
@@ -174,7 +185,8 @@ class ParallelSuiteTests(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 60)
             self.assertFalse(ok)
             self.assertIn('test_hang.py: still running or not started when the suite stopped after 10s', out)
-            if os.name != 'nt' and child.exists():  # the hung test's own program was ended with its worker
+            if os.name != 'nt':  # the hung test's own program was ended with its worker
+                self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
                 pid = int(child.read_text())
                 for _ in range(50):
                     try:

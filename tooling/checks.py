@@ -178,6 +178,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
     jobs = max(1, min(jobs, len(names) or 1))
     began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
     lock, stop = threading.Lock(), threading.Event()
+    unfinished = [f'still running or not started when the suite stopped after {timeout}s']
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
 
     def record(result):
@@ -209,12 +210,13 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
             clean, name = False, None
             try:
                 if message(process) != 'ready':
-                    with lock:
-                        name = queue.pop() if queue and not stop.is_set() else None
-                    if name:
-                        record(failed_module(name, 'a worker process could not start'))
-                        name = None
-                    continue
+                    # It died importing the test modules (one exits or crashes at import): every worker would, so
+                    # the suite stops and says so once.
+                    if not stop.is_set():
+                        unfinished[0] = 'not run: a worker process ended while importing the test modules (run ' \
+                                        'with --jobs 1 to see which module ends it)'
+                        end_all()
+                    return
                 while True:
                     with lock:
                         name = queue.pop() if queue and not stop.is_set() else None
@@ -271,7 +273,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
         thread.join()
     for name in names:
         if name not in done:
-            done[name] = failed_module(name, f'still running or not started when the suite stopped after {timeout}s')
+            done[name] = failed_module(name, unfinished[0])
     print()
     results = list(done.values())
     failed = sorted((m for m in results if not m['ok']), key=lambda m: m['name'])
@@ -306,7 +308,7 @@ def main(argv=None):
     parser.add_argument('--host-cxx', default='g++')
     parser.add_argument('--jobs', type=jobs_value, default=default_jobs(),
                         help='processes for the Python checks, each running whole test modules (default: one per '
-                             'CPU; 1 runs them in one process, as unittest does)')
+                             f'CPU, at most {DEFAULT_JOBS}; 1 runs them in one process, as unittest does)')
     args = parser.parse_args(argv)
     try:
         if any(getattr(args, key) for key in FIXTURES):  # tools default to the fetched toolchain
@@ -353,5 +355,9 @@ if __name__ == '__main__':
         suite.add_argument('--require-all', action='store_true')
         suite.add_argument('--jobs', type=jobs_value, default=1)
         options = suite.parse_args(sys.argv[2:])
-        raise SystemExit(run_suite(options.require_all, options.jobs))
+        try:
+            raise SystemExit(run_suite(options.require_all, options.jobs))
+        except ValueError as error:
+            print(f'FAIL: {error}', file=sys.stderr)
+            raise SystemExit(1)
     raise SystemExit(main())
