@@ -259,7 +259,10 @@ builder says "This file does not unlock the pack." Text in the listing is
 printable: no control characters.
 
 A sealed ZIP can be imported with **Import machines ZIP**, which lists its
-machines locked. The site can also list sealed packs itself, in
+machines locked. Packs add up: each unlocked pack joins the ones already
+unlocked and an imported machine pack, as long as they come from the same
+release and name different machines. **Remove imported machines** removes them
+all. The site can also list sealed packs itself, in
 `catalog/packs.json`:
 
 ```json
@@ -277,10 +280,15 @@ kit whose list has no packs for its release is built exactly as before.
 stores the pack's 32-byte key (never the unlock file, its digest or the
 unlocked machines) in this browser's local storage, under the pack's salt and
 label. On the next visit it opens the pack with that key, without asking for the
-file, as it does a later pack sealed with the same salt and label. A kept key
-that no longer opens its pack is dropped, and the pack shows locked again.
-**Forget unlock**, listed for each kept pack under **Import machines ZIP**,
-removes the key and locks the pack's machines again. While a key is kept,
+file, as it does a later pack sealed with the same salt and label. Each kept
+key also names the pack it was kept from: if it no longer opens that pack, it
+is dropped and the pack shows locked again. Another pack under the same salt
+and label that the key does not open (one sealed to another file) shows locked
+and leaves the key. **Forget unlock**, listed for each kept pack under
+**Import machines ZIP**, removes the key and locks that pack's machines again;
+other unlocked packs stay. Keys kept for packs the page does not list (a pack
+the site no longer lists, or a ZIP imported on an earlier visit) are counted
+there too, with a button that forgets them. While a key is kept,
 anyone using this browser profile can build with the pack, without the unlock
 file. In an incognito window, or where the browser blocks storage, nothing is
 kept: drop the file again after each reload.

@@ -1810,10 +1810,15 @@ export async function unlockSealedPack(sealed, file) {
 
 // Unlocks kept in this browser: each sealed pack's 32-byte key (never the unlock file or the
 // unlocked pack), by its salt and label, so a pack its author seals again with the same salt
-// and label (for a new release) opens without the file. `storage` is localStorage or null; any
-// storage failure (an incognito window, blocked storage) only means the file is asked for again.
+// and label (for a new release) opens without the file. Each key also names the pack it was
+// kept from (sealedPackId), and only that pack failing with it drops it: another pack with the
+// same salt and label (a crafted ZIP, or one sealed to another file) never forgets it. `storage`
+// is localStorage or null; any storage failure (an incognito window, blocked storage) only
+// means the file is asked for again.
 export const SEALED_KEYS_STORAGE = 'open-xy-sealed-pack-keys';
 const sealedKeyId = sealed => sealed.unlock.salt + ' ' + sealed.unlock.label;
+// One sealed pack, whole: its listing, IV and payload.
+export const sealedPackId = async sealed => sha256(utf8.encode(canonical(sealed)));
 function storedKeys(storage) {
   try {
     const keys = JSON.parse(storage?.getItem(SEALED_KEYS_STORAGE) ?? '{}');
@@ -1828,8 +1833,9 @@ function storeKeys(storage, keys) {
     return true;
   } catch { return false; }
 }
-export function rememberSealedKey(storage, sealed, key) {
-  return storeKeys(storage, {...storedKeys(storage), [sealedKeyId(sealed)]:btoa(String.fromCharCode(...key))});
+export async function rememberSealedKey(storage, sealed, key) {
+  return storeKeys(storage, {...storedKeys(storage),
+    [sealedKeyId(sealed)]:{key:btoa(String.fromCharCode(...key)), pack:await sealedPackId(sealed)}});
 }
 export function hasSealedKey(storage, sealed) {
   return Object.hasOwn(storedKeys(storage), sealedKeyId(sealed));
@@ -1839,19 +1845,47 @@ export function forgetSealedKey(storage, sealed) {
   delete keys[sealedKeyId(sealed)];
   return storeKeys(storage, keys);
 }
-// The pack a kept key opens, or null: with no key kept, or one that no longer opens it, which
-// is then forgotten so the pack shows locked.
+// The unlocks this browser keeps for packs other than these (sealed listings): packs the site no
+// longer lists, or ZIPs imported on an earlier visit. Forgetting them keeps these packs' keys.
+export function otherSealedKeys(storage, packs) {
+  const listed = new Set(packs.map(sealedKeyId));
+  return Object.keys(storedKeys(storage)).filter(id => !listed.has(id)).length;
+}
+export function forgetOtherSealedKeys(storage, packs) {
+  const listed = new Set(packs.map(sealedKeyId));
+  return storeKeys(storage, Object.fromEntries(Object.entries(storedKeys(storage)).filter(([id]) => listed.has(id))));
+}
+// The pack a kept key opens, or null: with no key kept, or one that no longer opens it. A key
+// that fails the very pack it was kept from (damaged storage) is forgotten, so the pack shows
+// locked; one that fails another pack stays for the pack it opens.
 export async function reopenSealedPack(storage, sealed) {
   const kept = storedKeys(storage)[sealedKeyId(sealed)];
-  if (typeof kept !== 'string') return null;
+  if (kept === undefined) return null;
+  const valid = kept && typeof kept === 'object' && typeof kept.key === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(kept.key) &&
+    typeof kept.pack === 'string' && /^[a-f0-9]{64}$/.test(kept.pack);
   try {
-    const key = /^[A-Za-z0-9+/]{43}=$/.test(kept) ? decode64(kept) : null;
-    check(key, 'This file does not unlock the pack.');
-    return await openSealedPack(sealed, key);
+    check(valid, 'This file does not unlock the pack.');
+    return await openSealedPack(sealed, decode64(kept.key));
   } catch {
-    forgetSealedKey(storage, sealed);
+    if (!valid || kept.pack === await sealedPackId(sealed)) forgetSealedKey(storage, sealed);
     return null;
   }
+}
+
+// Machine packs imported together, as one (importMachinePack): each must come from the same
+// release and SDK revision, and their machines, objects and builds are joined in this order.
+export function combineMachinePacks(packs) {
+  check(Array.isArray(packs) && packs.length > 0, 'Invalid machine packs');
+  if (packs.length === 1) return packs[0];
+  const [first] = packs, same = ['format', 'version', 'sdk', 'profileSha256', 'definitions', 'fixed'];
+  check(packs.every(p => p && typeof p === 'object' && same.every(key => sameValue(p[key], first[key])) &&
+    validBuild(p.build) && Array.isArray(p.machines) && Array.isArray(p.objects) && typeof p.notices === 'string'),
+    'These machine packs target different Open-XY releases or SDK revisions. Ask their authors for matching packs.');
+  const union = key => [...new Set(packs.flatMap(p => p.build[key]))];
+  return {...Object.fromEntries(same.map(key => [key, first[key]])),
+    build:{services:union('services'), defines:union('defines'), headers:union('headers')},
+    machines:packs.flatMap(p => p.machines), objects:packs.flatMap(p => p.objects),
+    notices:packs.map(p => p.notices).join('\n\n')};
 }
 
 // The keys tooling.browser_kit.machine_entry writes for a custom machine of any kind;
