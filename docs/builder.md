@@ -243,8 +243,8 @@ keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
 `sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
 ([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
-selection, with profiling on or off, except that they refuse heap voices rather than keep them in
-module memory. A 4 MiB `layout.json` turns it on there too;
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
+`layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers

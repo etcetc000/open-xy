@@ -230,15 +230,9 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     extensions.check_coverage(profile, machines.extensions)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
+    # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
+    # builder's 4 MiB option links its units built for it (builder/core.mjs memoryKit).
     profile = memory_profile(profile, memory)
-    if memory == EXPANDED:
-        # Heap voices hold stock heap from boot, and this layout makes that heap smaller. The
-        # builder keeps them in module memory with a kit's units built for it (builder/core.mjs
-        # linkKit, memoryKit) and refuses a synth without them; this build makes no such units
-        # yet, so it refuses every heap synth with the builder's message.
-        heap = [m.name for m in machines if voice_heap.on_heap(m)]
-        require(not heap, f"{', '.join(heap)} keep their voices in the stock heap, which the experimental memory "
-                          'makes smaller: build with standard memory.')
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
@@ -1127,6 +1121,9 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     check_track_controls(machines)
 
     data_services = selected_services(profile, machines)
+    # The layout places each synth's voices (voice_heap.py): a heap synth's go to module memory
+    # with the experimental larger one, as the builder's units for it do (layout_objects).
+    memory = memory_of(profile, config())
     # The SDK units whose source a unit capability chooses (fast_helpers); none in most builds.
     chosen_sources = unit_sources(machines, profile)
 
@@ -1169,7 +1166,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             unit = next(u for u in m.native if u.name == step.removeprefix('native:'))
             assemble_unit(unit.path, obj)
             return check_native_object(execute([tools['objdump'], '-h', '-t', obj]), unit, f'{m.id}/native/{unit.name}.s')
-        return cxx(str(adapter_source(folder, m, step, sweep, data_services)), obj, m)
+        return cxx(str(adapter_source(folder, m, step, sweep, data_services, memory)), obj, m)
 
     for name, m, step in plan(machines, profile):
         obj = directory / name
@@ -1217,7 +1214,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   linked=[m.id for m in linked],
                   services=sorted(active_services(profile, service_users(linked))), device_operations=False,
                   hardware_tested=False, cpu_timing_measured=False)
-    if memory_of(profile, config()) == EXPANDED:
+    if memory == EXPANDED:
         report['module_memory'] = EXPANDED  # reserved_bytes names its size; 'memory' is each owner's share
     if runtime_members:
         report['runtime'] = runtime_members
@@ -1226,7 +1223,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         report['unit_sources'] = chosen_sources
     # Heap voices: the stock heap each heap synth of the collection reserves at boot, outside
     # the module, over the whole collection as the 1 MiB check counts them.
-    heap = {m.id: voice_heap.arena_bytes(m) for m in machines if voice_heap.on_heap(m)}
+    heap = {m.id: voice_heap.arena_bytes(m) for m in machines if voice_heap.on_heap(m, memory)}
     if heap:
         report['heap_voices'] = heap
     save_json(directory / 'compile-report.json', report)
