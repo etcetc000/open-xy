@@ -94,6 +94,13 @@ def combined_kit(site=None):
     return kit
 
 
+def site_kit_controls():
+    """The drum-kit controls' fallbacks every build has when this site declares the feature (catalog/bundles.json,
+    tooling/native.py service_fallbacks), else none."""
+    from tooling import native
+    return {'kit_controls': dict.fromkeys(native.KIT_CONTROLS_CALLS, 'kit_absent')} if 'kit_controls' in site_features() else {}
+
+
 def splice_cases():
     """The shared table of bundles both splices refuse (tests/fixtures/site_bundle_splices.json): the site kit, the
     payload, and each case's edits with its message; tests/test_site_bundle_link.mjs runs the same in the browser."""
@@ -325,11 +332,16 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Invalid bundle entry'):
                 site_bundle.release_bundles('0.0.8', self.catalog(dict(schema=1, bundles=[bad])))
 
-    def test_the_repository_reserves_nothing_and_lists_no_bundles(self):
-        self.assertEqual(json.loads((ROOT / 'catalog/bundles.json').read_text(encoding='utf-8')),
-                         dict(schema=1, features=[], reserved=[], bundles=[]))
-        self.assertEqual(site_reserved(), [])
-        self.assertEqual(site_features(), ())
+    def test_the_repository_builds_every_feature_reserves_numbers_and_lists_no_bundles(self):
+        # The site builds its shared units for its bundles' machines and holds their numbers; where a bundle is
+        # published is decided at release, so none is listed.
+        value = json.loads((ROOT / 'catalog/bundles.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(value), ['bundles', 'features', 'reserved', 'schema'])
+        self.assertEqual(site_features(), ('control_interaction', 'kit_controls', 'model_edit'))
+        reserved = site_reserved()
+        self.assertEqual(reserved, value['reserved'])
+        self.assertTrue(reserved)
+        self.assertEqual(value['bundles'], [])
 
     def test_a_kit_without_reservations_or_bundles_is_unchanged(self):
         kit = site_kit()
