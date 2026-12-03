@@ -552,7 +552,6 @@ class NativeLink(unittest.TestCase):
             self.assertEqual(native.layout_objects(Path(folder) / 'none2', tool_paths(TOOLS), TOOLS.parent, plain,
                                                    machines_, objects), {})
 
-
     def test_sdk_py_builds_the_4_mib_layout_with_the_builders_units(self):
         # sdk.py compile --memory expanded keeps a heap synth's voices in module memory, compiling its voice and
         # registration units exactly as a browser kit carries them for the builder's 4 MiB option
