@@ -24,11 +24,13 @@ export function referenceLink(ld, script, prefix, linked, objectDir) {
     .map(([key, value]) => `--defsym=${key}=0x${value.toString(16)}`);
   const args = ['-T', script, '-e', 'extensions_synth_exit', '-Map=' + prefix + '.map', '-o', prefix + '.elf', ...definitions,
     // A unit capability's other value links its own objects (core.mjs linkKit), kept apart by path;
-    // the selection's records object is the browser's own (core.mjs recordsObject), written beside.
+    // the selection's records object and the on-chip loader's are the browser's own (core.mjs recordsObject,
+    // l2RecordsObject), written beside.
     ...linked.objects.map(o => {
       if (!o.elf) return placed ? o.path ?? o.name : resolve(objectDir, o.path ?? o.name);
-      writeFileSync(prefix + '.records.o', o.elf);
-      return prefix + '.records.o';
+      const file = prefix + (o.name === 'sdk/l2_loader_records.o' ? '.l2-records.o' : '.records.o');
+      writeFileSync(file, o.elf);
+      return file;
     })];
   // The catalog can exceed Windows' command-line limit even with short output paths.
   const response = prefix + '.args';

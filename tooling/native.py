@@ -1496,15 +1496,17 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
-    a native build with it on compiles them ({object name: bytes}), and every served machine's plan and table
-    verdicts, from the package's own link and, for a machine the package does not link, from a link of that
-    machine alone. Returns (objects, {'plans', 'left', 'verdicts'})."""
+    a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
+    and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
+    that machine alone. With `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on
+    compiles in their place, under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {}
+    otherwise. Returns (objects, {'plans', 'left', 'verdicts'}, wide objects)."""
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
-    services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
+    services = (active_services(profile, service_users(machines)) - {l2_loader.WIDE_SERVICE}) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
                              shared_headers(machines), services, version,
                              unit_sources(machines, profile))
@@ -1534,7 +1536,17 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
-    return objects, dict(plans=plans, left=left, verdicts=verdicts)
+    wide_objects = {}
+    if wide:
+        # After every link above, which read the scratch folder's units: the wide unit is built where they were.
+        source = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services | {l2_loader.WIDE_SERVICE}, version, unit_sources(machines, profile))
+        obj = directory / 'sdk' / 'l2_loader.o'
+        build_sdk_unit(gcc, tools, source(obj.parent, 'l2_loader'), obj)
+        obj.write_bytes(normalize_object(read(obj)))
+        wide_objects['sdk/l2_loader.o'] = read(obj)
+        require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
+    return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
 
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
