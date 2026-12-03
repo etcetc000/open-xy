@@ -310,17 +310,16 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                                     service='l2_loader'))
             at += 1
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit
-    # carries the same stock calls (native.DEFINITIONS, the audio transport's included) and the
-    # boot ROM's routines (rom_float.definitions), whatever its collection links; a selection
-    # names only those its objects use.
+    # carries the same stock calls (native.DEFINITIONS, the audio transport's included), whatever
+    # its collection links; a collection with a romFloat machine also carries the boot ROM's
+    # routines (rom_float.definitions). A selection names only those its objects use.
     rom = rom_float.definitions(profile)
     stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS or key in rom}
     stock.update(native.TELEMETRY_DEFINITIONS)
     # The machines the native package links, whose selection reproduces it.
     linked = document(package / 'analysis/compile-report.json')['linked']
     # The release version, as the firmware's boot label shows it.
-    # The SDK revision's own sources (native.sdk_digest).
-    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package), sdk=native.sdk_digest(),
+    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package),
                profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,

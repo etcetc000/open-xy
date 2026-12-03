@@ -40,10 +40,9 @@ const FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
-  return {version:'0.0.2',sdk:'c'.repeat(64),profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
+  return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
 
-const SDK = 'c'.repeat(64);
 async function capsuleOf(name, owner, symbol, imports = []) {
   const bytes = elf(symbol, imports);
   return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
@@ -52,7 +51,7 @@ async function capsuleOf(name, owner, symbol, imports = []) {
 // (tooling/records.py).
 async function siteFixture() {
   const k = fixture();
-  Object.assign(k, {format:'opxy-browser-kit/1', sdk:SDK, profileSource:profileBytes.toString('base64'), notices:'SDK',
+  Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
     stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
   k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
     await capsuleOf('sdk/startup.o', null, 'start')];

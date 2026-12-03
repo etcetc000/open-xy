@@ -316,12 +316,6 @@ def sdk_sources():
     return {name: sha(read(child(ROOT, name))) for name in paths}
 
 
-def sdk_digest():
-    """One digest of sdk_sources: kits built from the same SDK revision share it, whatever machines they
-    hold."""
-    return sha(json.dumps(sorted(sdk_sources().items())).encode('utf-8'))
-
-
 def provenance(machines):
     """Every authored, SDK and compiler-profile input; private artifacts never enter.
     The collection is its machines, in order: their IDs and sources below."""

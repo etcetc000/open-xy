@@ -117,8 +117,8 @@ class GrayscaleTests(unittest.TestCase):
 
     def test_artwork_and_its_variant_hold_up_to_128_kib_on_every_path(self):
         # The native build, the machine's declaration and its browser preview bound a machine's artwork
-        # and its grayscale variant alike (tooling.svg_safety.ARTWORK_LIMIT; the builder's pack import
-        # and preview renderer use the same number).
+        # and its grayscale variant alike (tooling.svg_safety.ARTWORK_LIMIT; the builder's preview renderer
+        # uses the same number).
         from tooling.native import validate_panel
         from tooling.svg_safety import ARTWORK_LIMIT
         self.assertEqual(ARTWORK_LIMIT, 131072)
