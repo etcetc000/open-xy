@@ -79,8 +79,9 @@ def jobs_value(text):
 
 
 def end_tree(process):
-    """Ends a process and the processes it started: its process group on POSIX (a program a test puts in a session
-    of its own is outside it), its live process tree on Windows."""
+    """Ends a running module process and the processes it started: its process group on POSIX (a program a test puts
+    in a session of its own is outside it), its live process tree on Windows. Programs a module leaves behind after
+    its process exited are left, as the serial run leaves them."""
     if process.poll() is None:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True)
@@ -196,7 +197,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         with lock:
             stop.set()
             running = list(live)
-            ended.update(running)
+            ended.update(p for p in running if p.poll() is None)  # a process that already exited keeps its result
         for process in running:
             end_tree(process)
 

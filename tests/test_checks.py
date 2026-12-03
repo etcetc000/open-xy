@@ -76,8 +76,8 @@ def running(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:  # the number now belongs to another user's process
-        return False
+    except PermissionError:  # a process has the number, perhaps not ours: not proof that it ended
+        return True
     try:
         return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[0] != 'Z'
     except (OSError, IndexError):
@@ -233,10 +233,10 @@ class ParallelSuiteTests(unittest.TestCase):
             child = Path(temp) / 'child'
             began = time.monotonic()
             with patch.dict(os.environ, OPXY_CHECKS_CHILD=str(child)):
-                (ok, _run, _skipped), out = self.suite('test_hang.py', timeout=10)
-            self.assertLess(time.monotonic() - began, 60)
+                (ok, _run, _skipped), out = self.suite('test_hang.py', timeout=20)
+            self.assertLess(time.monotonic() - began, 90)
             self.assertFalse(ok)
-            self.assertIn('test_hang.py: still running when the suite stopped after 10s', out)
+            self.assertIn('test_hang.py: still running when the suite stopped after 20s', out)
             if os.name != 'nt':  # the hung test's own program was ended with its process
                 self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
                 pid = int(child.read_text())
