@@ -473,13 +473,19 @@ it, and the deprecated `idle` send hook, so a build refuses `idle` together with
 `fast_memory`.
 
 Off: every one of the 193 sites keeps stock's bytes, no fill record is added, the data
-symbols hold stock's addresses and `benchmark_moved` is not linked. Compared on whole builds
-with the SDK before the symbols existed, every object links to the same bytes except one
-function: a sample engine's render, which inlines `audio_bpm_x10` and reads the tempo through
-`stock_audio_tempo`. Knowing that the symbol is not the voice's stack, the compiler zeroes
-the voice's parameter block from one word higher (60 bytes, not 64); the skipped word is the
-tempo, which both builds store before it is read, so the output is the same, but the code
-is not byte for byte the same.
+symbols hold stock's addresses and `benchmark_moved` is not linked: an image with the CPU
+extension present and `fast_memory` off is byte for byte one without the extension
+(`tests/off_path_code.py`).
+
+The data symbols are how the SDK reads this stock data in every build, with or without the
+capability. Introducing them changed one function against the SDK before them, once and for
+all builds: a sample engine's render, which inlines `audio_bpm_x10` and now reads the tempo
+through `stock_audio_tempo`. Knowing that the symbol is not the voice's stack, the compiler
+zeroes the voice's parameter block from one word higher (60 bytes, not 64). The audio is
+bit-identical: the skipped word is the tempo the block holds, and on every path both versions
+store it before anything reads it (the computed BPM in range, 0 out of range), so every
+register and memory word is equal from that store on. Shown by reading the linked code, not
+by running it. Every other object links to the same bytes as before.
 
 The space: L1 data bank B from `119059a8` to `11908000` (9,816 bytes) is free in stock OS
 1.2.1: no loader record writes it and no stock instruction or data word forms an address in
