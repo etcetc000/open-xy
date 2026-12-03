@@ -1,4 +1,5 @@
 #include <player_handoffs.hpp>
+#include <player_lifetimes.hpp>
 #include <cstdio>
 #include <cstdlib>
 #define require(x) do { if (!(x)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)
@@ -8,7 +9,7 @@ using namespace opxy::platform;
 struct Endpoints {
     u32 epoch = 1, attacks = 0, releases = 0, velocity = 0;
     bool accept = true, sounding = false;
-    u32 generation(u32 track) const { require(track == 7); return epoch; }
+    u32 generation(u32 track) const { return track == 7 ? epoch : 0; }
     bool attack(u32, u32 pitch, u32 vel) {
         require(pitch == 60);
         if (!accept) return false;
@@ -104,4 +105,28 @@ int main() {
     require(ports.sounding);
     routing.close(ports, 3, second);
     require(!ports.sounding);
+    PlayerLifetimes lives;
+    u32 active = (1u<<0) | (1u<<7);
+    auto live = [&](u32 t){ return (active & (1u<<t)) != 0; };
+    require(lives.changes(live) == active && !lives.changes(live));
+    auto lost=routing.open(ports,0,7,60,101);
+    auto kept=routing.open(ports,1,7,60,80);
+    lives.constructed(0); // same slot and same player type
+    const u32 changed=lives.changes(live);
+    require(changed==1 && !lives.changes(live));
+    routing.retire(ports,changed);
+    require(ports.sounding);
+    routing.close(ports,1,kept);
+    require(!ports.sounding);
+    routing.close(ports,0,lost);
+    auto old_pair=routing.open(ports,0,7,60,96);
+    active=0;
+    ports.sounding=false; // stock reset both slots
+    routing.retire(ports,lives.changes(live));
+    auto new_pair=routing.open(ports,0,7,60,84);
+    routing.close(ports,0,old_pair);
+    require(ports.sounding);
+    routing.close(ports,0,new_pair);
+    require(!ports.sounding);
+
 }

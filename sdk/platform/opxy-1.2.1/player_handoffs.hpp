@@ -109,5 +109,16 @@ public:
         for (u8 i = 0; i < slots; ++i)
             if (gates[source][i].active) close(ports, source, {gates[source][i].serial, static_cast<u8>(source), i});
     }
+    // On the sequencer, discard every incoming gate to a retired receiver
+    // before relinquishing any sender. Rebuilding several slots together must
+    // never deliver an old release to a replacement. Stock silences the retired
+    // receivers themselves. A forced reset may retain the same generation.
+    template<class Endpoints> void retire(Endpoints& ports, u32 changed) {
+        for (u32 track=0; track<tracks; ++track)
+            if (changed & (1u<<track)) forget_receiver(track, ports.generation(track));
+        for (u32 track=0; track<tracks; ++track)
+            if (changed & (1u<<track)) clear_sender(ports, track);
+    }
+
 };
 }}
