@@ -41,6 +41,15 @@ PROTECTED = (
 PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup', 'move')
 
 
+def reviewed_protected_edit(patch):
+    """A fixed-byte edit reviewed inside protected code: one of the l2_loader capability's moves of stock's
+    debug-log ring (tooling/l2_loader.py RING_SITES, check_profile: each changes only the immediate of
+    `R0/R1 = imm32`, from the ring's start to its new home), and only as that capability's build edit."""
+    from .l2_loader import RING_SITES, SERVICE
+    return (patch.get('kind') == 'limit' and patch.get('service') == SERVICE and patch.get('build') is True and
+            int(patch['address'], 16) in RING_SITES and patch.get('length') == 8)
+
+
 def check_patch_boundaries(profile, count):
     """Well-formed, non-overlapping edits; hooks are the only kind whose bytes the build computes."""
     from .startup_label import allowed as startup_label_allowed
@@ -92,9 +101,9 @@ def check_patch_boundaries(profile, count):
         # A data move may change the immediate of exactly the audited sites listed in data_moves.PROTECTED_SITES
         # (data_moves.check_profile verifies that only the immediate changes, by the block's delta).
         from .data_moves import PROTECTED_SITES
-        require(kind in ('hook', 'startup') or (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
-                not any(start < hi and lo < end for lo, hi in PROTECTED),
-                'Protected code/data edit')
+        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch) or
+                (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
+                not any(start < hi and lo < end for lo, hi in PROTECTED), 'Protected code/data edit')
         positions = set(range(start, end))
         require(not occupied.intersection(positions), 'Overlapping instruction edits')
         occupied.update(positions)

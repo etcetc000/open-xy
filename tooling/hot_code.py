@@ -697,10 +697,11 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(),
     return bytes(image), report
 
 
-def verify(before, after, stock_raw, rep, facts, pinned=None):
+def verify(before, after, stock_raw, rep, facts, pinned=None, claims=()):
     """Check of place()'s output: every byte that differs between the linked image and the overlaid one is
     accounted for, each written structure decodes to what it must, the slot holds nothing else (zero), and
-    the report's regions are the pinned plan's. It shares the decoder with place (a misclassified instruction
+    the report's regions are the pinned plan's, and the moved Drumline overlaps none of the `claims` (the free-tail
+    ranges other capabilities keep, as place was given them). It shares the decoder with place (a misclassified instruction
     fools both) and does not re-run analyse's reference scan. Returns a summary."""
     lo_slot, hi_slot = facts.slot
     B, A, S = hc.View(before, ldr), hc.View(after, ldr), hc.View(stock_raw, ldr)
@@ -716,6 +717,8 @@ def verify(before, after, stock_raw, rep, facts, pinned=None):
     require(new['target'] == home and new['count'] == facts.home_bytes and not new['fill'], 'hot_code verify: home record')
     require(int(rep['drumline']['module_end'], 16) <= home and home + facts.home_bytes <= facts.module[1],
             'hot_code verify: home outside the free tail')
+    for lo, hi in claims:
+        require(not (lo < home + facts.home_bytes and home < hi), 'hot_code verify: home overlaps a claim at %#x' % lo)
     for b, c in zip(bb[1:-1], ab[1:-2]):
         if b['fill']:
             continue
@@ -931,7 +934,7 @@ def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
     image, report = place(linked, stock_raw, symbols, functions, pinned, facts, map_objects(Path(elf).with_suffix('.map')),
                           applied_edits(view, patch_profile), claims)
-    checked = verify(linked, image, stock_raw, report, facts, pinned)
+    checked = verify(linked, image, stock_raw, report, facts, pinned, claims)
     record = dict(format='opxy-hot-code-record/1', plan_sha256=hashlib.sha256(Path(plan_path).read_bytes()).hexdigest(),
                   pinned=pinned, pins=pins, report=report, verification=checked)
     return image, record

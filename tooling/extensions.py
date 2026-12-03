@@ -92,7 +92,9 @@ def capabilities():
     for every machine (idle: the voice and effect adapters) says so with `"adapters": true`:
     a browser kit, whose objects serve every selection, refuses it (adapter_capabilities).
     A step capability (`"step": true`, hot_code) has no edit either: its setting, 0 (off, the
-    default) or 1, runs a step of the SDK's own on the built image (step_capabilities)."""
+    default) or 1, runs a step of the SDK's own on the built image (step_capabilities). A switch (`"switch":
+    true`, l2_loader) is a hook build capability with a setting, 0 (off, the default) or 1: its edits and units are
+    the build's only at 1, so an extension may carry it switched off (switch_capabilities, active_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
@@ -123,10 +125,24 @@ def capabilities():
                     all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
                     'Invalid build capability: ' + name)
             continue
+        if capability.get('switch') is not None:
+            # A switch: hooks and build-marked fixed bytes, as below, applied only at its setting 1.
+            spec = capability.get('setting')
+            require(capability.get('build') is True and capability.get('switch') is True and
+                    set(capability) == {'build', 'switch', 'setting'} and edits and
+                    all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
+                        'choices' not in p and 'setting' not in p for p in edits) and
+                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
+                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
+                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
+                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
+                    'Invalid build capability: ' + name)
+            continue
         if capability.get('build') is not None:
-            # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own
-            # record that the edit is a build capability's); no setting.
-            require(capability in ({'build': True}, {'build': True, 'adapters': True}) and edits and
+            # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own record
+            # that the edit is a build capability's); no setting.
+            require(capability in ({'build': True}, {'build': True, 'adapters': True})
+                    and edits and
                     all((p['kind'] in ('hook', 'move') or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
                     'Invalid build capability: ' + name)
@@ -174,6 +190,17 @@ def step_capabilities():
     """The registry's build capabilities whose work is a step of the SDK's own after the link (`"step":
     true`, hot_code): set to 1, tooling/native.py runs it; a browser kit cannot (tooling/browser_kit.py)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('step'))
+
+
+def switch_capabilities():
+    """The registry's switches (`"switch": true`, l2_loader): hook build capabilities on only at setting 1."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('switch'))
+
+
+def active_capabilities(extension):
+    """The capabilities an extension turns on: those it declares, a switch only at its setting 1."""
+    switches = switch_capabilities()
+    return tuple(c for c in extension.capabilities if c not in switches or extension.settings.get(c, 0) == 1)
 
 
 def unit_capabilities():

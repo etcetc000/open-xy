@@ -515,6 +515,21 @@ def smoother_plan(stock):
                          'stock_sha256': hashlib.sha256(view.read(SMOOTHER, end - SMOOTHER)).hexdigest()}]}
 
 
+# A routine of stock's audio loop (8d50f144..8d50f1ca, once a block) whose code names fast_memory's engine block at
+# six sites: a region of it holds six of the capability's moves.
+MOVE_REGION = (0x8d50f144, 0x8d50f1ca)
+
+
+def move_plan(stock):
+    """smoother_plan with a second region, MOVE_REGION, made here from the stock OS."""
+    plan = smoother_plan(stock)
+    view = l1_decode.View(stock, ldr)
+    entry, end = MOVE_REGION
+    plan['regions'].append({'entry': hex(entry), 'end': hex(end), 'subs': [],
+                            'stock_sha256': hashlib.sha256(view.read(entry, end - entry)).hexdigest()})
+    return plan
+
+
 @unittest.skipUnless(toolchain() and stock_os(), 'needs the pinned Blackfin tools (OPXY_TEST_COMPILER) and the '
                                                  'stock OS (OPXY_TEST_STOCK_OS)')
 class Build(unittest.TestCase):
@@ -618,9 +633,11 @@ class Build(unittest.TestCase):
     def test_with_fast_memory_each_alone_and_together(self):
         # fast_memory's data moves and hot_code's step meet in the stock image (the step pins its regions to the
         # build's edits, moves included, and adds its record beside the moves' fills). Each alone, both together,
-        # and hot_code off beside fast_memory, which leaves fast_memory's image byte for byte.
+        # and hot_code off beside fast_memory, which leaves fast_memory's image byte for byte. The plan's second region
+        # holds six move sites: with fast_memory the step takes them as the build's fixed bytes and the clone keeps
+        # the moved addresses; without it the same region is stock's.
         from tooling import data_moves
-        plan = smoother_plan(stock_os().read_bytes())
+        plan = move_plan(stock_os().read_bytes())
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
                     pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], {'hot_code': 0}),
@@ -643,11 +660,106 @@ class Build(unittest.TestCase):
         for package in (hot, both):
             record = json.loads((package / 'analysis/hot-code.json').read_text(encoding='utf-8'))
             self.assertEqual(record['verification']['checks'], 'all passed')
-            self.assertEqual(record['verification']['regions'], 1)
+            self.assertEqual(record['verification']['regions'], 2)
+            sites = [p for p in moves if MOVE_REGION[0] <= int(p['address'], 16) < MOVE_REGION[1]]
+            self.assertEqual(len(sites), 6)
+            absorbed = [a for a in record['pinned']['regions'][1]['absorbed'] if a['kind'] == 'move']
+            self.assertEqual(sorted(int(a['at'], 16) for a in absorbed),
+                             sorted(int(p['address'], 16) for p in sites) if package is both else [])
+            # The clone in L1 holds each site's instruction as the build left it: moved with fast_memory.
+            clone = int(record['report']['regions'][1]['clone'], 16)
+            view = l1_decode.View((package / 'candidate/os.ldr').read_bytes(), ldr)
+            for p in sites:
+                at = clone + int(p['address'], 16) - MOVE_REGION[0]
+                self.assertEqual(view.read(at, 8).hex(), p['after' if package is both else 'before'], hex(at))
         # Together, the step places the regions where it places them alone.
         alone, together = (json.loads((p / 'analysis/hot-code.json').read_text(encoding='utf-8'))['report']
                            for p in (hot, both))
         self.assertEqual(together['regions'], alone['regions'])
+
+    def test_with_the_on_chip_loader_fast_memory_each_alone_and_together(self):
+        # fast_memory and l2_loader share no stock site and no memory: the moves are in stock's audio code and its
+        # blocks go to L1 data bank B; the loader's edits are its ring sites and hooks, its ring goes to the module
+        # reservation's top and its arena is on-chip L2. They meet in one data symbol: the loader reads stock's voice
+        # wrappers (stock_voice_wrappers), which are in fast_memory's engine block, so with both the loader reads them
+        # where the move puts them. Each alone, both, and the loader at 0 beside fast_memory (fast_memory's image).
+        from tooling import data_moves, l2_loader
+        profile = config()
+        moves = data_moves.edits(profile)
+        loader_edits = [p for p in profile['patches'] if p.get('service') in (l2_loader.SERVICE, l2_loader.WIDE_SERVICE)]
+        spans = lambda edits: {a for p in edits for a in range(int(p['address'], 16), int(p['address'], 16) + p['length'])}
+        self.assertTrue(loader_edits)
+        self.assertFalse(spans(moves) & spans(loader_edits))
+        bank_b = [(b.to, b.to + b.end - b.start) for b in data_moves.enabled(profile)]
+        theirs = [*l2_loader.arena(True), (l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)]
+        self.assertFalse([(a, b) for a in bank_b for b in theirs if a[0] < b[1] and b[0] < a[1]])
+        caps = ['load_governor', 'fast_memory', 'l2_loader']
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
+                    pool.submit(self.build, caps, {'l2_loader': 0}),
+                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
+                    pool.submit(self.build, caps, {'l2_loader': 1})]
+            moved, moved_off, loader, both = (job.result() for job in jobs)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((moved_off / name).read_bytes(), (moved / name).read_bytes(), name)
+        report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+        self.assertNotIn('l2_loader', report(moved_off))
+        self.assertEqual(sorted(b['owner'] for b in report(both)['l2_loader']['blobs']),
+                         sorted(b['owner'] for b in report(loader)['l2_loader']['blobs']))
+        self.assertTrue(report(both)['l2_loader']['blobs'])
+        fills = data_moves.fill_records(profile)
+        wrappers = data_moves.SYMBOLS['stock_voice_wrappers']
+        for package, with_moves in ((moved, True), (loader, False), (both, True)):
+            image = (package / 'candidate/os.ldr').read_bytes()
+            view = l1_decode.View(image, ldr)
+            with self.subTest(package=package.parent.name):
+                self.assertEqual([view.read(int(p['address'], 16), 8).hex() for p in moves],
+                                 [p['after' if with_moves else 'before'] for p in moves])
+                self.assertEqual([(r['target'], r['count']) for r in ldr(image) if r['fill'] and
+                                  (r['target'], r['count']) in fills], fills if with_moves else [])
+                _data, _sections, symbols = off_path_code.read_elf(package / 'analysis/module.elf')
+                value = {s['name']: s['value'] for s in symbols}.get('stock_voice_wrappers')
+                if package is not moved:   # only the loader names it
+                    self.assertEqual(value, data_moves.ENGINE_STATE.moved(wrappers) if with_moves else wrappers)
+
+
+    def test_with_the_on_chip_loader_each_works_alone_and_together(self):
+        # hot_code and l2_loader share no profile site; they share the module's link (the loader's records are
+        # finalized from the placed link and linked again with its script) and the reservation's free tail
+        # (Drumline's home goes below the loader's moved log ring, the ring is its free-tail claim, native.TAIL_CLAIMS). Each alone, both on,
+        # both off: every build passes sdk.py build's own verification, and both off is the image without either.
+        from tooling import l2_loader
+        plan = smoother_plan(stock_os().read_bytes())
+        caps = ['load_governor', 'hot_code', 'l2_loader']
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            jobs = [pool.submit(self.build, ['load_governor']),
+                    pool.submit(self.build, caps, {'hot_code': 0, 'l2_loader': 0}),
+                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 1}, plan),
+                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
+                    pool.submit(self.build, caps, {'hot_code': 1, 'l2_loader': 1}, plan)]
+            without, off, hot, loader, both = (job.result() for job in jobs)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((off / name).read_bytes(), (without / name).read_bytes(), name)
+        report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+        record = lambda out: json.loads((out / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        home = lambda out: int(record(out)['report']['drumline']['moved_to'], 16)
+        facts = hot_code.Facts(config())
+        # hot_code alone: Drumline at the reservation's top; the loader alone: blobs, no placement, no step.
+        self.assertTrue(facts.module[1] - 32 < home(hot) + facts.home_bytes <= facts.module[1])
+        self.assertGreater(home(hot), l2_loader.RING_HOME)
+        self.assertNotIn('l2_loader', report(hot))
+        self.assertTrue(report(loader)['l2_loader']['blobs'])
+        self.assertNotIn('code_placement', report(loader))
+        self.assertFalse((loader / 'analysis/hot-code.json').exists())
+        # Both: the step verified, Drumline below the moved ring, the placement and the loader's blobs in one image.
+        self.assertEqual(record(both)['verification']['checks'], 'all passed')
+        self.assertLessEqual(home(both) + facts.home_bytes, l2_loader.RING_HOME)
+        self.assertGreaterEqual(home(both), int(record(both)['report']['drumline']['module_end'], 16))
+        self.assertGreater(report(both)['code_placement']['sections'], 0)
+        self.assertEqual(sorted(b['owner'] for b in report(both)['l2_loader']['blobs']),
+                         sorted(b['owner'] for b in report(loader)['l2_loader']['blobs']))
+        image = l1_decode.View((both / 'candidate/os.ldr').read_bytes(), ldr)
+        self.assertEqual(image.read(SMOOTHER, 8), l1_decode.jump_absolute(int(record(both)['report']['regions'][0]['clone'], 16)))
 
 
 if __name__ == '__main__':

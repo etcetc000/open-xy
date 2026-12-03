@@ -158,6 +158,8 @@ SYMBOLS = {
     'stock_audio_tempo': 0x84c69824,
     'stock_fx1_bus': 0x84caa140,
     'stock_fx2_bus': 0x84caa340,
+    # The l2_loader capability's read of stock's voice wrappers (sdk/platform/opxy-1.2.1/l2_loader.cpp).
+    'stock_voice_wrappers': 0x84c69838,
 }
 
 

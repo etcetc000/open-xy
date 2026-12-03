@@ -839,7 +839,7 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
   return [image, report];
 }
 
-export function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
+export function verify(before, after, stockRaw, rep, facts, pinned, readLdr, claims = []) {
   const [loSlot, hiSlot] = facts.slot;
   const B = new View(before, readLdr), A = new View(after, readLdr), S = new View(stockRaw, readLdr);
   const bread = B.read.bind(B), aread = A.read.bind(A);
@@ -852,6 +852,7 @@ export function verify(before, after, stockRaw, rep, facts, pinned, readLdr) {
   const home = h(rep.drumline.moved_to), added = ab.at(-2);
   require(added.target === home && added.count === facts.home_bytes && !added.fill, 'verify: home record');
   require(h(rep.drumline.module_end) <= home && home + facts.home_bytes <= facts.module[1], 'verify: home outside the free tail');
+  for (const [lo, hi] of claims) require(!(lo < home + facts.home_bytes && home < hi), 'verify: home overlaps a claim at ' + hex(lo));
   const entryJumps = Object.keys(rep.entry_jumps).map(h), directs = rep.direct_calls.map(d => h(d.at));
   const loads = rep.drumline.module_loads.map(h);
   bb.slice(1, -1).forEach((b, i) => {
@@ -1047,6 +1048,6 @@ export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, s
   const edits = patches.filter(p => EDIT_KINDS.includes(p.kind) && p.after !== p.before &&
     toHex(view.read(h(p.address), p.length)) === p.after).map(p => h(p.address)).sort((a, b) => a - b);
   const [image, report] = place(linked, stockRaw, symbols, functions, pinned, facts, edits, ldr, sha, claims);
-  const checked = verify(linked, image, stockRaw, report, facts, pinned, ldr.readLdr);
+  const checked = verify(linked, image, stockRaw, report, facts, pinned, ldr.readLdr, claims);
   return {image, record: {format: 'opxy-hot-code-record/1', pinned, pins, report, verification: checked}};
 }
