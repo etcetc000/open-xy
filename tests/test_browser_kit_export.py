@@ -297,7 +297,7 @@ class BrowserKitExport(unittest.TestCase):
 
         # The on-chip loader at 1 (a switch, kit.l2): the builder finalizes the same blobs and records from the
         # kit's plans and its own link, so the OS is sdk.py build's with cpu at that setting.
-        self.assertEqual(kit['switches'], ['l2_loader'])
+        self.assertEqual(kit['switches'], ['l2_loader', 'l2_wide'])
         self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
         self.assertEqual(sorted(o['name'] for o in kit['objects'] if o.get('service') == 'l2_loader'),
                          ['sdk/l2_loader.o', 'sdk/l2_loader_hooks.o'])
