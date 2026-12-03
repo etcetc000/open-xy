@@ -163,7 +163,7 @@ export function artworkForGraphics(artwork, graphics = 'colorful') {
 }
 
 export function validateGrayscaleArtwork(original, variant, bindings = null) {
-  check(typeof variant === 'string' && variant.length > 0 && new TextEncoder().encode(variant).length <= 65536,
+  check(typeof variant === 'string' && variant.length > 0 && new TextEncoder().encode(variant).length <= 131072,
     'Invalid grayscale artwork size');
   check(artworkForGraphics(variant, 'grayscale') === variant, 'Developer grayscale artwork contains color');
   const collect = source => {

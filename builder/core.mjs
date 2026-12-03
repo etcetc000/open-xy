@@ -1056,8 +1056,11 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? []).map(kind => ({kind})))]);
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
-  check(!services.has('sample_studio') || services.has('samples'),
-    'Sample Studio needs a sample engine or Drumline page 2 in the build.');
+  if (services.has('sample_studio') && !services.has('samples')) {
+    const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');
+    error.needsSamples = true;  // a selection refused by design (tools/check_browser_kit.mjs expects it)
+    throw error;
+  }
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES).
   const units = unitSettings(kit, [...extensions], settings);
@@ -1798,8 +1801,10 @@ const codePoint = n => n <= 0x10ffff ? String.fromCodePoint(n) : '\\';
 const xmlValue = value => value.replace(/&#x([0-9a-f]+);/gi, (_, n) => codePoint(parseInt(n, 16)))
   .replace(/&#(\d+);/g, (_, n) => codePoint(Number(n)))
   .replace(/&(lt|gt|quot|apos|amp);/g, (_, n) => ({lt:'<', gt:'>', quot:'"', apos:"'", amp:'&'})[n]);
+// A machine's artwork and grayscale variant, as every path bounds them (tooling.svg_safety.ARTWORK_LIMIT).
+const ARTWORK_LIMIT = 128 * 1024;
 function safeArtwork(text) {
-  if (typeof text !== 'string' || text.length > 65536) return false;
+  if (typeof text !== 'string' || text.length > ARTWORK_LIMIT) return false;
   const tokens = /<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([A-Za-z][\w:.-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\/?>|[^<]+/y;
   const attributes = /\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/g;
   let at = 0, token;
@@ -1972,8 +1977,11 @@ const DEFINE_ORDER = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1', '-DOPXY_MA
 const VARIANT_DEFINES = ['-DOPXY_KIT_CONTROLS=1', '-DOPXY_MODEL_EDIT=1'];
 const NO_VARIANTS = {services:[], defines:[], headers:[]};
 // What a site kit's variants may add besides those defines (tooling.native.VARIANT_SERVICES and
-// HEADER_SHAPES): services whose units they carry, and headers that reshape their units.
-const VARIANT_SERVICES = ['amp_envelope', 'kit_controls', 'played_pad', 'track_instrument'], VARIANT_HEADERS = ['control_interaction'];
+// HEADER_SHAPES): services whose units they carry, each with the service a site must link for its
+// kit to carry it (null: any site lacking it carries it), and headers that reshape their units.
+const VARIANT_SERVICES = {amp_envelope:'drums', kit_controls:'drums', played_pad:'drums', track_instrument:'players',
+  telemetry:null, track_stage:null, track_call:null, device_identity:null, parameter_receive:null};
+const VARIANT_HEADERS = ['control_interaction'];
 // What a site's SDK objects must have been built with for pack machines (tooling.machine_pack.variant_build):
 // a native build of the site's collection with them links exactly what the site then links.
 // `site` is its kit's build record (tooling.native.shared_build), `carried` what the site's variants
@@ -1997,6 +2005,16 @@ export function variantBuild(site, carried, machines) {
   return {target:!added ? site : {services:[...services].sort(), defines:DEFINE_ORDER.filter(d => defines.has(d)),
     headers:PACK_HEADERS.filter(h => headers.has(h))}};
 }
+// What each service a site kit's variants add brings to its fallbacks: {service: {service it
+// falls back from: {entry point: fallback}}}. A kit exported before a carried service could
+// bring another's kept only the service's own, flat ({service: {entry point: fallback}}); that
+// is the same as the service's own under its name, so such a kit opens and imports as it did.
+function variantFallbacks(v) {
+  const flat = added => Boolean(added) && typeof added === 'object' && !Array.isArray(added) &&
+    Object.keys(added).length > 0 && Object.values(added).every(x => typeof x === 'string');
+  return Object.fromEntries(Object.entries(v.serviceFallbacks).map(([service, added]) =>
+    [service, flat(added) ? {[service]:added} : added]));
+}
 // A site kit's variants (tooling.browser_kit.kit_variants): what they can add, none of it the site's
 // and each something a pack machine may add (checkPackMachine); the link order of every SDK object
 // a build may link, the site's own in their order; the units each header-tied unit reshapes; the
@@ -2010,15 +2028,20 @@ function validVariants(kit) {
   if (!(plain(v) && Object.keys(v).sort().join() === 'build,objects,order,serviceFallbacks,shapes' && site !== undefined &&
     plain(v.build) && Object.keys(v.build).sort().join() === 'defines,headers,services' &&
     ['services', 'defines', 'headers'].every(key => names(v.build[key]) && v.build[key].every(x => !site[key].includes(x))) &&
-    v.build.services.every(x => VARIANT_SERVICES.includes(x) && Object.hasOwn(kit.profile.services ?? {}, x)) &&
+    v.build.services.every(x => Object.hasOwn(VARIANT_SERVICES, x) && Object.hasOwn(kit.profile.services ?? {}, x)) &&
     v.build.defines.every(x => VARIANT_DEFINES.includes(x)) && v.build.headers.every(x => VARIANT_HEADERS.includes(x)) &&
-    // Each service they add comes with a unit of its own.
-    v.build.services.every(x => v.objects?.some?.(o => o?.service === x)) &&
+    // Each service they add comes with a unit of its own, or only hooks whose handlers a service
+    // they add defines (the profile hook's symbols, hookSymbol).
+    v.build.services.every(x => v.objects?.some?.(o => o?.service === x) ||
+      (kit.profile.patches ?? []).some(e => e.service === x) && (kit.profile.patches ?? []).every(e => e.service !== x ||
+        e.kind === 'hook' && Object.keys(e.symbols ?? {}).some(s => s !== x && v.build.services.includes(s)))) &&
     names(v.order) && plain(v.shapes) && Object.entries(v.shapes).every(([h, units]) => VARIANT_HEADERS.includes(h) &&
       names(units) && units.every(name => v.order.includes(name))) &&
-    plain(v.serviceFallbacks) && Object.entries(v.serviceFallbacks).every(([service, fallbacks]) =>
-      v.build.services.includes(service) && plain(fallbacks) &&
-      Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0))) &&
+    // What each service they add brings to the kit's fallbacks (tooling.native.carried_fallbacks).
+    plain(v.serviceFallbacks) && Object.entries(variantFallbacks(v)).every(([service, added]) =>
+      v.build.services.includes(service) && plain(added) && Object.entries(added).every(([absent, fallbacks]) =>
+        Object.hasOwn(kit.profile.services ?? {}, absent) && plain(fallbacks) &&
+        Object.entries(fallbacks).every(pair => pair.every(x => typeof x === 'string' && x.length > 0)))) &&
     Array.isArray(v.objects) && v.objects.length <= 4096)) return false;
   const shared = kit.objects.filter(o => o.owner === null && !o.runtime).map(o => o.name);
   if (!sameValue(v.order.filter(name => shared.includes(name)), shared)) return false;
@@ -2084,8 +2107,9 @@ function variantKit(base, target) {
     .sort((a, b) => v.order.indexOf(a.name) - v.order.indexOf(b.name));
   const runtime = [...objects.filter(o => o.runtime),
     ...v.objects.filter(o => o.runtime).map(o => ({name:o.name, owner:null, bytes:o.bytes, sha256:o.sha256, runtime:true}))];
-  const fallbacks = {...base.serviceFallbacks ?? {},
-    ...Object.fromEntries(Object.entries(v.serviceFallbacks).filter(([service]) => target.services.includes(service)))};
+  const fallbacks = structuredClone(base.serviceFallbacks ?? {});
+  for (const [service, added] of Object.entries(variantFallbacks(v))) if (target.services.includes(service))
+    for (const [absent, entries] of Object.entries(added)) fallbacks[absent] = {...fallbacks[absent] ?? {}, ...entries};
   const {variants, ...kit} = base;
   return {...kit, objects:[...objects.filter(o => o.owner !== null), ...shared, ...runtime], build:target,
     ...(Object.keys(fallbacks).length ? {serviceFallbacks:fallbacks} : {})};
@@ -2158,16 +2182,21 @@ export async function importMachinePack(base, pack) {
       define:`SDK objects built with ${name}, which this site's are not`,
       header:`SDK objects built for opxy/${name}.hpp, which this site's are not`}[what] +
       '. It can extend only a site whose collection already uses that' +
-      // A kit exported before kits carried variants: exported again, it carries a header's, and a
-      // service's or define's when the site links the service it goes with (tooling.native
-      // carried_variants: players for the track instrument, drums for the drum-kit items).
-      (base.variants === undefined && (VARIANT_HEADERS.includes(name) ||
-        (VARIANT_SERVICES.includes(name) || VARIANT_DEFINES.includes(name)) &&
-        base.build.services.includes(name === 'track_instrument' ? 'players' : 'drums'))
+      // A kit exported before kits carried variants, or before they carried this one (a feature
+      // service such as audio snapshots): exported again, it carries a header's, and a service's or
+      // define's when the site links the service it goes with, if any (tooling.native
+      // carried_variants: players for the track instrument, drums for the drum-kit items). A kit
+      // exported now carries all of these, so one it refuses is such an earlier kit.
+      ((VARIANT_HEADERS.includes(name) ||
+        Object.hasOwn(VARIANT_SERVICES, name) && (VARIANT_SERVICES[name] === null ||
+          base.build.services.includes(VARIANT_SERVICES[name])) ||
+        VARIANT_DEFINES.includes(name) && base.build.services.includes('drums'))
         ? ", or whose kit carries it built in: export the site's kit again." : '.'));
   }
-  // The site's kit as a native build of its collection with these machines exports it.
-  const site = chosen.target === base.build ? base : variantKit(base, chosen.target);
+  // The site's kit as a native build of its collection with these machines exports it, the
+  // arithmetic runtime members its variants carry included: a link takes one only when an object
+  // needs it (selectRuntime), as a native build does.
+  const site = base.variants === undefined ? base : variantKit(base, chosen.target);
   // A native build refuses a collection with more machines taking over an aux track than its
   // chooser lists (tooling.adapters.AUX_CHOICES, the stock role first).
   const auxMachines = [...base.machines, ...added].filter(m => (m.features ?? []).includes('auxTrack')).length;
@@ -2210,7 +2239,9 @@ export async function importMachinePack(base, pack) {
     notices:base.notices + '\n\nImported machine pack\n\n' + pack.notices});
   // What the SDK's objects name, and the entry points services fall back from: no machine
   // object may define one, so a selection links the same shared code with or without it.
-  const named = new Set([...candidate.objects.filter(o => o.owner === null)
+  // The arithmetic runtime members a link takes only when called (selectRuntime) aside, as a native
+  // build's runtime.select takes them.
+  const named = new Set([...candidate.objects.filter(o => o.owner === null && !o.runtime)
     .flatMap(o => o.symbols.filter(s => s.binding && !s.section && s.name).map(s => s.name)),
     ...Object.values(candidate.serviceFallbacks ?? {}).flatMap(f => Object.keys(f))]);
   // What every other machine defines: a native build refuses a collection in which two
@@ -2254,8 +2285,12 @@ export async function importMachinePack(base, pack) {
     } catch (error) {
       const missing = /^Unresolved import: (.+)$/.exec(error.message ?? '');
       if (!missing) throw error;
-      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. Rebuild it with ` +
-        'the matching SDK and catalog.');
+      // A compiler runtime name ('__' in C) from a site kit whose variants carry no arithmetic
+      // runtime members: one exported before kits carried them, which exported again carries them.
+      const earlierKit = missing[1].startsWith('___') && !(base.variants?.objects ?? []).some(o => o.runtime);
+      throw new Error(`${m.id} needs ${missing[1]}, which this site's SDK objects do not provide. ` + (earlierKit ?
+        "Export the site's kit again: a kit exported now carries the arithmetic runtime." :
+        'Rebuild it with the matching SDK and catalog.'));
     }
   }
   // A native build numbers its whole collection: one with more players or effects than stock

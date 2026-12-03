@@ -246,17 +246,18 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
 
 def kit_variants(output, tools, compiler, profile, machines, objects, version, definitions, sweep):
     """kit.variants: what the kit's SDK objects become in a build that pack
-    machines extend with a define, a header-tied unit or a service the site lacks
-    (native.kit_variants), which the builder swaps in when it imports such a machine
-    (builder/core.mjs importMachinePack); None for a kit that carries none, which is only a
-    site whose machines already use every carried header, define and service. Each object is
-    written as the kit's are, and also under objects/variants/<n>/ for inspection."""
-    if not any(native.carried_variants(profile, machines).values()):
-        return None
+    machines extend with a define, a header-tied unit or a service the site lacks, and the
+    arithmetic runtime members the kit lacks (native.kit_variants), which the builder swaps in
+    when it imports such a machine (builder/core.mjs importMachinePack); None for a kit that
+    carries none, which is only a site whose machines already use every carried header, define,
+    service and runtime member. Each object is written as the kit's are, and also under
+    objects/variants/<n>/ for inspection."""
     require(compiler is not None, 'A site kit needs the compiler to build its variants')
     with tempfile.TemporaryDirectory(prefix='opxy-kit-variants-') as work:
         variants = native.kit_variants(Path(work), tools, compiler, profile, machines, objects, version, definitions,
                                        sweep)
+    if variants is None:
+        return None
     entries = []
     for index, entry in enumerate(variants.pop('objects')):
         data = entry.pop('data')

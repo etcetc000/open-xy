@@ -469,7 +469,7 @@ A synth targeting SDK 1.5, or an effect targeting SDK 1.7 that draws its own
 ```
 
 This is an optional machine.json entry. The path names a separate SVG fragment
-inside the machine, at most 64 KiB; redirects and paths outside the machine are
+inside the machine, at most 128 KiB (as `panel.svg.fragment` is); redirects and paths outside the machine are
 rejected. Start with a copy of `panel.svg.fragment`, then choose grayscale fills,
 strokes, text colors and off-screen palette donors. Retain every bound node,
 text and palette ID and its element type. Retain bound origins, ancestor
