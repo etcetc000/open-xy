@@ -1610,7 +1610,7 @@ def generate_player_object(directory, m):
     dot page (screen_player.hpp), or the one its display draws (SDK 1.26, screen_player_drawing.hpp)."""
     from .native import player_header_ids, player_page_ids
     from .machines import PLAYER_CLOCK_SDK
-    values = dict(CLOCK_SDK=int(m.sdk >= PLAYER_CLOCK_SDK), PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
+    values = dict(CLOCK_SDK=int(getattr(m, 'sdk', (1, 0)) >= PLAYER_CLOCK_SDK), PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
                   PAGE='nullptr', PAGE_READY='nullptr', PAGE_DECLARATIONS='', PAGE_UNIT='',
                   PAGED='true' if paged(m.definition) else 'false',
                   CLICKS='true' if m.definition.get('press') == 'click' else 'false')
