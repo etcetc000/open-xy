@@ -124,21 +124,30 @@ units such as `opxy/control_interaction.hpp`. A machine's own objects depend
 on that machine alone, so a pack machine's link as its author's export built
 them. A site's collection decides the rest, so a pack machine extends only a
 site whose catalog already uses them, or whose kit carries them built in
-(below); otherwise the importer names what is missing.
+(below); otherwise the importer names what is missing. A pack machine's artwork
+and its grayscale variant may each hold up to 128 KiB, as in any build.
 
 A site's kit also carries what a pack machine may add: the track instrument's
 units (for a player declaring `trackInstrument`), on a site linking the players
 service; its SDK objects as built with the `modelEdit` define, and with the
 drum-kit controls and their units, the amp envelope's and a 1.21 kit screen's
-played pad, on a site linking the drums service; and its synth controls as
-built for the last control touched (`opxy/control_interaction.hpp`), with any
-arithmetic runtime members those objects need. When an imported machine needs
+played pad, on a site linking the drums service; its synth controls as
+built for the last control touched (`opxy/control_interaction.hpp`); on any
+site that does not link them, the units of the services a machine switches on
+by a feature alone: a synth's or effect's audio snapshots (`telemetry`), a
+synth's track stage (`track_stage` and `track_call`) and the device identity
+(`device_identity` and `parameter_receive`); and every reviewed arithmetic
+runtime member (the compiler's soft-float and 64-bit helpers) the site's own
+objects do not link, which a build takes only when one of its objects calls
+it. When an imported machine needs
 any of them, the builder links them for every build while the pack is imported,
 as a native build of the site's collection with the pack's machines would: a
 service's units are added, and objects built with a define or a header replace
 the site's. Builds without such a pack link the site's objects, unchanged. The
-carried objects add to the site's download: about 107 KB (53 KB compressed)
-for a catalog of a hundred machines, as measured on the public catalog.
+carried objects add to the site's download: about 280 KB (90 KB compressed)
+for a catalog of a hundred machines, estimated on the public catalog. The
+runtime members are carried without their debug information, which no link
+places, so images are unchanged.
 A machine published to the catalog after the site's release is exported as
 a catalog machine, not a custom one, and cannot be imported. A pack that imports
 replaces the previous one, so export the desired custom machines together; a
