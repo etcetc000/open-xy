@@ -111,6 +111,7 @@ passed into the stock live-input path; release velocity is zero. It does not
 read a pitch-wheel value or report the sounding frequency, and does not promise
 that an earlier stock input stage has not transformed the note. It observes
 input even when stock later rejects it. It cannot suppress or reroute the note.
+Passing `nullptr` clears both input-activity callbacks.
 
 ## USB host drivers
 

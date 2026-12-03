@@ -149,6 +149,10 @@ struct Hooks {
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f);
     }
+    // Preserve clearing this event without choosing a callback signature.
+    constexpr Hooks with_input_activity(decltype(nullptr)) const {
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr);
+    }
     constexpr Hooks with_queued_control(OnQueuedControl f) const {
         return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details);
     }
