@@ -98,9 +98,9 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         self.assertTrue((out / 'opxy-builder.html').is_file(), 'no builder page written')
         self.assertTrue((out / 'kit.json').is_file())
-        # The dev server (vite.config.mjs) serves a kit only when it knows every key: builder/core.mjs KIT_FIELDS.
-        fields = subprocess.run(['node', '--input-type=module', '-e', "import {KIT_FIELDS} from './builder/core.mjs';"
-                                 'process.stdout.write(JSON.stringify(KIT_FIELDS));'], cwd=ROOT, capture_output=True,
+        # The dev server (vite.config.mjs) serves a kit only when it knows every key: builder/core.mjs KIT_JSON_KEYS.
+        fields = subprocess.run(['node', '--input-type=module', '-e', "import {KIT_JSON_KEYS} from './builder/core.mjs';"
+                                 'process.stdout.write(JSON.stringify(KIT_JSON_KEYS));'], cwd=ROOT, capture_output=True,
                                 text=True)
         self.assertEqual(fields.returncode, 0, fields.stderr[-2000:])
         written = set(json.loads((out / 'kit.json').read_text(encoding='utf-8')))

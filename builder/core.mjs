@@ -2092,7 +2092,7 @@ function checkPresetDefaults(value) {
 // key's defaults and each model's name and labels, as the device's adapter reads them.
 // Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
 // (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
-export const KIT_FIELDS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
+export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
   'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
 export const KIT_KEYS = Array.from({length:24}, (_, i) => 53 + i);

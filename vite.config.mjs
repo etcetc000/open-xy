@@ -4,7 +4,7 @@ import {basename, dirname, posix, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
-import {KIT_FIELDS, openKit} from './builder/core.mjs';
+import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const browserRoot = resolve(root, 'builder');
@@ -18,8 +18,8 @@ const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphi
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-// Every key the kit export writes (builder/core.mjs KIT_FIELDS, checked against each export by the export tests).
-const kitKeys = new Set(KIT_FIELDS);
+// Every key the kit export writes (builder/core.mjs KIT_JSON_KEYS, checked against each export by the export tests).
+const kitKeys = new Set(KIT_JSON_KEYS);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.
