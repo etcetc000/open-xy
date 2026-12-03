@@ -1,6 +1,7 @@
 """Machine distribution archives never include the kit's stock inputs."""
 import base64
 import json
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -110,6 +111,20 @@ class MachinePackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'a master machine, which a machine pack cannot carry'):
                 write(kit, directory)
+
+    def test_export_refuses_rom_float_by_name(self):
+        # The site would refuse it only with its generic "Invalid machine features".
+        kit = self.kit()
+        kit['machines'][0]['features'] = ['romFloat']
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(ValueError, 'custom declares romFloat, which a machine pack cannot carry yet'):
+                write(kit, directory)
+            self.assertFalse((Path(directory) / 'machines.zip').exists())
+        # Exactly what the builder cannot import (builder/core.mjs PACK_FEATURES) is refused here.
+        core = (Path(__file__).resolve().parents[1] / 'builder/core.mjs').read_text(encoding='utf-8')
+        allowed = re.search(r'const PACK_FEATURES = (\{.*?\});', core, re.S).group(1)
+        for feature in machine_pack.UNSUPPORTED:
+            self.assertNotIn(repr(feature), allowed)
 
     def test_export_requires_a_custom_machine(self):
         kit = self.kit()

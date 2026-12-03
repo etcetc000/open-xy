@@ -1,0 +1,7 @@
+<g id="probefloat_panel">
+  <circle id="probefloat_node_0" cx="0" cy="0" r="6" fill="#ffffff"/>
+  <circle id="probefloat_node_1" cx="0" cy="0" r="4" fill="#ffffff"/>
+  <text id="probefloat_text_0" transform="matrix(1 0 0 1 40 70)" fill="#CBCBCB" font-family="UniversNextPro-Light" font-size="13px">-</text>
+  <circle id="probefloat_palette_0" cx="640" cy="0" r="1" fill="#444444" stroke="#444444" stroke-width="1"/>
+  <circle id="probefloat_palette_1" cx="640" cy="0" r="1" fill="#ffffff" stroke="#ffffff" stroke-width="1"/>
+</g>

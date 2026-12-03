@@ -2,15 +2,14 @@
 import {existsSync, readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
-import {openKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, RECOVERABLE_MACHINES} from '../builder/core.mjs';
-// The module's loader record; a data-move capability's fill records follow it.
-const moduleRecord = (image, profile) => readLdr(image).findLast(r => !r.fill && r.target === profile.module_base);
+import {openKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, stepSettings, RECOVERABLE_MACHINES} from '../builder/core.mjs';
 // The settings recovery reports for a build: the image's own, and each unit capability's value
 // (fast_helpers) when a selected extension carries it, which no image site shows.
-const recoveredSettings = (linked, firmware) => {
+// A step capability's (hot_code, with the kit's plan) too: recovery undoes the step and reports its value.
+const recoveredSettings = (linked, firmware, chosen = {}) => {
   const carried = Object.entries(linked.units ?? {}).filter(([c]) => (kit.extensions ?? [])
     .some(e => linked.extensions.includes(e.id) && (e.capabilities ?? []).includes(c)));
-  const held = {...imageSettings(kit, firmware), ...Object.fromEntries(carried)};
+  const held = {...imageSettings(kit, firmware), ...Object.fromEntries(carried), ...stepSettings(kit, linked.extensions, chosen)};
   return Object.keys(held).length ? {settings: held} : {};
 };
 const [directory, stockFile, content] = process.argv.slice(2);
@@ -33,12 +32,26 @@ if (rejected.length) {
   }
 }
 // A selection numbered with a layout (the native package's own) is recovered with it.
+// hot_code at 1 refuses a selection whose code it cannot move safely (a reference into a region it moves, an entry
+// window or the Drumline home): the step throws, as sdk.py build's does. Such a selection is listed, never written;
+// the Python check requires its own step to refuse each one too (check_browser_firmware.py).
+const hotRefusals = [];
+const hotRefused = async (name, run) => {
+  try { return await run(); }
+  catch (error) {
+    if (!/^hot_code: /.test(error.message)) throw error;
+    hotRefusals.push({name, reason: error.message});
+    console.log('hot_code refused:', name, error.message);
+    return null;
+  }
+};
 for (const {name, selected, extensions, layout, settings: chosen = {}} of selections) {
   const linked = linkKit(kit, selected, layout, extensions, chosen), target = resolve(directory, 'reference', name);
-  const firmware = await patchFirmware(kit, linked, stock, {settings: chosen});
+  const firmware = await hotRefused(name, () => patchFirmware(kit, linked, stock, {settings: chosen}));
+  if (firmware === null) { assert.equal(chosen.hot_code, 1, 'Only hot_code at 1 refuses a linked selection'); continue; }
   const recovered = await recoverFirmware(kit, firmware, layout);
   // Capability settings an image holds come back with its selection.
-  const settings = recoveredSettings(linked, firmware);
+  const settings = recoveredSettings(linked, firmware, chosen);
   assert.deepEqual(recovered, {stock, selected, extensions, memory: 'standard', ...settings});
   assert.deepEqual(await patchFirmware(kit, linkKit(kit, recovered.selected, layout, recovered.extensions, recovered.settings),
     recovered.stock, {settings: recovered.settings}), firmware);
@@ -71,7 +84,9 @@ for (const {name, selected, extensions, layout, settings: chosen = {}} of select
   // module, reversing the edits still recovers verified stock, without a selection.
   const outside = firmware.slice(); outside[50] ^= 1;
   await assert.rejects(recoverFirmware(kit, outside, layout), /not made from OS 1.2.1/);
-  for (const offset of [Number(kit.profile.patches[2].file_offset), moduleRecord(firmware, kit.profile).offset + 16]) {
+  // The module's record by its address (a hot_code step adds its own record after it).
+  const moduleRecord = readLdr(firmware).find(b => !b.fill && b.target === kit.profile.module_base);
+  for (const offset of [Number(kit.profile.patches[2].file_offset), moduleRecord.offset + 16]) {
     const damaged = firmware.slice(); damaged[offset] ^= 1;
     assert.deepEqual(await recoverFirmware(kit, damaged, layout), earlier);
   }
@@ -86,14 +101,16 @@ if (offersExpandedMemory(kit.profile)) {
     const linked = linkKit(expanded, selected, layout, extensions, chosen);
     assert.equal(await sha256(linked.module), module_sha256);
     for (const profiling of [true, false]) {
-      const firmware = await patchFirmware(expanded, linked, stock, {profiling, settings: chosen});
-      assert.equal(moduleRecord(firmware, expanded.profile).target, expanded.profile.module_base);
+      const firmware = await hotRefused(name, () => patchFirmware(expanded, linked, stock, {profiling, settings: chosen}));
+      if (firmware === null) { assert.equal(chosen.hot_code, 1, 'Only hot_code at 1 refuses a linked selection'); break; }
+      // The module's record, found by its address (a hot_code step adds its own record after it).
+      assert.ok(readLdr(firmware).some(b => !b.fill && b.target === expanded.profile.module_base));
       for (const edit of expanded.profile.patches.filter(e => e.kind === 'heap'))
         assert.equal(Buffer.from(firmware.subarray(Number(edit.file_offset), Number(edit.file_offset) + edit.length)).toString('hex'), edit.after);
       // A collection too large to search exhaustively may recover only its stock OS;
       // its memory is always known. A small one is always recovered exactly.
       const recovered = await recoverFirmware(kit, firmware, layout);
-      const settings = recoveredSettings(linked, firmware);
+      const settings = recoveredSettings(linked, firmware, chosen);
       assert.deepEqual(recovered, name === 'collection-expanded' && kit.machines.length > RECOVERABLE_MACHINES && recovered.earlier
         ? {stock, selected: null, earlier: true, memory: 'expanded'} : {stock, selected, extensions, memory: 'expanded', ...settings});
       await assert.rejects(patchFirmware(kit, linked, stock, {profiling, settings: chosen}), /outside module|exceeds its profile/);
@@ -105,3 +122,4 @@ if (offersExpandedMemory(kit.profile)) {
 const all = kit.linked ?? kit.machines.map(m => m.id);
 assert.deepEqual(linkKit(kit, all).module, linkKit(kit, [...all].reverse()).module);
 console.log('Browser container/assets checks: checked selections recovered in both profiling modes; altered builds recover only verified stock; foreign changes rejected.');
+writeFileSync(resolve(directory, 'reference/hot-code-refusals.json'), JSON.stringify(hotRefusals, null, 2));

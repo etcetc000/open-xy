@@ -2877,3 +2877,85 @@ service's few words to the main loop's stack, the receiver one small frame in
 front of the master processor's. Nothing else in the GUI's or
 the audio processor's traffic changes, and a build without the service sends
 none of them.
+
+## Boot ROM float routines
+
+ROM float ([`romFloat`](api.md#rom-float), SDK 1.34) calls routines of the
+processor's boot ROM, not of stock's OS: the vendor's utility ROM at
+`0x04000000`, the same whatever the OP-XY's firmware. The profile's
+`boot_rom` record names each routine the SDK uses, its address, the vendor's
+name for it and the stack it takes. Every build checks the record
+([`rom_float.py`](../tooling/rom_float.py) `check_profile`); a build with a
+declaring machine links the addresses from it natively, and a browser kit whose
+collection has one carries them for every selection (a selection without such
+a machine links the same bytes as without them).
+
+| Helper or function | ROM address | Vendor routine |
+| --- | --- | --- |
+| `__addsf3`, `__subsf3` | `040218e2`, `040218e0` | `___float32_add`, `___float32_sub` |
+| `__mulsf3`, `__divsf3` | `04021ac0`, `040219e4` | `___float32_mul`, `___float32_div` |
+| `__floatsisf`, `__floatunsisf` | `04021854`, `040218a0` | `___int32_to_float32`, `___unsigned_int32_to_float32` |
+| `__fixsfsi`, `__fixunssfsi` | `04020fd8`, `0402101c` | `___float32_to_int32_round_to_zero`, `___float32_to_unsigned_int32` |
+| `sqrtf`, `sinf`, `logf` | `0401d7e0`, `0401cfb8`, `0401a76c` | `__sqrtf`, `__sinf`, `__logf` |
+| `log10f` | `0401a450` | `__log10f` |
+
+**Which chip.** The ROM is the ADSP-BF70x family's utility ROM. Its map is
+the vendor's, published with CrossCore Embedded Studio 2.12.1 for silicon
+revisions 1.0 and 1.1 (`Blackfin/lib/bf707_rev_1.0` and `bf707_rev_1.1`,
+`ADSP-BF707-ROM_LIBCC.h` and `ADSP-BF707-ROM_LIBDSP.h`), and every BF70x part's
+linker file uses that one map. Both revisions give each routine the same
+address, and the vendor's images of the two ROMs
+(`ADSP-BF707-UTILITY-ROM-RTL-V10.dxe` and `-V11.dxe`) are byte-identical, so
+the routines are the same on either revision. The addresses were confirmed
+three ways: they are the published map's, the images hold each routine there,
+and the SDK's own entries, built with the pinned compiler, ran every routine in
+the vendor's BF707 functional simulator (results and cycles in
+[ROM float](api.md#rom-float)). Neither the build nor the device checks the
+silicon revision: the record assumes revision 1.0 or 1.1, which has not been
+confirmed on a device, and a future revision with another ROM would need a new
+record.
+
+**Linking.** Every object a declaring machine compiles (its units and the
+adapters the SDK generates for it, not its native routines) keeps the compiler's names for the
+helpers (`___addsf3`) and the functions (`_sinf`) until the build renames each
+undefined reference in them to an entry of
+[`rom_float.s`](../sdk/platform/blackfin/rom_float.s) (`opxy_rom_addsf3`,
+`opxy_rom_sinf`): the symbol string table is copied to the end of the file
+with the new names, its section header's offset and size and those symbols'
+name offsets change, and the code, data and relocations keep their bytes. The module
+is too far from the ROM for a relative call, so each entry loads the routine's
+address (`opxy_boot_rom_<name>`, from the record) into P1 and jumps, adding no
+frame of its own: the routine returns straight to the machine and may use the
+caller's 12-byte argument area, as any GNU callee may. An object that defines one of these
+names itself is refused. Other machines' objects are not touched, their float
+operations link libgcc's members as before, and a build without a declaring
+machine links neither the unit nor any reference to the addresses.
+
+**Calling convention.** Each routine takes its operands in R0 and R1 and
+returns R0, as the GNU helpers do. In the simulator, over 2000 to 3400 operands
+of each routine, every edge case among them, called as GNU code calls it with every
+callee-saved register, FP and the I, M and B registers set to known words and
+the L registers 0, no routine changed any of them, SP, or the
+caller's 12-byte argument area except `sinf`, `logf` and `log10f`, which may
+write it (as a GNU callee may), and none left an L register nonzero. The
+registers a GNU call may change (R0 to R3, P0 to P2, A0, A1, ASTAT and the loop
+registers) were not checked and may change.
+
+**Memory.** Read from the vendor's images, the routines and the ROM routines
+they call store only to their own stack frames, read only their arguments and
+constants in the ROM, and jump nowhere computed, so they keep no state between
+calls: two callers may use them at the same time, on either processor that
+maps the ROM. Stock's
+instruction and data page tables map the ROM (two 256 KB pages at
+`0x04000000`, read-only), so a call needs no page-table change. This was read
+from the start-up code in stock's OS image, not established for each
+processor separately. The routines have run on a device in a test image in
+which many machines declared the key, through a benchmark of every machine and a
+listening run, with no faults; their edge-case results
+([ROM float](api.md#rom-float)) were measured only in the simulator.
+
+**Stack.** The audio stack bound counts an entry as its routine's
+`stack_bytes` and follows nothing further from it. That is the deepest stack
+the simulator saw the routine write over those operands, and it equals, for
+every routine, the sum of the stack reservations (pushes, `LINK` and SP
+adjustments) along the deepest path of its call tree in the vendor's code.

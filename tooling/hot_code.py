@@ -68,8 +68,8 @@ from .formats import header, ldr, require
 
 FORMAT = 'opxy-hot-code/1'
 SERVICE = 'hot_code'
-# fast_memory's data moves ('move') are fixed bytes too: each rewrites the address immediate of one 8-byte
-# instruction (tooling/data_moves.py), so the clone holds the moved address as the original does.
+# The SDK edits a region may hold: a hook, and fixed bytes that are whole instructions (`limit`; `move`, an edit that
+# moves a stock address an instruction names).
 EDIT_KINDS = ('hook', 'limit', 'move')
 HOOK_FORMS = {(4, False): 'jumpl', (4, True): 'call', (8, False): 'jumpa', (8, True): 'calla'}
 # LDIMM register numbers (reg(5) of 1110 0001 Z H S reg): R0-R7, P0-P5, SP, FP, I0-I3, M0-M3, B0-B3, L0-L3.
@@ -539,10 +539,25 @@ def layout(regs, windows, facts):
     return bytes(slot), clone, fixups, pool, used
 
 
-def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=()):
+def home_address(reserved_end, module_end, size, claims=()):
+    """Where the moved group goes: the highest 32-byte-aligned `size` bytes below `reserved_end` that overlap none of
+    the `claims` ([(lo, hi)]: what other capabilities keep in the free tail at run time, native.tail_claims), and
+    start at or above `module_end`. The builder computes the same (builder/hot_code.mjs homeAddress)."""
+    top = reserved_end
+    while True:
+        home = (top - size) & ~0x1f
+        hit = [lo for lo, hi in claims if lo < home + size and home < hi]
+        if not hit:
+            break
+        top = min(hit)
+    require(home >= module_end, 'no room for Drumline after the module (%#x > %#x)' % (module_end, home))
+    return home
+
+
+def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=(), claims=()):
     """The overlaid image and its report, from the build's linked image and a pinned plan (`objects`: the link
     map's input sections, map_objects, which refusals name; `edits`: the stock addresses of the SDK edits the build
-    applied, applied_edits)."""
+    applied, applied_edits; `claims`: the free-tail ranges other capabilities keep, home_address)."""
     lo_slot, hi_slot = facts.slot
     view, stock = hc.View(raw, ldr), hc.View(stock_raw, ldr)
     regs = [dict(entry=int(r['entry'], 16), end=int(r['end'], 16), subs=[int(s, 16) for s in r.get('subs', [])],
@@ -598,8 +613,7 @@ def place(raw, stock_raw, symbols, functions, plan, facts, objects=(), edits=())
     # 2. The home for Drumline: a new loader record in the module reservation's free tail.
     module_end, reserved_end = symbols['__extensions_module_end'], symbols['__extensions_reserved_end']
     require(reserved_end == facts.module[1], 'module reservation differs from the linker script')
-    home = (reserved_end - facts.home_bytes) & ~0x1f
-    require(home >= module_end, 'no room for Drumline after the module (%#x > %#x)' % (module_end, home))
+    home = home_address(reserved_end, module_end, facts.home_bytes, claims)
     require(not any(b['target'] < home + facts.home_bytes and home < b['target'] + b['count'] and not b['fill']
                     for b in view.blocks), 'the home range is already loaded by a stored record')
     # Fill records may cover it only if they are the stock heap fill the module record itself sits in (it comes
@@ -839,13 +853,75 @@ def verify(before, after, stock_raw, rep, facts, pinned=None):
                 fixups=nfix, direct_calls=len(seen), drumline_home=hex(home), checks='all passed')
 
 
+def unplace(image, plan, profile):
+    """The image the step started from, from one it made with `plan` (as place left it): the moved group back in the
+    slot from its loader record, its near calls as stock has them; each entry window back from its copy in the slot,
+    the copy's transfers pointed where the original's go; each direct call back to its entry; the method slot and
+    jump table back to stock's values; and the group's record (the last before FINAL) dropped. Recovery reads stock
+    from it (builder/core.mjs recoverFirmware, which does the same with builder/hot_code.mjs unplace)."""
+    facts = Facts(profile)
+    lo_slot, hi_slot = facts.slot
+    view = hc.View(image, ldr)
+    first, home = view.blocks[0], view.blocks[-2]
+    require(len(view.blocks) > 2 and not home['fill'] and home['count'] == facts.home_bytes,
+            'not an image the hot_code step made: its last record is not the moved group')
+    moved = image[home['offset'] + 16:home['offset'] + 16 + home['count']]
+    slot = bytearray(moved[:hi_slot - lo_slot])
+    for pc, target in facts.near_calls.items():
+        slot[pc - lo_slot:pc - lo_slot + 4] = hc.enc_pcrel24(0xe300, pc, target)
+
+    def jump_into_slot(at):
+        _n, k, t, _b, _h = hc.decode(view.read, at)
+        require(k == 'jumpa' and lo_slot <= t < hi_slot, 'no jump into the slot at %#x' % at)
+        return t
+    regions = [(int(r['entry'], 16), int(r['end'], 16), [int(s, 16) for s in r.get('subs', [])]) for r in plan['regions']]
+    clone_of = {jump_into_slot(s): s for e, _end, subs in regions for s in [e] + subs}
+    out = bytearray(image)
+
+    def put(address, payload):
+        for o, lo, n in view.pieces(address, len(payload)):
+            out[o:o + n] = payload[lo - address:lo - address + n]
+    for e, end, subs in regions:
+        base, size = jump_into_slot(e), end - e
+        code = bytearray(view.read(base, size))
+        info = hc.region(view.read, base, base + size)
+        require(not info['errors'], 'the copy of %#x does not decode: %s' % (e, info['errors'][:2]))
+        for pc, k, t in info['out']:
+            at = pc - base
+            if k in ('call', 'jumpl', 'jumps'):
+                original = clone_of.get(t)
+                if original is None:
+                    _n, kind, original, _b, _h = hc.decode(view.read, t)
+                    require(kind == 'jumpa' and lo_slot <= t < hi_slot, 'the copy of %#x: no bridge at %#x' % (e, t))
+                code[at:at + (2 if k == 'jumps' else 4)] = (hc.enc_jumps(e + at, original) if k == 'jumps' else
+                                                            hc.enc_pcrel24(0xe300 if k == 'call' else 0xe200, e + at, original))
+            elif k in ('calla', 'jumpa') and t in clone_of:
+                code[at:at + 8] = hc.enc_abs(0xde00 if k == 'calla' else 0xdc00, clone_of[t])
+        windows = {s - e + i for s in [e] + subs for i in range(8)}
+        original = view.read(e, size)
+        require(all(code[i] == original[i] for i in range(size) if i not in windows),
+                'the copy of %#x differs from its original outside the entry windows' % e)
+        for s in [e] + subs:
+            put(s, bytes(code[s - e:s - e + 8]))
+    for d in plan.get('direct_calls', []):
+        info = hc.region(view.read, int(d['caller'], 16), int(d['end'], 16))
+        for pc, k, t in info['out']:
+            if k in ('calla', 'jumpa') and t in clone_of:
+                put(pc, hc.enc_abs(0xde00 if k == 'calla' else 0xdc00, clone_of[t]))
+    put(facts.method_slot, struct.pack('<I', facts.method_entry))
+    put(facts.jump_table, struct.pack('<%dI' % len(facts.jump_entries), *facts.jump_entries))
+    put(lo_slot, bytes(slot))
+    out = out[:home['offset']] + out[home['offset'] + 16 + home['count']:]
+    return header(0x5004, first['target'], 0, len(out) - 16) + bytes(out[16:])
+
+
 def applied_edits(view, patch_profile):
     """The stock address of every hook or fixed-byte edit the build applied (its bytes in the image, not stock's)."""
     return sorted(int(p['address'], 16) for p in patch_profile['patches'] if p['kind'] in EDIT_KINDS and
                   p['after'] != p['before'] and view.read(int(p['address'], 16), p['length']).hex() == p['after'])
 
 
-def run(linked, stock_raw, elf, plan_path, profile, patch_profile):
+def run(linked, stock_raw, elf, plan_path, profile, patch_profile, claims=()):
     """The step: pin the collection's plan to this build, place, verify. Returns (image, record): the record
     holds the pinned plan, the report and the verification, as the package keeps them."""
     facts = Facts(profile)
@@ -854,7 +930,7 @@ def run(linked, stock_raw, elf, plan_path, profile, patch_profile):
     view, stock = hc.View(linked, ldr), hc.View(stock_raw, ldr)
     pinned, pins = pin(plan, view, stock, facts, patch_profile, symbols, functions)
     image, report = place(linked, stock_raw, symbols, functions, pinned, facts, map_objects(Path(elf).with_suffix('.map')),
-                          applied_edits(view, patch_profile))
+                          applied_edits(view, patch_profile), claims)
     checked = verify(linked, image, stock_raw, report, facts, pinned)
     record = dict(format='opxy-hot-code-record/1', plan_sha256=hashlib.sha256(Path(plan_path).read_bytes()).hexdigest(),
                   pinned=pinned, pins=pins, report=report, verification=checked)
