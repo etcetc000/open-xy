@@ -421,6 +421,9 @@ by what each needs:
   (`fast_helpers`) chooses which source two units every build links compile
   from: the kit holds both values' objects (`unitSources`) and links the chosen
   one under the same names, in the same place.
+  A switch whose units change at 1 (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
+  works the same way: the kit holds the units a build with it on compiles
+  (`switchUnits`) and links them at 1 in place of its own of the same names.
 - **machine code**: a capability marked `"adapters": true` in the registry
   (`idle`, [deprecated](cpu-capabilities.md#idle)) changes the code generated
   for every machine. A kit's objects serve every selection, so `sdk.py kit`

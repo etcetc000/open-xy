@@ -1373,3 +1373,48 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
 });
+
+test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
+  // The kit's loader unit (service l2_loader) and the one a native build with l2_wide compiles (kit.switchUnits,
+  // tooling/browser_kit.py export), told apart by the symbol each defines.
+  const k = fixture();
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0},
+    {index: 1, name: '.text.a_render', group: 'text', type: 1, flags: 6, alignment: 4, size: 4, data: new Uint8Array([0, 0, 0, 0])},
+    {index: 2, name: '.data', group: 'data', type: 1, flags: 3, alignment: 4, size: 12, data: new Uint8Array(12)},
+    {index: 3, name: '.data.number', group: 'data', type: 1, flags: 3, alignment: 4, size: 4, data: new Uint8Array(4)}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 1},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 2},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 3}],
+  relocations: [{section: 2, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  const unit = symbol => ({...readObject(elf(symbol)), name: 'sdk/l2_loader.o', owner: null, service: 'l2_loader'});
+  k.objects = [render, unit('loader_own')];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['l2_loader', 'l2_wide'],
+    settings: {l2_loader: {value: 0}, l2_wide: {value: 0}}}];
+  k.switches = ['l2_loader', 'l2_wide'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const without = {...k};
+  k.switchUnits = {l2_wide: [unit('loader_wide')]};
+  const link = (kit, loader, wide) => linkKit(kit, ['a'], null, ['cpu'], {l2_loader: loader, l2_wide: wide});
+  const words = linked => {
+    const at = linked.l2.records - k.profile.module_base, d = new DataView(linked.module.buffer, linked.module.byteOffset);
+    return Array.from({length: 5}, (_, n) => d.getUint32(at + 4 * n, true));
+  };
+  // At 0 the kit's own unit and one range, exactly as a kit without the wide unit links.
+  for (const loader of [0, 1]) {
+    const off = link(k, loader, 0);
+    assert.deepEqual(off.module, link(without, loader, 0).module);
+    assert.ok(!off.globals.has('loader_wide') && off.globals.has('loader_own') === Boolean(loader));
+    assert.ok(!off.services.has('l2_wide'));
+  }
+  assert.deepEqual(words(link(k, 1, 0)).slice(0, 3), [1, 0x08025000, 0x08034c00 - 0x08025000]);
+  // At 1 the wide unit, the records' second range and the page-table edits' service.
+  const wide = link(k, 1, 1);
+  assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
+  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
+  assert.equal(wide.l2.blobs.length, 1);
+  // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
+  assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
+  assert.throws(() => link(without, 1, 1), /Export it again/);
+});

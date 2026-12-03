@@ -12,13 +12,14 @@ const renderers = ['controls.mjs', 'display.mjs', 'encoder_activity.mjs', 'engin
 // Data core.mjs shares with the tooling: the init preset template (tooling.adapters.default_preset).
 const sharedData = [resolve(root, 'tooling/default_preset.json')];
 // Published unbundled at /sdk/<kit version>/ with the kit, so other sites can load the builder that matches it.
-const kitModules = ['builder/core.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
+const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
 const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
-const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs'];
+const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build','reserved','site','bundles']);
+// Every key tooling/browser_kit.py export writes (tests/web/builder.test.mjs checks them against it).
+export const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks','unitSources','sdk','build','reserved','site','bundles','hotCode','tailClaims','switches','l2','switchUnits','layoutObjects']);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.

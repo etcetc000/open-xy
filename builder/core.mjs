@@ -844,6 +844,27 @@ export async function openKit(kit) {
       }
     }
   }
+  // A switch's units (tooling.browser_kit export, l2_wide): SDK service objects of the kit, by name, that the switch at
+  // 1 links in place of the kit's own (linkKit).
+  const switchUnits = {};
+  check(kit.switchUnits === undefined || typeof kit.switchUnits === 'object' && kit.switchUnits !== null &&
+    !Array.isArray(kit.switchUnits) && Object.keys(kit.switchUnits).length > 0, 'Invalid switch units');
+  for (const [c, entries] of Object.entries(kit.switchUnits ?? {})) {
+    check((kit.switches ?? []).includes(c) && Array.isArray(entries) && entries.length > 0 &&
+      new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,sha256' &&
+        objects.some(base => base.name === o.name && base.owner === null && base.service !== undefined &&
+          base.extension === undefined && !base.runtime && base.requiresService === undefined &&
+          base.unlessService === undefined)), 'Invalid switch units: ' + c);
+    switchUnits[c] = [];
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      const base = objects.find(x => x.name === o.name);
+      switchUnits[c].push({name: o.name, owner: null, service: base.service, path: `switch-units/${c}/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
   // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
   // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
   // registration units together (pairedUnits).
@@ -891,7 +912,8 @@ export async function openKit(kit) {
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
-  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(layoutObjects ? {layoutObjects} : {})};
+  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
+    ...(layoutObjects ? {layoutObjects} : {})};
 }
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
@@ -1064,9 +1086,13 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
 // tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
 // the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
+// With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
+// wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
+// l2_hot.TABLE_LIMIT; tableCap without it).
 const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
   veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
-  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table'};
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08080000,
+  tableCap: 16384, tableLimit: 49152};
 const ceilTo = (n, a) => Math.ceil(n / a) * a;
 const tupleCompare = (a, b) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -1156,7 +1182,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
 }
 const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
 // tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
-export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
+export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap) {
   const segments = [];
   for (const [obj, name] of plan.code) {
     const at = link.section(obj, name);
@@ -1259,13 +1285,17 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     segments: [...runs.map(([s, e, off]) => [s, e - s, off]), ...copied],
     entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
 }
-export function l2RecordsData(blobs, at) {
-  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
+// The loader's ranges (tooling/l2_loader.py arena): the moved log ring's, and with l2_wide the page above stock's L2.
+const l2Ranges = wide => [[L2.arenaStart, L2.arenaEnd], ...(wide ? [[L2.wideStart, L2.wideEnd]] : [])];
+export function l2RecordsData(blobs, at, wide = false) {
+  const ranges = l2Ranges(wide);
+  const size = 4 + 8 * ranges.length + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
     12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length, 0);
   const out = new Uint8Array(size), d = view(out);
   let p = 0;
   const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; };
-  u32(blobs.length); u32(L2.arenaStart); u32(L2.arenaEnd - L2.arenaStart);
+  u32(blobs.length);
+  for (const [start, end] of ranges) { u32(start); u32(end - start); }
   let offset = p + 4 * blobs.length;
   const bodies = blobs.map(b => {
     const here = offset;
@@ -1361,9 +1391,6 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
-  // l2_wide (the on-chip loader's range above stock's 256 KB of L2) is sdk.py build's only for now: a kit carries no
-  // unit for it (docs/cpu-capabilities.md#l2_wide).
-  check(switched.l2_wide !== 1, 'On-chip L2 above 256 KB is not in the builder yet: build with sdk.py, or set it to 0.');
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
@@ -1398,10 +1425,17 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     throw error;
   }
   Object.assign(definitions, dataSymbols(kit.profile, services));
+  // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
+  // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
+  const wide = services.has('l2_wide');
+  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: set it to 1 as well, or set On-chip L2 above 256 KB to 0.');
+  check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
   // A unit capability's chosen value links its objects in place of the native build's, under the
-  // same names and in the same place (tooling.native UNIT_SOURCES).
+  // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
   const units = unitSettings(kit, [...extensions], settings);
-  const replaced = new Map(Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])));
+  const replaced = new Map([
+    ...Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])),
+    ...Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]))]);
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
@@ -1431,7 +1465,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
   // machine's blob from its plan and this link, then the same link with the records last.
   check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
-  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0))]);
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))]);
   const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
@@ -1442,11 +1476,12 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
       if (why) left.push({owner: m.id, reason: why});
       continue;
     }
-    const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
+    const [record, reason] = wide ? l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.wideEnd - L2.wideStart, L2.tableLimit)
+      : l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
     if (record) blobs.push(record); else left.push({owner: m.id, reason});
   }
   check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
-  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at))]);
+  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
   check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};

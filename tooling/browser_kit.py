@@ -21,7 +21,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
+from . import extensions, hot_code, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -297,11 +297,21 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
     # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
-    l2 = None
+    l2, switch_units = None, {}
     if 'l2_loader' in declared:
         with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
-            units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
-                                             native.package_version(package))
+            units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
+                                                   machines, native.package_version(package),
+                                                   wide=l2_loader.WIDE_SERVICE in declared)
+        # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
+        # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
+        # linkKit). Also written under objects/switch-units/l2_wide/.
+        for name, data in wide.items():
+            destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
+                dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
         at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
                   len(objects))
         for name, data in units.items():
@@ -354,6 +364,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         kit['switches'] = switches
     if l2 is not None:
         kit['l2'] = l2
+    if switch_units:
+        kit['switchUnits'] = switch_units
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:

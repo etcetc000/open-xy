@@ -859,7 +859,10 @@ removes it with the others.
 ### l2_wide
 
 **In the `cpu` extension at setting 0, off; needs `l2_loader` at 1.** A switch like `l2_loader`: at 0 the image is byte
-for byte the one without it. **Not yet offered by the builder** (a kit does not carry it). At 1 the loader gets a
+for byte the one without it. The builder offers it with the same image as `sdk.py build`: a kit declaring it carries
+the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L2_WIDE`), which the builder links at 1
+in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
+(`tests/test_browser_kit_export.py`); a kit exported before this SDK refuses 1. At 1 the loader gets a
 second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
 maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
 

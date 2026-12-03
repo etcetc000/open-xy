@@ -183,6 +183,12 @@ class Records(unittest.TestCase):
         run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+        # With l2_wide the records name both ranges, in both builders (core.mjs l2RecordsData's `wide`).
+        js = js.replace('l2RecordsData([blob], 0x8d0c0000)', 'l2RecordsData([blob], 0x8d0c0000, true)')
+        run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000, True).hex())
+        self.assertNotEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
 
     def test_map(self):
         found = l2_loader.input_sections(MAP)

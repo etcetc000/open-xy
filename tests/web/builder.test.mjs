@@ -6,7 +6,7 @@ import {createServer, build} from 'vite';
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {outsideCheckout} from '../../vite.config.mjs';
+import {kitKeys, outsideCheckout} from '../../vite.config.mjs';
 
 // CI never consumes a developer's local collection or private inputs.
 process.env.OPEN_XY_KIT = '';
@@ -27,7 +27,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
     const html = await page.text();
     assert.match(html,/@vite\/client/);
     assert.match(html,/src="\/entry.mjs"/);
-    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs']) {
+    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -51,6 +51,17 @@ test('dev server serves browser sources and rejects private paths and writes', a
     }
     assert.equal((await fetch(url+'/style.css',{method:'POST',body:'x'})).status,405);
   } finally { await server.close(); }
+});
+test('the dev server takes every key the kit export writes', async () => {
+  // tooling/browser_kit.py export: the keys of its kit = dict(...) and each kit['key'] = it sets afterwards.
+  const source = await readFile(new URL('../../tooling/browser_kit.py', import.meta.url), 'utf8');
+  const exporter = source.slice(source.indexOf('\ndef export('));
+  const literal = exporter.match(/\n    kit = dict\(([\s\S]*?)\)\n/)[1];
+  const written = new Set([...literal.matchAll(/(?:^|[(,]\s*)([A-Za-z][A-Za-z0-9]*)=/g), ...exporter.matchAll(/\bkit\['([A-Za-z][A-Za-z0-9]*)'\] = /g)]
+    .map(m => m[1]));
+  for (const key of ['format', 'objects', 'screenTemplate', 'hotCode', 'switches', 'l2', 'switchUnits', 'layoutObjects', 'bundles'])
+    assert.ok(written.has(key), key);
+  for (const key of written) assert.ok(kitKeys.has(key), key);
 });
 test('public UI build works without a collection; release build requires one', async () => {
   const directory = await mkdtemp(join(tmpdir(),'open-xy-web-'));
@@ -97,7 +108,7 @@ test('collection builds require fresh external output, including config override
     await build({configFile,mode:'release',logLevel:'silent'});
     assert.deepEqual(await builtCollection(external),collection);
     // The builder modules, unbundled and unchanged, at the kit's version.
-    for (const file of ['builder/core.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
+    for (const file of ['builder/core.mjs','builder/hot_code.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
       assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);
     }
     await assert.rejects(readFile(join(external,'kit.json')),/ENOENT/);
