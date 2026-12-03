@@ -86,6 +86,10 @@ class ParallelSuiteTests(unittest.TestCase):
                         '        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])\n'
                         '        open(os.environ["OPXY_CHECKS_CHILD"], "w").write(str(child.pid))\n'
                         '        time.sleep(120)\n',
+        # A program a test starts reads an empty stdin, as in a serial run without a terminal.
+        'test_stdin.py': 'import subprocess, sys, unittest\nclass T(unittest.TestCase):\n'
+                         '    def test_a(self):\n'
+                         '        subprocess.run([sys.executable, "-c", "import sys; sys.stdin.read()"], timeout=20, check=True)\n',
         'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
                         'class T(unittest.TestCase):\n    def test_a(self): pass\n',
         # One module's import-time setting reaches another, as in the serial run (machine_fixtures and tempfile).
@@ -121,6 +125,41 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertIn('test_crash.py: its worker process died', out)
         self.assertIn('FAILED: test_crash.py', out)
 
+    def test_tests_and_their_programs_read_an_empty_stdin(self):
+        (ok, run, _skipped), out = self.suite('test_stdin.py')
+        self.assertTrue(ok, out)
+        self.assertEqual(run, 1)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX signals')
+    def test_a_killed_suite_leaves_nothing_running(self):
+        # However the suite ends (here SIGKILL, as a hang guard or a cancelled CI job ends it), a worker that was
+        # running a module ends itself and what it started.
+        import signal
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory() as temp:
+            (Path(temp) / 'test_hang.py').write_text(self.MODULES['test_hang.py'], encoding='utf-8')
+            child = Path(temp) / 'child'
+            suite = subprocess.Popen([sys.executable, '-c', 'import sys; from tooling.checks import parallel_suite; '
+                                      'parallel_suite(sys.argv[1], 1)', temp], cwd=ROOT,
+                                     env=dict(os.environ, OPXY_CHECKS_CHILD=str(child)),
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            for _ in range(300):
+                if child.exists() and child.read_text():
+                    break
+                time.sleep(0.1)
+            pid = int(child.read_text())
+            suite.send_signal(signal.SIGKILL)
+            suite.wait()
+            for _ in range(100):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail(f'process {pid} started by the running test outlived the suite')
+
     def test_a_module_exiting_from_a_fixture_fails_and_the_others_still_report(self):
         (ok, _run, _skipped), out = self.suite('test_exit.py', 'test_fail.py', 'test_pass.py')
         self.assertFalse(ok)
@@ -135,7 +174,7 @@ class ParallelSuiteTests(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 60)
             self.assertFalse(ok)
             self.assertIn('test_hang.py: still running or not started when the suite stopped after 10s', out)
-            if os.name != 'nt':  # the hung test's own program was ended with its worker
+            if os.name != 'nt' and child.exists():  # the hung test's own program was ended with its worker
                 pid = int(child.read_text())
                 for _ in range(50):
                     try:

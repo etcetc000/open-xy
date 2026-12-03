@@ -53,17 +53,23 @@ STEP_TIMEOUT = 3600
 SUITE_TIMEOUT = STEP_TIMEOUT - 60
 # Prefix of a worker's messages to the parallel suite, on a stream of their own (test output goes to stderr).
 MESSAGE = 'opxy-check-worker '
+# The default number of workers at most: the tests' own subprocess timeouts were set for one module at a time, and
+# four is what the suite is checked with (a few modules dominate it beyond that).
+DEFAULT_JOBS = 4
+# The modules unittest discovery runs (its default pattern).
+PATTERN = 'test*.py'
 
 
 def default_jobs():
-    """One process per CPU this process may use (its affinity; a container's CPU quota is not seen: pass --jobs)."""
+    """One process per CPU this process may use (its affinity; a container's CPU quota is not seen: pass --jobs),
+    at most DEFAULT_JOBS."""
     if hasattr(os, 'process_cpu_count'):
         count = os.process_cpu_count()
     elif hasattr(os, 'sched_getaffinity'):
         count = len(os.sched_getaffinity(0))
     else:
         count = os.cpu_count()
-    return max(1, count or 1)
+    return max(1, min(count or 1, DEFAULT_JOBS))
 
 
 def jobs_value(text):
@@ -88,19 +94,57 @@ def run_module(start, name):
                 report=stream.getvalue())
 
 
+def end_own_tree():
+    """Ends this process and everything it started (a worker leads its own process group)."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(os.getpid())], capture_output=True)
+    else:
+        import signal
+        os.killpg(os.getpgrp(), signal.SIGKILL)
+    os._exit(1)
+
+
 def worker(start):
     """A parallel suite's worker: imports every test module first, as the serial run does (one module's import-time
     settings hold for all: machine_fixtures resolves tempfile's directory, which machine_at needs), then runs each
-    module named on stdin and answers on the original stdout. Everything else written to stdout, by the tests or the
-    programs they start, goes to stderr."""
+    module the suite names and answers it. Its own pipes are private: the tests and the programs they start read an
+    empty stdin and write stdout to stderr, as in a serial run without a terminal. When the suite goes away (its end
+    of the pipe closes, however it ended), a worker still running a module ends itself and what it started."""
+    names = os.fdopen(os.dup(0), 'r', encoding='utf-8')
     messages = os.fdopen(os.dup(1), 'w', encoding='utf-8')
     sys.stdout.flush()
+    with open(os.devnull, 'rb') as empty:
+        os.dup2(empty.fileno(), 0)
     os.dup2(2, 1)
+    queue, busy = [], threading.Event()
+    arrived = threading.Condition()
+
+    def read():
+        for line in names:
+            with arrived:
+                queue.append(line.strip())
+                arrived.notify()
+        with arrived:
+            if busy.is_set() or queue:  # the suite ended while this worker had a module
+                end_own_tree()
+            queue.append(None)
+            arrived.notify()
+
+    threading.Thread(target=read, daemon=True).start()
     unittest.TestLoader().discover(str(start))
     messages.write(MESSAGE + 'ready\n')
     messages.flush()
-    for line in sys.stdin:
-        messages.write(MESSAGE + json.dumps(run_module(start, line.strip())) + '\n')
+    while True:
+        with arrived:
+            arrived.wait_for(lambda: queue)
+            name = queue.pop(0)
+            if name is None:
+                return 0
+            busy.set()
+        result = run_module(start, name)
+        with arrived:
+            busy.clear()
+        messages.write(MESSAGE + json.dumps(result) + '\n')
         messages.flush()
 
 
@@ -122,12 +166,15 @@ def end_tree(process):
     process.wait()
 
 
-def parallel_suite(start, jobs, pattern='test_*.py', timeout=SUITE_TIMEOUT):
+def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT):
     """Every module matching pattern under start, spread over jobs worker processes, each module whole in one. A
     module whose worker dies fails, named, and a new worker takes the rest. At the timeout, or on an interrupt, every
     worker and what it started is ended, and modules not finished fail. Prints each failing module's report and a
     summary; returns (ok, tests run, tests skipped)."""
     names = sorted(path.name for path in Path(start).glob(pattern))
+    # Discovery would also run packages below start; the parallel run sends only the top level.
+    packages = sorted(str(p.parent) for p in Path(start).glob('*/__init__.py'))
+    require(not packages, f'The parallel suite runs only top-level test modules; run --jobs 1 or move {packages}')
     jobs = max(1, min(jobs, len(names) or 1))
     began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
     lock, stop = threading.Lock(), threading.Event()
@@ -183,19 +230,23 @@ def parallel_suite(start, jobs, pattern='test_*.py', timeout=SUITE_TIMEOUT):
                     name = None
             except OSError:  # its pipe closed: the worker ended
                 pass
+            except Exception as error:  # an answer that could not be read: the module fails, a new worker goes on
+                if name is not None:
+                    record(failed_module(name, f'its worker answered unreadably: {type(error).__name__}: {error}'))
+                    name = None
             finally:
                 if name is not None and not clean and not stop.is_set():
                     record(failed_module(name, 'its worker process died while running it (a crash or exit)'))
-                with lock:
-                    live.discard(process)
                 try:
                     process.stdin.close()  # a worker with nothing more to run exits
                     if clean:
-                        process.wait(timeout=60)
+                        process.wait(timeout=10)
                 except (OSError, subprocess.TimeoutExpired):
                     clean = False
-                if not clean:  # it died, could not start or was stopped: end what it left running
+                if not clean:  # it died, could not start, would not exit or was stopped: end what it left running
                     end_tree(process)
+                with lock:  # listed until it has exited, so end_all can still end it
+                    live.discard(process)
                 process.stdout.close()
 
     def end_all():

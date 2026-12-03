@@ -76,7 +76,8 @@ permission to put private files in the checkout.
 python sdk.py check
 ```
 
-The Python checks run whole test modules in parallel, one process per CPU;
+The Python checks run whole test modules in parallel, one process per CPU up
+to four (`--jobs` sets another number);
 `--jobs 1` runs them in a single process, as plain `unittest` does. In a
 container with a CPU quota, pass `--jobs` to match it.
 

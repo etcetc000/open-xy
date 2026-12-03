@@ -28,14 +28,14 @@ u32 rng = 12345;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 const u32 kA0 = 0x08025000, kA0n = 0xfc00;   // tooling/l2_loader.py ARENA: one range
-#ifdef OPXY_L2_WIDE
 // With l2_wide (compiled a second time, -DOPXY_L2_WIDE): the second range, checked usable (State::wide 1).
 const u32 kA1 = 0x08040000, kA1n = 0x40000;
+#ifdef OPXY_L2_WIDE
 #define WIDE_ON() (s.wide = 1)
 #else
 #define WIDE_ON() ((void)0)
 #endif
-const u32 kDdr = 0x8d100000, kVt = 0x8d300000;
+const u32 kDdr = 0x8d100000, kDdrn = 0x200000, kVt = 0x8d300000, kVtn = 0x1000;
 // Halfwords by address: flat arrays for the scenario's regions (the arenas, the blobs' DDR sources, the vtable
 // words), a map for anything else (a stray write lands there and is counted by check_write).
 struct Memory {
@@ -44,7 +44,7 @@ struct Memory {
     std::map<u32, u16> other;
     // The arena ranges first (Dirty uses only those).
     explicit Memory(u32 count = 4) {
-        const u32 spans[][2] = {{0x08025000, 0xfc00}, {0x08040000, 0x40000}, {0x8d100000, 0x200000}, {0x8d300000, 0x1000}};
+        const u32 spans[][2] = {{kA0, kA0n}, {kA1, kA1n}, {kDdr, kDdrn}, {kVt, kVtn}};
         for (u32 r = 0; r < count; ++r) regions.push_back({spans[r][0], std::vector<u16>(spans[r][1] / 2, 0)});
     }
     u16& operator[](u32 a) {
