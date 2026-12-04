@@ -22,7 +22,8 @@ const unhex = s => {
   check(typeof s === 'string' && /^(?:[a-f0-9]{2})+$/.test(s), 'Invalid hex bytes');
   return Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
 };
-export const decode64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// A loop, not Uint8Array.from with a map function: 25 times faster on a large kit's objects.
+export const decode64 = s => { const b = atob(s), out = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i); return out; };
 export const sha256 = async bytes => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 export const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 function view(bytes) { return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
@@ -186,11 +187,15 @@ export function stockContentFile(profile, path) {
 }
 const RENAME = 'Stock can fail at boot when its own content is replaced or mixed with another’s. ' +
   'Rename it: names stock uses in content/ are refused, in any letter case.';
+// A machine as the builder names it to people: its title (SDK 1.32), else its name (else, unnamed, its ID).
+export const machineTitle = m => m.title ?? m.name ?? m.id;
+// A machine in a message that needs its exact ID too: its title, then the ID (once, when they are the same).
+export const machineLabel = m => machineTitle(m) === m.id ? m.id : `${machineTitle(m)} (${m.id})`;
 // A machine ID, whatever its kind: the rule is per ID (tooling.stock_content.check_identity).
-export function checkStockId(profile, id) {
+export function checkStockId(profile, id, label = id) {
   for (const path of machineContentPaths(id)) {
     const stock = stockContentFile(profile, path);
-    check(stock === null, `Machine ${id}: its ID names the OP-XY’s own ${stock}. ` + RENAME);
+    check(stock === null, `Machine ${label}: its ID names the OP-XY’s own ${stock}. ` + RENAME);
   }
 }
 // One file a package installs.
@@ -208,9 +213,9 @@ function checkNumbers(kit) {
   check(kit.fixed && typeof kit.fixed === 'object', 'Missing fixed machine numbers');
   check(new Set(kit.machines.map(m => m.id)).size === kit.machines.length, 'Duplicate machine');
   for (const m of kit.machines) {
-    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + m.id);
+    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + machineLabel(m));
     check(!Object.hasOwn(kit.fixed, m.id) || fits(m.identity, kit.fixed[m.id]),
-      'Fixed machine numbers differ: ' + m.id);
+      'Fixed machine numbers differ: ' + machineLabel(m));
   }
   // A site's reserved numbers (tooling.machines.check_reserved): valid, one list per machine, none a fixed one's.
   const reserved = kit.reserved ?? [];
@@ -221,7 +226,7 @@ function checkNumbers(kit) {
     'Invalid reserved machine numbers');
   for (const m of kit.machines) {
     const own = reserved.find(r => r.machine === reservationName(m.id));
-    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + m.id);
+    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + machineLabel(m));
   }
   numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, [], reserved);
 }
@@ -269,8 +274,9 @@ function withReserved(fixed, reserved, names) {
 }
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
 // none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
-// returns the layout after.
-export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
+// labels names machines to people in its errors (by ID where it has none); returns the layout after.
+export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
+  const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
   fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
@@ -278,8 +284,8 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
       if (!holders.has(key)) holders.set(key, name);
       const holder = holders.get(key);
       check(holder === name, holder.startsWith('#') || name.startsWith('#')
-        ? `${name} holds ${key}, which this site reserves for another machine`
-        : `${name} and ${holder} both hold ${key} in this layout`);
+        ? `${named(name)} holds ${key}, which this site reserves for another machine`
+        : `${named(name)} and ${named(holder)} both hold ${key} in this layout`);
     }
     numbers[name] = {...identity};
   };
@@ -301,7 +307,7 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
   const moved = [], released = new Map();
   for (const [name, identity] of Object.entries(layout ?? {})) {
     if (Object.hasOwn(numbers, name))
-      check(sameNumbers(numbers[name], identity), `${name} has fixed numbers; the layout gives it others`);
+      check(sameNumbers(numbers[name], identity), `${named(name)} has fixed numbers; the layout gives it others`);
     // An effect number later found unusable on stock is let go and numbered again.
     else if (Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
     // An engine number among the effect numbers, which earlier SDKs gave out (from the engine
@@ -310,7 +316,7 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
     else if (Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
       rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) {
       if (!released.has(identity.engine)) released.set(identity.engine, name);
-      check(released.get(identity.engine) === name, `${name} and ${released.get(identity.engine)} both hold engine ${identity.engine} in this layout`);
+      check(released.get(identity.engine) === name, `${named(name)} and ${named(released.get(identity.engine))} both hold engine ${identity.engine} in this layout`);
       moved.push(name);
     }
     else hold(name, identity);
@@ -319,10 +325,10 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
   // its own place, in ID order, before any machine new to the layout; a project saved with
   // its old number reopens through the project's companion.
   for (const [n, name] of released)
-    check(!holders.has('engine ' + n), `${name} and ${holders.get('engine ' + n)} both hold engine ${n} in this layout`);
+    check(!holders.has('engine ' + n), `${named(name)} and ${named(holders.get('engine ' + n))} both hold engine ${n} in this layout`);
   for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const n = preferred(pools.engine, name).find(n => free('engine', n));
-    check(n !== undefined, `No free engine number for ${name}: every one is held in this layout`);
+    check(n !== undefined, `No free engine number for ${named(name)}: every one is held in this layout`);
     hold(name, {...layout[name], engine: n});
   }
   const fresh = [];
@@ -333,14 +339,14 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
       // stopped: it keeps its number and is given a page, or gives its page up. Only a
       // sample engine forking the sampler draws.
       check(kind !== 'sample' || (ownPage ? numbers[name].page : requested.page) === 2,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
       for (const [key, holder] of [...holders]) if (holder === name && key.startsWith('page ')) holders.delete(key);
       if (ownPage) fresh.push([name, kind, {...numbers[name], page: null}, ['page']]);
       else numbers[name] = {...numbers[name], page: requested.page};
     } else if (Object.hasOwn(numbers, name)) {
-      check(validIdentity(rules, kind, numbers[name]), `${name}: the layout gives it numbers it cannot use`);
+      check(validIdentity(rules, kind, numbers[name]), `${named(name)}: the layout gives it numbers it cannot use`);
       check(kind !== 'sample' || ownPage || numbers[name].page === requested.page,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
     } else {
       const slot = kind === 'player' ? 'player' : kind === 'effect' ? 'effect' : 'engine';
       fresh.push([name, kind, {...requested}, ['synth', 'drum', 'player'].includes(kind) || ownPage ? [slot, 'page'] : [slot]]);
@@ -358,10 +364,10 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = []) {
     for (const slot of slots) {
       if (identity[slot] !== null) continue;
       const n = preferred(pools[slot], name).find(n => free(slot, n));
-      check(n !== undefined, `No free ${slot} number for ${name}: every one is held in this layout`);
+      check(n !== undefined, `No free ${slot} number for ${named(name)}: every one is held in this layout`);
       take(name, identity, slot, n);
     }
-    check(validIdentity(rules, kind, identity), `${name}: no valid numbers`);
+    check(validIdentity(rules, kind, identity), `${named(name)}: no valid numbers`);
     hold(name, identity);
   }
   return Object.fromEntries(Object.entries(numbers).filter(([name]) => !name.startsWith('#')));
@@ -409,7 +415,8 @@ export function readSelection(kit, saved) {
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),
-    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? []);
+    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? [],
+    Object.fromEntries(kit.machines.map(m => [m.id, machineLabel(m)])));
 }
 // Each machine's link-time numbers: its own when selected, else 0, which no
 // startup, catalog or control lookup matches.
@@ -718,7 +725,7 @@ export async function openKit(kit) {
   // No more machines than the relocated engine table holds (tooling/stock_tables.py).
   check(kit.machines.length > 0 && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
   checkNumbers(kit);
-  for (const m of kit.machines) checkStockId(kit.profile, m.id);
+  for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
@@ -844,6 +851,27 @@ export async function openKit(kit) {
       }
     }
   }
+  // A switch's units (tooling.browser_kit export, l2_wide): SDK service objects of the kit, by name, that the switch at
+  // 1 links in place of the kit's own (linkKit).
+  const switchUnits = {};
+  check(kit.switchUnits === undefined || typeof kit.switchUnits === 'object' && kit.switchUnits !== null &&
+    !Array.isArray(kit.switchUnits) && Object.keys(kit.switchUnits).length > 0, 'Invalid switch units');
+  for (const [c, entries] of Object.entries(kit.switchUnits ?? {})) {
+    check((kit.switches ?? []).includes(c) && Array.isArray(entries) && entries.length > 0 &&
+      new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,sha256' &&
+        objects.some(base => base.name === o.name && base.owner === null && base.service !== undefined &&
+          base.extension === undefined && !base.runtime && base.requiresService === undefined &&
+          base.unlessService === undefined)), 'Invalid switch units: ' + c);
+    switchUnits[c] = [];
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      const base = objects.find(x => x.name === o.name);
+      switchUnits[c].push({name: o.name, owner: null, service: base.service, path: `switch-units/${c}/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
   // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
   // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
   // registration units together (pairedUnits).
@@ -891,7 +919,8 @@ export async function openKit(kit) {
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
-  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(layoutObjects ? {layoutObjects} : {})};
+  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
+    ...(layoutObjects ? {layoutObjects} : {})};
 }
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
@@ -1064,9 +1093,13 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
 // tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
 // the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
-const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
+// With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
+// wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
+// l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
+export const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
   veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
-  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table'};
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08080000,
+  tableCap: 16384, tableLimit: 49152};
 const ceilTo = (n, a) => Math.ceil(n / a) * a;
 const tupleCompare = (a, b) => {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
@@ -1156,7 +1189,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
 }
 const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
 // tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
-export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
+export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap) {
   const segments = [];
   for (const [obj, name] of plan.code) {
     const at = link.section(obj, name);
@@ -1259,13 +1292,17 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = 16384) {
     segments: [...runs.map(([s, e, off]) => [s, e - s, off]), ...copied],
     entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
 }
-export function l2RecordsData(blobs, at) {
-  const size = 4 + 8 + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
+// The loader's ranges (tooling/l2_loader.py arena): the moved log ring's, and with l2_wide the page above stock's L2.
+const l2Ranges = wide => [[L2.arenaStart, L2.arenaEnd], ...(wide ? [[L2.wideStart, L2.wideEnd]] : [])];
+export function l2RecordsData(blobs, at, wide = false) {
+  const ranges = l2Ranges(wide);
+  const size = 4 + 8 * ranges.length + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
     12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length, 0);
   const out = new Uint8Array(size), d = view(out);
   let p = 0;
   const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; };
-  u32(blobs.length); u32(L2.arenaStart); u32(L2.arenaEnd - L2.arenaStart);
+  u32(blobs.length);
+  for (const [start, end] of ranges) { u32(start); u32(end - start); }
   let offset = p + 4 * blobs.length;
   const bodies = blobs.map(b => {
     const here = offset;
@@ -1292,9 +1329,32 @@ export function l2Lookup(l2, id) {
   const own = table => table !== null && typeof table === 'object' && Object.hasOwn(table, id) ? table[id] : undefined;
   return {plan: own(l2.plans), listed: own(l2.left) !== undefined, reason: own(l2.left)};
 }
-// The records object a link with the capability places last (tooling/native.py links it last too).
+// The records object a link with the capability places last (tooling/native.py links it last too). `elf` is the same
+// object as a relocatable file, for the GNU ld reference link (tools/browser_link_reference.mjs): its one section,
+// .data.l2_loader, holds the records and the global sdk_l2_table names their start.
+function l2RecordsElf(data) {
+  const sectionNames = utf8.encode(' .symtab .strtab .shstrtab .data.l2_loader ');
+  const strings = utf8.encode(' ' + L2.table + ' ');
+  const symtab = align(52 + data.length, 4), strtab = symtab + 16 * 3, shstrtab = strtab + strings.length;
+  const headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 5 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
+  bytes.set(data, 52);
+  // Symbols: the null one, the section's, and the table (global object, its whole size).
+  w32(symtab + 16 + 0, 0); bytes[symtab + 16 + 12] = 3; w16(symtab + 16 + 14, 1);
+  w32(symtab + 32, 1); w32(symtab + 32 + 8, data.length); bytes[symtab + 32 + 12] = 0x11; w16(symtab + 32 + 14, 1);
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 3, 0, 52, data.length, 0, 0, 4, 0]);
+  section(2, [0x01, 2, 0, 0, symtab, 48, 3, 2, 4, 16]);
+  section(3, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(4, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return bytes;
+}
 function l2RecordsObject(data) {
-  return {name: L2.records, owner: null, sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
+  return {name: L2.records, owner: null, elf: l2RecordsElf(data), sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
     {index: 1, name: '.data.l2_loader', group: 'data', type: 1, flags: 3, size: data.length, alignment: 4, data}],
   symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
     {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
@@ -1329,11 +1389,11 @@ export function audioSections(objects, machines) {
   const work = [];
   for (const m of machines) {
     const [table, slots] = audioSlots(m);
-    check(defined.has(table), 'No method table for ' + m.id);
+    check(defined.has(table), 'No method table for ' + machineLabel(m));
     const [o, section, value] = defined.get(table);
     for (const offset of slots) {
       const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
-      check(slot.length === 1, m.id + ': an audio slot is not a relocated word');
+      check(slot.length === 1, machineLabel(m) + ': an audio slot is not a relocated word');
       work.push(target(o, slot[0].symbol));
     }
   }
@@ -1361,9 +1421,6 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
-  // l2_wide (the on-chip loader's range above stock's 256 KB of L2) is sdk.py build's only for now: a kit carries no
-  // unit for it (docs/cpu-capabilities.md#l2_wide).
-  check(switched.l2_wide !== 1, 'On-chip L2 above 256 KB is not in the builder yet: build with sdk.py, or set it to 0.');
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
@@ -1371,7 +1428,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // synth without them is refused (tooling/voice_heap.py).
   const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices && !kit.moduleVoices?.has(m.id));
   if (kit.experimental === true && heapSynths.length) {
-    const error = new Error(`${heapSynths.map(m => m.title ?? m.name).join(', ')} keep their voices in the stock heap, which ` +
+    const error = new Error(`${heapSynths.map(machineTitle).join(', ')} keep their voices in the stock heap, which ` +
       'the experimental memory makes smaller: build with standard memory.');
     error.heapVoices = true;
     throw error;
@@ -1398,10 +1455,18 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     throw error;
   }
   Object.assign(definitions, dataSymbols(kit.profile, services));
+  // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
+  // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
+  const wide = services.has('l2_wide');
+  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: set it to 1 as well, or set On-chip L2 above 256 KB to 0.');
+  check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
   // A unit capability's chosen value links its objects in place of the native build's, under the
-  // same names and in the same place (tooling.native UNIT_SOURCES).
+  // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
   const units = unitSettings(kit, [...extensions], settings);
-  const replaced = new Map(Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o])));
+  const unitPairs = Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o]));
+  const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
+  const replaced = new Map([...unitPairs, ...switchPairs]);
+  check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
@@ -1431,22 +1496,23 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
   // machine's blob from its plan and this link, then the same link with the records last.
   check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
-  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0))]);
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))]);
   const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
     const {plan, listed, reason: why} = l2Lookup(kit.l2, m.id);
     if (!plan) {
       // Every machine of a kind the loader serves has a plan or a reason in the kit's export (kit.l2).
-      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind), 'Invalid kit on-chip L2 plans: ' + m.id);
+      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind), 'Invalid kit on-chip L2 plans: ' + machineLabel(m));
       if (why) left.push({owner: m.id, reason: why});
       continue;
     }
-    const [record, reason] = l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
+    const [record, reason] = wide ? l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.wideEnd - L2.wideStart, L2.tableLimit)
+      : l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
     if (record) blobs.push(record); else left.push({owner: m.id, reason});
   }
   check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
-  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at))]);
+  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
   check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};
@@ -1469,10 +1535,13 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
         // One pool for every machine's code, data and state: say who uses it.
         const used = new Map();
         for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${owner} ${(size / 1024).toFixed(1)} KiB`);
+        // Each machine by its title; the SDK's own code as shared code.
+        const named = owner => owner === 'sdk' ? 'shared code'
+          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
         // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
         const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
-        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(m => m.name).join(', ')} ` +
+        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
           `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
         const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
         error.capacity = true;  // callers can tell a selection that does not fit from other link errors
@@ -2027,6 +2096,12 @@ function checkPresetDefaults(value) {
   return defaults;
 }
 
+// Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
+// (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
+export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
+  'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
+  'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays
 // as Q31 words, 127 as full scale (drum_voice.cpp.in). The preview module reports a
@@ -2133,7 +2208,7 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
   for (const machine of machines)
     for (const [path, preset] of Object.entries(presetFiles(machine))) {
       files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
-      owners[path] ??= 'Machine ' + machine.id;
+      owners[path] ??= 'Machine ' + machineLabel(machine);
     }
   // The device lists at most 64 aux presets, every aux machine's and the roles' inits together
   // (tooling.adapters.AUX_PRESETS).
@@ -2157,9 +2232,9 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
         const artwork = (m.fullCanvas === 1 ? CANVAS_SVG : baseSvg).replace('</svg>', fragment + header + '</svg>');
         files['content/display/' + m.asset] = utf8.encode(artwork);
       } catch (error) {
-        throw new Error('Could not prepare ' + m.id + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
+        throw new Error('Could not prepare ' + machineLabel(m) + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
       }
-      owners['content/display/' + m.asset] = 'Machine ' + m.id;
+      owners['content/display/' + m.asset] = 'Machine ' + machineLabel(m);
     }
   }
   // Stock's own content is never replaced; the menu file is stock's, extended.

@@ -9,7 +9,7 @@ export const BUNDLE_FORMAT = 'opxy-site-bundle/1';
 export const BUNDLE_LIMIT = 64 * 1024 * 1024;
 export const UNLOCK_LIMIT = 64 * 1024 * 1024;
 const LISTING_MACHINES = 64;
-const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40};
+const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40, tag: 16};
 const KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
 const MACHINE_ID = /^[a-z][a-z0-9_]{0,14}$/;
 const NOT_UNLOCKED = 'This file does not unlock these machines.';
@@ -18,6 +18,8 @@ const utf8 = new TextEncoder();
 const encode64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(s); };
 const own = (value, key) => value !== null && typeof value === 'object' && Object.hasOwn(value, key);
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+// Listing text: no control characters, and no surrogates, so nothing outside the Basic Multilingual Plane, which
+// tooling.site_bundle.text refuses as well (tests/fixtures/site_bundle_text.json).
 const printable = (value, limit, empty = false) => typeof value === 'string' && (empty || value.length > 0) &&
   value.length <= limit && !/[\u0000-\u001f\u007f\ud800-\udfff]/.test(value);
 
@@ -44,8 +46,10 @@ export function readBundle(kit, bytes) {
   let document;
   try { document = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); }
   catch { throw new Error('Unsupported site bundle'); }
-  check(plainObject(document) && Object.keys(document).sort().join() === 'cipher,format,iv,machines,payload,site,title,unlock',
-    'Unsupported site bundle');
+  // A listing may carry a short tag for its machines' cards (tooling.site_bundle.header).
+  check(plainObject(document) && Object.keys(document).filter(k => k !== 'tag').sort().join() ===
+    'cipher,format,iv,machines,payload,site,title,unlock', 'Unsupported site bundle');
+  check(document.tag === undefined || printable(document.tag, TEXT_LIMITS.tag), 'Unsupported site bundle');
   check(document.format === BUNDLE_FORMAT && document.cipher === 'AES-256-GCM', 'Unsupported site bundle');
   check(typeof kit.site === 'string' && document.site === kit.site,
     'This bundle was made for another release of this site.');
@@ -75,14 +79,15 @@ export async function bundleKey(bundle, unlock) {
 }
 
 // The bundle's payload under a key, checked against its listing; a wrong key, a changed payload and a changed
-// listing all fail the tag.
+// listing all fail the tag, and only that failure is marked wrongKey: a payload that opens but cannot be read is
+// another error, which says nothing about the key.
 export async function openBundle(bundle, keyBytes) {
   let plain;
   try {
     const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
     plain = new Uint8Array(await crypto.subtle.decrypt(
       {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
-  } catch { throw new Error(NOT_UNLOCKED); }
+  } catch { throw Object.assign(new Error(NOT_UNLOCKED), {wrongKey: true}); }
   const payload = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(plain));
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&
@@ -210,6 +215,12 @@ export function forgetBundleKey(storage, bundle) {
   storeKeys(storage, keys);
 }
 
+// The short tag a bundle's machines show on their cards (tooling.site_bundle.bundle_tag): the tag the site lists it
+// with (kit.bundles), else its listing's, else its listing's title.
+export function bundleTag(bundle) {
+  return bundle.tag || bundle.listing.tag || bundle.listing.title;
+}
+
 // The listed bundles' machines, greyed out until unlocked (`unlocked` the bundles spliced in), as the list shows them.
 export function lockedMachines(bundles, unlocked = []) {
   return bundles.filter(b => b.listing && !unlocked.includes(b)).flatMap(b => b.listing.machines.map(m => ({...m, bundle: b})));
@@ -222,12 +233,13 @@ export async function fetchBundles(kit, fetchFile = url => fetch(url, {cache: 'n
   for (const entry of kit.bundles ?? []) {
     try {
       check(plainObject(entry) && /^bundles\/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$/.test(entry.url) &&
-        /^[0-9a-f]{64}$/.test(entry.sha256), 'Invalid bundle entry');
+        /^[0-9a-f]{64}$/.test(entry.sha256) && (entry.tag === undefined || printable(entry.tag, TEXT_LIMITS.tag)),
+        'Invalid bundle entry');
       const response = await fetchFile(entry.url);
       check(response.ok, 'not found');
       const bytes = new Uint8Array(await response.arrayBuffer());
       check(await sha256(bytes) === entry.sha256, 'changed since the site listed it');
-      out.push({id: entry.sha256, ...readBundle(kit, bytes)});
+      out.push({id: entry.sha256, ...(entry.tag === undefined ? {} : {tag: entry.tag}), ...readBundle(kit, bytes)});
     } catch (error) { out.push({id: entry?.sha256 ?? '', url: entry?.url, error: error.message}); }
   }
   return out;

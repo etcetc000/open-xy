@@ -21,7 +21,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, hot_code, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, hot_code, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -297,11 +297,24 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
     # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
-    l2 = None
+    l2, switch_units = None, {}
     if 'l2_loader' in declared:
         with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
-            units, l2 = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile, machines,
-                                             native.package_version(package))
+            units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
+                                                   machines, native.package_version(package),
+                                                   wide=l2_loader.WIDE_SERVICE in declared)
+        # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
+        # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
+        # linkKit). Also written under objects/switch-units/l2_wide/.
+        for name, data in wide.items():
+            destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
+                dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+        # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
+        # the kit carries the ones built as above instead, where a package with it off would put them.
+        objects = [o for o in objects if o['name'] not in units]
         at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
                   len(objects))
         for name, data in units.items():
@@ -354,6 +367,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         kit['switches'] = switches
     if l2 is not None:
         kit['l2'] = l2
+    if switch_units:
+        kit['switchUnits'] = switch_units
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
@@ -409,7 +424,7 @@ def write_builder(kit, output):
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
-               'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset').split()
+               'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
@@ -509,10 +524,16 @@ def main(argv=None):
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--reuse-check', action='store_true',
+                        help='if the native check last passed on this clean commit with the same stock files, '
+                             'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
+                             'else the tests use on this host has changed since (not with --personal)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
+    if args.personal and args.reuse_check:
+        parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
     try:
         if not args.personal:
             require_release_host()
@@ -536,9 +557,13 @@ def main(argv=None):
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
-        if not args.personal:  # independent rebuild against the reference bytes
-            subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'check', '--native-package', str(package), *options,
-                            '--host-cxx', args.host_cxx], cwd=ROOT, check=True)
+        if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
+            try:
+                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
+                                     fresh_package=True, reuse=args.reuse_check)
+            except SystemExit as error:  # its argument parser refused the options
+                status = error.code
+            require(status == 0, 'The release checks failed (above)')
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.
