@@ -1,8 +1,12 @@
 #include <player_handoffs.hpp>
 #include <player_lifetimes.hpp>
+#if __STDC_HOSTED__
 #include <cstdio>
 #include <cstdlib>
 #define require(x) do { if (!(x)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)
+#else
+#define require(x) do { if (!(x)) __builtin_trap(); } while (0)
+#endif
 using namespace opxy;
 using namespace opxy::platform;
 
@@ -128,5 +132,5 @@ int main() {
     require(ports.sounding);
     routing.close(ports,0,new_pair);
     require(!ports.sounding);
-
+    return 0;
 }

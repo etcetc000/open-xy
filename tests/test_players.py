@@ -30,6 +30,16 @@ def vtable():
 
 class PlayerNativeLink(unittest.TestCase):
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_handoff_fixture_compiles_for_blackfin(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        with tempfile.TemporaryDirectory() as directory:
+            obj = Path(directory) / 'player_handoffs.o'
+            native.compile_cxx(compiler, assembler, Path('tests/fixtures/player_handoffs.cpp'),
+                               obj, native.includes())
+            native.normalize_object(obj.read_bytes())
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_two_player_keyboards_link_together(self):
         compiler = blackfin_compiler()
         linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
