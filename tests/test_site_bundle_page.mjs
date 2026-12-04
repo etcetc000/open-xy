@@ -1,5 +1,6 @@
-// Encrypted site bundles on the real builder page, over a minimal DOM: locked cards, unlock by file, the kept key,
-// Forget unlock, Select all, the bundle's tag, and one queue for unlocks and forgets. The bundle is sealed here with WebCrypto as
+// Encrypted site bundles on the real builder page, over a minimal DOM: locked cards, unlock by file (chosen, or dropped
+// on the section, a card or the side panel), the kept key, Forget unlock, Select all, the bundle's tag, where its
+// section goes, the source toggles and folded sections, and one queue for unlocks and forgets. The bundle is sealed here with WebCrypto as
 // tooling/site_bundle.py seals it (tests/test_site_bundle.py checks the two agree).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -52,13 +53,13 @@ class Element {
   reportValidity() { return true; }
 }
 
-async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () => true, probeTitle} = {}) {
+async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = []} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset: {step: String(step)}}));
   const pages = steps.map(el => Object.assign(new Element(), {dataset: {page: el.dataset.step}}));
-  const storage = new Map(Object.entries(stored)), held = {};
+  const storage = new Map(Object.entries(stored)), sessionStore = new Map(Object.entries(session)), held = {};
   const gate = name => gates[name] ? new Promise(resolve => { gates[name] = false; held[name] = resolve; }) : null;
   const files = new Map();
   for (const b of bundles) {
@@ -78,6 +79,8 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
     window: {addEventListener() {}}, location: {hash: '', pathname: '/', search: ''}, history: {replaceState() {}},
     localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)),
       removeItem: key => storage.delete(key)},
+    sessionStorage: {getItem: key => sessionStore.get(key) ?? null, setItem: (key, value) => sessionStore.set(key, String(value)),
+      removeItem: key => sessionStore.delete(key)},
     matchMedia: () => ({matches: true}), requestAnimationFrame: () => 1, cancelAnimationFrame() {},
     fetch: async url => {
       await gate('fetch');
@@ -94,7 +97,7 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
   const catalog = utf8.encode(text);
   const site = {format: 'opxy-browser-kit/1', version: '0.0.8', site: SITE, notices: 'Site',
     machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal',
-      ...(probeTitle === undefined ? {} : {title: probeTitle})}],
+      ...(probeTitle === undefined ? {} : {title: probeTitle})}, ...others],
     objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null}],
     bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
     profile: {experimental_memory: {}}};
@@ -136,7 +139,9 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
   const cards = () => below($('machines')).filter(e => e.dataset.card);
   const section = title => ofClass($('machines'), 'machine-section')
     .find(s => ofClass(s, 'section-title')[0].textContent === title);
-  const page = {$, storage, held, gates, tick, opened, builder, site, cards, section, ofClass, steps,
+  const sections = () => ofClass($('machines'), 'machine-section').map(s => ofClass(s, 'section-title')[0].textContent);
+  const drop = (target, bytes) => target.ondrop({preventDefault() {}, stopPropagation() {}, dataTransfer: {files: [file(bytes)]}});
+  const page = {$, storage, sessionStore, held, gates, tick, opened, builder, site, cards, section, sections, ofClass, steps, file, drop,
     locked: () => cards().filter(c => c.dataset.origin === 'locked').map(c => ofClass(c, 'card-name')[0].textContent),
     listed: () => cards().filter(c => c.dataset.origin !== 'locked').map(c => c.dataset.card),
     card: id => cards().find(c => c.dataset.card === id),
@@ -161,9 +166,10 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   page.ofClass(wisp(), 'card-open')[0].onclick();
   assert.equal(page.$('inspect-select').hidden, true);
   assert.equal(page.$('detail-name').textContent, 'WISP');
-  // One banner for the section, not one per card.
+  // One banner for the section, not one per card, saying which file unlocks it.
   assert.equal(page.ofClass(page.section('Bundle A'), 'unlock-banner').length, 1);
-  assert.match(page.ofClass(page.section('Bundle A'), 'unlock-banner')[0].children[1].textContent, /^Drop Bundle A file here/);
+  assert.match(page.ofClass(page.ofClass(page.section('Bundle A'), 'unlock-banner')[0], 'unlock-what')[0].textContent,
+    /^Drop Bundle A file here/);
   await page.unlock('Bundle A', A().file);
   assert.deepEqual(page.locked(), []);
   assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
@@ -247,7 +253,7 @@ test("a bundle's machines carry its tag: the site's for it, else its listing's, 
   assert.deepEqual(['wisp', 'moss', 'fern'].map(page.tags), [['Listed'], ['Site'], ['Bundle C']]);
   // The source filters name each bundle by its tag too.
   assert.deepEqual(page.$('source-filters').children.map(chip => chip.textContent),
-    ['Yours', 'Listed', 'Site', 'Bundle C']);
+    ['Listed', 'Site', 'Bundle C', 'Yours']);
   // Unlocked, still tagged.
   await page.unlock('Bundle A', A().file);
   assert.deepEqual(page.tags('wisp'), ['Listed']);
@@ -358,4 +364,94 @@ test('a bundle made for another site release, or changed since it was listed, st
   await page.tick(() => !page.$('site-bundles').hidden);
   assert.deepEqual(page.locked(), []);
   assert.match(page.$('site-bundles').children[0].textContent, /made for another release of this site/);
+});
+
+// The site's own and community machines, as a released collection lists them.
+const released = {repository: 'https://github.com/someone/machines', tag: 'v1.0.0', commit: '0'.repeat(40), maintainer: 'someone'};
+const OTHERS = [
+  {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
+  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
+
+test("a site's bundles are listed after its own machines and before the community's", async t => {
+  const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
+  await page.tick(() => page.locked().length === 3);
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+  assert.deepEqual(page.$('source-filters').children.map(chip => chip.textContent),
+    ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+  // Unlocked, in the same place.
+  await page.unlock('Bundle B', B().file);
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+});
+
+test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {
+  const page = await bundlePage(t, {bundles: [A()], others: OTHERS});
+  await page.tick(() => page.locked().length);
+  const chip = source => page.$('source-filters').children.find(c => c.dataset.source === source);
+  const bundled = page.section('Bundle A').dataset.source;
+  chip('core').onclick();
+  assert.deepEqual(page.sections(), ['Core']);
+  chip(bundled).onclick();
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A']);
+  assert.deepEqual(['core', 'community'].map(s => chip(s)['aria-pressed']), ['true', 'false']);
+  chip('core').onclick();
+  assert.deepEqual(page.sections(), ['Bundle A']);
+  chip('community').onclick();
+  assert.deepEqual(page.sections(), ['Bundle A', 'Community']);
+  // Folded: the heading and count stay, its cards and banner go; the heading's button says so.
+  const fold = title => page.ofClass(page.section(title), 'section-fold')[0];
+  fold('Community').onclick();
+  assert.equal(fold('Community')['aria-expanded'], 'false');
+  assert.deepEqual(page.ofClass(page.section('Community'), 'machine-card'), []);
+  assert.equal(page.ofClass(page.section('Community'), 'section-count')[0].textContent, '1 machine');
+  fold('Bundle A').onclick();
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-banner'), []);
+  // A folded locked section still takes its file.
+  await page.drop(page.section('Bundle A'), A().file);
+  assert.deepEqual(page.locked(), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'machine-card'), []);
+  // A new page in the same session: the same sources shown, the same sections folded.
+  const again = await bundlePage(t, {bundles: [A()], others: OTHERS, session: Object.fromEntries(page.sessionStore)});
+  await again.tick(() => again.locked().length);
+  assert.deepEqual(again.sections(), ['Bundle A', 'Community']);
+  assert.equal(again.ofClass(again.section('Community'), 'section-fold')[0]['aria-expanded'], 'false');
+  // Clear filters shows every source again; folded sections stay folded.
+  again.$('machine-search').oninput({target: {value: 'nothing like it'}});
+  page.ofClass(again.$('machines'), 'machine-empty')[0].children.at(-1).onclick();
+  assert.deepEqual(again.sections(), ['Core', 'Bundle A', 'Community', 'Yours']);
+  assert.equal(again.ofClass(again.section('Community'), 'section-fold')[0]['aria-expanded'], 'false');
+});
+
+test('a locked card and the side panel take the unlock file too, chosen or dropped, and say which file it is', async t => {
+  const page = await bundlePage(t, {bundles: [A(), B()]});
+  await page.tick(() => page.locked().length === 3);
+  // Each locked card has its own drop target, which names the file.
+  const zone = id => page.ofClass(page.card(id), 'unlock-card')[0];
+  assert.match(zone('wisp').title, /^Drop Bundle A file here to unlock Bundle A$/);
+  assert.match(page.ofClass(zone('wisp'), 'unlock-file')[0]['aria-label'], /^Choose Bundle A file to unlock Bundle A$/);
+  // While locked machines exist, the side panel offers every locked bundle's target.
+  const panel = () => page.ofClass(page.$('inspector-unlock'), 'unlock-panel');
+  assert.equal(page.$('inspector-unlock').hidden, false);
+  assert.equal(panel().length, 2);
+  // Showing a locked machine narrows it to that machine's bundle, named by its tag.
+  page.ofClass(page.card('moss'), 'card-open')[0].onclick();
+  assert.equal(panel().length, 1);
+  assert.equal(page.ofClass(panel()[0], 'unlock-text')[0].children[0].textContent, 'Unlock Bundle B');
+  assert.match(page.ofClass(panel()[0], 'unlock-what')[0].textContent, /^Drop Bundle B file here/);
+  assert.match(page.$('detail-source').textContent, /Drop Bundle B file below/);
+  // The wrong file, dropped on a card: said beside the panel's target as well, and still locked.
+  await page.drop(page.card('moss'), utf8.encode('another file'));
+  assert.equal(page.result(), 'This file does not unlock these machines.');
+  assert.equal(page.ofClass(panel()[0], 'unlock-status')[0].textContent, 'This file does not unlock these machines.');
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT', 'MOSS']);
+  // The right one, chosen in the panel: the whole bundle unlocks; the panel keeps A's target only.
+  await page.ofClass(panel()[0], 'unlock-file')[0].onchange({target: {files: [page.file(B().file)], value: ''}});
+  assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
+  page.ofClass(page.card('probe'), 'card-open')[0].onclick();
+  assert.equal(panel().length, 1);
+  assert.equal(page.ofClass(panel()[0], 'unlock-text')[0].children[0].textContent, 'Unlock Bundle A');
+  // Dropped on a card, A unlocks whole, and the panel's target goes.
+  await page.drop(page.card('glint'), A().file);
+  assert.deepEqual(page.locked(), []);
+  assert.equal(page.$('inspector-unlock').hidden, true);
+  assert.deepEqual(panel(), []);
 });
