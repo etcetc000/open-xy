@@ -246,9 +246,22 @@ maintainer runs:
 python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/os.ldr --stock-content profiles/opxy-1.2.1/content
 ```
 
-It independently rebuilds the package (`sdk.py verify`) and runs the fixture
+It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
 fail. The sample-service fixtures
 need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
+
+A passing run on a clean checkout records its commit, the stock files, the
+Blackfin toolchain and compiler and the `--host-cxx` name in
+`local/checks/native-suite.json`, keeping only the latest pass. A kit's own
+passing check counts too; any other run of the whole native suite removes the
+record, while a reused run leaves it. `sdk.py kit` (and so `sdk.py release`) checks the package
+it has just built without `sdk.py verify`: `sdk.py build` already recompiles
+every package it writes and compares the result. It runs the whole fixture
+suite unless you pass `--reuse-check` and that record matches, in which case it
+runs only the package's own tests (`tests/test_native_package.py`). The record
+covers nothing else on the host, such as the host C++ compiler's files, CCES, Node,
+Clang or Python packages: pass `--reuse-check` only when none of those changed
+since the check.

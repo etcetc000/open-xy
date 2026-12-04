@@ -111,10 +111,11 @@ show a short notice about support and possible instability or unexpected audio.
 
 ## Encrypted site bundles
 
-SDK 1.36. A site can list machines it does not publish: the builder shows them in its
-normal machine list, greyed out and not selectable, with a label naming the
-file that unlocks them. Once someone drops that file on one of them, the
-machines become ordinary machines of the site: they can be part of any
+SDK 1.36. A site can list machines it does not publish: the builder shows them in a
+section of their own on its machines page, greyed out and not selectable, under
+one banner naming the file that unlocks them. Once someone drops that file on
+the section (or chooses it there), the machines become ordinary machines of the
+site: they can be part of any
 selection, and the builder numbers, links and places them exactly as it does
 the site's own (on-chip loader plans and hot code included). Nothing is built
 per selection in advance.
@@ -162,7 +163,11 @@ missing or changed file, or one made for another release, is left out. The
 list in this repository is empty, and a site that reserves no numbers and lists
 no bundles exports the kit it did before.
 
-`--title` names the bundle (by default, its machines' names). `--salt` takes an
+`--title` names the bundle (by default, its machines' names). `--tag` gives it
+a short tag, at most 16 characters, which the builder shows on each of its
+machines' cards and on the bundle's source filter (by default, the title). A
+`catalog/bundles.json` entry may carry its own `"tag"`, which the builder shows
+in place of the listing's, without sealing the bundle again. `--salt` takes an
 earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
 the same salt, label and file lets every browser that unlocked the earlier one
 open it without the file. `seal` reads the unlock file once to take its SHA-256
@@ -199,8 +204,9 @@ selection it checks lacks a user of that feature.
 
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
-edit and key handling, the GUI tick, a synth's control turn); that cost is
-unmeasured.
+edit and key handling, the GUI tick, a synth's control turn, the played-pad
+snapshot of SDK 1.21 kits, and the step locks' note-start pad payload of
+`padMix` kits, which runs on every drum hit); that cost is unmeasured.
 
 **The list applies to every build from this checkout**, not only the site's:
 `sdk.py build`, `compile` and personal kits all read `catalog/bundles.json`. That
@@ -264,7 +270,11 @@ checks the whole kit as it checks any site kit.
 key (never the unlock file, its digest or the machines) in local storage, by its
 salt, and opens the bundle with it on the next visit; a later release's bundle
 sealed with the same salt opens with it too. At most 16 keys are kept. A kept
-key that no longer opens its bundle is dropped. **Forget unlock** removes the
+key the cipher refuses (the bundle was sealed again to another file with the
+same salt) is dropped, and the builder says to drop the file again. Any other
+failure to open the bundle (a payload this builder cannot read) keeps the key
+and shows the error; a bundle file that cannot be fetched is listed as left
+out, and its key is kept too. **Forget unlock** removes the
 key and locks the machines again. Keys are kept by salt, so it also removes the
 kept key of every other bundle sealed with the same salt: such a bundle stays
 unlocked until the page reloads, then shows locked until its file is dropped

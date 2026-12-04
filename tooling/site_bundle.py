@@ -13,8 +13,8 @@ splice into the site kit is not exactly the combined kit,
 the record of which machines the package linked aside. The builder's splice (builder/site-bundle.mjs spliceBundle) is
 splice() here, so a selection with the bundle's machines links as a native build of the combined collection does.
 
-The bundle is one JSON document: a public listing (title, the machines' ID, name, title, kind and description, the
-unlock file's label and the key salt, and the site kit's identity, site_identity()) and the AES-256-GCM payload. The
+The bundle is one JSON document: a public listing (title, an optional short tag the builder shows on its machines'
+cards, the machines' ID, name, title, kind and description, the unlock file's label and the key salt, and the site kit's identity, site_identity()) and the AES-256-GCM payload. The
 key is HKDF-SHA-256 of the unlock file's SHA-256 with the salt and the format as its info; the listing is the
 cipher's additional data, so a changed listing fails as a wrong file does. The one check on load: the bundle's site
 identity is the kit's. Each site release needs its own bundle.
@@ -46,7 +46,7 @@ UNLOCK_KIND = 'file-sha256'
 # The bundle file, as the builder fetches it (builder/core.mjs BUNDLE_LIMIT), and the unlock file.
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNLOCK_BYTES = 64 * 1024 * 1024
-TEXT_LIMITS = dict(title=80, label=160, name=80, description=160, machine_title=40)
+TEXT_LIMITS = dict(title=80, label=160, name=80, description=160, machine_title=40, tag=16)
 SALT_BYTES = 32
 IV_BYTES = 12
 # The most machines a listing holds (builder/core.mjs readBundle).
@@ -61,9 +61,11 @@ IGNORED_KEYS = ('linked',)
 
 
 def text(value, limit, what, empty=False):
-    """Plain listing text: no control characters, so its canonical JSON is the browser's."""
+    """Plain listing text, as builder/site-bundle.mjs printable() takes it (tests/fixtures/site_bundle_text.json): no
+    control characters, and none outside the Basic Multilingual Plane, which the browser holds as surrogate pairs and
+    refuses, so its canonical JSON and its length are the browser's."""
     require(isinstance(value, str) and (empty or value) and len(value) <= limit and
-            not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff for c in value),
+            not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff or ord(c) > 0xffff for c in value),
             f'The bundle {what} must be 1 to {limit} printable characters' if not empty else
             f'The bundle {what} must be at most {limit} printable characters')
     return value
@@ -428,23 +430,32 @@ def carve(site, combined):
     return payload
 
 
-def header(site, title, machines, label, salt):
-    """The public listing, which the cipher authenticates."""
+def header(site, title, machines, label, salt, tag=None):
+    """The public listing, which the cipher authenticates. A tag, when given, is part of it."""
     return dict(format=FORMAT, site=site_identity(site), title=title, machines=machines,
-                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii')), cipher=CIPHER)
+                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii')), cipher=CIPHER,
+                **({} if tag is None else dict(tag=tag)))
 
 
-def seal(site, combined, unlock, label, title=None, salt=None, iv=None):
+def bundle_tag(entry, listing):
+    """The short tag the builder shows on a bundle's machines (builder/site-bundle.mjs bundleTag): the catalog entry's
+    tag, else the listing's, else the listing's title."""
+    return entry.get('tag') or listing.get('tag') or listing['title']
+
+
+def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None):
     """A bundle (its JSON bytes) of what `combined` adds to the site kit `site`, sealed to the unlock file's bytes.
-    `salt` and `iv` are random unless given (tests)."""
+    `tag` is the optional short tag its listing gives its machines. `salt` and `iv` are random unless given (tests)."""
     payload = carve(site, combined)
     machines = [listed(m) for m in payload['machines']]
     title = ', '.join(m['name'] for m in machines)[:TEXT_LIMITS['title']] if title is None else title
     text(title, TEXT_LIMITS['title'], 'title')
     text(label, TEXT_LIMITS['label'], 'label')
+    if tag is not None:
+        text(tag, TEXT_LIMITS['tag'], 'tag')
     salt = os.urandom(SALT_BYTES) if salt is None else salt
     iv = os.urandom(IV_BYTES) if iv is None else iv
-    public = header(site, title, machines, label, salt)
+    public = header(site, title, machines, label, salt, tag)
     sealed = gcm_seal(key(unlock, salt), iv, canonical(payload), canonical(public))
     data = json.dumps(dict(public, iv=base64.b64encode(iv).decode('ascii'), payload=base64.b64encode(sealed).decode('ascii')),
                       separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -456,7 +467,7 @@ def unseal(data, unlock):
     """A bundle's listing and payload, or ValueError for a wrong unlock file or changed bytes."""
     document = json.loads(data)
     require(isinstance(document, dict) and
-            set(document) == {'format', 'site', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'} and
+            set(document) - {'tag'} == {'format', 'site', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'} and
             document['format'] == FORMAT and document['cipher'] == CIPHER and
             isinstance(document['unlock'], dict) and document['unlock'].get('kind') == UNLOCK_KIND, 'Unsupported site bundle')
     public = {k: v for k, v in document.items() if k not in ('iv', 'payload')}
@@ -473,6 +484,14 @@ def catalog_entry(data, url, release):
     return dict(url=url, sha256=hashlib.sha256(data).hexdigest(), release=release)
 
 
+def valid_tag(value):
+    """A tag as text() takes it, without raising."""
+    try:
+        return bool(text(value, TEXT_LIMITS['tag'], 'tag'))
+    except ValueError:
+        return False
+
+
 BUNDLE_URL = re.compile(r'^bundles/[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.json$')
 RELEASE = re.compile(r'^\d+\.\d+\.\d+$')
 MAX_LISTED = 16
@@ -487,10 +506,13 @@ def release_bundles(version, path=None):
     require(isinstance(value, dict) and value.get('schema') == 1 and set(value) <= {'schema', 'features', 'reserved', 'bundles'} and
             isinstance(value.get('bundles', []), list), 'Unsupported bundle catalog: ' + str(path))
     for b in value.get('bundles', []):
-        require(isinstance(b, dict) and set(b) == {'url', 'sha256', 'release'} and isinstance(b['url'], str) and
+        # An optional tag names the bundle on its machines' cards in place of the one its listing carries.
+        require(isinstance(b, dict) and set(b) - {'tag'} == {'url', 'sha256', 'release'} and isinstance(b['url'], str) and
                 BUNDLE_URL.match(b['url']) and isinstance(b['sha256'], str) and re.fullmatch(r'[0-9a-f]{64}', b['sha256'])
-                and isinstance(b['release'], str) and RELEASE.match(b['release']), 'Invalid bundle entry: ' + json.dumps(b))
-    listed_ = [dict(url=b['url'], sha256=b['sha256']) for b in value.get('bundles', []) if b['release'] == version]
+                and isinstance(b['release'], str) and RELEASE.match(b['release']) and
+                ('tag' not in b or valid_tag(b['tag'])), 'Invalid bundle entry: ' + json.dumps(b))
+    listed_ = [dict(url=b['url'], sha256=b['sha256'], **({'tag': b['tag']} if 'tag' in b else {}))
+               for b in value.get('bundles', []) if b['release'] == version]
     require(len(listed_) <= MAX_LISTED, f'A site release lists at most {MAX_LISTED} bundles')
     require(len({b['url'] for b in listed_}) == len(listed_), 'A bundle is listed twice for one release')
     return listed_
@@ -550,6 +572,8 @@ def main(argv=None):
     sealing.add_argument('--unlock', required=True, type=Path, help='the file that unlocks it, read and never copied')
     sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it')
     sealing.add_argument('--title', help="the bundle's title (default: its machines' names)")
+    sealing.add_argument('--tag', help=f"a short tag (at most {TEXT_LIMITS['tag']} characters) the builder shows on its "
+                                       "machines' cards (default: the title)")
     sealing.add_argument('--salt', help="an earlier bundle's unlock salt, so browsers that unlocked it open this one too")
     sealing.add_argument('--name', required=True, help='the file name it is published under: bundles/<name>.json')
     sealing.add_argument('--out', required=True, type=Path, help='the folder to write <name>.json into')
@@ -571,7 +595,7 @@ def main(argv=None):
         require(args.name.replace('-', '').replace('_', '').isalnum() and len(args.name) <= 64, 'Invalid bundle name')
         site, combined = load(args.site), load(args.combined)
         data = seal(site, combined, read_unlock(args.unlock), args.label, args.title,
-                    None if args.salt is None else read_salt(args.salt))
+                    None if args.salt is None else read_salt(args.salt), tag=args.tag)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / (args.name + '.json')).write_bytes(data)
         entry = catalog_entry(data, f'bundles/{args.name}.json', site['version'])

@@ -98,6 +98,13 @@ class BrowserKitExport(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         self.assertTrue((out / 'opxy-builder.html').is_file(), 'no builder page written')
         self.assertTrue((out / 'kit.json').is_file())
+        # The dev server (vite.config.mjs) serves a kit only when it knows every key: builder/core.mjs KIT_JSON_KEYS.
+        fields = subprocess.run(['node', '--input-type=module', '-e', "import {KIT_JSON_KEYS} from './builder/core.mjs';"
+                                 'process.stdout.write(JSON.stringify(KIT_JSON_KEYS));'], cwd=ROOT, capture_output=True,
+                                text=True)
+        self.assertEqual(fields.returncode, 0, fields.stderr[-2000:])
+        written = set(json.loads((out / 'kit.json').read_text(encoding='utf-8')))
+        self.assertEqual(written - set(json.loads(fields.stdout)), set(), 'kit keys the dev server would refuse')
         return out
 
     def build(self, *machines, extensions=(), profiling='on', collection=None, memory=None):
@@ -241,6 +248,59 @@ class BrowserKitExport(unittest.TestCase):
             self.assertEqual(sorted(found['extensions']), sorted(['cpu'] + [f'probex{n}' for n in range(5)]))
         self.assertEqual((off['l2'], on['l2']), (0, 1))
         self.assertEqual((off['blobs'], on['blobs']), (0, 2))
+
+    def test_on_chip_l2_above_256_kb_on_the_site_is_sdk_py_build(self):
+        # l2_wide (docs/cpu-capabilities.md#l2_wide): the kit carries the loader unit a native build with it on compiles
+        # (kit.switchUnits), beside the kit's own. With On-chip L2 at 1 and l2_wide at 0 or 1 the builder's module and
+        # OS are sdk.py build's with cpu at those settings, and recovery finds the build and both settings again.
+        machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
+        cpu = ROOT / 'extensions/cpu'
+        kit_dir = self.export(*machines, extensions=[cpu])
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
+        self.assertEqual(kit['switches'], ['l2_loader', 'l2_wide'])
+        self.assertEqual(list(kit['switchUnits']), ['l2_wide'])
+        self.assertEqual([o['name'] for o in kit['switchUnits']['l2_wide']], ['sdk/l2_loader.o'])
+        units = {0: next(o for o in kit['objects'] if o['name'] == 'sdk/l2_loader.o'), 1: kit['switchUnits']['l2_wide'][0]}
+        self.assertNotEqual(units[0]['sha256'], units[1]['sha256'])
+        self.assertEqual((kit_dir / 'objects/switch-units/l2_wide/sdk/l2_loader.o').read_bytes(),
+                         base64.b64decode(units[1]['bytes']))
+        # Exported from a package built with both on (cpu's own settings at 1), the kit carries the same objects and
+        # switch units: its own loader unit is the one built with l2_wide off, the wide one only in switchUnits.
+        on = self.work() / 'cpu-on'
+        on.mkdir()
+        (on / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 wide on', 'description': 'Test: cpu with on-chip L2 wide on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1, 'l2_wide': 1}}),
+            encoding='utf-8')
+        both = json.loads((self.export(*machines, extensions=[on]) / 'kit.json').read_text(encoding='utf-8'))
+        self.assertEqual([(o['name'], o['sha256']) for o in both['objects']],
+                         [(o['name'], o['sha256']) for o in kit['objects']])
+        self.assertEqual(both['switchUnits'], kit['switchUnits'])
+        self.assertEqual(both['l2'], kit['l2'])
+        for wide, profiling in ((0, 'off'), (1, 'off'), (1, 'on')):
+            with self.subTest(l2_wide=wide, profiling=profiling):
+                settings = {'l2_loader': 1, 'l2_wide': wide}
+                folder = self.work() / 'cpu-wide'
+                folder.mkdir()
+                (folder / 'extension.json').write_text(json.dumps({
+                    'id': 'cpu', 'name': 'CPU, on-chip L2 wide', 'description': 'Test: cpu with on-chip L2 settings.',
+                    'claims': [], 'actions': [], 'capabilities': declared, 'settings': settings}), encoding='utf-8')
+                built = self.build(*machines, extensions=[folder], profiling=profiling)
+                report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+                self.assertEqual(len(report['l2_loader']['arena']), 1 + wide)
+                self.assertEqual(sorted(b['owner'] for b in report['l2_loader']['blobs']), ['probefx', 'probesynth'])
+                # sdk.py build linked the very unit the kit carries for this setting.
+                self.assertEqual((built / 'analysis/sdk/l2_loader.o').read_bytes(), base64.b64decode(units[wide]['bytes']))
+                module, firmware = self.link(kit_dir, built, ['cpu'], settings, profiling)
+                self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
+                recovered = self.recover(kit_dir, built, ['cpu'], settings, profiling)
+                self.assertTrue(recovered['stock'] and recovered['changed'], recovered)
+                self.assertEqual(sorted(recovered['selected']), ['probefx', 'probesynth'])
+                self.assertEqual(recovered['extensions'], ['cpu'])
+                self.assertEqual((recovered['settings'].get('l2_loader'), recovered['settings'].get('l2_wide', 0)),
+                                 (1, wide), recovered)
 
     def hot_collection(self, setting, *machines, also=None, extensions=(), plan=None):
         """A collection of these machines with a settings extension selecting load_governor and hot_code at
