@@ -518,9 +518,12 @@ the dispatch itself may change the page or Record's byte. The key queue hands
 events over one at a time, so a Record press queued before Stop has already
 been handled when Stop arrives (inferred from the pump, `8c0b60ec`).
 
-**Withheld keys.** A withholding claim needs no new site: the key hook
-(`0x8c0b6184`) skips stock's key dispatch (`8c0b5d58`) for a withheld press and
-its release, and still reports both to `queued_control`. M keys are always
+**Withheld keys.** A withholding claim needs no new site. At the key hook
+(`0x8c0b6184`) an event goes first to the players' Shift buttons where a build
+links them ([Players: Shift buttons](#players-shift-buttons)), then to the
+extensions' router; the router's path to stock skips stock's key dispatch
+(`8c0b5d58`) for a withheld press and its release, and still reports both to
+`queued_control`. M keys are always
 queued (only keyboard keys can dispatch at once), so that dispatch is the single
 way stock reaches the song page's Shift + M1-M4: the Shift press dispatcher
 `8c0b5b80` asks the top controller's Shift press method (`+0x10`, the song
@@ -2810,7 +2813,8 @@ same path. A taken press whose release never reaches this site (one dispatched
 through the other caller below, or a flushed queue) leaves its route taken: the
 next event of that button, pressed or not, is then neither counted nor given to
 stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
-router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
+router, which forwards to `8c0b5d58` itself, except a press a withholding claim
+keeps and its release: [Withheld keys](#extension-events)) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
 `kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
 recognises by address.
