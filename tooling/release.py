@@ -66,6 +66,13 @@ def main(argv=None):
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
+    parser.add_argument('--reuse-check', action='store_true',
+                        help="reuse this commit's passing native check with the same stock files, tools and --host-cxx "
+                             '(sdk.py kit --reuse-check)')
+    parser.add_argument('--fail-fast', action='store_true',
+                        help='stop the release checks at the first failing test module (sdk.py kit --fail-fast)')
+    parser.add_argument('--bundles', type=Path,
+                        help='the folder holding the site bundles catalog/bundles.json lists for this release')
     args = parser.parse_args(argv)
     try:
         require(args.deploy or not args.dry_run, '--dry-run checks a deployment: name it with --deploy')
@@ -86,13 +93,17 @@ def main(argv=None):
              '--stock-os', args.stock_os.resolve(), '--stock-content', args.stock_content.resolve(),
              '--preview-cxx', args.preview_cxx, '--host-cxx', args.host_cxx, '--out', kit,
              *(['--toolchain', args.toolchain] if args.toolchain else []),
-             *(['--compiler', args.compiler] if args.compiler else [])])
+             *(['--compiler', args.compiler] if args.compiler else []),
+             *(['--reuse-check'] if args.reuse_check else []), *(['--fail-fast'] if args.fail_fast else [])])
         print('Release kit: ' + str(kit / 'kit.json'))
         if args.deploy:
             _source, options = TARGETS[args.deploy]
             # The builder's own tests, then the release site built around this kit.
             run(['npm', 'run', 'test:web'], shell=os.name == 'nt')
             environment = dict(os.environ, OPEN_XY_KIT=str(kit / 'kit.json'), OPEN_XY_OUT_DIR=str(out / 'site'))
+            # Listed site bundles are published beside the site (vite.config.mjs listedBundles).
+            if args.bundles:
+                environment['OPEN_XY_BUNDLES'] = str(args.bundles.resolve())
             run(['node', 'tools/deploy_cloudflare.mjs', *options, *(['--dry-run'] if args.dry_run else [])],
                 env=environment)
             print(('Checked, not published: ' if args.dry_run else 'Published: ') +

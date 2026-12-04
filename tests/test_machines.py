@@ -559,9 +559,9 @@ class OutsideMachines(unittest.TestCase):
             built = machines.collection(machines.read_collection(None, [self.folder]))[0]
             self.assertEqual((built.identity, built.requested), (own('fmcopy'), m.identity))
         # A layout keeps the numbers it gave; dropped machines' stay held.
-        layout = {'fmcopy': {'engine': 50, 'page': 100}, 'gone': dict(FREE)}
+        layout = {'fmcopy': {'engine': 80, 'page': 100}, 'gone': dict(FREE)}
         built = machines.collection(machines.read_collection(None, [self.folder]), layout)[0]
-        self.assertEqual(built.identity, {'engine': 50, 'page': 100})
+        self.assertEqual(built.identity, {'engine': 80, 'page': 100})
         built = machines.collection(machines.read_collection(None, [self.folder]), {'gone': own('fmcopy')})[0]
         self.assertEqual(built.identity, {'engine': own('fmcopy')['engine'] + 1, 'page': own('fmcopy')['page'] + 1})
         # A machine named like one with fixed numbers gets them.
@@ -958,8 +958,8 @@ class OutsideMachines(unittest.TestCase):
             'old sdk': ({'a.json': self.preset()}, 'presets', '1.2', 'needs "sdk": "1.3"'),
             'missing folder': ({'a.json': self.preset()}, 'elsewhere', '1.3', 'Missing machine path'),
             'outside': ({'a.json': self.preset()}, '..', '1.3', 'Invalid machine path|Missing machine path'),
-            'empty': ({}, 'presets', '1.3', '1 to 16 presets'),
-            'too many': ({f'p{i}.json': self.preset() for i in range(17)}, 'presets', '1.3', '1 to 16 presets'),
+            'empty': ({}, 'presets', '1.3', '1 to 64 presets'),
+            'too many': ({f'p{i}.json': self.preset() for i in range(65)}, 'presets', '1.3', '1 to 64 presets'),
             'name': ({'Warm Pad.json': self.preset()}, 'presets', '1.3', 'Invalid preset file'),
             'suffix': ({'a.txt': b'{}'}, 'presets', '1.3', 'Invalid preset file'),
             'json': ({'a.json': b'{'}, 'presets', '1.3', 'invalid JSON'),
@@ -982,6 +982,41 @@ class OutsideMachines(unittest.TestCase):
                                lambda self, *a, **k: json.dumps(value) if self == path else real(self, *a, **k)):
             with self.assertRaisesRegex(ValueError, 'instrument preset folder'):
                 machines.machine_at(FOLDER / 'probefx')
+
+
+class LongPaths(unittest.TestCase):
+    """Windows 8.3 short names (C:\\Users\\RUNNER~1) are written out before the redirect checks."""
+
+    def windows(self, names):
+        """A stand-in for ctypes on Windows: GetLongPathNameW expands the paths in `names`."""
+        class Buffer:
+            def __init__(self, size):
+                self.value = ''
+
+        def expand(path, buffer, size):
+            full = names.get(path)
+            if full is None:
+                return 0
+            if buffer is None:
+                return len(full) + 1
+            buffer.value = full
+            return len(full)
+        kernel = mock.Mock(GetLongPathNameW=expand)
+        return mock.Mock(windll=mock.Mock(kernel32=kernel), create_unicode_buffer=Buffer)
+
+    def test_short_names_are_written_out_and_other_paths_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            short, full = os.path.join(directory, 'RUNNER~1'), os.path.join(directory, 'runneradmin')
+            fake = self.windows({short: full})
+            # Only long_path's own platform switch: patching os.name would make pathlib build
+            # WindowsPath, which Python before 3.13 refuses off Windows.
+            with mock.patch.object(machines, 'WINDOWS', True), mock.patch.dict('sys.modules', {'ctypes': fake}):
+                self.assertEqual(machines.long_path(short), Path(full))
+                missing = os.path.join(directory, 'missing')
+                self.assertEqual(machines.long_path(missing), Path(missing))
+
+    def test_elsewhere_it_is_the_absolute_path(self):
+        self.assertEqual(machines.long_path('.'), Path(os.path.abspath('.')))
 
 
 if __name__ == '__main__':

@@ -28,6 +28,8 @@ CPU = {
     'block_trims': ({'0x8d511014': 'hook', '0x8d510f04': 'hook', '0x11a044e6': 'hook', '0x8d503878': 'hook',
                      '0x8d50fac4': 'hook'}, ('track_hooks', 'floor_hooks')),
     'output_slack': ({'0x8c0c6ffe': 'hook'}, ('dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks')),
+    # The 193 data moves (tests/test_data_moves.py checks each against its audited site); no unit of its own.
+    'fast_memory': ({p['address']: 'move' for p in config()['patches'] if p['kind'] == 'move'}, ()),
 }
 FIXTURES = ROOT / 'tests/fixtures/machines'
 
@@ -407,24 +409,27 @@ class Built(unittest.TestCase):
 class Extensions(unittest.TestCase):
     def test_one_cpu_extension_labelled_experimental(self):
         # One CPU extension, labelled experimental, always; it carries the
-        # load governor (a switch: named, it is on) and the fast helpers at 0, off.
+        # load governor (a switch: named, it is on), and the fast helpers, hot code and the on-chip loader at 0, off.
         self.assertEqual(sorted(p.name for p in (ROOT / 'extensions').iterdir() if p.is_dir()), ['cpu'])
         cpu = extension_at(ROOT / 'extensions' / 'cpu')
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
                          ('cpu', 'CPU (experimental)',
                           ('boot_log_fix', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
-                           'fast_helpers'),
-                          False, {'fast_helpers': 0}))
+                           'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'fast_memory'),
+                          False, {'fast_helpers': 0, 'hot_code': 0, 'l2_loader': 0, 'l2_wide': 0}))
         for key in ('description', 'note'):
             self.assertIn('experimental', cpu.text[key].lower(), key)
             self.assertNotIn('idle', cpu.text[key].lower(), key)
-        for words in ('Governor on', 'Fast helpers off, 1 on'):
+        for words in ('Governor on', 'Fast helpers, hot code off; 1 on'):
             self.assertIn(words, cpu.text['note'])
-        self.assertIn('fast helpers (off)', cpu.text['description'])
+        self.assertIn('fast helpers and hot code (off)', cpu.text['description'])
+        self.assertIn('on-chip L2 (off)', cpu.text['description'])
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
-        self.assertEqual(services, set(CPU) - {'idle'} | {'boot_log_fix', 'load_governor', 'pitch_constants', 'fast_helpers'})
+        self.assertEqual(services, set(CPU) - {'idle'} | {'boot_log_fix', 'load_governor', 'pitch_constants', 'fast_helpers',
+                                                          'hot_code'})
+        self.assertFalse(native.hot_code_on(Machines(cpu), config()))
         self.assertFalse({'send_fx', 'idle_cut'} & {step for _n, _m, step in native.plan(Machines(cpu))})
 
     def test_a_collection_may_select_a_subset_with_its_own_extension(self):
@@ -561,6 +566,59 @@ class StockAddresses(unittest.TestCase):
             offset = int(p['file_offset'], 16)
             with self.subTest(address=p['address']):
                 self.assertEqual(data[offset:offset + p['length']].hex(), p['before'])
+
+
+class DataLayout(unittest.TestCase):
+    """fast_memory's decisions outside its edits: what the loader fills and where the data symbols point."""
+    def test_the_loader_fills_the_moved_ranges_only_with_the_capability(self):
+        from tooling import data_moves
+        profile = config()
+        self.assertEqual(data_moves.build_fills(profile, {'block_trims'}), [])
+        self.assertEqual(data_moves.build_fills(profile, {'fast_memory'}), data_moves.fill_records(profile))
+        self.assertEqual(len(data_moves.fill_records(profile)), 2)
+
+    def test_assemble_adds_the_moves_fills_exactly_with_fast_memory(self):
+        # A synthetic stock image (FIRST, a zero fill over the module reservation, one data record,
+        # FINAL) assembled with and without the capability: the fill records follow the services,
+        # and the image still restores to stock byte for byte.
+        from tooling import data_moves, firmware
+        from tooling.formats import ldr
+        payload = bytes(range(32))
+        body = header(0x0104, 0x8d000000, 0x10000, 0) + header(4, 0x1000, len(payload), 0) + payload + header(0x8004, 0, 0, 0)
+        stock = header(0x5004, 0x1000, 0, len(body)) + body
+        profile = dict(stock_sha256=hashlib.sha256(stock).hexdigest(), stock_bytes=len(stock), reserved_bytes=0x100,
+                       module_base=0x8d000000, patches=[], stock_records=4, heap_fill_base=0x8d000000,
+                       heap_fill_bytes=0x10000, data_moves=copy.deepcopy(config()['data_moves']))
+        module = bytes(range(1, 5)) * 8
+        for services, fills in ((set(), []), ({data_moves.SERVICE}, data_moves.fill_records(profile))):
+            with self.subTest(services=services):
+                image = firmware.assemble(stock, module, profile, profile, 0, services)
+                records = ldr(image)
+                added = [(r['target'], r['count']) for r in records if r['fill'] and r['target'] != 0x8d000000]
+                self.assertEqual(added, fills)
+                self.assertEqual(len(records), 5 + len(fills))
+
+    def test_every_link_defines_the_data_symbols_where_its_selection_keeps_the_data(self):
+        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/stock.hpp): a
+        # link with fast_memory places them where the moves put the data, any other at stock's addresses.
+        from tooling import data_moves
+        for capabilities, moved in (([], False), (['block_trims'], False), (['fast_memory'], True)):
+            machines = native.Collection([], [extension_at(folder(self, capabilities))] if capabilities else [])
+            commands = []
+            run = lambda command, **_options: commands.append(command)
+            with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output', run):
+                native.link(tempfile.mkdtemp(), {'ld': 'ld'}, config(), {}, machines, [])
+            defined = dict(a[len('--defsym='):].split('=') for a in commands[0] if a.startswith('--defsym='))
+            want = data_moves.symbols(config(), {'fast_memory'} if moved else set())
+            with self.subTest(capabilities=capabilities):
+                self.assertEqual({k: int(defined[k], 16) for k in want}, want)
+                self.assertEqual(defined['stock_fx1_bus'], '0x11906140' if moved else '0x84caa140')
+
+    def test_the_deprecated_idle_is_refused_beside_it(self):
+        # idle's send hook (send_fx.cpp) reads moved data at stock's addresses.
+        e = extension_at(folder(self, ['idle', 'fast_memory']))
+        with self.assertRaisesRegex(ValueError, 'fast_memory and the deprecated idle cannot be built together'):
+            native.configuration([{'path': str(FIXTURES / 'probesynth')}, {'extension': str(e.root)}])
 
 
 class LinkOrder(unittest.TestCase):

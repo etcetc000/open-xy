@@ -96,86 +96,192 @@ entries it reviews.
 IDs are unique across the catalog. Open-XY's own machines are entries like
 any other, published from the [core machines](https://github.com/etcetc000/open-xy-core-machines).
 
-## Import custom machines
-
-On the builder's **Choose machines** page, choose **Import machines ZIP** beside
-**Choose extensions**. An SDK-built pack adds one or more machines marked
-**Yours**, initially unselected. The file stays in the browser; importing does
-not publish a catalog entry. Import code only from authors you trust: native
-machine code is not isolated or reviewed by Open-XY. While a pack is imported,
-every build links its startup code and generated machine tables, even when none
-of its machines is selected, and its browser previews run in the page when
-inspected.
-
-A pack extends the site's exact machine collection. It cannot replace existing
-machines, change the SDK runtime or add extensions, and it adds synths, effects
-and sample engines only: drum kits, players and aux machines cannot be imported
-yet. A machine published to the catalog after the site's release is exported as
-a catalog machine, not a custom one, and cannot be imported. Its compiled
-registration, control and callback tables accompany the added machines, so
-independent packs cannot be combined: export the desired custom machines
-together. A pack that imports replaces the previous one; a refused one leaves
-it. **Remove imported machines** restores the site's collection. Both operations
-keep saved machine numbers reserved. Reloading clears the imported pack and
-drops its machines from the remembered selection; keep its ZIP and your saved
-layout to use it again. Import the pack before loading a layout that selects its
-machines. An OS is recognized with the collection it was built from: with a pack
-imported, an OS built without it (or the reverse) is recovered like an earlier
-open-xy OS: its stock OS is kept and its machines are chosen again. After
-importing or removing a pack, choose the OS file again to recognize a build made
-with those machines.
-
-### Export a machine pack
-
-Build against exactly what the destination site was released from: check out the
-SDK revision it was built from, normally the release tag of the version the
-builder shows beside its name (`v0.0.7`; a catalog update published since then
-needs its later revision, and the beta site is built from the current
-`staging`), with the pinned native tools and your own stock OS. Fetch that
-revision's catalog, then export the site's collection with the SDK's own
-extensions (one `--extension` per folder under `extensions/` at that revision,
-in name order, as `sdk.py release` adds them) and your custom machine folders
-appended (repeat `--machine` for more). The export rebuilds every machine's
-browser preview, so it also needs Clang++ for wasm32 (`--preview-cxx`, as for
-any [kit](builder.md#export-a-kit)):
-
-```sh
-git checkout v0.0.7
-python sdk.py catalog fetch --tags
-python sdk.py kit --personal --machine-pack --collection local/catalog/collection.json --extension extensions/cpu --machine ../mymachine --stock-os <stock-1.2.1>/os.ldr --out <external-builds>/machine-pack-001
-```
-
-After native and browser verification passes, share only `machines.zip` from
-the output directory. It contains compiled objects, machine metadata, artwork,
-your machines' browser previews and license notices, with no firmware or stock
-content. The surrounding kit and build directory contain stock inputs and must stay
-outside every checkout. The pack limit is 64 MiB. A source repository ZIP or
-firmware installation ZIP is not a machine pack, and neither is a pack that was
-unzipped and zipped again: share `machines.zip` exactly as the exporter wrote it.
-
-The importer rejects changed catalog machines, mismatched releases/runtime,
-duplicate identities, IDs holding Open-XY's fixed numbers, damaged objects and
-machines that cannot link or fit individually. A custom machine that needs SDK
-objects none of the site's machines link (another profile service, an arithmetic
-runtime member or an SDK header unit such as `opxy/sample_kernel.hpp` or
-`opxy/control_interaction.hpp`) cannot extend that site: the importer names the
-first such object. The normal memory meter checks the combined selection. After
-a site release or catalog update, its author may need to export a matching pack.
-Checks do not certify an author's native code, measure CPU or establish device
-recovery. The format is a single stored `machines.json` entry in ZIP, identified
-as `opxy-machine-pack/1`; use the exporter rather than assembling it by hand.
-
 [Firmware extensions](extensions.md) have a catalog of their own,
 `catalog/extensions.json`, in the same format under `"extensions"`: `kind` is
-`extension`, `path` is the extension's folder, and there is no `cpu` record
-(extensions run on the controller path, not in audio). Its IDs are unique among
-extensions. Submit one the same way as a machine: a pull request that changes only
-that file. `sdk.py catalog check`, `fetch` and `test` cover both catalogs, and
-`fetch` writes both into the collection.
+`extension`, and `path` is the extension's folder. The `cpu` field belongs to
+the machine catalog. Include hardware timing evidence in the pull request
+for an extension that runs on the audio path. Extension IDs are unique among
+extensions. Submit an entry with a pull request that changes only this file.
+`sdk.py catalog check`, `fetch` and `test` cover both catalogs, and `fetch` writes
+both into the collection.
 
 The builder's machine details panel links to the catalog's maintainer profile,
 repository and source at the pinned release commit. Community machines also
 show a short notice about support and possible instability or unexpected audio.
+
+## Encrypted site bundles
+
+SDK 1.36. A site can list machines it does not publish: the builder shows them in a
+section of their own on its machines page, greyed out and not selectable, under
+one banner naming the file that unlocks them. Once someone drops that file on
+the section (or chooses it there), the machines become ordinary machines of the
+site: they can be part of any
+selection, and the builder numbers, links and places them exactly as it does
+the site's own (on-chip loader plans and hot code included). Nothing is built
+per selection in advance.
+
+**This is an ownership check, not DRM.** Anyone holding the unlock file can
+unlock the machines. Once unlocked, they exist in that browser's memory and
+someone determined can copy them out. Use it to ask for the file, not to
+protect secrets. The listing (machine names, kinds and descriptions) is public.
+
+### Make a bundle
+
+A bundle is made against one exact site kit, so **each site release needs its
+own bundle**. Export the site's kit as usual, then a second kit with the same
+collection, extensions and settings and the bundle's machines added after the
+site's, and seal what the second adds:
+
+```sh
+python -m tooling.site_bundle seal --site <site>/kit.json --combined <combined>/kit.json --unlock <unlock-file> --label "your license file" --name extra-machines --out <folder>
+```
+
+`seal` refuses unless the site kit with the bundle spliced in is exactly the
+combined kit (only the record of which machines each package linked may
+differ). The bundle may only add: its machines, and what the SDK builds for
+them alone, which a selection links only with one of them selected: service
+units (each tagged with its service, for a service only its machines turn on),
+arithmetic runtime members, the stock addresses those name and the fallbacks
+for their entry points. A runtime member or stock address may not use a name
+the site already defines, imports or resolves through a fallback. The SDK's shared
+units, hot-code plan, extensions and every site machine's entry, objects and
+on-chip loader plan must be the site's own. A selection with bundle machines
+therefore links as a native build (`sdk.py build`) of the combined collection
+does.
+
+It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
+lists each bundle for the one site release it was made for (at most 16 per
+release):
+
+```json
+{"schema": 1, "features": [], "reserved": [], "bundles": [{"url": "bundles/extra-machines.json", "sha256": "<64 hex digits>", "release": "0.0.8"}]}
+```
+
+`sdk.py release --bundles <folder>` publishes each listed file at its `url`
+beside the site; the builder fetches it from there and checks its SHA-256. A
+missing or changed file, or one made for another release, is left out. The
+list in this repository is empty, and a site that reserves no numbers and lists
+no bundles exports the kit it did before.
+
+`--title` names the bundle (by default, its machines' names). `--tag` gives it
+a short tag, at most 16 characters, which the builder shows on each of its
+machines' cards and on the bundle's source filter (by default, the title). A
+`catalog/bundles.json` entry may carry its own `"tag"`, which the builder shows
+in place of the listing's, without sealing the bundle again. `--salt` takes an
+earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
+the same salt, label and file lets every browser that unlocked the earlier one
+open it without the file. `seal` reads the unlock file once to take its SHA-256
+and never copies the file or its digest. Sealing runs in Python without
+packages, at about half a megabyte a second.
+
+### Site features
+
+A few SDK features are built into shared units for a whole collection as soon as
+one machine uses them. A site builds those units for its bundles' machines by
+declaring the features in `catalog/bundles.json` `"features"`:
+
+| Feature | Shared units |
+|---|---|
+| `kit_controls` | The drum units' calls into the [drum-kit controls](api.md) (`OPXY_KIT_CONTROLS`) |
+| `model_edit` | The shared drum editor's call into a kit's model editor (`OPXY_MODEL_EDIT`) |
+| `control_interaction` | `synth_controls` with the last control touched captured (`opxy/control_interaction.hpp`) |
+
+Each is a declared opt-in, and a selection without a machine using it behaves
+exactly as in a collection with such a machine:
+
+- `kit_controls`: the drum units' calls resolve to the link-time stub
+  (`kit_absent`), so they do what stock does.
+- `model_edit`: the shared drum editor looks a kit up in the table of model
+  editors, which is empty, so it edits as stock does.
+- `control_interaction`: `synth_controls` always records the last control
+  touched; nothing reads it without such a synth.
+
+The repository's tests compile each feature's units in their "on" form but do
+not link them. The site export's link check covers it in part: it links every
+subset of the site's official machines, each other machine added to them all,
+and the package's own selection. If every official machine uses a feature, no
+selection it checks lacks a user of that feature.
+
+With an empty list a site builds as before, byte for byte. With a feature on,
+every image the site builds changes once, in GUI paths only (the drum units'
+edit and key handling, the GUI tick, a synth's control turn, the played-pad
+snapshot of SDK 1.21 kits, and the step locks' note-start pad payload of
+`padMix` kits, which runs on every drum hit); that cost is unmeasured.
+
+**The list applies to every build from this checkout**, not only the site's:
+`sdk.py build`, `compile` and personal kits all read `catalog/bundles.json`. That
+keeps a native build of a collection identical to the site's links of it. A fork
+that declares features changes its own builds in the same GUI paths.
+
+### Reserved machine numbers
+
+Projects store machine numbers, so a bundle's machines need numbers no site
+machine will ever take. `catalog/bundles.json` `"reserved"` lists them, each
+naming its machine by the first 16 hex digits of the SHA-256 of its ID:
+
+```json
+{"machine": "<16 hex digits>", "numbers": {"engine": 250, "page": 250}}
+```
+
+Reserved numbers are held like [fixed numbers](api.md#identity): in every build,
+native or in the builder, whether or not it holds the machine. The machine whose
+ID they name takes them; every other machine is numbered around them, and a
+layout that gives one to another machine is refused. Reserve numbers no layout
+has given out yet; `reserve` picks the highest free number of each pool, none of
+them held by a fixed number, an earlier reservation or the site's collection:
+
+```sh
+python -m tooling.site_bundle reserve --collection local/catalog/collection.json --machine <bundle-machine> --machine <another>
+```
+
+Whether an earlier site release's layouts gave one out is the site's to check.
+The site kit lists the reservations (`kit.reserved`), and they are part of its
+identity.
+
+### Format
+
+A bundle is one JSON document, identified as `opxy-site-bundle/1`:
+
+| Key | Meaning |
+|---|---|
+| `site` | The site kit's identity: the SHA-256 of its `kit.json` less `site` and `bundles` (`tooling.site_bundle.site_identity`). A site kit that lists bundles carries it as `site`; a bundle made for another kit is left out |
+| `title` | The bundle's name, up to 80 characters |
+| `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
+| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters) and the key `salt` (base64) |
+| `cipher` | `"AES-256-GCM"` |
+| `iv` | The 12-byte AES-GCM IV (base64) |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, stock addresses, fallbacks) |
+
+The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
+the salt, and `opxy-site-bundle/1` as info. Every key except `iv` and
+`payload`, as canonical JSON (sorted keys, no spaces), is the cipher's
+additional data. The browser derives the key and decrypts with WebCrypto only.
+A wrong file, a changed payload and a changed listing all fail the tag, and the
+builder says "This file does not unlock these machines."
+
+### In the browser
+
+On unlock, the builder adds the machines after the site's, their objects
+before the SDK's, and their plans, verdicts and notices to the site kit's, as
+`tooling.site_bundle.splice` does; nothing of the site's is replaced. It then
+checks the whole kit as it checks any site kit.
+
+**An unlock is kept in this browser.** The builder stores the bundle's 32-byte
+key (never the unlock file, its digest or the machines) in local storage, by its
+salt, and opens the bundle with it on the next visit; a later release's bundle
+sealed with the same salt opens with it too. At most 16 keys are kept. A kept
+key the cipher refuses (the bundle was sealed again to another file with the
+same salt) is dropped, and the builder says to drop the file again. Any other
+failure to open the bundle (a payload this builder cannot read) keeps the key
+and shows the error; a bundle file that cannot be fetched is listed as left
+out, and its key is kept too. **Forget unlock** removes the
+key and locks the machines again. Keys are kept by salt, so it also removes the
+kept key of every other bundle sealed with the same salt: such a bundle stays
+unlocked until the page reloads, then shows locked until its file is dropped
+again. While a key is kept, anyone using this
+browser profile can build with the machines. In an incognito window, or where
+the browser blocks storage, nothing is kept: drop the file again after each
+reload.
 
 ## Commands
 
@@ -258,8 +364,9 @@ request that changes `catalog/` or anything published machines build against
 published machine and checks it as its own repository's CI does, and compiles
 the firmware module with all of them on the pinned Windows tools. People choose
 which machines they install, so the catalog doesn't need to fit the module at
-once: when it doesn't, the module links Open-XY's own machines, and each other
-machine must fit beside them.
+once: when it doesn't, the reference module links Open-XY's own machines and
+the catalog's extensions. Each other machine must fit beside the core machines
+with optional extensions off.
 
 Maintainers merge `main` into `staging` after each catalog merge, so both
 branches carry every entry. Merged catalog changes reach the site with the next

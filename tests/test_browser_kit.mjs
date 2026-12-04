@@ -1,27 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, readMachinePack, importMachinePack} from '../builder/core.mjs';
+import {l2Lookup} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
-// Tiny authored ELF fixture, independent of private firmware/toolchains.
-function elf() {
-  const strings = Buffer.from('\0entry\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
-  const table = 128, bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
+// Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
+// `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
+// global per name in `imports`.
+function elf(symbol = 'entry', imports = []) {
+  const defined = [symbol].flat().length, list = [...[symbol].flat(), ...imports];
+  const symtab = 56, strtab = symtab + 16 * (list.length + 1);
+  const strings = Buffer.from('\0' + list.join('\0') + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
+  // The names' last byte may share the null section header's first, which is 0 too.
+  const at = strtab + 1 + strings.length, table = Math.max(128, (at + names.length - 1 + 3) & ~3);
+  const bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
   const w16 = (at, n) => d.setUint16(at, n, true), w32 = (at, n) => d.setUint32(at, n, true);
   bytes.set([127,69,76,70,1,1,1]); w16(16,1); w16(18,106); w32(20,1); w32(32,table);
   w16(40,52); w16(46,40); w16(48,5); w16(50,4);
   bytes.set([0,96,16,0],52); // R0=0; RTS.
-  w32(72,1); w32(80,4); bytes[84] = 0x12; w16(86,1);
-  bytes.set(strings,88); bytes.set(names,96);
+  let name = 1;
+  list.forEach((s, i) => {
+    const entry = symtab + 16 * (i + 1);
+    if (i < defined) { w32(entry, name); w32(entry + 8, 4); bytes[entry + 12] = 0x12; w16(entry + 14, 1); }
+    else { w32(entry, name); bytes[entry + 12] = 0x10; }
+    name += Buffer.byteLength(s) + 1;
+  });
+  bytes.set(strings,strtab); bytes.set(names,at);
   const section = (i, fields) => fields.forEach((v,j) => w32(table + i * 40 + j * 4,v));
   section(1,[1,1,6,0,52,4,0,0,4,0]);
-  section(2,[7,2,0,0,56,32,3,1,4,16]);
-  section(3,[15,3,0,0,88,strings.length,0,0,1,0]);
-  section(4,[23,3,0,0,96,names.length,0,0,1,0]);
+  section(2,[7,2,0,0,symtab,16 * (list.length + 1),3,1,4,16]);
+  section(3,[15,3,0,0,strtab,strings.length,0,0,1,0]);
+  section(4,[23,3,0,0,at,names.length,0,0,1,0]);
   return bytes;
 }
-function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, absent:{}, origin}; }
+function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, origin}; }
 const FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
@@ -29,300 +43,27 @@ function fixture() {
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
 
-async function packFixture() {
+async function capsuleOf(name, owner, symbol, imports = []) {
+  const bytes = elf(symbol, imports);
+  return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
+}
+// A site kit as exported: its machine defines its record, as every machine's generated objects do
+// (tooling/records.py).
+async function siteFixture() {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
     stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
-  async function object(name, owner, symbol) {
-    const bytes = elf(); bytes.set(new TextEncoder().encode(symbol), 89);
-    return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
-  }
-  k.objects = [await object('a/voice.o', 'a', 'entry'), await object('sdk/memory.o', null, 'share'),
-    await object('sdk/startup.o', null, 'start')];
-  // The site's kit as exported, which the importer opens itself.
-  const base = k;
-  const custom = id => ({...machine(id, null, null), name:id, description:'A custom machine',
-    controls:['A', 'B', 'C', 'D'], positions:[0, 1, 2, 3], pages:false,
-    catalog:', {"type":"' + id + '","default_params":[0,0,0,0,0,0,0,0]}',
-    artwork:'<rect id="panel" width="1" height="1"/>', asset:id + '.svg'});
-  const pack = {format:'opxy-machine-pack/1', version:k.version, profileSha256:await sha256(profileBytes),
-    definitions:k.definitions, fixed:k.fixed, machines:[...k.machines, custom('custom'), custom('another')],
-    // Separate copies, as a pack read from its ZIP holds.
-    objects:structuredClone([k.objects[0], await object('custom/voice.o', 'custom', 'other'),
-      await object('another/voice.o', 'another', 'third'), ...k.objects.slice(1)]), extensions:[], notices:'Author license'};
-  return {base, pack};
-}
-// The site links the objects of these services (a kit's `service` objects), so the pack has them too.
-async function withServices(base, pack, services) {
-  for (const [i, service] of services.entries()) {
-    const bytes = elf(); bytes.set(new TextEncoder().encode('svc' + String(i).padStart(2, '0')), 89);
-    const o = {name:'sdk/' + service + '.o', owner:null, service, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};
-    base.objects.push(o); pack.objects.push(structuredClone(o));
-  }
+  k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
+    await capsuleOf('sdk/startup.o', null, 'start')];
+  return k;
 }
 
-test('machine ZIP adds several selectable machines without changing the base kit or saved numbers', async () => {
-  const {base, pack} = await packFixture(), before = structuredClone(base);
-  const zip = zipFiles({'machines.json':new TextEncoder().encode(JSON.stringify(pack))});
-  const candidate = await importMachinePack(base, readMachinePack(zip));
-  assert.deepEqual(base, before);
-  assert.deepEqual(candidate.machines.map(m => m.id), ['a', 'custom', 'another']);
-  assert.equal(candidate.profile, base.profile);
-  assert.equal(candidate.stockCatalog, base.stockCatalog);
-  assert.match(candidate.notices, /Author license/);
-  const layout = {a:{engine:34, page:82}, custom:{engine:55, page:105}, removed:{engine:56, page:106}};
-  const linked = linkKit(candidate, ['a', 'custom', 'another'], layout);
-  assert.deepEqual(linked.numbers.custom, layout.custom);
-  assert.deepEqual(linked.numbers.removed, layout.removed);
-  assert.ok(linked.globals.has('other') && linked.globals.has('third'));
-  assert.ok(!linkKit(candidate, ['a']).globals.has('other'));
-});
-
-test('machine packs reject catalog replacement, runtime changes and malformed imported machines atomically', async () => {
-  const {base, pack} = await packFixture(), before = structuredClone(base);
-  const changes = [
-    p => { p.version = '99.0.0'; }, p => { p.profileSha256 = '0'.repeat(64); },
-    p => { p.definitions.changed = 123; }, p => { p.fixed.changed = {engine:40, page:90}; },
-    p => { p.extensions.push({id:'injected'}); }, p => { p.stockCatalog = 'injected'; },
-    p => { p.machines[0].name = 'replacement'; }, p => { p.machines.reverse(); },
-    p => { p.machines[1].origin = 'official'; }, p => { p.machines[1].source = {repository:'https://evil.test'}; },
-    p => { p.machines[1].id = 'a'; p.machines[1].catalog = ', {"type":"a","default_params":[0,0,0,0,0,0,0,0]}'; },
-    p => { p.machines[1].prefix = 'a'; },
-    p => { p.machines[1].asset = '../outside.svg'; }, p => { p.machines[1].artwork = '<script>bad()</script>'; },
-    p => { p.machines[1].icon = '\"/><image href="https://evil.test"/>'; },
-    p => { p.machines[1].catalog = ', {"type":"a","default_params":[]}'; },
-    p => { p.machines[1].absent = {sdk_startup_synth:'kit_absent'}; },
-    p => { p.objects[0].bytes = p.objects[1].bytes; },
-    p => { p.objects[3].sha256 = '0'.repeat(64); }, p => { p.objects[4].owner = 'custom'; },
-    p => { p.objects[1].sha256 = '0'.repeat(64); },
-    p => { p.objects[1].name = 'sdk/injected.o'; },
-    p => { p.objects.splice(1, 1); }, p => { p.objects.push(p.objects[0]); },
-    p => { p.objects[1].service = 'samples'; },
-    p => { p.objects[1].bytes = p.objects[3].bytes; p.objects[1].sha256 = p.objects[3].sha256; },
-  ];
-  for (const change of changes) {
-    const changed = structuredClone(pack); change(changed);
-    await assert.rejects(importMachinePack(base, changed), undefined, change.toString());
-    assert.deepEqual(base, before);
-  }
-});
-
-test('only the collection-specific glue may differ in a compatible machine pack', async () => {
-  const {base, pack} = await packFixture();
-  const bytes = Buffer.from(pack.objects.at(-1).bytes, 'base64'); bytes[52] ^= 1;
-  pack.objects.at(-1).bytes = bytes.toString('base64'); pack.objects.at(-1).sha256 = await sha256(bytes);
-  await importMachinePack(base, pack);
-  pack.objects.at(-1).service = 'samples';
-  await assert.rejects(importMachinePack(base, pack), /SDK runtime \(sdk\/startup\.o\)/);
-});
-
-test('a pack keeps the site kit unit sources and may differ only in collection tables', async () => {
-  const {base, pack} = await packFixture();
-  // The site's unit capability objects, as exported: the importer opens the kit as it was sent.
-  const unit = Buffer.from(pack.objects.at(-2).bytes, 'base64'); unit[52] ^= 1;
-  base.unitSources = {fast_helpers:{0:[{name:'sdk/memory.o', bytes:base.objects[1].bytes, sha256:base.objects[1].sha256}],
-    1:[{name:'sdk/memory.o', bytes:unit.toString('base64'), sha256:await sha256(unit)}]}};
-  const candidate = await importMachinePack(base, pack);
-  assert.equal(candidate.unitSources.fast_helpers['1'][0].path, 'unit-sources/fast_helpers/1/sdk/memory.o');
-  // A generated per-collection table may differ; a runtime member may not be added by a machine.
-  for (const name of ['sdk/track_stage_table.o', 'sdk/drum_callbacks.o']) {
-    const {base, pack} = await packFixture();
-    const table = async code => { const bytes = elf(); bytes.set(new TextEncoder().encode('table'), 89); bytes[52] ^= code;
-      return {name, owner:null, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)}; };
-    base.objects.push(await table(0)); pack.objects.push(await table(1));
-    await importMachinePack(base, pack);
-  }
-  const {base:other, pack:changed} = await packFixture();
-  changed.objects[1].runtime = true;
-  await assert.rejects(importMachinePack(other, changed), /unowned machine objects/);
-  // An arithmetic runtime member the site's collection does not link.
-  const {base:site, pack:extra} = await packFixture(), member = elf();
-  member.set(new TextEncoder().encode('mulsi'), 89);
-  extra.objects.push({name:'sdk/runtime/_mulsi3.o', owner:null, runtime:true,
-    bytes:Buffer.from(member).toString('base64'), sha256:await sha256(member)});
-  await assert.rejects(importMachinePack(site, extra), /SDK runtime \(sdk\/runtime\/_mulsi3\.o\)/);
-});
-
-test('every added machine callback the shared objects import needs an absent fallback', async () => {
-  const {base, pack} = await packFixture();
-  // The pack's startup imports the custom machine's `other` (global, undefined).
-  const startup = elf(); startup.set(new TextEncoder().encode('other'), 89); startup[84] = 0x10; startup[86] = 0;
-  const glue = {name:'sdk/startup.o', owner:null, bytes:Buffer.from(startup).toString('base64'), sha256:await sha256(startup)};
-  pack.objects[pack.objects.length - 1] = glue;
-  await assert.rejects(importMachinePack(base, pack), /custom has no absent fallback for other/);
-});
-
-test('packs extend site kits with aux machines and SDK extensions marked either way', async () => {
-  const {base, pack} = await packFixture();
-  // An aux machine has no menu entry; the pack and the site list the same machine.
-  base.machines[0].catalog = '';
-  await importMachinePack(base, pack);
-  // Whether cpu is the SDK's own depends on the exporting checkout (browser_kit.sdk_extension).
-  const extension = {id:'cpu', name:'CPU', description:'Settings', origin:'official', claims:[], actions:[],
-    claim_labels:{}, capabilities:['boot_log_fix'], linked:false};
-  base.extensions = [extension]; pack.extensions = [{...extension, origin:'personal'}];
-  await importMachinePack(base, pack);
-  pack.extensions = [{...extension, name:'Other'}];
-  await assert.rejects(importMachinePack(base, pack), /different Open-XY release/);
-});
-
-test('packs refuse menus without an effect number and IDs longer than layouts hold', async () => {
-  const cases = [
-    [p => { p.machines[1].kind = 'effect'; p.machines[1].identity = {effect:null, page:21}; }, /menu/],
-    [p => { p.machines[1].catalog = ', {"type":"custom","id":3,"default_params":[0,0,0,0,0,0,0,0]}'; }, /menu/],
-    // An effect number stock does not offer would stay in the menu (catalogEntry replaces digits only).
-    ...[-5, 99, 1e21].map(id => [p => {
-      Object.assign(p.machines[1], {kind:'effect', identity:{effect:null, page:21}, controls:['A'], positions:[0],
-        catalog:`, {"type":"custom","id":${id},"default_params":[0,0,0,0,0,0,0,0]}`});
-    }, /menu/]),
-    [p => { for (const key of ['id', 'prefix']) p.machines[1][key] = 'custommachinelong'; }, /metadata/],
-    // Not an object, or not JSON: the same refusal, not a parser error.
-    ...[', null', ', [1]', ', "custom"', ', {"type":'].map(catalog => [p => { p.machines[1].catalog = catalog; }, /Invalid machine menu/]),
-  ];
-  for (const [change, error] of cases) {
-    const {base, pack} = await packFixture(); change(pack);
-    await assert.rejects(importMachinePack(base, pack), error, change.toString());
-  }
-});
-
-test('an imported menu entry is rebuilt from its checked values in the exporter layout', async () => {
-  const {base, pack} = await packFixture(), m = pack.machines[1];
-  Object.assign(m, {kind:'effect', identity:{effect:null, page:21}, controls:['A'], positions:[0],
-    // A repeated key: JSON keeps the last, and so does the rebuilt entry.
-    catalog:', {"type":"custom","id":21,"default_params":[1,2,3,4,5,6,7,8],"id":23}'});
-  const candidate = await importMachinePack(base, pack);
-  const indent = '\n            ';
-  assert.equal(candidate.machines[1].catalog, ',\n        {' + indent + '"type": "custom",' + indent + '"id": 23,' +
-    indent + '"default_params": [1, 2, 3, 4, 5, 6, 7, 8]\n        }');
-  assert.equal(candidate.machines[2].catalog, ',\n        {' + indent + '"type": "another",' + indent +
-    '"default_params": [0, 0, 0, 0, 0, 0, 0, 0]\n        }\n');
-});
-
-test('packs take authored descriptions and artwork comments as the SDK does, and check grayscale artwork', async () => {
-  const {base, pack} = await packFixture(), m = pack.machines[1];
-  // 160 characters as machine.json counts them (code points), and a comment the exporter keeps.
-  Object.assign(m, {description:'\u{1F3B9}'.repeat(160), artwork:'<!-- one = first --><rect id="panel" width="1" height="1"/>'});
-  await importMachinePack(base, pack);
-  m.description += '.';
-  await assert.rejects(importMachinePack(base, pack), /metadata/);
-  m.description = 'A custom machine';
-  m.grayscaleArtwork = '<script>bad()</script>';
-  await assert.rejects(importMachinePack(base, pack), /artwork/);
-  delete m.grayscaleArtwork;
-  // Markup hidden from a comment strip, a prefixed or unknown element, and names stock or the SDK use.
-  for (const artwork of ['<text><![CDATA[<!--]]></text><script>bad()</script><text><![CDATA[-->]]></text>',
-    '<?x <!--?><script>bad()</script><?x -->?>', '<svg:script xmlns:svg="http://www.w3.org/2000/svg">bad()</svg:script>',
-    '<animate attributeName="x"/>', '<a><rect/></a>', '<rect style="fill:red"/>', '<!-- open <rect/>',
-    '<!DOCTYPE svg><rect/>', '<rect fill="&#117;rl(#x)"/>', '<rect onclick="x()"/>', '<rect xlink:href="#x"/>',
-    '<rect fill="&#x110000;"/>', '<rect fill="&#99999999;"/>']) {
-    m.artwork = artwork;
-    await assert.rejects(importMachinePack(base, pack), /artwork/, artwork);
-  }
-  // What the SDK's authored SVG may hold: a font-style, a backslash or url( in text, CDATA text,
-  // and a comment holding markup.
-  for (const artwork of ['<text font-style="italic" x="1">A\\B url(x)</text>', '<text><![CDATA[a < b]]></text>',
-    '<!-- <!DOCTYPE x> <script> --><g><rect width="1" height="1"/></g>']) {
-    m.artwork = artwork;
-    await importMachinePack(base, pack);
-  }
-  // `zz` holds fixed numbers, as Open-XY's own machines do on every site, though this site lacks it.
-  for (const id of ['reverb', 'sdk', 'kit_custom', 'zz']) {
-    const {base, pack} = await packFixture();
-    base.fixed.zz = {engine:40, page:90};
-    Object.assign(pack.machines[1], {id, prefix:id, asset:id + '.svg',
-      catalog:`, {"type":"${id}","default_params":[0,0,0,0,0,0,0,0]}`});
-    await assert.rejects(importMachinePack(base, pack), /metadata/, id);
-  }
-});
-
-test('packs refuse kinds they cannot import and malformed services or heap voices', async () => {
-  for (const [change, error] of [[m => { m.kind = 'drum'; }, /metadata/], [m => { m.kind = 'player'; }, /metadata/],
-    [m => { m.heapVoices = -1; }, /heap voices/], [m => { m.heapVoices = 1.5; }, /heap voices/],
-    [m => { m.shiftRow = 'yes'; }, /Shift row/],
-    [m => { m.unknown = true; }, /metadata/], [m => { m.keywords = ['bass']; }, /metadata/],
-    [m => { m.auxPresets = {'../../x.json':'{}'}; }, /metadata/], [m => { m.fullCanvas = 'x'; }, /full canvas/],
-    [m => { m.preview = {wasm:'', sha256:'0'.repeat(64), defaults:[0, 0, 0, 0], kit:{models:1e9}}; }, /preview/],
-    [m => { m.preview = {wasm:'', sha256:'0'.repeat(64), defaults:[0, 0, 0, 0], shift:Array(8).fill(0)}; }, /preview/],
-    // Only the features an imported kind declares: never a capability, another kind or an aux track.
-    ...['Bad', 'control', 'load_governor', 'release_floor', 'extension', 'drum', 'padMix', 'auxTrack', 'kitControls']
-      .map(f => [m => { m.features = [f]; }, /features/]),
-    [m => { m.features = 'hidePages'; }, /features/],
-    [m => { m.kind = 'sample'; m.identity = {engine:null, page:7}; m.features = ['synthShift']; }, /features/]]) {
-    const {base, pack} = await packFixture(); change(pack.machines[1]);
-    await assert.rejects(importMachinePack(base, pack), error, change.toString());
-  }
-  const {base, pack} = await packFixture();
-  Object.assign(pack.machines[1], {features:['hidePages', 'synthShift'], shiftRow:true, heapVoices:4096});
-  // Each service these features switch on with hooks must be the site's.
-  await assert.rejects(importMachinePack(base, pack), /needs the control service/);
-  await withServices(base, pack, ['control', 'drums', 'drum_locks', 'synth_shift']);
-  await importMachinePack(base, pack);
-  pack.machines[1].shiftRow = undefined;
-  await assert.rejects(importMachinePack(base, pack), /Shift row/);
-});
-
-test('packs accept the SDK control counts, absent synth slots and source filenames', async () => {
-  for (const kind of ['effect', 'sample']) for (const count of [1, 2, 3]) {
-    const {base, pack} = await packFixture(), m = pack.machines[1];
-    if (kind === 'sample') await withServices(base, pack, ['samples', 'octaves']);
-    Object.assign(m, {kind, identity:kind === 'effect' ? {effect:null, page:21} : {engine:null, page:7},
-      controls:m.controls.slice(0, count), positions:m.positions.slice(0, count),
-      // An effect's menu entry carries the number its author's collection gave it.
-      ...(kind === 'effect' ? {catalog:', {"type":"custom","id":21,"default_params":[0,0,0,0,0,0,0,0]}'} : {})});
-    await importMachinePack(base, pack);
-    m.positions[0] = null;
-    await assert.rejects(importMachinePack(base, pack), /controls/);
-  }
-  const {base, pack} = await packFixture();
-  pack.machines[1].positions[1] = null; pack.machines[1].controls[1] = '';
-  for (const name of ['Wave.o', 'wave.v2.o', 'wave..v3.o']) {
-    pack.objects[1].name = 'custom/' + name;
-    await importMachinePack(base, pack);
-  }
-  for (const name of ['../Wave.o', 'lib/../../Wave.o', '/Wave.o', 'C:/Wave.o']) {
-    pack.objects[1].name = name;
-    await assert.rejects(importMachinePack(base, pack), /unowned machine objects/);
-  }
-  pack.objects[1].name = 'custom/../Wave.o';
-  await assert.rejects(importMachinePack(base, pack), /unowned machine objects/);
-});
-
-test('existing effects keep site metadata when the author collection assigns a different number', async () => {
-  const {base, pack} = await packFixture();
-  const m = base.machines[0];
-  Object.assign(m, {kind:'effect', identity:{effect:21, page:21},
-    catalog:', {"type":"a", "id":21, "default_params":[0,0,0,0,0,0,0,0]}',
-    preview:{trusted:'site'}, origin:'catalog',
-    source:{repository:'https://github.com/author/machine', tag:'v1.0.0', commit:'a'.repeat(40), maintainer:'author'}});
-  // These fixtures ordinarily share metadata; separate the serialized author copy.
-  pack.machines[0] = structuredClone(m);
-  const entry = JSON.parse(m.catalog.slice(1)); entry.id = 23;
-  pack.machines[0].catalog = ', ' + JSON.stringify(entry);
-  pack.machines[0].preview = {untrusted:'pack'};
-  pack.machines[0].source = {untrusted:'pack'};
-  base.fixed.a = {effect:21, page:21};
-  const candidate = await importMachinePack(base, pack);
-  assert.equal(candidate.machines[0], m);
-  assert.equal(candidate.machines[0].catalog, m.catalog);
-  assert.deepEqual(linkKit(candidate, ['a', 'custom']).numbers.a, {effect:21, page:21});
-  entry.default_params[0] = 42;
-  pack.machines[0].catalog = ', ' + JSON.stringify(entry);
-  await assert.rejects(importMachinePack(base, pack), /without replacing/);
-});
-
-test('machine ZIP reader rejects corruption, archive ambiguities and source/firmware archives', () => {
-  const encode = value => new TextEncoder().encode(value);
-  const good = zipFiles({'machines.json':encode('{"format":"test"}')});
-  assert.equal(readMachinePack(good).format, 'test');
-  for (let length = 0; length < good.length; length++) assert.throws(() => readMachinePack(good.slice(0, length)));
-  for (const at of [6, 8, 14, 18, 22, 26, 28, 30, 44, good.length - 22, good.length - 14, good.length - 2]) {
-    const corrupt = good.slice(); corrupt[at] ^= 1;
-    assert.throws(() => readMachinePack(corrupt), undefined, 'offset ' + at);
-  }
-  for (const files of [{'machine.json':encode('{}')}, {'os.ldr':encode('not firmware')},
-    {'machines.json':encode('{}'), 'extra.txt':encode('x')},
-    {'machines.json':encode('{"__proto__":{"x":true}}')}]) assert.throws(() => readMachinePack(zipFiles(files)));
-  assert.throws(() => readMachinePack(new Uint8Array([...good, 0])));
+test('a machine title names it in the builder: searched and sorted by it', () => {
+  const machines = [{id:'zed', name:'zed', kind:'player', description:'', title:'Alpha Player'},
+    {id:'bee', name:'bee', kind:'player', description:''}];
+  assert.deepEqual(browseMachines(machines, {query:'alpha player'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {query:'zed'}).map(({m}) => m.id), ['zed']);
+  assert.deepEqual(browseMachines(machines, {sort:'name'}).map(({m}) => m.id), ['zed', 'bee']);
 });
 
 // An authored loader with two diagnostic hooks and one ordinary hook. No stock
@@ -385,6 +126,36 @@ test('a settings extension links no code, applies only its capability edits and 
   assert.deepEqual(plain, longer);  // the capability's edit is the only difference
   assert.deepEqual(await recoverFirmware(kit, longer), {stock, selected:['a'], extensions:['longer'], memory:'standard'});
   assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, off, stock)), {stock, selected:['a'], extensions:[], memory:'standard'});
+});
+
+test('a data-move capability places the data symbols, adds its fills and is recovered from them', async () => {
+  // As fast_memory (tooling/data_moves.py): move edits at stock sites, a zero fill per block after the
+  // module, and the data symbols at the moved place, all only with the capability's service.
+  const {kit, stock} = await profilingFixture();
+  const before = Buffer.from(stock.subarray(56, 64)).toString('hex');
+  kit.profile.services = {...kit.profile.services, fast:['fast']};
+  kit.profile.patches.push({kind:'move', service:'fast', move:'block', address:0x1018, file_offset:56, length:8,
+    before, after:'09da004008300000'});
+  kit.profile.data_moves = [{name:'block', address:'0x3000', to:'0x4000', bytes:16, service:'fast'}];
+  kit.profile.data_symbols = {block_word:'0x3008', elsewhere:'0x5000'};
+  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast'], linked:false}];
+  const on = linkKit(kit, ['a'], null, ['faster']), off = linkKit(kit, ['a'], null, []);
+  assert.deepEqual([on.definitions.block_word, on.definitions.elsewhere], [0x4008, 0x5000]);
+  assert.deepEqual([off.definitions.block_word, off.definitions.elsewhere], [0x3008, 0x5000]);
+  const moved = await patchFirmware(kit, on, stock), plain = await patchFirmware(kit, off, stock);
+  const records = readLdr(moved);
+  assert.equal(records.length, readLdr(stock).length + 2);  // the module and one fill
+  assert.deepEqual([records.at(-2).fill, records.at(-2).target, records.at(-2).count, records.at(-2).argument],
+    [true, 0x4000, 16, 0]);
+  assert.equal(readLdr(plain).length, readLdr(stock).length + 1);
+  assert.equal(Buffer.from(moved.subarray(56, 64)).toString('hex'), '09da004008300000');
+  assert.deepEqual(await recoverFirmware(kit, moved), {stock, selected:['a'], extensions:['faster'], memory:'standard'});
+  assert.deepEqual(await recoverFirmware(kit, plain), {stock, selected:['a'], extensions:[], memory:'standard'});
+  // Fills that are not this profile's are not an open-xy OS made from it.
+  const altered = moved.slice(), at = records.at(-2).offset;
+  new DataView(altered.buffer).setUint32(at + 4, 0x4010, true);
+  altered[at + 2] = 0; altered[at + 2] = altered.subarray(at, at + 16).reduce((a, b) => a ^ b, 0);
+  await assert.rejects(recoverFirmware(kit, altered), /Only OP–XY OS 1.2.1 is supported/);
 });
 
 // A helper object as a unit capability's sources make them (tooling.native UNIT_SOURCES): the fixture
@@ -712,7 +483,7 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
 });
 
-test('heap voices link with standard memory only', async () => {
+test('heap voices without units built for the 4 MiB layout link with standard memory only', async () => {
   const {kit} = await heapFixture();
   const heavy = {...kit, machines:kit.machines.map(m => m.id === 'a' ? {...m, heapVoices:147567} : m)};
   assert.ok(linkKit(heavy, ['a']).sizes.allocated > 0);
@@ -722,6 +493,83 @@ test('heap voices link with standard memory only', async () => {
   assert.ok(linkKit(memoryKit(kit, true), ['a']).sizes.allocated > 0);
   assert.equal(memoryKit(kit, true).experimental, true);
   assert.equal(kit.experimental, undefined);
+});
+
+// A heap synth's unit as the 4 MiB layout builds it (tooling.native.layout_objects): its voices are
+// module state, here `pool` bytes of BSS beside the fixture's code.
+function moduleVoices(pool) {
+  const own = readObject(elf());
+  return {...own, name:'a.o', owner:'a', path:'layouts/expanded/a.o', sections:[...own.sections,
+    {index:own.sections.length, name:'.bss', group:'bss', type:8, alignment:4, size:pool, data:new Uint8Array()}]};
+}
+
+test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
+  const {kit, stock} = await heapFixture();
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', title:'Heavy Pad', heapVoices:pool + 3})),
+    layoutObjects:{expanded:[moduleVoices(pool)]}};
+  // Standard memory links the kit's own units, as a kit without the layout's would.
+  const {layoutObjects: _, ...without} = heavy;
+  const standard = linkKit(heavy, ['a']);
+  assert.deepEqual(standard.module, linkKit(without, ['a']).module);
+  assert.deepEqual(standard.sizes, linkKit(without, ['a']).sizes);
+  assert.deepEqual(await patchFirmware(heavy, standard, stock, {profiling:false}), await patchFirmware(without, linkKit(without, ['a']), stock, {profiling:false}));
+  assert.equal(standard.objects[0].path, undefined);
+  // The 4 MiB layout links the module-memory units in their place, and counts the voices.
+  const expanded = memoryKit(heavy, true), linked = linkKit(expanded, ['a']);
+  assert.deepEqual(linked.objects.map(o => o.name), standard.objects.map(o => o.name));
+  assert.equal(linked.objects[0].path, 'layouts/expanded/a.o');
+  assert.equal(linked.sizes.bss, pool);
+  assert.equal(linked.sizes.allocated, standard.sizes.allocated + pool);
+  assert.equal(linked.sizes.available, FOUR_MIB - standard.sizes.allocated - pool);
+  // The reviewed kit is unchanged, and the image is recovered with its memory.
+  assert.equal(heavy.objects[0].path, undefined);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  // Voices that do not fit the larger module memory either are refused, and the message says why, naming the machine
+  // by its title.
+  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
+  assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
+    /need more than the 4096 KiB available: Heavy Pad 4096\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
+  // A synth with heap voices and no units built for the layout is still refused.
+  assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
+});
+
+test('a 4 MiB image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
+  // More machines than recovery searches exhaustively: the selection is guessed from the code the
+  // module holds, which for the heap synth is its 4 MiB units' code, not the standard units'.
+  const {kit, stock} = await heapFixture();
+  const code = (seed, extra = []) => ({name:'a/voice.o', owner:'a', symbols:[], relocations:[], sections:[
+    {index:1, name:'.text', group:'text', type:1, alignment:4, size:32, data:Uint8Array.from({length:32}, (_, i) => i * 7 + seed)}, ...extra]});
+  const moved = {...code(3, [{index:2, name:'.bss', group:'bss', type:8, alignment:4, size:4096, data:new Uint8Array()}]),
+    path:'layouts/expanded/a/voice.o'};
+  const large = {...kit, objects:[...kit.objects, code(1)], layoutObjects:{expanded:[moved]},
+    machines:[...kit.machines.map(m => ({...m, name:'Heavy', heapVoices:4099})),
+      ...Array.from({length:10}, (_, i) => machine('m' + i, 35 + i, 83 + i))]};
+  const expanded = memoryKit(large, true), linked = linkKit(expanded, ['a']);
+  const image = await patchFirmware(expanded, linked, stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
+  const standard = await patchFirmware(large, linkKit(large, ['a']), stock, {profiling:false});
+  assert.deepEqual(await recoverFirmware(large, standard), {stock, selected:['a'], extensions:[], memory:'standard'});
+});
+
+test('a kit\'s layout objects replace a heap synth\'s own units, by name', async () => {
+  const base = await siteFixture();
+  base.machines[0].heapVoices = 147567;
+  base.objects.splice(1, 0, await capsuleOf('a/registration.o', 'a', 'a_registered'));
+  const own = await capsuleOf('a/voice.o', 'a', 'entry'), registration = await capsuleOf('a/registration.o', 'a', 'a_registered');
+  const opened = await openKit({...base, layoutObjects:{expanded:[own, registration]}});
+  assert.deepEqual(opened.layoutObjects.expanded.map(o => [o.name, o.owner, o.path]), [['a/voice.o', 'a', 'layouts/expanded/a/voice.o'],
+    ['a/registration.o', 'a', 'layouts/expanded/a/registration.o']]);
+  assert.equal((await openKit(base)).layoutObjects, undefined);
+  for (const [why, layoutObjects, machines] of [
+    ['no objects', {expanded:[]}], ['another layout', {standard:[own, registration]}],
+    ['another key', {expanded:[{...own, service:'x'}, registration]}],
+    ['an object the kit lacks', {expanded:[{...own, name:'a/other.o'}, registration]}],
+    ['another owner', {expanded:[{...own, owner:null}, registration]}], ['twice', {expanded:[own, own, registration]}],
+    ['the voice unit alone', {expanded:[own]}], ['the registration unit alone', {expanded:[registration]}],
+    ['a synth without heap voices', {expanded:[own, registration]}, base.machines.map(m => ({...m, heapVoices:undefined}))],
+    ['another digest', {expanded:[{...own, sha256:'0'.repeat(64)}, registration]}]])
+    await assert.rejects(openKit({...base, layoutObjects, ...(machines ? {machines} : {})}), /Invalid layout objects|hash mismatch/, why);
 });
 
 test('profiling option and profile hook condition must be exact booleans', async () => {
@@ -846,19 +694,164 @@ test('one selected extension owns stock Drumline\'s second page, as a claim', ()
   assert.deepEqual(extensionChoices(k), [[], ['filters'], ['observer'], ['filters','observer'], ['grit'], ['observer','grit']]);
 });
 
-test('declared callbacks of unselected machines resolve to fallbacks only for SDK objects', () => {
+// The mixer (service mixer) is shared by the per-key sends (drum_sends) and Sample Studio's player
+// (sample_studio): its object calls both users' entry points, and a selection with one user links the
+// other's to kit_absent, as tooling.native.service_fallbacks lists them.
+function mixerKit() {
+  const k = fixture();
+  k.definitions.kit_absent = k.profile.module_base;
+  const sdk = (name, service, exports, imports = []) => {
+    const o = {...readObject(elf()), name, owner:null, service};
+    o.symbols = o.symbols.filter(s => s.name !== 'entry');
+    for (const n of exports) o.symbols.push({name:n, section:1, value:0, size:0, binding:1, type:2});
+    for (const n of imports) {
+      o.symbols.push({name:n, section:0, value:0, size:0, binding:1, type:0});
+      o.relocations.push({section:1, offset:0, type:18, symbol:o.symbols.length - 1, addend:0});
+    }
+    return o;
+  };
+  const sends = ['sdk_drum_send_begin', 'sdk_drum_send_voice', 'sdk_drum_send_gain', 'sdk_drum_send_own_mix'];
+  const studio = ['sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level'];
+  k.objects.push(sdk('sdk/mixer.o', 'mixer', ['sdk_mixer_voice'], [...sends, ...studio]),
+    sdk('sdk/drum_send.o', 'drum_sends', sends), sdk('sdk/sample_studio_audio.o', 'sample_studio', studio));
+  k.serviceFallbacks = {drum_sends:Object.fromEntries(sends.map(n => [n, 'kit_absent'])),
+    sample_studio:Object.fromEntries(studio.map(n => [n, 'kit_absent']))};
+  k.extensions = [{id:'pages', claims:[], actions:[], drumline_page:true},
+    {id:'studio', claims:[], actions:[], sample_studio:{asset:'sample_studio.svg', artwork:'', sha256:''}}];
+  return {k, sends, studio};
+}
+const linkedNames = linked => linked.objects.map(o => o.name);
+test('the kit check counts Sample Studio without a sample engine as refused, not as a defect', () => {
+  // tools/check_browser_kit.mjs sizes the whole collection with every extension choice.
+  const {k} = mixerKit();
+  assert.equal(allocatedOrRefused(k, ['a'], ['studio']), null);
+  assert.equal(typeof allocatedOrRefused(k, ['a'], []), 'number');
+  assert.throws(() => allocatedOrRefused(k, ['a'], ['missing']));
+  k.machines[0].kind = 'sample';
+  assert.equal(typeof allocatedOrRefused(k, ['a'], ['studio']), 'number');
+});
+test('the mixer links with only the per-key sends: Sample Studio\'s player resolves to kit_absent', () => {
+  const {k, sends, studio} = mixerKit();
+  k.machines[0].features = ['padMix'];
+  const padMix = linkKit(k, ['a']);
+  assert.ok(padMix.services.has('mixer') && padMix.services.has('drum_sends') && !padMix.services.has('sample_studio'));
+  assert.deepEqual(linkedNames(padMix), ['a.o', 'sdk/mixer.o', 'sdk/drum_send.o']);
+  for (const n of studio) assert.equal(padMix.aliases.get(n), k.definitions.kit_absent);
+  for (const n of sends) assert.equal(padMix.aliases.has(n), false);
+  delete k.machines[0].features;
+  const pages = linkKit(k, ['a'], null, ['pages']);   // a drumline_page extension and no padMix kit
+  assert.ok(pages.services.has('mixer') && pages.services.has('drum_sends') && !pages.services.has('sample_studio'));
+  assert.deepEqual(linkedNames(pages), ['a.o', 'sdk/mixer.o', 'sdk/drum_send.o']);
+  for (const n of studio) assert.equal(pages.aliases.get(n), k.definitions.kit_absent);
+  // Without the fallbacks the player's entry points stay unresolved.
+  delete k.serviceFallbacks.sample_studio;
+  assert.throws(() => linkKit(k, ['a'], null, ['pages']), /Unresolved import/);
+});
+test('the mixer links with only Sample Studio: the sends resolve to kit_absent, and it needs a sample engine', () => {
+  const {k, sends, studio} = mixerKit();
+  assert.throws(() => linkKit(k, ['a'], null, ['studio']),
+    e => /Sample Studio needs a sample engine or Drumline page 2/.test(e.message) && e.needsSamples === true);
+  k.machines[0].kind = 'sample';
+  const alone = linkKit(k, ['a'], null, ['studio']);
+  for (const service of ['sample_studio', 'master_bus', 'mixer', 'samples']) assert.ok(alone.services.has(service), service);
+  assert.equal(alone.services.has('drum_sends'), false);
+  assert.deepEqual(linkedNames(alone), ['a.o', 'sdk/mixer.o', 'sdk/sample_studio_audio.o']);
+  for (const n of sends) assert.equal(alone.aliases.get(n), k.definitions.kit_absent);
+  for (const n of studio) assert.equal(alone.aliases.has(n), false);
+  // Neither user: the mixer isn't linked at all.
+  assert.deepEqual(linkedNames(linkKit(k, ['a'])), ['a.o']);
+  // The device identity beside the studio: their B3 parameters are apart (138..145, 146..160).
+  k.machines[0].features = ['deviceIdentity'];
+  assert.ok(linkKit(k, ['a'], null, ['studio']).services.has('device_identity'));
+});
+// Sample Studio beside a master processor (a collection with both): the master bus's shared handler
+// (sdk/master_bus.o, service master_bus) enters each side's entries, and a selection with one of them
+// links the other's to kit_absent, as tooling.native.service_fallbacks lists them with master_shared.
+test('the master bus links one shared handler for the studio and a master processor, or either alone', () => {
+  const {k} = mixerKit();
+  k.machines[0].kind = 'sample';
+  const sdk = (name, service, exports, imports = []) => {
+    const o = {...readObject(elf()), name, owner:null, service};
+    o.symbols = o.symbols.filter(s => s.name !== 'entry');
+    for (const n of exports) o.symbols.push({name:n, section:1, value:0, size:0, binding:1, type:2});
+    for (const n of imports) {
+      o.symbols.push({name:n, section:0, value:0, size:0, binding:1, type:0});
+      o.relocations.push({section:1, offset:0, type:18, symbol:o.symbols.length - 1, addend:0});
+    }
+    return o;
+  };
+  const processor = ['sdk_processor_process', 'sdk_processor_receive'], player = ['sdk_studio_master', 'sdk_studio_receive'];
+  k.objects = k.objects.filter(o => o.name !== 'sdk/sample_studio_audio.o');
+  k.objects.push(sdk('sdk/master_filter_stock.o', 'master_filter', processor),
+    sdk('sdk/sample_studio_audio.o', 'sample_studio', [...player, 'sdk_studio_mixer_begin', 'sdk_studio_voice', 'sdk_studio_gain', 'sdk_studio_level']),
+    sdk('sdk/master_bus.o', 'master_bus', ['sdk_master_process', 'sdk_master_receive'], [...processor, ...player]));
+  k.serviceFallbacks.master_filter = Object.fromEntries(processor.map(n => [n, 'kit_absent']));
+  Object.assign(k.serviceFallbacks.sample_studio, Object.fromEntries(player.map(n => [n, 'kit_absent'])));
+  k.extensions.push({id:'filter', claims:[], actions:[], master_processor:{state_id:'filter'}});
+  const sites = ['0x8d511b80', '0x8d5b145e'].map(a => k.profile.patches.find(p => p.address === a));
+  const both = linkKit(k, ['a'], null, ['studio', 'filter']);
+  for (const service of ['sample_studio', 'master_filter', 'master_bus', 'parameter_receive']) assert.ok(both.services.has(service), service);
+  assert.ok(linkedNames(both).includes('sdk/master_bus.o'));
+  for (const n of [...processor, ...player]) assert.equal(both.aliases.has(n), false, n);
+  assert.deepEqual(sites.map(p => hookSymbol(p, both.services)), ['sdk_master_process', 'sdk_master_receive']);
+  assert.equal(both.globals.get('sdk_master_process'), both.globals.get('sdk_master_receive'));   // master_bus.o's
+  const studio = linkKit(k, ['a'], null, ['studio']);
+  assert.ok(linkedNames(studio).includes('sdk/master_bus.o') && !linkedNames(studio).includes('sdk/master_filter_stock.o'));
+  for (const n of processor) assert.equal(studio.aliases.get(n), k.definitions.kit_absent, n);
+  const filter = linkKit(k, ['a'], null, ['filter']);
+  assert.ok(linkedNames(filter).includes('sdk/master_bus.o') && !linkedNames(filter).includes('sdk/sample_studio_audio.o'));
+  for (const n of player) assert.equal(filter.aliases.get(n), k.definitions.kit_absent, n);
+  // With the device identity too, its receiver runs first and hands the shared handler the rest.
+  k.machines[0].features = ['deviceIdentity'];
+  const all = linkKit(k, ['a'], null, ['studio', 'filter']);
+  assert.ok(all.services.has('device_identity'));
+  assert.equal(hookSymbol(sites[1], all.services), 'sdk_identity_receive');
+});
+test('one selected extension owns Sample Studio, beside a master processor if chosen', () => {
+  const studio = {asset:'sample_studio.svg', artwork:'', sha256:''};
+  const k = {extensions:[{id:'studio', claims:[], sample_studio:studio}, {id:'other', claims:[], sample_studio:studio},
+    {id:'filter', claims:[], master_processor:{state_id:'filter'}}, {id:'observer', claims:[]}]};
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[3]]), null);
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[1]]), 'sample_studio');
+  assert.equal(sharedClaim([k.extensions[0], k.extensions[2]]), null);   // one handler runs both (master_bus.cpp)
+  assert.equal(claimLabel(k.extensions, 'sample_studio'), 'Sample Studio');
+  assert.throws(() => extensionSelection(k, ['studio','other']), /both use Sample Studio\. Choose only one\./);
+  assert.deepEqual(extensionSelection(k, ['filter','studio']), ['studio','filter']);
+  assert.deepEqual(extensionSelection(k, ['observer','studio']), ['studio','observer']);
+  for (const choice of extensionChoices(k)) {
+    assert.ok(choice.filter(id => id === 'studio' || id === 'other').length <= 1, choice.join());
+  }
+  assert.ok(extensionChoices(k).some(choice => choice.includes('filter') && choice.includes('studio')));
+});
+
+test('shared objects name no machine: an unselected machine\'s symbols stay unresolved', () => {
   const k=fixture(), o=k.objects[0];
   k.definitions.fallback=k.profile.module_base;
-  const missing={id:'missing',prefix:'probe',kind:'sample',identity:{engine:46,page:7},absent:{probe_ready:'fallback'}};
-  k.machines.push(missing);
+  k.machines.push({id:'missing',prefix:'probe',kind:'sample',identity:{engine:46,page:7}});
   o.symbols.push({name:'probe_ready',section:0,value:0,size:0,binding:1,type:0});
   o.relocations.push({section:1,offset:0,type:18,symbol:2,addend:0});
-  o.owner=null; assert.doesNotThrow(()=>linkKit(k,['a']));
-  o.owner='a'; assert.throws(()=>linkKit(k,['a']),/Unresolved import/);
-  o.owner=null; o.symbols[2].name='probe_internal';
-  assert.throws(()=>linkKit(k,['a']),/Unresolved import/);
-  o.symbols[2].name='probe_ready'; missing.absent={probe_ready:'undefined_fallback'};
-  assert.throws(()=>linkKit(k,['a']),/absent-machine callback/);
+  for (const owner of [null, 'a']) { o.owner=owner; assert.throws(()=>linkKit(k,['a']),/Unresolved import: probe_ready/); }
+});
+test('the SDK\'s machine tables link the selection\'s records, by kind then ID', () => {
+  const k=fixture(), o=k.objects[0];
+  k.machines.push({...machine('c',35,83),kind:'effect',identity:{effect:21,page:21}}, machine('b',36,84));
+  for (const id of ['b','c']) k.objects.push({...readObject(elf(id+'_record')),name:id+'.o',owner:id});
+  o.symbols[1].name='a_record';
+  const linked=linkKit(k,['c','a']);
+  assert.equal(linked.objects.some(x=>x.name===RECORDS_OBJECT),false);  // nothing reads them
+  o.symbols.push({name:'sdk_machine_records',section:0,value:0,size:0,binding:1,type:0});
+  o.relocations.push({section:1,offset:0,type:18,symbol:2,addend:0});
+  const records=linkKit(k,['c','a']), names=records.objects.map(x=>x.name);
+  assert.deepEqual(names,['a.o','c.o',RECORDS_OBJECT]);
+  const object=records.objects.at(-1);
+  assert.deepEqual(object.elf,recordsObject(k.machines.filter(m=>['a','c'].includes(m.id))));
+  assert.deepEqual(recordOrder(k.machines).map(m=>m.id),['a','b','c']);
+  // Its count, its space and the records, which the selection's own objects define.
+  const at=records.globals.get('sdk_machine_records'), base=k.profile.module_base;
+  const word=address=>new DataView(records.module.buffer,records.module.byteOffset).getUint32(address-base,true);
+  assert.deepEqual([word(at-8),word(at-4),word(at),word(at+4)],
+    [2,3*RECORD_TABLE_BYTES,records.globals.get('a_record'),records.globals.get('c_record')]);
+  assert.equal(records.sizes.bss,3*RECORD_TABLE_BYTES);
 });
 test('SDK objects of a profile service link only when a selected machine uses it', () => {
   const k=fixture();
@@ -870,6 +863,19 @@ test('SDK objects of a profile service link only when a selected machine uses it
   assert.deepEqual(linked.objects.map(o=>o.name),['a.o']); assert.equal(linked.services.size,0);
   k.machines.push({...machine('b',46,7),kind:'sample'});
   assert.throws(()=>linkKit(k,['a','b']),/Duplicate global symbol: entry/);
+});
+test('checkpoint storage and control support follow the selected extension and machines', () => {
+  const k = fixture();
+  k.definitions.kit_absent = k.profile.module_base;
+  k.extensions = [{id:'checkpoint', claims:['metronome_checkpoint'], actions:['checkpoint']}];
+  const omitted = linkKit(k, ['a']);
+  assert.equal(omitted.services.has('checkpoint'), false);
+  const enabled = linkKit(k, ['a'], null, ['checkpoint']);
+  assert.equal(enabled.services.has('checkpoint'), true);
+  assert.equal(enabled.services.has('checkpoint_control'), false);
+  k.machines[0].features = ['trackControl'];
+  assert.equal(linkKit(k, ['a'], null, ['checkpoint']).services.has('checkpoint_control'), true);
+  assert.equal(linkKit(k, ['a']).services.has('checkpoint_control'), false);
 });
 test('track control and hidden pages use the control service, whose entry points fall back while unused', () => {
   const k=fixture(), o=k.objects[0];
@@ -906,7 +912,7 @@ test('machine numbering cases shared with tooling.machines', () => {
   const cases=JSON.parse(readFileSync(new URL('./fixtures/numbers.json',import.meta.url))), rules=JSON.parse(profileBytes).identities;
   const fixed=new Set(cases.fixed.map(([id])=>id));
   for (const c of cases.cases) {
-    const run=()=>numberLayout(rules,cases.fixed,c.layout??null,c.machines);
+    const run=()=>numberLayout(rules,cases.fixed,c.layout??null,c.machines,c.reserved??[]);
     if (c.error) { assert.throws(run,new RegExp(c.error),c.name); continue; }
     assert.deepEqual(Object.fromEntries(Object.entries(run()).filter(([id])=>!fixed.has(id))),c.numbers,c.name);
   }
@@ -926,7 +932,7 @@ test('numbers follow the layout, not the selection order, and unselected machine
   assert.deepEqual(linked.numbers.b,{engine:215,page:221});
 });
 test("a sample engine drawing its own screen links its page apart from the sampler's", () => {
-  const k=fixture(); k.machines.push({id:'g',prefix:'g',kind:'sample',identity:{engine:null,page:null},absent:{},origin:'personal'});
+  const k=fixture(); k.machines.push({id:'g',prefix:'g',kind:'sample',identity:{engine:null,page:null},origin:'personal'});
   const numbers=assignNumbers(k,['a','g']);
   assert.ok(numbers.g.page>81 && numbers.g.page<256);
   const linked=linkKit(k,['a','g'],numbers).definitions;
@@ -989,18 +995,36 @@ test('curated profile and object authentication reject modified input', async ()
   k.objects[0].sha256='0'.repeat(64); await assert.rejects(openKit(k),/hash mismatch/);
   k.profile.patches[0].after='0000000000000000'; await assert.rejects(openKit(k),/reviewed profile/);
 });
+test('a Sample Studio extension carries its artwork, checked by its hash, and is never a master processor', async () => {
+  const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
+  k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  const artwork=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
+  const studio={asset:'sample_studio.svg', artwork:artwork.toString('base64'), sha256:await sha256(artwork)};
+  k.extensions=[{id:'studio', name:'Sample Studio', description:'An editor.', origin:'personal', claims:[], actions:[],
+    claim_labels:{}, sample_studio:studio}];
+  // Its metadata passes; the kit's next check is the extension's object, which this fixture leaves out.
+  await assert.rejects(openKit(k), /Missing extension accessor: studio/);
+  for (const changed of [{...studio, sha256:'0'.repeat(64)}, {...studio, asset:'other.svg'}, {...studio, extra:1}, true]) {
+    k.extensions[0].sample_studio=changed;
+    await assert.rejects(openKit(k), /Sample Studio/);
+  }
+  k.extensions[0].sample_studio=studio;
+  k.extensions[0].linked=false;
+  await assert.rejects(openKit(k), /Invalid extension/);
+});
 test('SDK 1.5 machines ask for no numbers and the selection gives them', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
   k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
   // a has fixed numbers yet asks for none; a sample engine names only its base's page.
   k.machines=[{...machine('a',null,null)},{...machine('b',null,null)},
-    {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},absent:{},origin:'personal'},
-    {id:'e',prefix:'e',kind:'effect',identity:{effect:null,page:21},absent:{},origin:'personal'}];
+    {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},origin:'personal'},
+    {id:'e',prefix:'e',kind:'effect',identity:{effect:null,page:21},origin:'personal'}];
   await openKit(k);
   assert.deepEqual(assignNumbers(k,['a','b','d','e']),
     {a:{engine:34,page:82},b:{engine:215,page:221},d:{engine:179,page:7},e:{effect:47,page:21}});
-  assert.deepEqual(assignNumbers(k,['b'],{b:{engine:50,page:100}}).b,{engine:50,page:100});
+  assert.deepEqual(assignNumbers(k,['b'],{b:{engine:80,page:100}}).b,{engine:80,page:100});
   for (const identity of [{engine:null,page:82},{engine:null,page:null,base:'sampler'}]) {
     k.machines[1].identity=identity; await assert.rejects(openKit(k),/Machine numbers/);
   }
@@ -1295,4 +1319,133 @@ test("a kit's keys, models and header read as the device's adapter reads them", 
   bytes.fill(65, 200);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 200}, kit, 0), /Unterminated kit text/);
   assert.throws(() => kitModel({...api, opxy_drum_model_name:() => 4096}, kit, 0), /Invalid kit text/);
+});
+
+test("the on-chip loader's kit data is read by own key, so a machine ID like constructor finds nothing inherited", () => {
+  const l2 = JSON.parse('{"plans":{"a":{"owner":"a"}},"left":{"b":"no audio entry found"},"verdicts":{}}');
+  for (const id of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
+    assert.deepEqual(l2Lookup(l2, id), {plan: undefined, listed: false, reason: undefined}, id);
+  assert.deepEqual(l2Lookup(l2, 'a'), {plan: {owner: 'a'}, listed: false, reason: undefined});
+  assert.deepEqual(l2Lookup(l2, 'b'), {plan: undefined, listed: true, reason: 'no audio entry found'});
+  const own = JSON.parse('{"plans":{"constructor":{"owner":"constructor"}},"left":{},"verdicts":{}}');
+  assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
+});
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
+  // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
+  // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
+  const k = fixture();
+  const cold = {...readObject(elf('sdk_cold')), name: 'sdk/cold.o', owner: null};
+  cold.sections[1] = {...cold.sections[1], data: new Uint8Array(64), size: 64};
+  // a's own cold function comes before its render in its object, as a section of its own.
+  const text = (index, name, size) => ({index, name, group: 'text', type: 1, flags: 6, alignment: 4, size,
+    data: Uint8Array.from({length: size}, (_, i) => [0, 96, 16, 0][i % 4])});
+  const data = (index, name, size) => ({index, name, group: 'data', type: 1, flags: 3, alignment: 4, size, data: new Uint8Array(size)});
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0}, text(1, '.text.a_cold', 32),
+    text(2, '.text.a_render', 4), data(3, '.data', 12), data(4, '.data.number', 4)],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 2},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 3},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 4},
+    {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
+  relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  k.objects = [cold, render];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
+    settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const link = (hot, l2) => linkKit(k, ['a'], null, ['cpu'], {hot_code: hot, l2_loader: l2});
+  const base = k.profile.module_base;
+  const off = link(0, 0), placed = link(1, 0), loader = link(0, 1), both = link(1, 1);
+  assert.equal(off.globals.get('a_render'), base + 96);
+  assert.equal(loader.globals.get('a_render'), base + 96);
+  assert.equal(placed.globals.get('a_render'), base);
+  assert.equal(both.globals.get('a_render'), base);
+  assert.deepEqual(both.codePlacement.order, [['a/voice.o', '.text.a_render']]);
+  assert.equal(loader.codePlacement, undefined);
+  // The blob copies the render from where each link put it, and the vtable word it repoints names that address.
+  for (const [linked, at] of [[loader, base + 96], [both, base]]) {
+    assert.equal(linked.l2.blobs.length, 1);
+    assert.deepEqual(linked.l2.blobs[0].segments[0].slice(0, 2), [at, 4]);
+    assert.equal(linked.l2.blobs[0].entries[0][1], at);
+  }
+  // Code and data stand where the placed link alone put them; only the records follow.
+  assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
+  // The kit's loader unit (service l2_loader) and the one a native build with l2_wide compiles (kit.switchUnits,
+  // tooling/browser_kit.py export), told apart by the symbol each defines.
+  const k = fixture();
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0},
+    {index: 1, name: '.text.a_render', group: 'text', type: 1, flags: 6, alignment: 4, size: 4, data: new Uint8Array([0, 0, 0, 0])},
+    {index: 2, name: '.data', group: 'data', type: 1, flags: 3, alignment: 4, size: 12, data: new Uint8Array(12)},
+    {index: 3, name: '.data.number', group: 'data', type: 1, flags: 3, alignment: 4, size: 4, data: new Uint8Array(4)}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 1},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 2},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 3}],
+  relocations: [{section: 2, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  const unit = symbol => ({...readObject(elf(symbol)), name: 'sdk/l2_loader.o', owner: null, service: 'l2_loader'});
+  k.objects = [render, unit('loader_own')];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['l2_loader', 'l2_wide'],
+    settings: {l2_loader: {value: 0}, l2_wide: {value: 0}}}];
+  k.switches = ['l2_loader', 'l2_wide'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const without = {...k};
+  k.switchUnits = {l2_wide: [unit('loader_wide')]};
+  const link = (kit, loader, wide) => linkKit(kit, ['a'], null, ['cpu'], {l2_loader: loader, l2_wide: wide});
+  const words = linked => {
+    const at = linked.l2.records - k.profile.module_base, d = new DataView(linked.module.buffer, linked.module.byteOffset);
+    return Array.from({length: 5}, (_, n) => d.getUint32(at + 4 * n, true));
+  };
+  // At 0 the kit's own unit and one range, exactly as a kit without the wide unit links.
+  for (const loader of [0, 1]) {
+    const off = link(k, loader, 0);
+    assert.deepEqual(off.module, link(without, loader, 0).module);
+    assert.ok(!off.globals.has('loader_wide') && off.globals.has('loader_own') === Boolean(loader));
+    assert.ok(!off.services.has('l2_wide'));
+  }
+  assert.deepEqual(words(link(k, 1, 0)).slice(0, 3), [1, 0x08025000, 0x08034c00 - 0x08025000]);
+  // At 1 the wide unit, the records' second range and the page-table edits' service.
+  const wide = link(k, 1, 1);
+  assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
+  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
+  assert.equal(wide.l2.blobs.length, 1);
+  // The records object as a relocatable file for the GNU ld reference link: the same section bytes and table symbol.
+  const records = wide.objects.at(-1), elfRecords = readObject(records.elf);
+  assert.equal(records.name, 'sdk/l2_loader_records.o');
+  assert.deepEqual(elfRecords.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]),
+    records.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]));
+  assert.deepEqual(elfRecords.symbols.filter(x => x.binding === 1).map(x => [x.name, x.value, x.size, x.type, x.section]),
+    [['sdk_l2_table', 0, records.sections[1].size, 1, 1]]);
+  assert.deepEqual(elfRecords.relocations, []);
+  // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
+  assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
+  assert.throws(() => link(without, 1, 1), /Export it again/);
+});
+
+test('a machine is named to people by its title, else its name, and by both title and ID where the ID matters', async () => {
+  assert.equal(machineTitle({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One');
+  assert.equal(machineTitle({id:'pad', name:'pad1'}), 'pad1');
+  assert.equal(machineTitle({id:'pad'}), 'pad');
+  assert.equal(machineLabel({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One (pad)');
+  assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
+  // An error that needs the exact ID names the machine by both.
+  const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
+  await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
+  // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.
+  const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
+  assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
+    /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
+  // So do a missing method table and an audio slot that is not a relocated word.
+  const pad={id:'pad',prefix:'pad',kind:'synth',title:'Pad One'};
+  assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
+  const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
+  assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
 });

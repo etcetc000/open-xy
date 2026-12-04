@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import unittest
 
-from tooling import native
+from tooling import data_moves, native
 from tooling.formats import ldr
 from tooling.pipeline import config
 from test_divide import blackfin_compiler
@@ -137,6 +137,8 @@ def run_simulator(stock_os, out=None):
         for source, obj in (('harness.gs', 'harness.o'), ('floor_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(
+            # The hooks name stock data through the data symbols (stock.hpp): stock's addresses here.
+            ''.join(f'{name} = {value:#x};\n' for name, value in data_moves.symbols(config(), set()).items()) +
             f'OUTPUT_ARCH(bfin)\nENTRY(_sim_probe)\nSECTIONS {{ .text {MODULE:#x} : {{ *(.text.sim_probe) *(.text*) }} '
             '.rodata : { *(.rodata*) } .data : { *(.data*) } .bss : { __sim_bss_start = .; *(.bss*) *(COMMON) . = ALIGN(4); '
             '__sim_bss_end = .; } /DISCARD/ : { *(.comment .note* .eh_frame*) } }\n')

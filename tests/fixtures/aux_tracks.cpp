@@ -31,13 +31,14 @@ u32 host_telemetry_set(u32 id, u32 value) {
 }
 }
 extern "C" {
-const ControlMachine sdk_control_machines[] = {
+static const ControlMachine sdk_control_machines_rows[] = {
     {reinterpret_cast<const char*>(40), host_ready, nullptr, nullptr, "plain", 0, nullptr, nullptr,
      true, 1u << 11, reinterpret_cast<const char*>(120), {10, 20, 30, 40}, false},
     {reinterpret_cast<const char*>(41), host_ready, nullptr, nullptr, "lfo", 0, nullptr, nullptr,
      true, 1u << 11, reinterpret_cast<const char*>(121), {11, 21, 31, 41}, true}
 };
-const u32 sdk_control_machine_count = 2;
+const ControlMachine* sdk_control_machines = sdk_control_machines_rows;
+u32 sdk_control_machine_count = 2;
 AuxService sdk_aux;
 u32 (*sdk_aux_engine)(u32);
 bool (*sdk_aux_owns_page)(u32);
@@ -84,7 +85,7 @@ int main() {
     host_engine(11) = 18;
     for (u32 i = 0; i < 8; ++i) host_base(11, i) = 100 + i;
     u32 event = 7;
-    require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_turn(0, 0, 123),
+    require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_machine_turn(0, 0, 123),
             "Stock CV did not retain its own dispatch");
     take(11, 1);
     require(host_engine(11) == 40 && host_base(11, 0) == 10 && host_live[11][57] == kAuxMark,
@@ -93,7 +94,7 @@ int main() {
     for (u32 tab = 0; tab < 4; ++tab) {
         host_tab = tab;
         require(sdk_aux_page() == 120 && owns_page(11), "Inherited CV page escaped ownership");
-        require(sdk_aux_turn(0, 5, 123) && host_turn_track == 11 && host_turn_index == 1 && host_turn_event == 123,
+        require(sdk_aux_machine_turn(0, 5, 123) && host_turn_track == 11 && host_turn_index == 1 && host_turn_event == 123,
                 "Inherited CV tab changed encoder routing");
         event = 10;
         require(sdk_aux_key(kAuxController, &event) == 2, "CV received a machine encoder click or lost its handled result");
@@ -109,7 +110,7 @@ int main() {
     host_tab = 3; event = 9;
     const u32 turns_before = host_turns;
     require(sdk_aux_page() == -1 && !owns_page(11) && !sdk_aux_key(kAuxController, &event) &&
-            !sdk_aux_turn(0, 1, 123) && host_turns == turns_before, "Explicit shared LFO was intercepted");
+            !sdk_aux_machine_turn(0, 1, 123) && host_turns == turns_before, "Explicit shared LFO was intercepted");
     event = 7;
     require(sdk_aux_key(kAuxController, &event) && host_key == 2 && host_tab == 3,
             "M2 was lost on the shared LFO page");
@@ -120,7 +121,12 @@ int main() {
     for (u32 i = 0; i < 8; ++i) require(host_base(11, i) == static_cast<i32>(100 + i), "CV's controls not restored");
     require(host_engine(11) == 18 && sdk_aux_page() == -1, "CV ownership not restored");
     host_selected = 14;
-    require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_turn(0, 1, 123),
+    require(sdk_aux_page() == -1 && !sdk_aux_key(kAuxController, &event) && !sdk_aux_machine_turn(0, 1, 123),
             "Send track dispatch changed");
+    const i32 saved_controls[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    aux_restore(11, 0, saved_controls);
+    require(cv_kept.patterns & 1, "per-pattern kept controls restored");
+    aux_restore(11, 0, nullptr);
+    require(!(cv_kept.patterns & 1), "null restore clears one pattern safely");
     return 0;
 }
