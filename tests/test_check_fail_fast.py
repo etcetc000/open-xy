@@ -32,6 +32,23 @@ MODULES.update({
                        '        self.fail("the failing check")\n',
     'test_c_pass.py': MODULES['test_pass.py'],
     'test_d_pass.py': MODULES['test_pass.py'],
+    # Its helper starts a program and exits first: the program is an orphan, outside any live process tree.
+    'test_a_orphans.py': 'import os, subprocess, sys, time, unittest\nclass T(unittest.TestCase):\n'
+                         '    def test_a(self):\n'
+                         '        subprocess.run([sys.executable, "-c", "import os, subprocess, sys; '
+                         'p = subprocess.Popen([sys.executable, \'-c\', \'import time; time.sleep(120)\']); '
+                         'f = open(os.environ[\'OPXY_CHECKS_CHILD\'], \'w\'); f.write(str(p.pid)); f.close()"], '
+                         'check=True)\n'
+                         '        time.sleep(120)\n',
+    # Fails, then hangs as its process exits (its result already written): still running when the stop comes.
+    'test_a_fails_slow_exit.py': 'import atexit, os, time, unittest\n'
+                                 'def linger():\n'
+                                 '    with open(os.environ["OPXY_CHECKS_CHILD"], "w") as f: f.write("exiting")\n'
+                                 '    time.sleep(120)\n'
+                                 'class T(unittest.TestCase):\n'
+                                 '    def test_a(self):\n'
+                                 '        atexit.register(linger)\n'
+                                 '        self.fail("a failure found as it exits")\n',
     'test_ff_serial.py': 'import unittest\nclass T(unittest.TestCase):\n'
                          '    def test_a(self): self.fail("first")\n    def test_b(self): self.fail("second")\n',
 })
@@ -99,28 +116,56 @@ class FailFastTests(unittest.TestCase):
             else:
                 self.fail(f'process {pid} started by the ended module still runs')
 
+    def test_a_program_whose_parent_already_exited_is_ended_too(self):
+        with tempfile.TemporaryDirectory() as temp:
+            child = Path(temp) / 'child'
+            with patch.dict(os.environ, OPXY_CHECKS_CHILD=str(child)):
+                (ok, _run, _skipped), lines = run(['test_a_orphans.py', 'test_b_fails.py'], fail_fast=True)
+            self.assertFalse(ok)
+            self.assertIn('Ended unfinished: test_a_orphans.py', [text for text, _stream in lines])
+            pid = int(child.read_text())
+            for _ in range(100):
+                if not test_checks.running(pid):
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail(f'process {pid}, orphaned by the ended module, still runs')
+
+    def test_a_failure_found_as_its_process_exits_stays_a_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            with patch.dict(os.environ, OPXY_CHECKS_CHILD=str(Path(temp) / 'child')):
+                (ok, _run, _skipped), lines = run(['test_a_fails_slow_exit.py', 'test_b_fails.py'], fail_fast=True)
+        self.assertFalse(ok)
+        texts = [text for text, _stream in lines]
+        self.assertIn('Failed: test_a_fails_slow_exit.py, test_b_fails.py', texts)
+        self.assertIn('Ended unfinished: none', texts)
+        report = [text for text, stream in lines if stream == 'stderr' and '=== test_a_fails_slow_exit.py ===' in text]
+        self.assertEqual(len(report), 1)
+        self.assertIn('a failure found as it exits', report[0])
+
     def test_without_it_a_failure_stops_nothing_and_the_summary_is_unchanged(self):
         (ok, run_count, _skipped), lines = run(['test_fail.py', 'test_pass.py'])
         self.assertFalse(ok)
         self.assertEqual(run_count, 3)  # the passing module still ran
-        immediate = [text for text, stream in lines[:summary_start(lines)] if stream == 'stderr']
-        self.assertEqual(len(immediate), 1)
-        self.assertIn('the failing check', immediate[0])
-        # The end is what the suite printed before reports went out as they happened.
+        # The report prints once, as the module fails; the summary's lines are as before.
+        reports = [text for text, stream in lines if stream == 'stderr']
+        self.assertEqual(len(reports), 1)
+        self.assertLess(lines.index((reports[0], 'stderr')), summary_start(lines))
+        self.assertTrue(reports[0].startswith('\n=== test_fail.py ===\n'))
+        self.assertIn('the failing check', reports[0])
         end = summary(lines)
-        self.assertEqual(len(end), 3, end)
-        self.assertEqual(end[0], (immediate[0], 'stderr'))
-        self.assertTrue(end[0][0].startswith('\n=== test_fail.py ===\n'))
-        self.assertRegex(end[1][0],r'^Ran 3 tests in 2 modules in [0-9.]+s with 2 processes \(skipped=0\)\. '
+        self.assertEqual(len(end), 2, end)
+        self.assertRegex(end[0][0],r'^Ran 3 tests in 2 modules in [0-9.]+s with 2 processes \(skipped=0\)\. '
                                     r'Slowest: test_\w+\.py \d+s, test_\w+\.py \d+s$')
-        self.assertEqual(end[2], ('FAILED: test_fail.py', 'stdout'))
+        self.assertEqual(end[1], ('FAILED: test_fail.py', 'stdout'))
 
     def test_a_passing_fail_fast_run_prints_what_a_default_run_prints(self):
         shown = []
         for fail_fast in (False, True):
             (ok, _run, _skipped), lines = run(['test_pass.py', 'test_skip.py'], fail_fast=fail_fast)
             self.assertTrue(ok)
-            shown.append([re.sub(r'[0-9.]+s', 'Ns', text) for text, _stream in lines])
+            # Modules taking the same time may be listed as slowest in either order: not compared.
+            shown.append([re.sub(r'Slowest: .*', 'Slowest:', re.sub(r'[0-9.]+s', 'Ns', text)) for text, _stream in lines])
         self.assertEqual(shown[0], shown[1])
 
     def test_the_exit_code(self):
@@ -173,6 +218,10 @@ class FailFastTests(unittest.TestCase):
         self.assertEqual(main.call_args.args[0][-3:], ['--host-cxx', 'cxx', '--fail-fast'])
         _status, main = test_checks.KitCheckTests.kit(self, 0)
         self.assertNotIn('--fail-fast', main.call_args.args[0])
+        from tooling import browser_kit
+        with patch('sys.stderr'), self.assertRaises(SystemExit) as refused:  # a personal kit runs no checks
+            browser_kit.main(['--stock-os', 's', '--out', 'o', '--personal', '--fail-fast'])
+        self.assertEqual(refused.exception.code, 2)
         from tooling import release
         with tempfile.TemporaryDirectory() as temp:
             for extra in ([], ['--fail-fast']):
@@ -226,6 +275,23 @@ class OrderTests(unittest.TestCase):
         self.assertTrue(saved['test_b_fails.py']['failed'])
         self.assertNotIn('test_a_hang.py', saved)  # ended unfinished: its time says nothing
         self.assertEqual(saved['test_c_pass.py'], {'seconds': 7.0, 'failed': False})  # not run: kept
+
+    def test_a_corrupt_record_orders_nothing_and_is_rewritten(self):
+        names = [f'test_{letter}_order.py' for letter in 'abcd']
+        corrupt = [b'', b'not json', b'null', b'[]', b'7', b'\xff\xfe', b'{"public": []}', b'{"public": 7}',
+                   b'{"public": {"test_b_order.py": 3}}', b'{"public": {"test_b_order.py": {"seconds": "x"}}}',
+                   b'{"public": {"test_b_order.py": {"seconds": 3}}}']
+        with tempfile.TemporaryDirectory() as temp:
+            write(temp, names)
+            order = Path(temp) / 'order.json'
+            for content in corrupt:
+                with self.subTest(content=content):
+                    order.write_bytes(content)
+                    self.assertEqual(checks.read_order((order, 'public')), {})
+                    self.assertEqual(run_order(names, checks.read_order((order, 'public'))), names)
+                    finished = [dict(name=name, ok=True, seconds=1.0) for name in names]
+                    checks.save_order((order, 'public'), temp, finished)
+                    self.assertEqual(sorted(checks.read_order((order, 'public'))), names)
 
     def test_no_record_keeps_name_order(self):
         with tempfile.TemporaryDirectory() as temp:

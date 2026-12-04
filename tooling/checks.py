@@ -1,5 +1,6 @@
 """Contributor checks. Public mode needs no firmware and never uses private fixtures."""
 import argparse
+import functools
 import json
 import hashlib
 import os
@@ -86,11 +87,46 @@ def jobs_value(text):
     return value
 
 
-def end_tree(process):
+@functools.cache
+def windows_kernel():
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    return kernel
+
+
+def windows_job(process):
+    """A Windows job object holding a module process just started (before its Python has run any test) and every
+    process it starts, whether or not their parents still run, or None if Windows refuses one. Without kill-on-close:
+    only the suite's stop ends the job, so a module that ends by itself still leaves its programs."""
+    kernel = windows_kernel()
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        return None
+    handle = kernel.OpenProcess(0x0100 | 0x0001, False, process.pid)  # PROCESS_SET_QUOTA | PROCESS_TERMINATE
+    assigned = bool(handle) and kernel.AssignProcessToJobObject(job, handle)
+    if handle:
+        kernel.CloseHandle(handle)
+    if not assigned:
+        kernel.CloseHandle(job)
+        return None
+    return job
+
+
+def end_tree(process, job=None):
     """Ends a running module process and the processes it started: its process group on POSIX (a program a test puts
-    in a session of its own is outside it), its live process tree on Windows. Only the suite's stop calls it: a
-    module that ends by itself leaves its programs, as the serial run does, though one ending just as the suite
-    stops may have them ended too."""
+    in a session of its own is outside it); on Windows its job (windows_job: also programs whose parent already
+    exited), then its live process tree. Only the suite's stop calls it: a module that ends by itself leaves its
+    programs, as the serial run does, though one ending just as the suite stops may have them ended too."""
+    if job:  # its programs too, even after it exited
+        windows_kernel().TerminateJobObject(job, 1)
     if process.poll() is None:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True)
@@ -163,8 +199,9 @@ def run_order(names, recorded):
 
 def save_order(order, start, finished):
     """Records the modules that ran to their end (a module ended by --fail-fast, or never started, keeps its earlier
-    entry) and drops those no longer under start. Replaced in one step; a record that cannot be written only means
-    the next run starts in name order."""
+    entry) and drops those no longer under start. Replaced in one step, so a reader never sees half a file; of two
+    runs saving at once the last wins, and a write Windows refuses (another run reading it) is dropped. Either only
+    costs the next run its order, which is all the record decides."""
     path, kind = Path(order[0]), order[1]
     try:
         whole = json.loads(path.read_text(encoding='utf-8'))
@@ -192,7 +229,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     """Every module matching pattern under start, each in a process of its own, jobs at a time. A module fails when
     its tests fail or its process does not end cleanly (a crash, an exit code, a hang past the timeout). At the
     timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report as
-    it fails, then again with every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
+    it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
     fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
     with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
     (run_order) and records this run's (save_order)."""
@@ -203,7 +240,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     jobs = max(1, min(jobs, len(names) or 1))
     began, done, live = time.monotonic(), {}, set()
     queue = list(reversed(run_order(names, read_order(order)) if order else names))
-    lock, stop, ended, halted = threading.Lock(), threading.Event(), set(), []
+    lock, stop, ended, halted, jobs_of = threading.Lock(), threading.Event(), set(), [], {}
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
 
@@ -227,12 +264,14 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
                                         str(out)], cwd=ROOT, stdin=subprocess.PIPE, **options)
         except OSError as error:
             return failed(name, f'its process could not be started ({type(error).__name__}: {error})')
+        job = windows_job(process) if os.name == 'nt' else None
         with lock:
+            jobs_of[process] = job  # closed when the suite ends, never while a stop may still use it
             live.add(process)
             stopped = stop.is_set()  # end_all ran while it started
         if stopped:
             ended.add(process)
-            end_tree(process)
+            end_tree(process, job)
         code = process.wait()
         with lock:
             live.discard(process)
@@ -244,9 +283,11 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         seconds = time.monotonic() - started
         if process in ended and (result is None or code):
             # Still running when the suite ended it (in its tests, or at exit after them), or ending just then.
+            if halted and result is not None and not result['ok']:  # its tests had failed: a failure all the same
+                return dict(result, report=result['report'] + f'{name}: ended by --fail-fast as its process exited\n')
             if halted:  # --fail-fast ended it: not a failure of its own
                 return dict(failed(name, f'ended unfinished when {halted[0]} failed (--fail-fast)', progress(out),
-                                   seconds), cut=True)
+                                   0.0 if stopped else seconds), cut=True)
             why = f'still running when the suite stopped after {timeout}s (code {code})'
             return failed(name, why, progress(out), seconds) if result is None else \
                 dict(result, ok=False, report=result['report'] + f'{name}: {why}\n')
@@ -288,7 +329,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             running = list(live)
             ended.update(running)
         for process in running:
-            end_tree(process)
+            end_tree(process, jobs_of.get(process))
 
     threads = [threading.Thread(target=slot, daemon=True) for _ in range(jobs)]
     try:
@@ -305,6 +346,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         for thread in threads:
             thread.join()
         results.cleanup()
+        for job in filter(None, jobs_of.values()):
+            windows_kernel().CloseHandle(job)
     for name in names:
         if name not in done:
             done[name] = dict(failed(name, f'not run: {halted[0]} failed first (--fail-fast)' if halted else
@@ -316,7 +359,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     # Under --fail-fast, a module ended or never started is not a failure of its own: it is listed below instead.
     failures = [m for m in finished if not m['ok'] and not (halted and m.get('cut'))]
     for module in failures:
-        print(f'\n=== {module["name"]} ===\n{module["report"]}', file=sys.stderr)
+        if module.get('cut'):  # never started: its report was not printed as it failed
+            print(f'\n=== {module["name"]} ===\n{module["report"]}', file=sys.stderr)
     if name_skips:
         for skip in sorted(skip for m in finished for skip in m['skipped']):
             print(f'SKIPPED {skip}', file=sys.stderr)

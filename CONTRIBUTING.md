@@ -81,14 +81,19 @@ to four (`--jobs` sets another number);
 `--jobs 1` runs them in a single process, as plain `unittest` does. In a
 container with a CPU quota, pass `--jobs` to match it.
 
-A failing module's report prints as soon as it fails, and again in the
-summary at the end. `--fail-fast` stops at the first failing module: no
-other module starts, the running ones are ended with whatever they started,
-and the summary lists the modules that finished, failed, were ended unfinished
-or were not run (with `--jobs 1`, unittest stops at the first failing test).
-Modules start in the order `local/checks/suite-order.json` records: those that
-failed last time first, then the longest. Without that file they start in name
-order.
+With or without `--fail-fast`, a failing module's report prints once, on
+stderr, as soon as the module fails; the summary at the end names it. Every
+parallel run records each module's time and outcome in
+`local/checks/suite-order.json`, separately for public and native runs, and
+the next run starts modules in that order: those that failed last time, then
+those not recorded yet, then the rest, longest first. Without that file they
+start in name order.
+
+`--fail-fast` stops at the first failing module: no other module starts, the
+running ones are ended with every process they started (on Windows, through a
+job object, so a program whose parent already exited is ended too), and the
+summary lists the modules that finished, failed, were ended unfinished or were
+not run. With `--jobs 1`, unittest stops at the first failing test.
 
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests

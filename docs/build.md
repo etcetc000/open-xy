@@ -270,3 +270,4 @@ since the check.
 Python checks at the first failing test module and ends the modules still
 running ([contributing](../CONTRIBUTING.md)). A run it stops fails and records
 no pass; a fail-fast run that passes ran every module, and records as usual.
+A personal kit runs no release checks and refuses `--fail-fast`.

@@ -250,7 +250,12 @@ def running(pid):
     not."""
     if os.name == 'nt':  # os.kill would end it
         import ctypes
+        from ctypes import wintypes
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
         handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:  # access denied: a process has the number, perhaps not ours: not proof that it ended
             return ctypes.get_last_error() == 5

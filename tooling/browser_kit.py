@@ -536,6 +536,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.personal and args.reuse_check:
         parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
+    if args.personal and args.fail_fast:
+        parser.error('--fail-fast applies to release kits; a personal kit runs no release check')
     try:
         if not args.personal:
             require_release_host()
