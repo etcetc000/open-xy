@@ -204,8 +204,9 @@ selection it checks lacks a user of that feature.
 
 With an empty list a site builds as before, byte for byte. With a feature on,
 every image the site builds changes once, in GUI paths only (the drum units'
-edit and key handling, the GUI tick, a synth's control turn); that cost is
-unmeasured.
+edit and key handling, the GUI tick, a synth's control turn, the played-pad
+snapshot of SDK 1.21 kits, and the step locks' note-start pad payload of
+`padMix` kits, which runs on every drum hit); that cost is unmeasured.
 
 **The list applies to every build from this checkout**, not only the site's:
 `sdk.py build`, `compile` and personal kits all read `catalog/bundles.json`. That
