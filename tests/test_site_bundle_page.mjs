@@ -52,7 +52,7 @@ class Element {
   reportValidity() { return true; }
 }
 
-async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () => true} = {}) {
+async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () => true, probeTitle} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -93,7 +93,8 @@ async function bundlePage(t, {bundles = [], stored = {}, gates = {}, fits = () =
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[]}';
   const catalog = utf8.encode(text);
   const site = {format: 'opxy-browser-kit/1', version: '0.0.8', site: SITE, notices: 'Site',
-    machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal'}],
+    machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal',
+      ...(probeTitle === undefined ? {} : {title: probeTitle})}],
     objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null}],
     bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
     profile: {experimental_memory: {}}};
@@ -227,6 +228,16 @@ test('on a narrow screen a card opens the panel as a dialog, and closing it retu
     assert.equal(drawer['aria-modal'], undefined);
     assert.equal(focused, opener);
   }
+});
+
+test('the page names a machine to people by its title: its Favorite button and the memory map', async t => {
+  const page = await bundlePage(t, {probeTitle: 'Probe Pad'});
+  assert.equal(page.ofClass(page.card('probe'), 'card-favorite')[0]['aria-label'], 'Favorite Probe Pad');
+  page.steps[1].onclick();
+  const check = page.ofClass(page.card('probe'), 'card-check')[0];
+  check.checked = true; check.onchange();
+  assert.match(page.$('memory-map')['aria-label'], /^Probe Pad: /);
+  assert.ok(page.$('memory-legend').children.some(legend => legend.textContent.startsWith('Probe Pad ')));
 });
 
 test("a bundle's machines carry its tag: the site's for it, else its listing's, else its title", async t => {

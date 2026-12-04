@@ -473,7 +473,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const display = new retained.PreviewDisplay(compiled);
         const renderer = new retained.SvgDisplay(core.selectArtwork(m, graphicsConfiguration.modeFor(m)), m.preview.graphics);
         const ns = 'http://www.w3.org/2000/svg', canvas = document.createElementNS(ns, 'svg');
-        canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', m.name + ' display preview');
+        canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', core.machineTitle(m) + ' display preview');
         // The device page: the stock four-control header under the machine's drawing,
         // which can cover it, as on the device.
         const header = document.createElementNS(ns, 'g');
@@ -650,7 +650,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const trigger = () => { serial = serial + 1 >>> 0; frame(0); };
         // A player's page sees notes only from its keys, as on the device: its screen triggers nothing.
         if (!player) {
-          canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + m.name + ' display preview');
+          canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + core.machineTitle(m) + ' display preview');
           canvas.onclick = trigger; canvas.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger(); } };
         }
         frame(0); if (!player) trigger();
@@ -832,7 +832,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // Outlined or filled, so its state does not rest on colour alone. A card stays listed when unstarred under
     // Favorites, until the list changes, so a mistaken click can be undone in place.
     const star = node('button', undefined, 'card-favorite'); star.type = 'button';
-    star.setAttribute('aria-label', 'Favorite ' + m.name);
+    star.setAttribute('aria-label', 'Favorite ' + core.machineTitle(m));
     const showFavorite = () => {
       star.textContent = favorites.has(m.id) ? '★' : '☆';
       star.setAttribute('aria-pressed', String(favorites.has(m.id)));
@@ -1040,8 +1040,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (drawerOpen() && !$('machine-inspector').contains(event.target)) closeDrawer(false);
   });
   function selectionNames() {
-    return [...kit.machines.filter(m => selected.includes(m.id)),
-      ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id))].map(item => item.name);
+    return [...kit.machines.filter(m => selected.includes(m.id)).map(core.machineTitle),
+      ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name)];
   }
   function renderExtensions() {
     const entries = kit.extensions ?? [];
@@ -1132,7 +1132,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       linked = core.linkKit(memory, selected, numbers, selectedExtensions, capabilitySettings(selectedExtensions));
-      const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: m.name,
+      const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
         size: linked.segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
         color: colors[kit.machines.indexOf(m) % colors.length]}));
       allocations.push({name: 'Shared', size: linked.sizes.allocated - allocations.reduce((n, a) => n + a.size, 0), color: 'var(--shared)'},
@@ -1277,7 +1277,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       choose.append(node('span', preset.name, 'preset-name'),
         node('span', offered.length + (offered.length === 1 ? ' machine' : ' machines') +
           (missing.length ? ' · ' + missing.length + ' not here' : ''), 'preset-count'));
-      choose.title = [...offered.map(id => kit?.machines.find(m => m.id === id)?.name ?? id), ...missing].join(', ');
+      choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(kit?.machines.find(m => m.id === id))),
+        ...missing].join(', ');
       choose.onclick = () => choosePreset(preset);
       // Saves the current selection into this preset; nothing to do when it already matches.
       const update = node('button', 'Update', 'preset-update'); update.type = 'button';

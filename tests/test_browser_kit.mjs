@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -505,7 +505,7 @@ function moduleVoices(pool) {
 
 test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
   const {kit, stock} = await heapFixture();
-  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', heapVoices:pool + 3})),
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', title:'Heavy Pad', heapVoices:pool + 3})),
     layoutObjects:{expanded:[moduleVoices(pool)]}};
   // Standard memory links the kit's own units, as a kit without the layout's would.
   const {layoutObjects: _, ...without} = heavy;
@@ -525,10 +525,11 @@ test('the 4 MiB layout keeps heap voices in module memory, counted there', async
   assert.equal(heavy.objects[0].path, undefined);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
-  // Voices that do not fit the larger module memory either are refused, and the message says why.
+  // Voices that do not fit the larger module memory either are refused, and the message says why, naming the machine
+  // by its title.
   const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 4096 KiB available: a 4096\.0 KiB, voices included: with the experimental memory, Heavy keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 4096 KiB available: Heavy Pad 4096\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
@@ -1425,4 +1426,26 @@ test("l2_wide at 1 links the kit's wide loader unit in place of its own and reco
   // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
   assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
   assert.throws(() => link(without, 1, 1), /Export it again/);
+});
+
+test('a machine is named to people by its title, else its name, and by both title and ID where the ID matters', async () => {
+  assert.equal(machineTitle({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One');
+  assert.equal(machineTitle({id:'pad', name:'pad1'}), 'pad1');
+  assert.equal(machineTitle({id:'pad'}), 'pad');
+  assert.equal(machineLabel({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One (pad)');
+  assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
+  // An error that needs the exact ID names the machine by both.
+  const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
+  await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
+  // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.
+  const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
+  assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
+    /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
+  // So do a missing method table and an audio slot that is not a relocated word.
+  const pad={id:'pad',prefix:'pad',kind:'synth',title:'Pad One'};
+  assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
+  const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
+  assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
 });
