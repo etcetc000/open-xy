@@ -108,7 +108,7 @@ def module_process(start, name, out):
         lifeline.read()  # returns when the suite's end closes
         if os.name == 'nt':
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(os.getpid())], capture_output=True)
-        else:
+        elif os.getpgrp() == os.getpid():  # started by the suite, it leads its own group
             import signal
             os.killpg(os.getpgrp(), signal.SIGKILL)
         os._exit(1)
@@ -148,13 +148,21 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
 
-    def failed(name, why, report=''):
+    def failed(name, why, report='', seconds=0.0):
         if report and not report.endswith('\n'):
             report += '\n'
-        return dict(name=name, ok=False, run=0, skipped=[], seconds=0.0, report=f'{report}{name}: {why}\n')
+        return dict(name=name, ok=False, run=0, skipped=[], seconds=seconds, report=f'{report}{name}: {why}\n')
+
+    def progress(out):
+        """The last lines a module's process wrote about its tests: how far it got."""
+        try:
+            return ''.join(Path(str(out) + '.log').read_text(encoding='utf-8').splitlines(True)[-20:])
+        except OSError:
+            return ''
 
     def run(name):
         out = Path(results.name) / (name + '.json')
+        started = time.monotonic()
         try:
             process = subprocess.Popen([sys.executable, '-m', 'tooling.checks', '_module', str(start), name,
                                         str(out)], cwd=ROOT, stdin=subprocess.PIPE, **options)
@@ -174,16 +182,15 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             result = json.loads(out.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             result = None
+        seconds = time.monotonic() - started
+        if process in ended and (result is None or code):
+            # Still running when the suite ended it (in its tests, or at exit after them), or ending just then.
+            why = f'still running when the suite stopped after {timeout}s (code {code})'
+            return failed(name, why, progress(out), seconds) if result is None else \
+                dict(result, ok=False, report=result['report'] + f'{name}: {why}\n')
         if result is None:
-            try:  # how far it got
-                progress = ''.join(Path(str(out) + '.log').read_text(encoding='utf-8').splitlines(True)[-20:])
-            except OSError:
-                progress = ''
-            if process in ended:
-                return failed(name, f'still running when the suite stopped after {timeout}s', progress)
-            return failed(name, f'its process ended with code {code} before reporting (a crash or exit)', progress)
-        if process in ended:  # it had finished its tests when the suite ended it
-            return result
+            return failed(name, f'its process ended with code {code} before reporting (a crash or exit)', progress(out),
+                          seconds)
         if code:
             return dict(result, ok=False, report=result['report'] + f'{name}: its process exited with code {code} '
                                                                        'after its tests (an exit or crash at exit)\n')

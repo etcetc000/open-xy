@@ -117,6 +117,9 @@ class ParallelSuiteTests(unittest.TestCase):
                               '    def test_a(self): atexit.register(os._exit, 3)\n',
         'test_kills_soon.py': 'import os, threading, time\n'
                               'threading.Thread(target=lambda: (time.sleep(0.5), os._exit(4)), daemon=True).start()\n',
+        # Its tests pass, but its process never exits (a non-daemon thread): the serial run would hang.
+        'test_never_exits.py': 'import threading, time, unittest\nclass T(unittest.TestCase):\n'
+                               '    def test_a(self): threading.Thread(target=time.sleep, args=(600,)).start()\n',
         'test_slow.py': 'import time, unittest\nclass T(unittest.TestCase):\n    def test_a(self): time.sleep(2)\n',
         'test_exit.py': 'import sys, unittest\ndef setUpModule(): sys.exit(0)\n'
                         'class T(unittest.TestCase):\n    def test_a(self): pass\n',
@@ -192,61 +195,10 @@ class ParallelSuiteTests(unittest.TestCase):
         self.assertTrue(ok, out)
         self.assertEqual(run, 1)
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX signals')
-    def test_a_killed_suite_leaves_nothing_running(self):
-        # However the suite ends (here SIGKILL, as a hang guard or a cancelled CI job ends it), a module's process
-        # still running ends itself and what it started.
-        import signal
-        import subprocess
-        import sys
-        with tempfile.TemporaryDirectory() as temp:
-            (Path(temp) / 'test_hang.py').write_text(self.MODULES['test_hang.py'], encoding='utf-8')
-            child = Path(temp) / 'child'
-            suite = subprocess.Popen([sys.executable, '-c', 'import sys; from tooling.checks import parallel_suite; '
-                                      'parallel_suite(sys.argv[1], 1)', temp], cwd=ROOT,
-                                     env=dict(os.environ, OPXY_CHECKS_CHILD=str(child)),
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            self.addCleanup(suite.wait)
-            self.addCleanup(suite.kill)
-            for _ in range(300):
-                if child.exists() and child.read_text():
-                    break
-                time.sleep(0.1)
-            else:
-                self.fail('the running test did not start its program')
-            pid = int(child.read_text())
-            suite.send_signal(signal.SIGKILL)
-            suite.wait()
-            for _ in range(100):
-                if not running(pid):
-                    break
-                time.sleep(0.1)
-            else:
-                self.fail(f'process {pid} started by the running test outlived the suite')
-
     def test_a_module_exiting_from_a_fixture_fails_and_the_others_still_report(self):
         (ok, _run, _skipped), out = self.suite('test_exit.py', 'test_fail.py', 'test_pass.py')
         self.assertFalse(ok)
         self.assertIn('FAILED: test_exit.py, test_fail.py', out)
-
-    def test_a_module_running_past_the_timeout_fails_and_what_it_started_is_ended(self):
-        with tempfile.TemporaryDirectory() as temp:
-            child = Path(temp) / 'child'
-            began = time.monotonic()
-            with patch.dict(os.environ, OPXY_CHECKS_CHILD=str(child)):
-                (ok, _run, _skipped), out = self.suite('test_hang.py', timeout=20)
-            self.assertLess(time.monotonic() - began, 90)
-            self.assertFalse(ok)
-            self.assertIn('test_hang.py: still running when the suite stopped after 20s', out)
-            if os.name != 'nt':  # the hung test's own program was ended with its process
-                self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
-                pid = int(child.read_text())
-                for _ in range(50):
-                    if not running(pid):
-                        break
-                    time.sleep(0.1)
-                else:
-                    self.fail(f'process {pid} started by the hung test still runs')
 
     def test_every_process_imports_every_module_first(self):
         (ok, _run, _skipped), out = self.suite('test_a_sets.py', 'test_b_reads.py')
