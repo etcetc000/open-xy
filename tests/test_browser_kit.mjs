@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1443,4 +1443,9 @@ test('a machine is named to people by its title, else its name, and by both titl
   const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
   assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
     /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
+  // So do a missing method table and an audio slot that is not a relocated word.
+  const pad={id:'pad',prefix:'pad',kind:'synth',title:'Pad One'};
+  assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
+  const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
+  assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
 });
