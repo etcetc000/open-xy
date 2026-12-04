@@ -138,6 +138,38 @@ class Placement(unittest.TestCase):
                       registration)
 
 
+class Layouts(unittest.TestCase):
+    """The builder's experimental 4 MiB layout keeps every synth's voices in module memory."""
+    def test_the_4_mib_layout_places_every_pool_in_module_memory(self):
+        heap, small = synth(dict(voiceBytes=65536, voiceCapacity=8)), synth(dict(voiceBytes=1024, voiceCapacity=8))
+        older = synth(dict(voiceBytes=65536, voiceCapacity=8), sdk=(1, 17))
+        self.assertEqual([voice_heap.on_heap(m, voice_heap.EXPANDED) for m in (heap, small, older)], [False] * 3)
+        self.assertEqual([voice_heap.on_heap(m, voice_heap.STANDARD) for m in (heap, small, older)], [True, False, False])
+        # Only a synth the standard layout puts on the heap moves, so only it has units for the 4 MiB layout.
+        self.assertEqual([voice_heap.moves(m) for m in (heap, small, older)], [True, False, False])
+        self.assertTrue(voice_heap.moves(fixture('voiceheap')))
+        with self.assertRaisesRegex(ValueError, 'Unknown memory layout'):
+            voice_heap.on_heap(heap, 'large')
+
+    def test_its_units_are_the_static_ones_and_standard_is_unchanged(self):
+        m = synth(dict(voiceBytes=65536, voiceCapacity=8, releaseCallback=1))
+        with tempfile.TemporaryDirectory() as folder:
+            text = lambda generate, **kw: generate(folder, m, **kw).read_text(encoding='utf-8')
+            voice, registration = text(generate_voice), text(generate_registration)
+            # The default is the standard layout: the heap arena, as before.
+            self.assertEqual(voice, text(generate_voice, memory=voice_heap.STANDARD))
+            self.assertEqual(registration, text(generate_registration, memory=voice_heap.STANDARD))
+            self.assertIn('voice_arena.reserve', voice)
+            expanded = text(generate_voice, memory=voice_heap.EXPANDED), text(generate_registration, memory=voice_heap.EXPANDED)
+            # The 4 MiB layout's units are the static adapter's, word for word.
+            with mock.patch.object(voice_heap, 'STATIC_VOICE_LIMIT', 1 << 30):
+                self.assertFalse(voice_heap.on_heap(m))
+                self.assertEqual(expanded, (text(generate_voice), text(generate_registration)))
+        self.assertIn('struct Slot { Voice voice; opxy::u32 owner', expanded[0])
+        for marker in ('voice_heap', 'voice_arena', 'voice_of'):
+            self.assertNotIn(marker, ''.join(expanded))
+
+
 class Budget(unittest.TestCase):
     def machine(self, name, **resources):
         m = fixture(name)
@@ -473,6 +505,177 @@ class NativeLink(unittest.TestCase):
             for name in ('voiceheap', 'voiceheapb'):
                 self.assertRegex(symbols, rf'(?m) g +F \.text\s+\S+ _?{name}_voice_heap_reserve$')
             self.assertNotIn('probesynth_voice_heap', symbols)
+
+
+    def test_the_4_mib_layout_builds_its_voices_into_module_memory(self):
+        # native.layout_objects: the heap synth's voice and registration units, rebuilt for the standard
+        # layout to the compiled objects and built again with the voices as module state.
+        from tooling import native
+        from tooling.pipeline import tool_paths
+        with tempfile.TemporaryDirectory(prefix='voice-layout-') as folder:
+            out = Path(folder) / 'module'
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--machine', str(FOLDER / 'probesynth'),
+                                     '--machine', str(FOLDER / 'voiceheap'), '--toolchain', str(TOOLS),
+                                     '--compiler', str(TOOLS.parent), '--out', str(out)],
+                                    capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            profile, machines_, _definitions = native.configuration(
+                [{'path': str(FOLDER / 'probesynth')}, {'path': str(FOLDER / 'voiceheap')}])
+            self.assertIn('experimental_memory', profile)
+            objects = {name: (out / name).read_bytes() for name in report['objects']}
+            built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, machines_,
+                                          objects, report.get('benchmark_sweep', False))
+            self.assertEqual(sorted(built), ['voiceheap/registration.o', 'voiceheap/voice.o'])
+            # Another build's object for the standard layout is refused: the rebuild must match.
+            changed = dict(objects, **{'voiceheap/voice.o': objects['voiceheap/voice.o'] + b'x'})
+            with self.assertRaisesRegex(ValueError, 'differs from the native build'):
+                native.layout_objects(Path(folder) / 'again', tool_paths(TOOLS), TOOLS.parent, profile, machines_, changed,
+                                      report.get('benchmark_sweep', False))
+            objdump = TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
+            def listing(data, *flags):
+                path = Path(folder) / 'probe.o'
+                path.write_bytes(data)
+                return subprocess.run([str(objdump), *flags, str(path)], capture_output=True, text=True, **HIDDEN).stdout
+            pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+            bss = lambda data: sum(int(line.split()[2], 16) for line in listing(data, '-h').splitlines()
+                                   if len(line.split()) > 2 and line.split()[1].startswith('.bss'))
+            # The voices are module state with the 4 MiB layout, and nothing reserves heap.
+            self.assertGreaterEqual(bss(built['voiceheap/voice.o']), pool)
+            self.assertLess(bss(objects['voiceheap/voice.o']), pool // 10)
+            for name, data in built.items():
+                self.assertNotIn('voice_heap', listing(data, '-t'), name)
+            # A collection without heap voices, or a profile without the layout, builds none.
+            self.assertEqual(native.layout_objects(Path(folder) / 'none', tool_paths(TOOLS), TOOLS.parent, profile,
+                                                   machines_[:1], objects), {})
+            plain = {k: v for k, v in profile.items() if k != 'experimental_memory'}
+            self.assertEqual(native.layout_objects(Path(folder) / 'none2', tool_paths(TOOLS), TOOLS.parent, plain,
+                                                   machines_, objects), {})
+
+    def test_sdk_py_builds_the_4_mib_layout_with_the_builders_units(self):
+        # sdk.py compile --memory expanded keeps a heap synth's voices in module memory, compiling its voice and
+        # registration units exactly as a browser kit carries them for the builder's 4 MiB option
+        # (native.layout_objects, builder/core.mjs memoryKit); every other object is the standard build's.
+        from tooling import native
+        from tooling.pipeline import tool_paths
+        machines_ = (FOLDER / 'probesynth', FOLDER / 'voiceheap')
+        with tempfile.TemporaryDirectory(prefix='voice-expanded-') as folder:
+            def compile_(name, *memory):
+                out = Path(folder) / name
+                result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', *memory,
+                                         *(a for m in machines_ for a in ('--machine', str(m))), '--toolchain', str(TOOLS),
+                                         '--compiler', str(TOOLS.parent), '--out', str(out)],
+                                        capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+                self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+                return out, result.stdout, json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            standard, _out, before = compile_('standard')
+            expanded, stdout, report = compile_('expanded', '--memory', 'expanded')
+            pool = voice_heap.pool_bytes(fixture('voiceheap').definition['resources'])
+            # Standard memory is unchanged: the voices stay on the heap.
+            self.assertNotIn('module_memory', before)
+            self.assertEqual(before['heap_voices'], {'voiceheap': pool + 3})
+            self.assertLess(before['memory']['voiceheap']['state_bytes'], pool // 10)
+            # With the 4 MiB layout they are module state, and nothing reserves stock heap.
+            self.assertEqual(report['module_memory'], 'expanded')
+            self.assertNotIn('heap_voices', report)
+            self.assertNotIn('Heap voices, reserved from the stock heap', stdout)
+            self.assertGreaterEqual(report['memory']['voiceheap']['state_bytes'], pool)
+            objdump = TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
+            symbols = subprocess.run([str(objdump), '-t', str(expanded / 'module.elf')], capture_output=True, text=True,
+                                     **HIDDEN).stdout
+            self.assertNotIn('voice_heap', symbols)
+            # The moved units are the kit's 4 MiB units; every other object is the standard build's.
+            profile, collection, _definitions = native.configuration([{'path': str(m)} for m in machines_])
+            objects = {name: (standard / name).read_bytes() for name in before['objects']}
+            built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, collection,
+                                          objects, before.get('benchmark_sweep', False))
+            self.assertEqual(sorted(report['objects']), sorted(before['objects']))
+            for name in report['objects']:
+                with self.subTest(object=name):
+                    self.assertEqual((expanded / name).read_bytes(), built.get(name, objects[name]))
+
+    def layout_matches_the_native_builds(self, folder, machines_, hot_plan=None):
+        """sdk.py compile of probesynth and `machines_` (heap synth folders) at both layouts, with hot_code
+        offered when `hot_plan` is given: native.layout_objects takes the standard build's objects back and
+        gives sdk.py compile --memory expanded's. Returns both builds' objects by layout."""
+        from test_hot_code import settings_extension
+        from tooling import native
+        from tooling.machines import read_collection
+        from tooling.pipeline import tool_paths
+        data = {'schema': 1, 'machines': [{'path': str(m)} for m in (FOLDER / 'probesynth', *machines_)]}
+        if hot_plan is not None:
+            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code'], {'hot_code': 0}))}]
+            (Path(folder) / 'plan.json').write_text(json.dumps(hot_plan), encoding='utf-8')
+            data['hot_code'] = 'plan.json'
+        collection = Path(folder) / 'collection.json'
+        collection.write_text(json.dumps(data), encoding='utf-8')
+        builds = {}
+        for memory in ('standard', 'expanded'):
+            out = Path(folder) / memory
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--collection', str(collection),
+                                     '--memory', memory, '--toolchain', str(TOOLS), '--compiler', str(TOOLS.parent),
+                                     '--out', str(out)], capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            builds[memory] = {name: (out / name).read_bytes() for name in report['objects']}
+        profile, collection_, _definitions = native.configuration(read_collection(collection))
+        self.assertEqual(native.hot_code_offered(collection_, profile), hot_plan is not None)
+        built = native.layout_objects(Path(folder) / 'layout', tool_paths(TOOLS), TOOLS.parent, profile, collection_,
+                                      builds['standard'], report.get('benchmark_sweep', False))
+        self.assertEqual(sorted(built), sorted(f'{Path(m).name}/{s}.o' for m in machines_ for s in voice_heap.PLACED_STEPS))
+        for name, data in built.items():
+            with self.subTest(object=name):
+                self.assertEqual(data, builds['expanded'][name])
+        return builds
+
+    def heap_synth_copy(self, folder, name, resources=None, engine=''):
+        """The voiceheap fixture as machine `name`, its resources updated with `resources` and `engine`
+        appended to its engine."""
+        copy_ = Path(folder) / name
+        shutil.copytree(FOLDER / 'voiceheap', copy_)
+        for file in ('definition.json', 'core.h', 'engine.cpp', 'display.h', 'display.cpp', 'panel.svg.fragment'):
+            path = copy_ / file
+            path.write_text(path.read_text(encoding='utf-8').replace('voiceheap', name), encoding='utf-8')
+        if resources:
+            data = json.loads((copy_ / 'definition.json').read_text(encoding='utf-8'))
+            data['resources'].update(resources)
+            (copy_ / 'definition.json').write_text(json.dumps(data), encoding='utf-8')
+        with (copy_ / 'engine.cpp').open('a', encoding='utf-8') as f:
+            f.write(engine)
+        return copy_
+
+    def test_the_4_mib_layout_rebuilds_a_collection_offering_hot_code(self):
+        # A collection offering hot_code compiles each machine's own units with one section per function, its
+        # listed hot functions' renamed (native.compile_machine_cxx): the 4 MiB layout's rebuild does too, or a
+        # kit of the collection is refused.
+        from test_hot_code import PLAN
+        from tooling import native
+        hot = 'voiceheaph_hot_probe'
+        with tempfile.TemporaryDirectory(prefix='voice-layout-hot-') as folder:
+            synth = self.heap_synth_copy(folder, 'voiceheaph',
+                                         engine=f'\nextern "C" int {hot}(int x) {{ return x * 3 + 1; }}\n')
+            (synth / native.HOT_FUNCTIONS).write_text(json.dumps({'schema': 1, 'functions': [hot]}), encoding='utf-8')
+            builds = self.layout_matches_the_native_builds(folder, [synth], PLAN)
+            objdump = TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else ''))
+            probe = Path(folder) / 'probe.o'
+            for memory, objects in builds.items():
+                probe.write_bytes(objects['voiceheaph/voice.o'])
+                headers = subprocess.run([str(objdump), '-h', str(probe)], capture_output=True, text=True,
+                                         **HIDDEN).stdout
+                self.assertIn(native.HOT_SECTION + hot, headers, memory)
+
+    def test_the_4_mib_layout_rebuilds_a_rom_float_heap_synth(self):
+        # A romFloat machine's objects call the ROM's float entries (native.finish_machine_object): the 4 MiB
+        # layout's rebuilt ones do too.
+        with tempfile.TemporaryDirectory(prefix='voice-layout-float-') as folder:
+            synth = self.heap_synth_copy(folder, 'voiceheapf', {'romFloat': 1}, (
+                '\nextern "C" int voiceheapf_scale(int x) { return static_cast<int>(static_cast<float>(x) * 0.5f); }\n'))
+            (synth / 'machine.json').write_text(json.dumps({'schema': 1, 'sdk': '1.34', 'kind': 'synth',
+                                                            'description': 'Test: a heap synth with ROM float.'}),
+                                                encoding='utf-8')
+            builds = self.layout_matches_the_native_builds(folder, [synth])
+            for memory, objects in builds.items():
+                self.assertIn(b'opxy_rom_mulsf3', objects['voiceheapf/voice.o'], memory)
 
 
 if __name__ == '__main__':

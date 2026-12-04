@@ -3,6 +3,80 @@
   "id": "opxy-1.2.1",
   "firmware_version": "1.2.1+0",
   "cpu": "bf707",
+  "boot_rom": {
+    "chip": "ADSP-BF70x utility ROM, silicon revisions 1.0 and 1.1 (byte-identical images)",
+    "revisions": [
+      "1.0",
+      "1.1"
+    ],
+    "map": "CrossCore Embedded Studio 2.12.1 Blackfin/lib/bf707_rev_<revision>/ADSP-BF707-ROM_LIBCC.h and ADSP-BF707-ROM_LIBDSP.h",
+    "routines": {
+      "__addsf3": {
+        "address": "0x040218e2",
+        "vendor": "___float32_add",
+        "stack_bytes": 8
+      },
+      "__subsf3": {
+        "address": "0x040218e0",
+        "vendor": "___float32_sub",
+        "stack_bytes": 8
+      },
+      "__mulsf3": {
+        "address": "0x04021ac0",
+        "vendor": "___float32_mul",
+        "stack_bytes": 4
+      },
+      "__divsf3": {
+        "address": "0x040219e4",
+        "vendor": "___float32_div",
+        "stack_bytes": 16
+      },
+      "__floatsisf": {
+        "address": "0x04021854",
+        "vendor": "___int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__floatunsisf": {
+        "address": "0x040218a0",
+        "vendor": "___unsigned_int32_to_float32",
+        "stack_bytes": 0
+      },
+      "__fixsfsi": {
+        "address": "0x04020fd8",
+        "vendor": "___float32_to_int32_round_to_zero",
+        "stack_bytes": 0
+      },
+      "__fixunssfsi": {
+        "address": "0x0402101c",
+        "vendor": "___float32_to_unsigned_int32",
+        "stack_bytes": 0
+      },
+      "sqrtf": {
+        "address": "0x0401d7e0",
+        "vendor": "__sqrtf",
+        "stack_bytes": 8
+      },
+      "sinf": {
+        "address": "0x0401cfb8",
+        "vendor": "__sinf",
+        "stack_bytes": 56
+      },
+      "logf": {
+        "address": "0x0401a76c",
+        "vendor": "__logf",
+        "stack_bytes": 52
+      },
+      "log10f": {
+        "address": "0x0401a450",
+        "vendor": "__log10f",
+        "stack_bytes": 52
+      }
+    }
+  },
+  "l1_code": [
+    "0x11a00000",
+    "0x11a0c000"
+  ],
   "stock_sha256": "60358afdaa9b58ed40411602f6d5d4e1e3e02553ff2da7e25038e71dd002b52f",
   "stock_bytes": 2373336,
   "stock_catalog_sha256": "36d14444dcc12cac8f33784c4d0e96079cfa0b5042ac9edfe31d34cc9b303ff0",
@@ -125,8 +199,12 @@
   },
   "screen_template_sha256": "d71b110ac905c1bcfcecc9ad94237aa72fe12c531e651f170bb5a1042547fb16",
   "services": {
-    "checkpoint": ["checkpoint"],
-    "checkpoint_control": ["checkpointControl"],
+    "checkpoint": [
+      "checkpoint"
+    ],
+    "checkpoint_control": [
+      "checkpointControl"
+    ],
     "samples": [
       "sample",
       "drum",
@@ -268,6 +346,25 @@
     ],
     "telemetry": [
       "audioTransport"
+    ],
+    "rom_float": [
+      "romFloat"
+    ],
+    "hot_code": [
+      "hot_code"
+    ],
+    "l2_loader": [
+      "l2_loader"
+    ],
+    "l2_wide": [
+      "l2_wide"
+    ],
+    "audio_tick": [
+      "audioTransport",
+      "l2_loader"
+    ],
+    "fast_memory": [
+      "fast_memory"
     ]
   },
   "patches": [
@@ -1145,14 +1242,18 @@
     },
     {
       "kind": "hook",
-      "name": "Audio transport: the audio processor's background service, after stock's",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
       "before": "00de4d8d106a0000",
       "symbol": "sdk_telemetry_tick",
-      "service": "telemetry",
-      "call": true
+      "service": "audio_tick",
+      "call": true,
+      "symbols": {
+        "l2_loader": "sdk_l2_tick_hook",
+        "telemetry": "sdk_telemetry_tick"
+      }
     },
     {
       "kind": "hook",
@@ -2930,6 +3031,2283 @@
       "symbol": "sdk_sample_studio_frame",
       "call": false,
       "service": "sample_studio"
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba0e8",
+      "file_offset": "0xf1324",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba1b8",
+      "file_offset": "0xf13f4",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba90c",
+      "file_offset": "0xf1b48",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba992",
+      "file_offset": "0xf1bce",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0ba9a6",
+      "file_offset": "0xf1be2",
+      "length": 8,
+      "before": "01da0208f44c0000",
+      "after": "01da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc1a",
+      "file_offset": "0x104e56",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8c0cdc40",
+      "file_offset": "0x104e7c",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip loader: stock's debug-log ring moves out of L2 (0x08024cf4 -> 0x8d4bc354)",
+      "address": "0x8d5aed16",
+      "file_offset": "0x1e5f6e",
+      "length": 8,
+      "before": "00da0208f44c0000",
+      "after": "00da4b8d54c30000",
+      "service": "l2_loader",
+      "build": true
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: stock's engine-change function (the DSP's one writer of the track engine words), before it stores",
+      "address": "0x8d50e740",
+      "file_offset": "0x14599c",
+      "length": 6,
+      "before": "00e80000f405",
+      "symbol": "sdk_l2_change_hook",
+      "service": "l2_loader",
+      "call": false
+    },
+    {
+      "kind": "hook",
+      "name": "On-chip loader: the benchmark's note-on call, after its timing-record reset: the case's loader status (profiling builds)",
+      "address": "0x8d57c9ea",
+      "file_offset": "0x1b3c46",
+      "length": 4,
+      "before": "fce3198f",
+      "symbol": "sdk_l2_note_hook",
+      "service": "l2_loader",
+      "call": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af328",
+      "file_offset": "0x5d884",
+      "length": 8,
+      "before": "0000000485000400",
+      "after": "0000000485000500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: data page table: L2 0x08040000-0x0807FFFF, 256 KB, write-back L1 (the freed entry)",
+      "address": "0x840af330",
+      "file_offset": "0x5d88c",
+      "length": 8,
+      "before": "0000040485000400",
+      "after": "000004089d100400",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: the boot ROM as one 1 MB page (was two 256 KB pages)",
+      "address": "0x840af3a8",
+      "file_offset": "0x5d904",
+      "length": 8,
+      "before": "0000000405300400",
+      "after": "0000000405300500",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "On-chip L2 above 256 KB: instruction page table: L2 0x08040000-0x0807FFFF, 256 KB, L1-cacheable (the freed entry)",
+      "address": "0x840af3b0",
+      "file_offset": "0x5d90c",
+      "length": 8,
+      "before": "0000040405300400",
+      "after": "0000040805300400",
+      "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e24 -> 0x11905e24",
+      "address": "0x8d50452e",
+      "file_offset": "0x13b78a",
+      "length": 8,
+      "before": "09daca84249e0000",
+      "after": "09da9011245e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9de4 -> 0x11905de4",
+      "address": "0x8d504540",
+      "file_offset": "0x13b79c",
+      "length": 8,
+      "before": "09daca84e49d0000",
+      "after": "09da9011e45d0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e64 -> 0x11905e64",
+      "address": "0x8d50e520",
+      "file_offset": "0x14577c",
+      "length": 8,
+      "before": "00d8ca84649e0002",
+      "after": "00d89011645e0002",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e64 -> 0x11905e64",
+      "address": "0x8d50e53a",
+      "file_offset": "0x145796",
+      "length": 8,
+      "before": "00d8ca84649e0002",
+      "after": "00d89011645e0002",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9bb4 -> 0x11905bb4",
+      "address": "0x8d50e686",
+      "file_offset": "0x1458e2",
+      "length": 8,
+      "before": "0bdaca84b49b0000",
+      "after": "0bda9011b45b0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9c74 -> 0x11905c74",
+      "address": "0x8d50e6ba",
+      "file_offset": "0x145916",
+      "length": 8,
+      "before": "0bdaca84749c0000",
+      "after": "0bda9011745c0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e68 -> 0x11905e68",
+      "address": "0x8d50e7e0",
+      "file_offset": "0x145a3c",
+      "length": 8,
+      "before": "09daca84689e0000",
+      "after": "09da9011685e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e68 -> 0x11905e68",
+      "address": "0x8d50e804",
+      "file_offset": "0x145a60",
+      "length": 8,
+      "before": "09daca84689e0000",
+      "after": "09da9011685e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e24 -> 0x11905e24",
+      "address": "0x8d50e83a",
+      "file_offset": "0x145a96",
+      "length": 8,
+      "before": "08daca84249e0000",
+      "after": "08da9011245e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e68 -> 0x11905e68",
+      "address": "0x8d50e92a",
+      "file_offset": "0x145b86",
+      "length": 8,
+      "before": "09daca84689e0000",
+      "after": "09da9011685e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9e24 -> 0x11905e24",
+      "address": "0x8d50e96c",
+      "file_offset": "0x145bc8",
+      "length": 8,
+      "before": "09daca84249e0000",
+      "after": "09da9011245e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d50f5de",
+      "file_offset": "0x14683a",
+      "length": 8,
+      "before": "0bdaca8440a00000",
+      "after": "0bda901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d50f5e6",
+      "file_offset": "0x146842",
+      "length": 8,
+      "before": "0ddaca84409f0000",
+      "after": "0dda9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d50f698",
+      "file_offset": "0x1468f4",
+      "length": 8,
+      "before": "02daca8440a00000",
+      "after": "02da901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d50f6b0",
+      "file_offset": "0x14690c",
+      "length": 8,
+      "before": "01daca84409f0000",
+      "after": "01da9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d50f8a0",
+      "file_offset": "0x146afc",
+      "length": 8,
+      "before": "02daca8440a00000",
+      "after": "02da901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d50f8a8",
+      "file_offset": "0x146b04",
+      "length": 8,
+      "before": "01daca84409f0000",
+      "after": "01da9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa740 -> 0x11906740",
+      "address": "0x8d50fab0",
+      "file_offset": "0x146d0c",
+      "length": 8,
+      "before": "01daca8440a70000",
+      "after": "01da901140670000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d50fc14",
+      "file_offset": "0x146e70",
+      "length": 8,
+      "before": "08daca8440a30000",
+      "after": "08da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d50fc1e",
+      "file_offset": "0x146e7a",
+      "length": 8,
+      "before": "0adaca8440a10000",
+      "after": "0ada901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9c64 -> 0x11905c64",
+      "address": "0x8d50fce4",
+      "file_offset": "0x146f40",
+      "length": 8,
+      "before": "09daca84649c0000",
+      "after": "09da9011645c0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d510034",
+      "file_offset": "0x147290",
+      "length": 8,
+      "before": "09daca8440a10000",
+      "after": "09da901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa740 -> 0x11906740",
+      "address": "0x8d51003c",
+      "file_offset": "0x147298",
+      "length": 8,
+      "before": "0adaca8440a70000",
+      "after": "0ada901140670000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d51005c",
+      "file_offset": "0x1472b8",
+      "length": 8,
+      "before": "08daca8440a30000",
+      "after": "08da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ea8 -> 0x11905ea8",
+      "address": "0x8d510276",
+      "file_offset": "0x1474d2",
+      "length": 8,
+      "before": "09daca84a89e0000",
+      "after": "09da9011a85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ee8 -> 0x11905ee8",
+      "address": "0x8d51028e",
+      "file_offset": "0x1474ea",
+      "length": 8,
+      "before": "08daca84e89e0000",
+      "after": "08da9011e85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d5107a0",
+      "file_offset": "0x1479fc",
+      "length": 8,
+      "before": "02daca8440a10000",
+      "after": "02da901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d5107ec",
+      "file_offset": "0x147a48",
+      "length": 8,
+      "before": "00daca8440a30000",
+      "after": "00da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa540 -> 0x11906540",
+      "address": "0x8d5107fe",
+      "file_offset": "0x147a5a",
+      "length": 8,
+      "before": "09daca8440a50000",
+      "after": "09da901140650000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa740 -> 0x11906740",
+      "address": "0x8d51080c",
+      "file_offset": "0x147a68",
+      "length": 8,
+      "before": "09daca8440a70000",
+      "after": "09da901140670000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa940 -> 0x11906940",
+      "address": "0x8d51081a",
+      "file_offset": "0x147a76",
+      "length": 8,
+      "before": "08daca8440a90000",
+      "after": "08da901140690000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ee8 -> 0x11905ee8",
+      "address": "0x8d5109c2",
+      "file_offset": "0x147c1e",
+      "length": 8,
+      "before": "0adaca84e89e0000",
+      "after": "0ada9011e85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ea8 -> 0x11905ea8",
+      "address": "0x8d5109ca",
+      "file_offset": "0x147c26",
+      "length": 8,
+      "before": "08daca84a89e0000",
+      "after": "08da9011a85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9de4 -> 0x11905de4",
+      "address": "0x8d5109d2",
+      "file_offset": "0x147c2e",
+      "length": 8,
+      "before": "0bdaca84e49d0000",
+      "after": "0bda9011e45d0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ba4 -> 0x11905ba4",
+      "address": "0x8d5109da",
+      "file_offset": "0x147c36",
+      "length": 8,
+      "before": "09daca84a49b0000",
+      "after": "09da9011a45b0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9c64 -> 0x11905c64",
+      "address": "0x8d5109f6",
+      "file_offset": "0x147c52",
+      "length": 8,
+      "before": "0ddaca84649c0000",
+      "after": "0dda9011645c0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa740 -> 0x11906740",
+      "address": "0x8d511040",
+      "file_offset": "0x14829c",
+      "length": 8,
+      "before": "0adaca8440a70000",
+      "after": "0ada901140670000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa740 -> 0x11906740",
+      "address": "0x8d511054",
+      "file_offset": "0x1482b0",
+      "length": 8,
+      "before": "0bdaca8440a70000",
+      "after": "0bda901140670000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d511096",
+      "file_offset": "0x1482f2",
+      "length": 8,
+      "before": "08daca8440a10000",
+      "after": "08da901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d51109e",
+      "file_offset": "0x1482fa",
+      "length": 8,
+      "before": "0adaca8440a10000",
+      "after": "0ada901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d5110da",
+      "file_offset": "0x148336",
+      "length": 8,
+      "before": "0bdaca8440a30000",
+      "after": "0bda901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d5110ea",
+      "file_offset": "0x148346",
+      "length": 8,
+      "before": "11daca8440a30000",
+      "after": "11da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d511696",
+      "file_offset": "0x1488f2",
+      "length": 8,
+      "before": "02daca8440a10000",
+      "after": "02da901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa140 -> 0x11906140",
+      "address": "0x8d51179e",
+      "file_offset": "0x1489fa",
+      "length": 8,
+      "before": "01daca8440a10000",
+      "after": "01da901140610000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d5118fe",
+      "file_offset": "0x148b5a",
+      "length": 8,
+      "before": "02daca8440a30000",
+      "after": "02da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa340 -> 0x11906340",
+      "address": "0x8d511a10",
+      "file_offset": "0x148c6c",
+      "length": 8,
+      "before": "01daca8440a30000",
+      "after": "01da901140630000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d511b40",
+      "file_offset": "0x148d9c",
+      "length": 8,
+      "before": "00daca84409f0000",
+      "after": "00da9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d511b4e",
+      "file_offset": "0x148daa",
+      "length": 8,
+      "before": "01daca8440a00000",
+      "after": "01da901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d511b70",
+      "file_offset": "0x148dcc",
+      "length": 8,
+      "before": "02daca8440a00000",
+      "after": "02da901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d511b78",
+      "file_offset": "0x148dd4",
+      "length": 8,
+      "before": "01daca84409f0000",
+      "after": "01da9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84caa040 -> 0x11906040",
+      "address": "0x8d511c98",
+      "file_offset": "0x148ef4",
+      "length": 8,
+      "before": "02daca8440a00000",
+      "after": "02da901140600000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9f40 -> 0x11905f40",
+      "address": "0x8d511ca0",
+      "file_offset": "0x148efc",
+      "length": 8,
+      "before": "01daca84409f0000",
+      "after": "01da9011405f0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ba4 -> 0x11905ba4",
+      "address": "0x8d51271e",
+      "file_offset": "0x14997a",
+      "length": 8,
+      "before": "00daca84a49b0000",
+      "after": "00da9011a45b0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9c64 -> 0x11905c64",
+      "address": "0x8d512736",
+      "file_offset": "0x149992",
+      "length": 8,
+      "before": "00daca84649c0000",
+      "after": "00da9011645c0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ea8 -> 0x11905ea8",
+      "address": "0x8d512756",
+      "file_offset": "0x1499b2",
+      "length": 8,
+      "before": "00daca84a89e0000",
+      "after": "00da9011a85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "mix_buses: 0x84ca9ee8 -> 0x11905ee8",
+      "address": "0x8d51276e",
+      "file_offset": "0x1499ca",
+      "length": 8,
+      "before": "00daca84e89e0000",
+      "after": "00da9011e85e0000",
+      "move": "mix_buses",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69834 -> 0x11907c34",
+      "address": "0x11a02652",
+      "file_offset": "0x5ce2",
+      "length": 8,
+      "before": "09dac68434980000",
+      "after": "09da9011347c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x11a02b32",
+      "file_offset": "0x61c2",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d4d6958",
+      "file_offset": "0x10dbb4",
+      "length": 8,
+      "before": "0bdac6842c990000",
+      "after": "0bda90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d4d6970",
+      "file_offset": "0x10dbcc",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d4d69ce",
+      "file_offset": "0x10dc2a",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69828 -> 0x11907c28",
+      "address": "0x8d50124a",
+      "file_offset": "0x1384a6",
+      "length": 8,
+      "before": "00d8c68428980000",
+      "after": "00d89011287c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69834 -> 0x11907c34",
+      "address": "0x8d503038",
+      "file_offset": "0x13a294",
+      "length": 8,
+      "before": "09dac68434980000",
+      "after": "09da9011347c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69830 -> 0x11907c30",
+      "address": "0x8d50304c",
+      "file_offset": "0x13a2a8",
+      "length": 8,
+      "before": "00d8c68430980000",
+      "after": "00d89011307c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69824 -> 0x11907c24",
+      "address": "0x8d503060",
+      "file_offset": "0x13a2bc",
+      "length": 8,
+      "before": "00d8c68424980000",
+      "after": "00d89011247c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69836 -> 0x11907c36",
+      "address": "0x8d504fe8",
+      "file_offset": "0x13c244",
+      "length": 8,
+      "before": "09dac68436980000",
+      "after": "09da9011367c0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69799 -> 0x11907b99",
+      "address": "0x8d507584",
+      "file_offset": "0x13e7e0",
+      "length": 8,
+      "before": "09dac68499970000",
+      "after": "09da9011997b0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f3c -> 0x1190733c",
+      "address": "0x8d50e8a8",
+      "file_offset": "0x145b04",
+      "length": 8,
+      "before": "03dac6843c8f0000",
+      "after": "03da90113c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d50e8d2",
+      "file_offset": "0x145b2e",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d50e9f2",
+      "file_offset": "0x145c4e",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c4 -> 0x11906dc4",
+      "address": "0x8d50ec7a",
+      "file_offset": "0x145ed6",
+      "length": 8,
+      "before": "0ddac684c4890000",
+      "after": "0dda9011c46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3c -> 0x11906e3c",
+      "address": "0x8d50ecb6",
+      "file_offset": "0x145f12",
+      "length": 8,
+      "before": "00d8c6843c8a020c",
+      "after": "00d890113c6e020c",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3c -> 0x11906e3c",
+      "address": "0x8d50ecd0",
+      "file_offset": "0x145f2c",
+      "length": 8,
+      "before": "00d8c6843c8a400e",
+      "after": "00d890113c6e400e",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3e -> 0x11906e3e",
+      "address": "0x8d50ed40",
+      "file_offset": "0x145f9c",
+      "length": 8,
+      "before": "00d8c6843e8a000c",
+      "after": "00d890113e6e000c",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3e -> 0x11906e3e",
+      "address": "0x8d50ed5a",
+      "file_offset": "0x145fb6",
+      "length": 8,
+      "before": "00d8c6843e8a0006",
+      "after": "00d890113e6e0006",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a40 -> 0x11906e40",
+      "address": "0x8d50ed70",
+      "file_offset": "0x145fcc",
+      "length": 8,
+      "before": "00d8c684408a020c",
+      "after": "00d89011406e020c",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a40 -> 0x11906e40",
+      "address": "0x8d50ed84",
+      "file_offset": "0x145fe0",
+      "length": 8,
+      "before": "00d8c684408a0106",
+      "after": "00d89011406e0106",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a40 -> 0x11906e40",
+      "address": "0x8d50edaa",
+      "file_offset": "0x146006",
+      "length": 8,
+      "before": "00d8c684408a010c",
+      "after": "00d89011406e010c",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3e -> 0x11906e3e",
+      "address": "0x8d50edc8",
+      "file_offset": "0x146024",
+      "length": 8,
+      "before": "00d8c6843e8a020c",
+      "after": "00d890113e6e020c",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a40 -> 0x11906e40",
+      "address": "0x8d50edfe",
+      "file_offset": "0x14605a",
+      "length": 8,
+      "before": "00d8c684408a0106",
+      "after": "00d89011406e0106",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c4 -> 0x11906dc4",
+      "address": "0x8d50ee10",
+      "file_offset": "0x14606c",
+      "length": 8,
+      "before": "0cdac684c4890000",
+      "after": "0cda9011c46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3e -> 0x11906e3e",
+      "address": "0x8d50ee2e",
+      "file_offset": "0x14608a",
+      "length": 8,
+      "before": "00d8c6843e8a0106",
+      "after": "00d890113e6e0106",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c4 -> 0x11906dc4",
+      "address": "0x8d50ee40",
+      "file_offset": "0x14609c",
+      "length": 8,
+      "before": "00dac684c4890000",
+      "after": "00da9011c46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a3c -> 0x11906e3c",
+      "address": "0x8d50ee58",
+      "file_offset": "0x1460b4",
+      "length": 8,
+      "before": "00d8c6843c8a0006",
+      "after": "00d890113c6e0006",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c4 -> 0x11906dc4",
+      "address": "0x8d50ee60",
+      "file_offset": "0x1460bc",
+      "length": 8,
+      "before": "00dac684c4890000",
+      "after": "00da9011c46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69792 -> 0x11907b92",
+      "address": "0x8d50ef1e",
+      "file_offset": "0x14617a",
+      "length": 8,
+      "before": "08dac68492970000",
+      "after": "08da9011927b0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689dc -> 0x11906ddc",
+      "address": "0x8d50efe0",
+      "file_offset": "0x14623c",
+      "length": 8,
+      "before": "09dac684dc890000",
+      "after": "09da9011dc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d50eff6",
+      "file_offset": "0x146252",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68cb0 -> 0x119070b0",
+      "address": "0x8d50f0d2",
+      "file_offset": "0x14632e",
+      "length": 8,
+      "before": "00dac684b08c0000",
+      "after": "00da9011b0700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68cb0 -> 0x119070b0",
+      "address": "0x8d50f0e8",
+      "file_offset": "0x146344",
+      "length": 8,
+      "before": "00dac684b08c0000",
+      "after": "00da9011b0700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68cb0 -> 0x119070b0",
+      "address": "0x8d50f0f6",
+      "file_offset": "0x146352",
+      "length": 8,
+      "before": "00dac684b08c0000",
+      "after": "00da9011b0700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689dc -> 0x11906ddc",
+      "address": "0x8d50f110",
+      "file_offset": "0x14636c",
+      "length": 8,
+      "before": "00dac684dc890000",
+      "after": "00da9011dc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68cb0 -> 0x119070b0",
+      "address": "0x8d50f124",
+      "file_offset": "0x146380",
+      "length": 8,
+      "before": "00dac684b08c0000",
+      "after": "00da9011b0700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689dc -> 0x11906ddc",
+      "address": "0x8d50f130",
+      "file_offset": "0x14638c",
+      "length": 8,
+      "before": "00dac684dc890000",
+      "after": "00da9011dc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689e4 -> 0x11906de4",
+      "address": "0x8d50f150",
+      "file_offset": "0x1463ac",
+      "length": 8,
+      "before": "09dac684e4890000",
+      "after": "09da9011e46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68dec -> 0x119071ec",
+      "address": "0x8d50f162",
+      "file_offset": "0x1463be",
+      "length": 8,
+      "before": "00dac684ec8d0000",
+      "after": "00da9011ec710000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689e4 -> 0x11906de4",
+      "address": "0x8d50f178",
+      "file_offset": "0x1463d4",
+      "length": 8,
+      "before": "00dac684e4890000",
+      "after": "00da9011e46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68dec -> 0x119071ec",
+      "address": "0x8d50f18c",
+      "file_offset": "0x1463e8",
+      "length": 8,
+      "before": "00dac684ec8d0000",
+      "after": "00da9011ec710000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68dec -> 0x119071ec",
+      "address": "0x8d50f1a0",
+      "file_offset": "0x1463fc",
+      "length": 8,
+      "before": "01dac684ec8d0000",
+      "after": "01da9011ec710000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689e4 -> 0x11906de4",
+      "address": "0x8d50f1b8",
+      "file_offset": "0x146414",
+      "length": 8,
+      "before": "00dac684e4890000",
+      "after": "00da9011e46d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68e3c -> 0x1190723c",
+      "address": "0x8d50f2e6",
+      "file_offset": "0x146542",
+      "length": 8,
+      "before": "03dac6843c8e0000",
+      "after": "03da90113c720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689ec -> 0x11906dec",
+      "address": "0x8d50f5b6",
+      "file_offset": "0x146812",
+      "length": 8,
+      "before": "0ddac684ec890000",
+      "after": "0dda9011ec6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c50 -> 0x11907050",
+      "address": "0x8d50f5f4",
+      "file_offset": "0x146850",
+      "length": 8,
+      "before": "08dac684508c0000",
+      "after": "08da901150700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c80 -> 0x11907080",
+      "address": "0x8d50f60a",
+      "file_offset": "0x146866",
+      "length": 8,
+      "before": "08dac684808c0000",
+      "after": "08da901180700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68edc -> 0x119072dc",
+      "address": "0x8d50f6d0",
+      "file_offset": "0x14692c",
+      "length": 8,
+      "before": "03dac684dc8e0000",
+      "after": "03da9011dc720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f0c -> 0x1190730c",
+      "address": "0x8d50f894",
+      "file_offset": "0x146af0",
+      "length": 8,
+      "before": "00dac6840c8f0000",
+      "after": "00da90110c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c80 -> 0x11907080",
+      "address": "0x8d50f8d8",
+      "file_offset": "0x146b34",
+      "length": 8,
+      "before": "00dac684808c0000",
+      "after": "00da901180700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689ec -> 0x11906dec",
+      "address": "0x8d50f8f8",
+      "file_offset": "0x146b54",
+      "length": 8,
+      "before": "00dac684ec890000",
+      "after": "00da9011ec6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c50 -> 0x11907050",
+      "address": "0x8d50f91e",
+      "file_offset": "0x146b7a",
+      "length": 8,
+      "before": "00dac684508c0000",
+      "after": "00da901150700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689ec -> 0x11906dec",
+      "address": "0x8d50f92e",
+      "file_offset": "0x146b8a",
+      "length": 8,
+      "before": "00dac684ec890000",
+      "after": "00da9011ec6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d50fab8",
+      "file_offset": "0x146d14",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689fc -> 0x11906dfc",
+      "address": "0x8d50fae0",
+      "file_offset": "0x146d3c",
+      "length": 8,
+      "before": "09dac684fc890000",
+      "after": "09da9011fc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c12 -> 0x11907012",
+      "address": "0x8d50faec",
+      "file_offset": "0x146d48",
+      "length": 8,
+      "before": "0ddac684128c0000",
+      "after": "0dda901112700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689fc -> 0x11906dfc",
+      "address": "0x8d50faf6",
+      "file_offset": "0x146d52",
+      "length": 8,
+      "before": "09dac684fc890000",
+      "after": "09da9011fc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c1e -> 0x1190701e",
+      "address": "0x8d50fb4e",
+      "file_offset": "0x146daa",
+      "length": 8,
+      "before": "09dac6841e8c0000",
+      "after": "09da90111e700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c1e -> 0x1190701e",
+      "address": "0x8d50fb5e",
+      "file_offset": "0x146dba",
+      "length": 8,
+      "before": "08dac6841e8c0000",
+      "after": "08da90111e700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689fc -> 0x11906dfc",
+      "address": "0x8d50fd30",
+      "file_offset": "0x146f8c",
+      "length": 8,
+      "before": "08dac684fc890000",
+      "after": "08da9011fc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c1e -> 0x1190701e",
+      "address": "0x8d50fd4e",
+      "file_offset": "0x146faa",
+      "length": 8,
+      "before": "09dac6841e8c0000",
+      "after": "09da90111e700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c1e -> 0x1190701e",
+      "address": "0x8d50fd58",
+      "file_offset": "0x146fb4",
+      "length": 8,
+      "before": "08dac6841e8c0000",
+      "after": "08da90111e700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689fc -> 0x11906dfc",
+      "address": "0x8d50fd78",
+      "file_offset": "0x146fd4",
+      "length": 8,
+      "before": "00dac684fc890000",
+      "after": "00da9011fc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689fc -> 0x11906dfc",
+      "address": "0x8d50fd96",
+      "file_offset": "0x146ff2",
+      "length": 8,
+      "before": "00dac684fc890000",
+      "after": "00da9011fc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68eac -> 0x119072ac",
+      "address": "0x8d50fdb0",
+      "file_offset": "0x14700c",
+      "length": 8,
+      "before": "00dac684ac8e0000",
+      "after": "00da9011ac720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c20 -> 0x11907020",
+      "address": "0x8d50fdec",
+      "file_offset": "0x147048",
+      "length": 8,
+      "before": "0bdac684208c0000",
+      "after": "0bda901120700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a0c -> 0x11906e0c",
+      "address": "0x8d50fe3a",
+      "file_offset": "0x147096",
+      "length": 8,
+      "before": "09dac6840c8a0000",
+      "after": "09da90110c6e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68e7c -> 0x1190727c",
+      "address": "0x8d510130",
+      "file_offset": "0x14738c",
+      "length": 8,
+      "before": "00dac6847c8e0000",
+      "after": "00da90117c720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a0c -> 0x11906e0c",
+      "address": "0x8d510140",
+      "file_offset": "0x14739c",
+      "length": 8,
+      "before": "00dac6840c8a0000",
+      "after": "00da90110c6e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68c20 -> 0x11907020",
+      "address": "0x8d510166",
+      "file_offset": "0x1473c2",
+      "length": 8,
+      "before": "00dac684208c0000",
+      "after": "00da901120700000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a0c -> 0x11906e0c",
+      "address": "0x8d510176",
+      "file_offset": "0x1473d2",
+      "length": 8,
+      "before": "00dac6840c8a0000",
+      "after": "00da90110c6e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a14 -> 0x11906e14",
+      "address": "0x8d51032a",
+      "file_offset": "0x147586",
+      "length": 8,
+      "before": "09dac684148a0000",
+      "after": "09da9011146e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a14 -> 0x11906e14",
+      "address": "0x8d510338",
+      "file_offset": "0x147594",
+      "length": 8,
+      "before": "09dac684148a0000",
+      "after": "09da9011146e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a14 -> 0x11906e14",
+      "address": "0x8d510348",
+      "file_offset": "0x1475a4",
+      "length": 8,
+      "before": "09dac684148a0000",
+      "after": "09da9011146e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68b08 -> 0x11906f08",
+      "address": "0x8d510360",
+      "file_offset": "0x1475bc",
+      "length": 8,
+      "before": "0adac684088b0000",
+      "after": "0ada9011086f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68bc8 -> 0x11906fc8",
+      "address": "0x8d51039e",
+      "file_offset": "0x1475fa",
+      "length": 8,
+      "before": "08dac684c88b0000",
+      "after": "08da9011c86f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68b68 -> 0x11906f68",
+      "address": "0x8d5103f2",
+      "file_offset": "0x14764e",
+      "length": 8,
+      "before": "08dac684688b0000",
+      "after": "08da9011686f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a14 -> 0x11906e14",
+      "address": "0x8d5105c8",
+      "file_offset": "0x147824",
+      "length": 8,
+      "before": "08dac684148a0000",
+      "after": "08da9011146e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68bc8 -> 0x11906fc8",
+      "address": "0x8d5105f6",
+      "file_offset": "0x147852",
+      "length": 8,
+      "before": "00dac684c88b0000",
+      "after": "00da9011c86f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68b68 -> 0x11906f68",
+      "address": "0x8d51063a",
+      "file_offset": "0x147896",
+      "length": 8,
+      "before": "00dac684688b0000",
+      "after": "00da9011686f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68b08 -> 0x11906f08",
+      "address": "0x8d510678",
+      "file_offset": "0x1478d4",
+      "length": 8,
+      "before": "00dac684088b0000",
+      "after": "00da9011086f0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a14 -> 0x11906e14",
+      "address": "0x8d510688",
+      "file_offset": "0x1478e4",
+      "length": 8,
+      "before": "00dac684148a0000",
+      "after": "00da9011146e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68e3c -> 0x1190723c",
+      "address": "0x8d5106c4",
+      "file_offset": "0x147920",
+      "length": 8,
+      "before": "07dac6843c8e0000",
+      "after": "07da90113c720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c0 -> 0x11906dc0",
+      "address": "0x8d5106d6",
+      "file_offset": "0x147932",
+      "length": 8,
+      "before": "00d8c684c0890002",
+      "after": "00d89011c06d0002",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689c0 -> 0x11906dc0",
+      "address": "0x8d510734",
+      "file_offset": "0x147990",
+      "length": 8,
+      "before": "00d8c684c0890000",
+      "after": "00d89011c06d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a34 -> 0x11906e34",
+      "address": "0x8d51093a",
+      "file_offset": "0x147b96",
+      "length": 8,
+      "before": "09dac684348a0000",
+      "after": "09da9011346e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a44 -> 0x11906e44",
+      "address": "0x8d510994",
+      "file_offset": "0x147bf0",
+      "length": 8,
+      "before": "0bdac684448a0000",
+      "after": "0bda9011446e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68aa8 -> 0x11906ea8",
+      "address": "0x8d51099c",
+      "file_offset": "0x147bf8",
+      "length": 8,
+      "before": "09dac684a88a0000",
+      "after": "09da9011a86e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f3c -> 0x1190733c",
+      "address": "0x8d5109b2",
+      "file_offset": "0x147c0e",
+      "length": 8,
+      "before": "02dac6843c8f0000",
+      "after": "02da90113c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a34 -> 0x11906e34",
+      "address": "0x8d510c4a",
+      "file_offset": "0x147ea6",
+      "length": 8,
+      "before": "09dac684348a0000",
+      "after": "09da9011346e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69a30 -> 0x11907e30",
+      "address": "0x8d511cac",
+      "file_offset": "0x148f08",
+      "length": 8,
+      "before": "00dac684309a0000",
+      "after": "00da9011307e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d511ec6",
+      "file_offset": "0x149122",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68aa4 -> 0x11906ea4",
+      "address": "0x8d511eec",
+      "file_offset": "0x149148",
+      "length": 8,
+      "before": "00d8c684a48a0200",
+      "after": "00d89011a46e0200",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68aa4 -> 0x11906ea4",
+      "address": "0x8d511f28",
+      "file_offset": "0x149184",
+      "length": 8,
+      "before": "00d8c684a48a0202",
+      "after": "00d89011a46e0202",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68aa8 -> 0x11906ea8",
+      "address": "0x8d512452",
+      "file_offset": "0x1496ae",
+      "length": 8,
+      "before": "09dac684a88a0000",
+      "after": "09da9011a86e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a34 -> 0x11906e34",
+      "address": "0x8d51246c",
+      "file_offset": "0x1496c8",
+      "length": 8,
+      "before": "08dac684348a0000",
+      "after": "08da9011346e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a34 -> 0x11906e34",
+      "address": "0x8d5124d0",
+      "file_offset": "0x14972c",
+      "length": 8,
+      "before": "0ddac684348a0000",
+      "after": "0dda9011346e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68a44 -> 0x11906e44",
+      "address": "0x8d5124fe",
+      "file_offset": "0x14975a",
+      "length": 8,
+      "before": "00dac684448a0000",
+      "after": "00da9011446e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689bc -> 0x11906dbc",
+      "address": "0x8d512558",
+      "file_offset": "0x1497b4",
+      "length": 8,
+      "before": "09dac684bc890000",
+      "after": "09da9011bc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689bc -> 0x11906dbc",
+      "address": "0x8d512596",
+      "file_offset": "0x1497f2",
+      "length": 8,
+      "before": "00dac684bc890000",
+      "after": "00da9011bc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c689bc -> 0x11906dbc",
+      "address": "0x8d5125ae",
+      "file_offset": "0x14980a",
+      "length": 8,
+      "before": "01dac684bc890000",
+      "after": "01da9011bc6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68dfc -> 0x119071fc",
+      "address": "0x8d5125d8",
+      "file_offset": "0x149834",
+      "length": 8,
+      "before": "00dac684fc8d0000",
+      "after": "00da9011fc710000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f0c -> 0x1190730c",
+      "address": "0x8d5125e8",
+      "file_offset": "0x149844",
+      "length": 8,
+      "before": "0cdac6840c8f0000",
+      "after": "0cda90110c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68e7c -> 0x1190727c",
+      "address": "0x8d5125f0",
+      "file_offset": "0x14984c",
+      "length": 8,
+      "before": "09dac6847c8e0000",
+      "after": "09da90117c720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68eac -> 0x119072ac",
+      "address": "0x8d5125f8",
+      "file_offset": "0x149854",
+      "length": 8,
+      "before": "08dac684ac8e0000",
+      "after": "08da9011ac720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68edc -> 0x119072dc",
+      "address": "0x8d512600",
+      "file_offset": "0x14985c",
+      "length": 8,
+      "before": "0adac684dc8e0000",
+      "after": "0ada9011dc720000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f3c -> 0x1190733c",
+      "address": "0x8d51267e",
+      "file_offset": "0x1498da",
+      "length": 8,
+      "before": "00dac6843c8f0000",
+      "after": "00da90113c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5126a8",
+      "file_offset": "0x149904",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d5126b4",
+      "file_offset": "0x149910",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69a30 -> 0x11907e30",
+      "address": "0x8d5126c0",
+      "file_offset": "0x14991c",
+      "length": 8,
+      "before": "00dac684309a0000",
+      "after": "00da9011307e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c69a30 -> 0x11907e30",
+      "address": "0x8d5126d4",
+      "file_offset": "0x149930",
+      "length": 8,
+      "before": "01dac684309a0000",
+      "after": "01da9011307e0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c68f3c -> 0x1190733c",
+      "address": "0x8d51279c",
+      "file_offset": "0x1499f8",
+      "length": 8,
+      "before": "00dac6843c8f0000",
+      "after": "00da90113c730000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6899c -> 0x11906d9c",
+      "address": "0x8d537ba6",
+      "file_offset": "0x16ee02",
+      "length": 8,
+      "before": "00d8c6849c890000",
+      "after": "00d890119c6d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6899c -> 0x11906d9c",
+      "address": "0x8d537bcc",
+      "file_offset": "0x16ee28",
+      "length": 8,
+      "before": "00d8c6849c890202",
+      "after": "00d890119c6d0202",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6899c -> 0x11906d9c",
+      "address": "0x8d537bfe",
+      "file_offset": "0x16ee5a",
+      "length": 8,
+      "before": "00d8c6849c890200",
+      "after": "00d890119c6d0200",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6899c -> 0x11906d9c",
+      "address": "0x8d537c4e",
+      "file_offset": "0x16eeaa",
+      "length": 8,
+      "before": "00d8c6849c890002",
+      "after": "00d890119c6d0002",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d57cbe0",
+      "file_offset": "0x1b3e3c",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b1276",
+      "file_offset": "0x1e84ce",
+      "length": 8,
+      "before": "0adac684fc960000",
+      "after": "0ada9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b12c6",
+      "file_offset": "0x1e851e",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b12ee",
+      "file_offset": "0x1e8546",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b131c",
+      "file_offset": "0x1e8574",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b133a",
+      "file_offset": "0x1e8592",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b135a",
+      "file_offset": "0x1e85b2",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b1386",
+      "file_offset": "0x1e85de",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b13ae",
+      "file_offset": "0x1e8606",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b13c8",
+      "file_offset": "0x1e8620",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b13fa",
+      "file_offset": "0x1e8652",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b140e",
+      "file_offset": "0x1e8666",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b141e",
+      "file_offset": "0x1e8676",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b1456",
+      "file_offset": "0x1e86ae",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b1470",
+      "file_offset": "0x1e86c8",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b14be",
+      "file_offset": "0x1e8716",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b14d8",
+      "file_offset": "0x1e8730",
+      "length": 8,
+      "before": "09dac684fc960000",
+      "after": "09da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b14f6",
+      "file_offset": "0x1e874e",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c6992c -> 0x11907d2c",
+      "address": "0x8d5b1530",
+      "file_offset": "0x1e8788",
+      "length": 8,
+      "before": "00dac6842c990000",
+      "after": "00da90112c7d0000",
+      "move": "engine_state",
+      "service": "fast_memory"
+    },
+    {
+      "kind": "move",
+      "name": "engine_state: 0x84c696fc -> 0x11907afc",
+      "address": "0x8d5b1ab8",
+      "file_offset": "0x1e8d10",
+      "length": 8,
+      "before": "00dac684fc960000",
+      "after": "00da9011fc7a0000",
+      "move": "engine_state",
+      "service": "fast_memory"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",
@@ -3054,5 +5432,77 @@
       "vintage",
       "vox"
     ]
-  }
+  },
+  "hot_code": {
+    "group": "stock Drumline synthesis (render, switch, 10 routines)",
+    "slot": [
+      "0x11a04748",
+      "0x11a07748"
+    ],
+    "method_slot": "0x8404ce48",
+    "method_entry": "0x11a06d28",
+    "jump_table": "0x8404cec0",
+    "jump_entries": [
+      "0x11a07690",
+      "0x11a076a0",
+      "0x11a076b0",
+      "0x11a076c0",
+      "0x11a076d0",
+      "0x11a076e8",
+      "0x11a07700",
+      "0x11a07710",
+      "0x11a07690",
+      "0x11a07728",
+      "0x11a07738"
+    ],
+    "near_calls": {
+      "0x11a05aa0": "0x11a077b2",
+      "0x11a05c10": "0x11a07748",
+      "0x11a060ca": "0x11a07748"
+    },
+    "near_targets": [
+      "0x11a077b2",
+      "0x11a07748"
+    ],
+    "stock_code": [
+      [
+        "0x8c03d000",
+        "0x8c0d0380"
+      ],
+      [
+        "0x8d4d0380",
+        "0x8d6036b0"
+      ],
+      [
+        "0x8fed0000",
+        "0x8fed8db0"
+      ]
+    ]
+  },
+  "data_symbols": {
+    "stock_mix_buses": "0x84ca9ba4",
+    "stock_engine_state": "0x84c6899c",
+    "stock_audio_engine": "0x84c696fc",
+    "stock_dry_words": "0x84c69700",
+    "stock_audio_tempo": "0x84c69824",
+    "stock_fx1_bus": "0x84caa140",
+    "stock_fx2_bus": "0x84caa340",
+    "stock_voice_wrappers": "0x84c69838"
+  },
+  "data_moves": [
+    {
+      "name": "mix_buses",
+      "address": "0x84ca9ba4",
+      "to": "0x11905ba4",
+      "bytes": 4508,
+      "service": "fast_memory"
+    },
+    {
+      "name": "engine_state",
+      "address": "0x84c6899c",
+      "to": "0x11906d9c",
+      "bytes": 4360,
+      "service": "fast_memory"
+    }
+  ]
 }

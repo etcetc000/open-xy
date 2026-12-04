@@ -330,6 +330,8 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
+| `hot_code` | Hot code, 0 off or 1 on (default 0) | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with a kit that carries the collection's plan), never `settings apply`. |
+| `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
@@ -342,7 +344,8 @@ A **build capability** (`"build": true` in the registry) is switched the same wa
 by a settings extension naming it, but only when the firmware is built
 (`sdk.py build` or the builder): its edits are hooks into SDK code its service links (or, for
 `load_governor` and `pitch_constants`, fixed bytes the firmware profile marks as
-the build's; every fixed-byte edit of a build capability carries that mark), or,
+the build's; every limit edit of a build capability carries that mark; for
+`fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
 it has no edit and its setting chooses which source two SDK units compile from.
 So it cannot be written into an existing image (`settings apply` refuses it;

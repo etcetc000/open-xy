@@ -8,6 +8,7 @@ Object ownership comes from the native build; presentation from machine.json.
 import argparse
 import base64
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -17,10 +18,10 @@ from .adapters import aux_preset_files, catalog_entry
 from .catalog import official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
-from .machines import FIXED_NUMBERS, check_request
+from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import extensions, native, preview, screen, voice_heap
+from . import checks, extensions, hot_code, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -130,11 +131,6 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     uses = sorted(set(native.service_users([m])) - {m.kind, 'extension'})
     if uses:
         entry['features'] = uses
-    # The defines and header-tied units it adds to its build's SDK objects (native.machine_build):
-    # a machine pack's must be its site's already or carried by its kit (core.mjs importMachinePack).
-    build = native.machine_build(profile, m)
-    if any(build.values()):
-        entry['build'] = build
     entry['presetDefaults'] = m.preset_defaults
     # A machine that takes over aux tracks: its preset files, which the builder installs as they are.
     aux_presets = aux_preset_files(m)
@@ -176,11 +172,34 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     # (builder/core.mjs presetFiles).
     if m.kind == 'synth' and synth_shift(m.definition):
         entry['shiftRow'] = True
-    # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot, which the
-    # builder refuses to pair with a layout that shrinks that heap (core.mjs linkKit).
+    # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot with standard
+    # memory. The experimental 4 MiB layout shrinks that heap and keeps the voices in module
+    # memory instead (kit.layoutObjects, core.mjs memoryKit); one without them is refused with that
+    # layout (core.mjs linkKit).
     if voice_heap.on_heap(m):
         entry['heapVoices'] = voice_heap.arena_bytes(m)
     return entry
+
+
+def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
+    """kit.layoutObjects: {'expanded': objects} the builder's experimental 4 MiB layout links in place
+    of the native build's, by name (builder/core.mjs memoryKit): each synth's units whose voices that
+    layout keeps in module memory rather than the stock heap (native.layout_objects, voice_heap.py).
+    None for a kit without any. The objects are also written under objects/layouts/expanded/ for the
+    GNU ld reference links (tools/check_browser_kit.mjs)."""
+    if 'experimental_memory' not in profile or not any(voice_heap.moves(m) for m in machines):
+        return None
+    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the 4 MiB layout')
+    owners = native.object_owners(machines, profile)
+    with tempfile.TemporaryDirectory(prefix='opxy-layout-objects-') as work:
+        built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    entries = []
+    for name, data in built.items():
+        destination = child(output / 'objects/layouts', 'expanded/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        entries.append(dict(name=name, owner=owners[name], bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    return dict(expanded=entries)
 
 
 def refuse_adapter_capabilities(extensions_):
@@ -221,32 +240,11 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
     return sources
 
 
-def kit_variants(output, tools, compiler, profile, machines, objects, version, definitions, sweep):
-    """kit.variants: what the kit's SDK objects become in a build that pack
-    machines extend with a define, a header-tied unit or a service the site lacks
-    (native.kit_variants), which the builder swaps in when it imports such a machine
-    (builder/core.mjs importMachinePack); None for a kit that carries none, which is only a
-    site whose machines already use every carried header, define and service. Each object is
-    written as the kit's are, and also under objects/variants/<n>/ for inspection."""
-    if not any(native.carried_variants(profile, machines).values()):
-        return None
-    require(compiler is not None, 'A site kit needs the compiler to build its variants')
-    with tempfile.TemporaryDirectory(prefix='opxy-kit-variants-') as work:
-        variants = native.kit_variants(Path(work), tools, compiler, profile, machines, objects, version, definitions,
-                                       sweep)
-    entries = []
-    for index, entry in enumerate(variants.pop('objects')):
-        data = entry.pop('data')
-        destination = child(output / 'objects/variants', f'{index}/{entry["name"]}')
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_bytes(data)
-        entries.append(dict(entry, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
-    return dict(variants, objects=entries)
-
-
 def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
     profile, machines, definitions = native.configuration(native.package_collection(package))
     refuse_adapter_capabilities(native.extensions_of(machines))
+    # A kit carries the reviewed profile; the builder derives its experimental memory itself.
+    require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
     sources = catalog_sources(machines, personal)
     require(sha(stock_catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
@@ -295,18 +293,47 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             child(object_dir, absent_name).write_bytes(absent)
             objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
                                 bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
-    # Stock addresses only: each selection's machine numbers are the builder's. Every kit also
-    # carries the stock calls the audio transport's hooks continue to, whether its collection
-    # links them or not, so a machine pack's addresses equal its site's whatever either's
-    # catalog holds (builder/core.mjs importMachinePack); a selection that links no transport
-    # names none of them.
-    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS}
+    # The on-chip loader (a switch, l2_loader): carried off; its units and every machine's plan let the builder
+    # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
+    # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
+    declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
+    l2, switch_units = None, {}
+    if 'l2_loader' in declared:
+        with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+            units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
+                                                   machines, native.package_version(package),
+                                                   wide=l2_loader.WIDE_SERVICE in declared)
+        # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
+        # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
+        # linkKit). Also written under objects/switch-units/l2_wide/.
+        for name, data in wide.items():
+            destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(data)
+            switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
+                dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+        # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
+        # the kit carries the ones built as above instead, where a package with it off would put them.
+        objects = [o for o in objects if o['name'] not in units]
+        at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
+                  len(objects))
+        for name, data in units.items():
+            destination = child(object_dir, name)
+            destination.write_bytes(data)
+            objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                    service='l2_loader'))
+            at += 1
+    # Stock addresses only: each selection's machine numbers are the builder's. Every kit
+    # carries the same stock calls (native.DEFINITIONS, the audio transport's included), whatever
+    # its collection links; a collection with a romFloat machine also carries the boot ROM's
+    # routines (rom_float.definitions). A selection names only those its objects use.
+    rom = rom_float.definitions(profile)
+    stock = {key: value for key, value in definitions.items() if key in native.DEFINITIONS or key in rom}
     stock.update(native.TELEMETRY_DEFINITIONS)
     # The machines the native package links, whose selection reproduces it.
     linked = document(package / 'analysis/compile-report.json')['linked']
     # The release version, as the firmware's boot label shows it.
-    # The SDK revision's own sources, which a machine pack must share (tooling/machine_pack.py).
-    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package), sdk=native.sdk_digest(),
+    kit = dict(format='opxy-browser-kit/1', version=native.package_version(package),
                profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,
@@ -315,23 +342,43 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
                screenTemplate=screen.template().decode('utf-8'))
-    # What shapes its SDK objects and its machines' own beyond the SDK revision (native.shared_build),
-    # which a machine pack's machines may not add to (core.mjs importMachinePack).
-    kit['build'] = native.shared_build(profile, machines)
+    # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
+    # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
+    # and the builder refuses 1).
+    plan = native.collection_inputs(machines).get(hot_code.SERVICE)
+    if plan is not None:
+        kit['hotCode'] = hot_code.read_plan(plan, profile)
+        # What each capability keeps in the free tail at run time, which the step's home avoids while it is active.
+        claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
+        if claims:
+            kit['tailClaims'] = claims
+    else:
+        for row in kit['extensions']:
+            row.get('settings', {}).pop(hot_code.SERVICE, None)
+            if row.get('settings') == {}:
+                del row['settings']
     services = native.active_services(profile, native.service_users(machines))
-    fallbacks = native.service_fallbacks(services,
+    fallbacks = native.service_fallbacks(services | ({'l2_loader'} if l2 is not None else set()),
                                          native.master_shared(machines))
     if fallbacks:
         kit['serviceFallbacks'] = fallbacks
+    switches = [c for c in extensions.switch_capabilities() if c in declared]
+    if switches:
+        kit['switches'] = switches
+    if l2 is not None:
+        kit['l2'] = l2
+    if switch_units:
+        kit['switchUnits'] = switch_units
     built = {o['name']: base64.b64decode(o['bytes']) for o in objects}
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
-    # Its SDK objects as pack machines may need them built (native.kit_variants).
-    variants = kit_variants(output, tools, compiler, profile, machines, built, kit['version'], definitions,
-                            document(package / 'analysis/compile-report.json').get('benchmark_sweep', False))
-    if variants:
-        kit['variants'] = variants
+    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory.
+    moved = layout_objects(output, tools, compiler, profile, machines, built, sweep)
+    if moved:
+        kit['layoutObjects'] = moved
+    list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
     # Reference validation exercises every subset against GNU ld. Failure leaves
@@ -357,8 +404,11 @@ def write_builder(kit, output):
     preset_import = "import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };\n"
     require(preset_import in script, 'Unexpected core imports')
     preset_json = read(ROOT / 'tooling/default_preset.json').decode('utf-8')
+    hot_import = "import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';\n"
+    require(hot_import in script, 'Unexpected core imports')
     script = script.replace(preset_import, 'const DEFAULT_PRESET_TEMPLATE = ' + preset_json + ';\n').replace(
-        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace('export ', '')
+        "import * as Graphics from '../sdk/browser/graphics.mjs';\n", '').replace(
+        hot_import, 'const {hotCodeStep, sha256Sync, unplace} = HotCode;\n').replace('export ', '')
     app = read(ROOT / 'builder/app.mjs').decode('utf-8')
     imports = ("import {createGraphicsConfiguration} from './graphics-configuration.mjs';\n"
                "import {createSnapshotService} from './machine-snapshots.mjs';\n"
@@ -367,16 +417,18 @@ def write_builder(kit, output):
                "import * as Retained from '../sdk/browser/display.mjs';\n"
                "import * as Visuals from './visuals.mjs';\n"
                "import {editedShown, shownControls} from '../sdk/browser/controls.mjs';\n"
-               "import {supportsDeviceApis} from './browser.mjs';\n")
+               "import {supportsDeviceApis} from './browser.mjs';\n"
+               "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
-               'patchFirmware recoverFirmware extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
+               'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
-               'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset '
-               'MACHINE_PACK_LIMIT readMachinePack importMachinePack').split()
+               'MACHINE_KEYWORDS keywordsByUse browseMachines machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset').split()
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
+    bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
+        'export ', '') + '\nreturn {hotCodeStep, sha256Sync, unplace};\n})();\n'
     bundled += 'const Core = (() => {\n' + script + '\nreturn {' + ','.join(exports) + '};\n})();\n'
     bundled += 'const {editedShown, shownControls, inputWords} = (() => {\n' + read(ROOT / 'sdk/browser/controls.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {editedShown, shownControls, inputWords};\n})();\n'
@@ -409,6 +461,13 @@ def write_builder(kit, output):
         bundled += 'const ' + variable + '=' + json.dumps(read(ROOT / 'sdk/browser' / file).decode('utf-8')) + ';\n'
     bundled += audition[len(audition_imports):].replace('export ', '') + '\nreturn Audition;\n})();\n'
     bundled += read(ROOT / 'builder/browser.mjs').decode('utf-8').replace('export ', '') + '\n'
+    # Encrypted site bundles (tooling/site_bundle.py): its own namespace, on the core's helpers.
+    bundle_source = read(ROOT / 'builder/site-bundle.mjs').decode('utf-8')
+    bundle_import = "import {decode64, readObject, requireThat, sha256} from './core.mjs';\n"
+    require(bundle_source.startswith(bundle_import), 'Unexpected browser imports: site-bundle.mjs')
+    bundle_exports = re.findall(r'^export (?:async )?(?:function|const) ([A-Za-z0-9_]+)', bundle_source, re.M)
+    bundled += ('const Bundles = (() => {\nconst {decode64, readObject, requireThat, sha256} = Core;\n' +
+                bundle_source[len(bundle_import):].replace('export ', '') + '\nreturn {' + ','.join(bundle_exports) + '};\n})();\n')
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
          'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
@@ -437,6 +496,23 @@ def write_builder(kit, output):
     (output / 'builder.pending.html').write_text(html.replace('\r\n', '\n'), encoding='utf-8', newline='\n')
 
 
+def list_bundles(kit, personal, catalog=None):
+    """The site's reserved numbers (kit.reserved) and identity (kit.site), and the encrypted site bundles it lists
+    for this release (kit.bundles, tooling/site_bundle.py). The identity is of everything else, so a bundle made
+    against this kit (whose identity site_bundle.site_identity works out from the kit alone) names it; a personal
+    kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports the kit it did
+    before."""
+    from . import site_bundle
+    reserved = site_reserved(*([catalog] if catalog else []))
+    if reserved:
+        kit['reserved'] = reserved
+    listed = [] if personal else site_bundle.release_bundles(kit['version'], *([catalog] if catalog else []))
+    if listed:
+        kit['site'] = site_bundle.site_identity(kit)
+        kit['bundles'] = listed
+    return kit
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('stock-os', 'out'):
@@ -448,14 +524,16 @@ def main(argv=None):
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--reuse-check', action='store_true',
+                        help='if the native check last passed on this clean commit with the same stock files, '
+                             'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
+                             'else the tests use on this host has changed since (not with --personal)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
-    parser.add_argument('--machine-pack', action='store_true',
-                        help='also export machines.zip for catalog import (requires --personal)')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
-    if args.machine_pack and not args.personal:
-        parser.error('--machine-pack requires --personal')
+    if args.personal and args.reuse_check:
+        parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
     try:
         if not args.personal:
             require_release_host()
@@ -479,25 +557,23 @@ def main(argv=None):
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
-        if not args.personal:  # independent rebuild against the reference bytes
-            subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'check', '--native-package', str(package), *options,
-                            '--host-cxx', args.host_cxx], cwd=ROOT, check=True)
-        kit = export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
+        if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
+            try:
+                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
+                                     fresh_package=True, reuse=args.reuse_check)
+            except SystemExit as error:  # its argument parser refused the options
+                status = error.code
+            require(status == 0, 'The release checks failed (above)')
+        export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.
         subprocess.run([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
                         args.stock_os, args.stock_content], cwd=ROOT, check=True)
-        if args.machine_pack:
-            from .machine_pack import write
-            custom = {m['id'] for m in kit['machines'] if m['origin'] == 'personal'}
-            write(kit, out, notices([m for m in machines if m.id in custom]))
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
     (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
     print('Browser builder: ' + str(out / 'opxy-builder.html'))
-    if args.machine_pack:
-        print('Machine pack: ' + str(out / 'machines.zip'))
     if args.personal:
         print('Personal kit: for your own collection and device; published kits come from release verification.')
     return 0

@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -108,7 +108,14 @@ PLAYER_DRAWING_SDK = (1, 26)
 # where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
 # renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
 MACHINE_TITLE_SDK = (1, 32)
-SDK_VERSION = (1, 32)
+# 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
+# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py). 1.33 is
+# left to open drafts that claim it.
+# 1.35 removes machine packs (sdk.py kit --machine-pack and the builder's machine ZIP import): unused,
+# and every capability had to carry pack agreement. Machines build as before.
+# 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
+# numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+SDK_VERSION = (1, 36)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -118,7 +125,7 @@ ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # installs beside its init preset; default.json replaces the generated one.
 # builder/core.mjs checks them again. Stock's preset browser lists a folder of any length
 # (its scan adds each preset to a growing list, with no count; stock's own factory folders
-# hold up to 28): PRESET_COUNT only bounds a kit's and a machine pack's size (64 x 16 KiB).
+# hold up to 28): PRESET_COUNT only bounds a kit's size (64 x 16 KiB).
 PRESET_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,23}')
 PRESET_COUNT = 64
 PRESET_BYTES = 16 * 1024
@@ -600,9 +607,33 @@ def reads_device_identity(root):
                if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
 
 
+WINDOWS = os.name == 'nt'
+
+
+def long_path(path):
+    """An absolute path with any Windows 8.3 short names written out in full.
+
+    Hosted Windows runners give TEMP as C:\\Users\\RUNNER~1\\..., which
+    resolve() spells C:\\Users\\runneradmin\\..., so the redirect checks that
+    compare a path with its resolution refused every folder made there. Unlike
+    resolve(), GetLongPathNameW follows no link or junction, so those checks
+    still catch a real redirect. Elsewhere this is os.path.abspath.
+    """
+    path = os.path.abspath(path)
+    if WINDOWS:
+        import ctypes
+        expand = ctypes.windll.kernel32.GetLongPathNameW
+        size = expand(path, None, 0)  # 0 when the path doesn't exist yet: keep it as given
+        if size:
+            buffer = ctypes.create_unicode_buffer(size)
+            if expand(path, buffer, size):
+                path = buffer.value
+    return Path(path)
+
+
 def machine_at(root, identity=None):
     """The machine in a folder; its definition names it."""
-    root = Path(os.path.abspath(root))
+    root = long_path(root)
     path = root / 'machine.json'
     require(path.is_file() and path.resolve() == path.absolute() and root.resolve() == root,
             'Unknown or redirected machine: ' + str(identity or root))
@@ -658,6 +689,8 @@ def machine_at(root, identity=None):
             require_sdk(version, AUDIO_SDK, "A track stage's audio snapshots (trackStage audio)")
     if 'deviceIdentity' in definition['resources']:
         require_sdk(version, DEVICE_IDENTITY_SDK, 'The device identity (deviceIdentity)')
+    if 'romFloat' in definition['resources']:
+        require_sdk(version, ROM_FLOAT_SDK, 'ROM float (romFloat)')
     if any(p['display'] == 'division' for p in definition['parameters']):
         require_sdk(version, (1, 2), 'A division control')
     if kind == 'sample' and definition['resources']['voiceCapacity'] < STOCK_VOICES:
@@ -797,7 +830,8 @@ def machine_at(root, identity=None):
                 'none loads ' + ', '.join(unused))
     if grayscale:
         path = root / grayscale
-        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= 65536,
+        from .svg_safety import ARTWORK_LIMIT
+        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, redirected or oversized grayscale artwork: ' + grayscale)
     title = value.get('title', definition['name'])
     if 'title' in value:
@@ -832,6 +866,77 @@ def machine_at(root, identity=None):
 LAYOUT_FORMAT = 'opxy-layout/1'
 FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26, 'page': 83},
                  'ringmod': {'effect': 1, 'page': 21}, 'timestretch': {'engine': 35, 'page': 7}}
+# Numbers a site reserves for machines it does not publish, such as an encrypted site bundle's
+# (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): catalog/bundles.json "reserved", each naming
+# its machine by reserved_name(id) only. Like fixed numbers they are held in every firmware, whether or not it
+# holds the machine, and a layout that gives one to another machine is refused. builder/core.mjs numberLayout
+# applies the same rule (tests/fixtures/numbers.json).
+BUNDLE_CATALOG = ROOT / 'catalog/bundles.json'
+RESERVED_NAME = re.compile(r'^[0-9a-f]{16}$')
+
+
+def reserved_name(machine_id):
+    """How a reservation names its machine: the first 16 hex digits of its ID's SHA-256."""
+    import hashlib
+    return hashlib.sha256(machine_id.encode('utf-8')).hexdigest()[:16]
+
+
+def check_reserved(rules, reserved):
+    """A reservation list: [{"machine": reserved_name(id), "numbers": identity}], each a valid identity."""
+    require(isinstance(reserved, list), 'Reserved numbers must be a list')
+    names = set()
+    for r in reserved:
+        require(isinstance(r, dict) and set(r) == {'machine', 'numbers'} and isinstance(r['machine'], str) and
+                RESERVED_NAME.match(r['machine']) and isinstance(r['numbers'], dict) and
+                sorted(r['numbers']) in (['engine', 'page'], ['effect', 'page'], ['page', 'player']) and
+                all(isinstance(v, int) and not isinstance(v, bool) for v in r['numbers'].values()),
+                'Invalid reserved numbers: ' + json.dumps(r))
+        kind = 'player' if 'player' in r['numbers'] else 'effect' if 'effect' in r['numbers'] else 'synth'
+        check_identity(rules, kind, r['numbers'])
+        require(r['machine'] not in names, 'Numbers reserved twice for one machine: ' + r['machine'])
+        names.add(r['machine'])
+    return reserved
+
+
+def site_reserved(path=None):
+    """The numbers this site reserves (catalog/bundles.json), [] without the file."""
+    path = Path(path or BUNDLE_CATALOG)
+    if not path.exists():
+        return []
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and value.get('schema') == 1, 'Unsupported bundle catalog: ' + str(path))
+    return check_reserved(config()['identities'], value.get('reserved', []))
+
+
+# SDK features a site may build its shared units for though none of its own machines asks (catalog/bundles.json
+# "features"): those an encrypted site bundle's machines use. Each is a declared opt-in, and a selection without a
+# machine using it runs as in a collection with such a machine: kit_controls (OPXY_KIT_CONTROLS: the shared drum
+# units' calls into the drum-kit controls resolve to the link-time stub, kit_absent), model_edit (OPXY_MODEL_EDIT:
+# the shared drum editor finds no kit in the empty table of model editors) and control_interaction (synth_controls
+# records the last control touched, which nothing then reads). Every build from the checkout reads the list, so
+# native builds match the site's links. A site that declares none builds as before.
+SITE_FEATURES = ('control_interaction', 'kit_controls', 'model_edit')
+
+
+def site_features(path=None):
+    """The SDK features this site builds its shared units for (catalog/bundles.json "features"), () without any."""
+    path = Path(path or BUNDLE_CATALOG)
+    if not path.exists():
+        return ()
+    value = json.loads(path.read_text(encoding='utf-8'))
+    require(isinstance(value, dict) and value.get('schema') == 1, 'Unsupported bundle catalog: ' + str(path))
+    features = value.get('features', [])
+    require(isinstance(features, list) and all(f in SITE_FEATURES for f in features) and
+            len(set(features)) == len(features), 'Site features must be distinct, among: ' + ', '.join(SITE_FEATURES))
+    return tuple(sorted(features))
+
+
+def with_reserved(fixed, reserved, names):
+    """The fixed list ([(name, kind, identity)]) with the reserved numbers held too: by the machine among `names`
+    (a layout's or the machines being numbered) whose reserved_name they give, else by a placeholder ('#' and the
+    digest) that number_layout leaves out of the layout."""
+    owners = {reserved_name(n): n for n in names}
+    return list(fixed) + [(owners.get(r['machine'], '#' + r['machine']), None, dict(r['numbers'])) for r in reserved]
 
 
 def number_pools(rules):
@@ -870,11 +975,9 @@ def occupied(rules, identity):
     return keys
 
 
-def read_layout(path, build=False):
+def read_layout(path):
     """A layout file's numbers by machine ID. The builder's saved selection is a layout too.
-
-    A build refuses a layout from the builder's experimental memory, which SDK
-    builds do not offer; companions need only the numbers."""
+    layout_memory reads its memory choice; companions need only the numbers."""
     value = json.loads(Path(path).read_text(encoding='utf-8'))
     profile = config()
     require(isinstance(value, dict) and value.get('format') == LAYOUT_FORMAT and isinstance(value.get('machines'), dict),
@@ -882,8 +985,7 @@ def read_layout(path, build=False):
     # Earlier profiles with the same identity rules number machines the same way.
     require(value.get('profile') in (profile['id'], *profile.get('layout_profiles', ())),
             f"{path} is a layout for {value.get('profile')}, not {profile['id']}")
-    # The builder's experimental 4 MiB memory (profile experimental_memory) is
-    # builder-only; an SDK build from its layout would quietly use 2 MiB.
+    # The builder's and sdk.py build's experimental 4 MiB memory (profile experimental_memory).
     # The same shape the builder accepts (builder/core.mjs readLayout): neither member, or both,
     # reserved_bytes read as JavaScript's JSON.parse reads it (a double, e.g. 4194304.0).
     reserved = value.get('reserved_bytes')
@@ -895,9 +997,22 @@ def read_layout(path, build=False):
             (value.get('memory') == 'expanded' and reserved is not None and reserved.is_integer() and
              reserved > 0 and reserved % (1024 * 1024) == 0),
             f'{path} has an invalid memory choice')
-    require(not build or 'memory' not in value, f"{path} is from a build with the builder's experimental memory; "
-            'sdk.py builds use standard memory. Remove "memory" and "reserved_bytes" from a copy to build with standard memory.')
     return check_layout_numbers(value['machines'], 'the layout')
+
+
+def layout_memory(path):
+    """The memory a layout's build used: 'expanded' for the experimental larger memory this
+    SDK offers, else 'standard'. A layout from an experimental size this SDK doesn't offer is
+    refused, so a build never quietly takes another size; --memory chooses one instead."""
+    read_layout(path)
+    value = json.loads(Path(path).read_text(encoding='utf-8'))
+    if 'memory' not in value:
+        return 'standard'
+    offered = config().get('experimental_memory', {}).get('reserved_bytes')
+    require(offered is not None and value['reserved_bytes'] == offered,
+            f"{path} is from a build with {value['reserved_bytes'] / (1024 * 1024):g} MiB experimental memory, which this SDK "
+            'does not offer: pass --memory standard or --memory expanded to choose one')
+    return 'expanded'
 
 
 def check_layout_numbers(machines, where):
@@ -909,8 +1024,13 @@ def check_layout_numbers(machines, where):
     return machines
 
 
-def layout_document(numbers):
-    return {'format': LAYOUT_FORMAT, 'profile': config()['id'], 'machines': dict(sorted(numbers.items()))}
+def layout_document(numbers, reserved_bytes=None):
+    """A layout of these numbers; with reserved_bytes, from a build with the experimental
+    larger memory of that size, as the builder records it."""
+    document = {'format': LAYOUT_FORMAT, 'profile': config()['id'], 'machines': dict(sorted(numbers.items()))}
+    if reserved_bytes is not None:
+        document.update(memory='expanded', reserved_bytes=reserved_bytes)
+    return document
 
 
 def owns_page(rules, kind, page):
@@ -920,18 +1040,22 @@ def owns_page(rules, kind, page):
     return kind == 'sample' and page not in rules['sample_pages']
 
 
-def number_layout(rules, fixed, layout, machines):
+def number_layout(rules, fixed, layout, machines, site_numbers=()):
     """The layout after numbering `machines`: every number `layout` held, the fixed
     machines' and any given out now. Machines are (id, kind, requested identity), None
     where they ask for no number; fixed ones (id, kind, identity). A sample engine's
-    stock page is its base's, part of what it is."""
+    stock page is its base's, part of what it is. `site_numbers`: numbers the site reserves
+    (site_reserved), held as fixed numbers are (with_reserved)."""
+    fixed = with_reserved(fixed, site_numbers, [*(layout or {}), *(m[0] for m in machines)])
     pools = number_pools(rules)
     numbers, holders = {}, {}
 
     def hold(name, identity):
         for key in occupied(rules, identity):
-            require(holders.setdefault(key, name) == name,
-                    f'{name} and {holders[key]} both hold {key[0]} {key[1]} in this layout')
+            holder = holders.setdefault(key, name)
+            require(holder == name, f'{name} holds {key[0]} {key[1]}, which this site reserves for another machine'
+                    if holder.startswith('#') or name.startswith('#') else
+                    f'{name} and {holder} both hold {key[0]} {key[1]} in this layout')
         numbers[name] = dict(identity)
 
     # An effect number is also held as an engine number (occupied).
@@ -1017,18 +1141,22 @@ def number_layout(rules, fixed, layout, machines):
                 require(n is not None, f'No free {slot} number for {name}: every one is held in this layout')
                 take(name, identity, slot, n)
         hold(name, check_identity(rules, kind, identity))
-    return numbers
+    return {name: identity for name, identity in numbers.items() if not name.startswith('#')}
 
 
-def assign_numbers(machines, layout=None, fixed=None):
+def assign_numbers(machines, layout=None, fixed=None, reserved=None):
     """The machines with their numbers in this layout, and the layout after. `fixed` maps
-    IDs to fixed numbers, by default FIXED_NUMBERS; a machine with fixed numbers asks for them."""
+    IDs to fixed numbers, by default FIXED_NUMBERS; a machine with fixed numbers asks for them.
+    `reserved`: the site's reserved numbers, by default site_reserved()."""
     fixed = FIXED_NUMBERS if fixed is None else fixed
+    reserved = site_reserved() if reserved is None else reserved
     for m in machines:
         require(m.id not in fixed or fits(m.identity, fixed[m.id]),
                 f'{m.id} has fixed numbers; its machine.json asks for others')
+        own = next((r['numbers'] for r in reserved if r['machine'] == reserved_name(m.id)), None)
+        require(own is None or fits(m.identity, own), f'{m.id} has reserved numbers; its machine.json asks for others')
     numbers = number_layout(config()['identities'], [(name, None, identity) for name, identity in fixed.items()],
-                            layout, [(m.id, m.kind, m.identity) for m in machines])
+                            layout, [(m.id, m.kind, m.identity) for m in machines], reserved)
     assigned = [m if numbers[m.id] == m.identity else replace(m, identity=numbers[m.id], requested=m.identity)
                 for m in machines]
     return assigned, numbers
@@ -1037,12 +1165,17 @@ def assign_numbers(machines, layout=None, fixed=None):
 def read_collection(path=None, extra=(), extensions=()):
     """A collection file's entries, resolved: each machine's absolute folder
     ({"path": ...}) and each extension's ({"extension": ...}), relative to the
-    file. Machine folders in `extra` and extension folders in `extensions` follow."""
+    file. Machine folders in `extra` and extension folders in `extensions` follow.
+
+    A collection may also name a file a build capability reads (COLLECTION_INPUTS,
+    docs/cpu-capabilities.md): {"hot_code": "<plan>"}, relative to it, which the build
+    reads only with that capability on."""
     entries = []
     if path is not None:
         path = Path(path)
         value = json.loads(path.read_text(encoding='utf-8'))
-        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <= {'schema', 'machines', 'extensions'}
+        require(isinstance(value, dict) and {'schema', 'machines'} <= set(value) <=
+                {'schema', 'machines', 'extensions', *COLLECTION_INPUTS}
                 and value['schema'] == 1 and isinstance(value['machines'], list) and
                 isinstance(value.get('extensions', []), list), 'Unsupported collection file: ' + str(path))
         for kind, key in (('machines', 'path'), ('extensions', 'extension')):
@@ -1050,8 +1183,18 @@ def read_collection(path=None, extra=(), extensions=()):
                 require(isinstance(entry, dict) and set(entry) == {'path'} and isinstance(entry['path'], str),
                         'Collection entries are {"path": ...}, the SDK\'s own extensions (extensions/cpu) included')
                 entries.append({key: str((path.parent / entry['path']).resolve())})
+        for key in COLLECTION_INPUTS:
+            if key in value:
+                require(isinstance(value[key], str) and (path.parent / value[key]).is_file(),
+                        f'A collection names its {key} file beside it: {value[key]}')
+                entries.append({key: str((path.parent / value[key]).resolve())})
     return (entries + [{'path': str(Path(folder).resolve())} for folder in extra] +
             [{'extension': str(Path(folder).resolve())} for folder in extensions])
+
+
+# Files a collection names for a build capability: the hot-code plan (tooling/hot_code.py,
+# docs/cpu-capabilities.md#hot_code).
+COLLECTION_INPUTS = ('hot_code',)
 
 
 def collection(entries=None, layout=None):

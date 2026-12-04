@@ -8,10 +8,11 @@ import subprocess
 import sys
 from xml.etree.ElementTree import ParseError
 
-from . import audio_telemetry
+from . import audio_telemetry, rom_float
 from .formats import require, sha
+from .svg_safety import ARTWORK_LIMIT
 from .definitions import EXTENDED_KEYS, ROOT, extended_display, synth_shift
-from .machines import machine_at
+from .machines import long_path, machine_at
 from .pipeline import NO_WINDOW, add_overwrite_argument, fresh_output
 
 
@@ -34,11 +35,14 @@ PLAYER_EXPORTS = tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display
 # A drum kit's keys and names (adapters.DRUM_KEYS), which the builder reads.
 DRUM_EXPORTS = ('opxy_drum_defaults', 'opxy_drum_model_name', 'opxy_drum_label', 'opxy_drum_count')
 MANIFEST_LIMIT = 65536
+# The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
+# device: the preview computes them itself (docs/api.md#rom-float).
+FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
 SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tooling/machines.py', 'tooling/adapters.py', 'tooling/definitions.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
-               'sdk/platform/blackfin/memory.cpp')
+               'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
 SDK_FOLDERS = ('sdk/include', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
 FLAGS = ['--target=wasm32', '-std=c++11', '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
          '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-c++-static-destructors', '-nostdlib',
@@ -48,11 +52,16 @@ FLAGS = ['--target=wasm32', '-std=c++11', '-O2', '-ffreestanding', '-fno-excepti
 MEMORY = 2 * 1024 * 1024
 
 
+def float_maths(definition):
+    """The preview's own maths functions, for a machine declaring romFloat; none otherwise."""
+    return (ROOT / FLOAT_MATHS,) if rom_float.declares(definition) else ()
+
+
 def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
     units = [generate_voice_preview(out, definition, kind=kind), *(root / s for s in sources),
-             ROOT / 'sdk/platform/blackfin/memory.cpp']
+             ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
     generate_display(out, definition=definition, kind=kind)
     display = definition.get('resources', {}).get('display', {})
     extended = extended_display(display)
@@ -89,7 +98,7 @@ def compile_player_preview(compiler, m, out):
     # Controls.instrument, as the device unit has it (every drawn player declares 1.25 or later).
     defines = (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
     command = [compiler, *FLAGS, *defines, *('-I' + str(path) for path in paths), generate_player_preview(out, m),
-               ROOT / 'sdk/platform/blackfin/memory.cpp', '-o', out / 'engine.wasm', '-Wl,--no-entry',
+               ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition), '-o', out / 'engine.wasm', '-Wl,--no-entry',
                '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}', f'-Wl,--max-memory={MEMORY}',
                *('-Wl,--export=' + name for name in exports)]
     result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,
@@ -191,10 +200,10 @@ def build(compiler, m, out, overwrite=False):
 
 def preview_bundle(directory, *, require_reference=False):
     """Authenticate preview artifacts, including a declared grayscale variant."""
-    directory = Path(directory).absolute()
+    directory = long_path(directory)
     require(directory.resolve() == directory, 'Redirected preview directory')
     files = {}
-    for name, limit in [('manifest.json', MANIFEST_LIMIT), ('engine.wasm', 1048576), ('panel.svg', 65536)]:
+    for name, limit in [('manifest.json', MANIFEST_LIMIT), ('engine.wasm', 1048576), ('panel.svg', ARTWORK_LIMIT)]:
         path = directory / name
         require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= limit,
                 'Missing, oversized or redirected preview artifact')
@@ -203,7 +212,7 @@ def preview_bundle(directory, *, require_reference=False):
     require(isinstance(manifest, dict) and isinstance(manifest.get('graphics'), dict), 'Invalid preview manifest')
     if 'grayscale_sha256' in manifest.get('graphics', {}):
         path = directory / 'panel.grayscale.svg'
-        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= 65536,
+        require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, oversized or redirected grayscale preview artifact')
         files['panel.grayscale.svg'] = path.read_bytes()
         require(sha(files['panel.grayscale.svg']) == manifest['graphics']['grayscale_sha256'],

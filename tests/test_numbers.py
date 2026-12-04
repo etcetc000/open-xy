@@ -93,7 +93,7 @@ class Layouts(unittest.TestCase):
         self.assertEqual({name: identity for name, _kind, identity in fixed}, FIXED_NUMBERS)
         for case in cases['cases']:
             with self.subTest(case=case['name']):
-                run = lambda: number_layout(rules, fixed, case.get('layout'), case['machines'])
+                run = lambda: number_layout(rules, fixed, case.get('layout'), case['machines'], case.get('reserved', ()))
                 if 'error' in case:
                     with self.assertRaisesRegex(ValueError, case['error']):
                         run()
@@ -152,8 +152,8 @@ class Layouts(unittest.TestCase):
         self.assertEqual(number_layout(rules, fixed, after, requests), after)
 
     def test_machines_joining_a_layout_never_move_its_machines(self):
-        # As a pack's machines join a site's (builder/core.mjs importMachinePack): numbers a layout
-        # gave stay, and the one-time move off the effect numbers is the same with or without them.
+        # As machines join a collection: numbers a layout gave stay, and the one-time move off the
+        # effect numbers is the same with or without them.
         rules = config()['identities']
         fixed = [(name, None, identity) for name, identity in FIXED_NUMBERS.items()]
         site = [('drone', 'synth', {'engine': None, 'page': None}), ('echo', 'effect', {'effect': None, 'page': 21}),

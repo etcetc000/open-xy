@@ -695,8 +695,13 @@ synth's notes are silent. The arena is never freed. The profile's heap fill,
 `0x8c0d0380` to `0x8d4d0380`, holds both the application heap and the module
 cut from its tail; stock's data page table (DCPLB, `0x840af2f0`) maps all of
 DDR as identical 64 MiB pages, write-back and cached in L1, so heap and module
-voices are cached alike. A collection's heap arenas take at most 1 MiB, and the
-builder refuses them with its experimental memory.
+voices are cached alike. A collection's heap arenas take at most 1 MiB. The
+builder's experimental 4 MiB memory takes that heap's room for module memory
+instead, so there the synth keeps its voices in module memory, as the adapter
+does for any smaller pool: the browser kit carries the synth's voice and
+registration units built that way (`layoutObjects`), linked in place of the
+heap ones, and they reserve nothing. `sdk.py build --memory expanded` builds the
+same units for that memory, so its module equals the builder's.
 
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
@@ -1594,6 +1599,84 @@ as stock's; the whole audio loop from start-up with and without the hooks (160
 blocks; a hash of the audio state after every block) differs only in
 `84c69918`, stock's smoothed CPU load, which follows `CYCLES`. A steady idle block costs
 32,563 cycles against 29,953 (`python tests/sim_cycles.py`).
+
+## Data moves
+
+Stock OS 1.2.1 keeps its most accessed audio data in DDR behind a 16 KB data
+cache (L1 data bank A's upper half; stock configures no other cache). A data
+move (`tooling/data_moves.py`, the [`fast_memory` capability](cpu-capabilities.md#fast_memory))
+relocates one block of stock objects into free L1 data memory, where accesses
+never miss, by one delta, so offsets, strides and alignment inside the block
+stay as they were. The profile's `data_moves` lists the blocks; its `move` edits
+are exactly their audited sites, each a Blackfin+ 64-bit form whose immediate
+alone changes, by the block's delta: `Dreg/Preg/Ireg = imm32` (`daRR hi lo 0000`),
+or an absolute load or store `d800 hi lo tail` with one of the audited tails
+(32-bit `R0`/`R2 = [abs]` and `[abs] = R0`/`R2`; halfword `W [abs] = R0.L`/`R1.L`/`R0.H`
+and `R0.L`/`R1.L`/`R2.L = W [abs]`), the halfword forms on even addresses only. A
+build with the capability adds one loader zero-fill record per block after the
+module (the old range was zeroed by stock's BSS fill; L1 holds whatever the last
+run left), so the new range is zero before any code of either board runs. SDK
+code takes the addresses through link-time symbols (the profile's
+`data_symbols`, declared in `sdk/platform/opxy-1.2.1/stock.hpp`), which
+every link defines: at stock's address, or the moved one with the capability.
+`python -m tooling.data_moves scan --image os.ldr` lists every constant left in
+an image pointing into a block's old range (data words, 64-bit immediates,
+`.H`/`.L` pairs).
+
+Free L1 data: bank B `119059a8-11907fff` (above stock's last loaded object
+`1190593c` + `0x6c`; stock forms no address at or above `11905988` other than
+the address classifier's bound `11908000`). Stock's CPLB set-up (control word
+`0x3b`, passed at `11a0013e`) writes `DCTL` with `CFG` = bank A as cache only
+(`11a0b8aa..11a0b8d4`), and stock loads tables into bank B's upper half
+(`11904010-119059a8`), so bank B is all SRAM. Bank A's free top is the boot
+stack (`SP = 11803ffc` at `11a00034`) and is not used. L1 data is not covered
+by the data CPLB table (`840af2f0`): `L1DM_DCPLB_DFLT`, which stock never
+writes, gives the access rights for all of L1 data at once, the same that let
+the audio task use bank B's track buffer (`11903600`) every block.
+
+| block | stock range | moved to | edits | what |
+| --- | --- | --- | --- | --- |
+| `mix_buses` | `84ca9ba4-84caad40` (4,508 bytes) | `11905ba4-11906d40` | 56 | filter objects (8 and 16 of `0x18` bytes), track meters and ramps, 2 x 8 objects of 8 bytes, the effect scratch L/R (`84ca9f40`, `84caa040`) and the FX I, FX II, aux, tape and master-chain buses of 128 words (`84caa140`..`84caad3c`) |
+| `engine_state` | `84c6899c-84c69aa4` (4,360 bytes) | `11906d9c-11907ea4` | 137 | a GUI word (`84c6899c`), the audio loop's track and tape-track state (`84c689bc`..), the engine object (`84c696fc`, the audio loop's first argument, with the audio tempo words `84c69824`..`84c69836`), the tape machine (`84c6992c`) and the object at `84c69a30` |
+
+`mix_buses`: the 8 objects of `0x8020` bytes at `84c69aa4` end exactly at
+`84ca9ba4` (stock reads `84ca9ba0` through one of them); the parameter object
+at `84caad40` starts the next. Its 56 sites are the static constructors'
+array bases (`8d51271e`, `8d512736`, `8d512756`, `8d51276e`), the filter setup
+`8d50e640` (`8d50e686`, `8d50e6ba`), and the audio loop and its stages
+(`8d504530`..`8d511ca2`), including the USB monitor taps' sources (`8d51179e`,
+`8d511a10`). It moves by `-0x733a4000` (a multiple of 16 KiB), leaving 508 free
+bytes below it.
+
+`engine_state`: the 16 effect slots of 480 bytes at `84c66b9c` end exactly at
+`84c6899c`; the 8 objects of `0x8020` bytes start at `84c69aa4` (their first
+word is read through `84c69aa4` and stays). The whole range is inside stock's
+BSS zero-fill record, so a zero-fill record at the new place carries its
+initial contents; the constructor table builds the objects in it from the
+moved constants. Every raw constant into the range in stock (137) is the
+immediate of one of the forms above (115 immediate loads, 22 absolute
+accesses; one odd target, `84c69799`, is a single byte read with `B [P1]`).
+Sites: the audio loop and its stages (`8d50124a`..`8d51279c`, constructors
+`8d512452`..`8d51279c`), the tape machine's commands (`8d4d6930`), the
+inter-board message handlers (`8d5b1260`, table `840ab380`; `8d5b1ab8`, the
+telemetry receiver), the 9-test benchmark (`8d57cbbc`), a GUI routine around
+the EQ screen (`8d537b60`..) and two sites in stock's DSP callback in L1 code
+(`11a02652`, `LOAD P1 = 84c69834` before a byte read; `11a02b32`,
+`LOAD R0 = 84c696fc` before the audio loop call `8d510760`). Those two are
+the only edits admitted inside `pipeline.PROTECTED`, and only as `move`
+edits at exactly these addresses (`data_moves.PROTECTED_SITES`). It moves by
+`+0x8cc9e400` (mod 2^32), a multiple of 1 KiB, after the buses. Of the free range, 948 bytes stay
+free: 508 below `mix_buses`, 92 between the blocks and 348 above.
+
+SDK code names an address in either block only through the data symbols: in
+C++ the arrays `stock.hpp` declares (the engine, its dry words and tempo,
+the two send buses), in assembly the two blocks' own symbols plus an offset
+(`stock_mix_buses + 0xb9c` for the tape bus), in every build. Only the deprecated
+idle send hook keeps stock's literal addresses, so a build refuses idle together
+with the capability ([fast_memory](cpu-capabilities.md#fast_memory)).
+`data_moves.raw_references` finds any other literal in a block's range in `sdk/`
+and `tests/test_data_moves.py` requires there are none; that scan is a heuristic
+for the literal forms its docstring lists, not a proof.
 
 ## Synthesis drum transport
 
@@ -2792,3 +2875,85 @@ service's few words to the main loop's stack, the receiver one small frame in
 front of the master processor's. Nothing else in the GUI's or
 the audio processor's traffic changes, and a build without the service sends
 none of them.
+
+## Boot ROM float routines
+
+ROM float ([`romFloat`](api.md#rom-float), SDK 1.34) calls routines of the
+processor's boot ROM, not of stock's OS: the vendor's utility ROM at
+`0x04000000`, the same whatever the OP-XY's firmware. The profile's
+`boot_rom` record names each routine the SDK uses, its address, the vendor's
+name for it and the stack it takes. Every build checks the record
+([`rom_float.py`](../tooling/rom_float.py) `check_profile`); a build with a
+declaring machine links the addresses from it natively, and a browser kit whose
+collection has one carries them for every selection (a selection without such
+a machine links the same bytes as without them).
+
+| Helper or function | ROM address | Vendor routine |
+| --- | --- | --- |
+| `__addsf3`, `__subsf3` | `040218e2`, `040218e0` | `___float32_add`, `___float32_sub` |
+| `__mulsf3`, `__divsf3` | `04021ac0`, `040219e4` | `___float32_mul`, `___float32_div` |
+| `__floatsisf`, `__floatunsisf` | `04021854`, `040218a0` | `___int32_to_float32`, `___unsigned_int32_to_float32` |
+| `__fixsfsi`, `__fixunssfsi` | `04020fd8`, `0402101c` | `___float32_to_int32_round_to_zero`, `___float32_to_unsigned_int32` |
+| `sqrtf`, `sinf`, `logf` | `0401d7e0`, `0401cfb8`, `0401a76c` | `__sqrtf`, `__sinf`, `__logf` |
+| `log10f` | `0401a450` | `__log10f` |
+
+**Which chip.** The ROM is the ADSP-BF70x family's utility ROM. Its map is
+the vendor's, published with CrossCore Embedded Studio 2.12.1 for silicon
+revisions 1.0 and 1.1 (`Blackfin/lib/bf707_rev_1.0` and `bf707_rev_1.1`,
+`ADSP-BF707-ROM_LIBCC.h` and `ADSP-BF707-ROM_LIBDSP.h`), and every BF70x part's
+linker file uses that one map. Both revisions give each routine the same
+address, and the vendor's images of the two ROMs
+(`ADSP-BF707-UTILITY-ROM-RTL-V10.dxe` and `-V11.dxe`) are byte-identical, so
+the routines are the same on either revision. The addresses were confirmed
+three ways: they are the published map's, the images hold each routine there,
+and the SDK's own entries, built with the pinned compiler, ran every routine in
+the vendor's BF707 functional simulator (results and cycles in
+[ROM float](api.md#rom-float)). Neither the build nor the device checks the
+silicon revision: the record assumes revision 1.0 or 1.1, which has not been
+confirmed on a device, and a future revision with another ROM would need a new
+record.
+
+**Linking.** Every object a declaring machine compiles (its units and the
+adapters the SDK generates for it, not its native routines) keeps the compiler's names for the
+helpers (`___addsf3`) and the functions (`_sinf`) until the build renames each
+undefined reference in them to an entry of
+[`rom_float.s`](../sdk/platform/blackfin/rom_float.s) (`opxy_rom_addsf3`,
+`opxy_rom_sinf`): the symbol string table is copied to the end of the file
+with the new names, its section header's offset and size and those symbols'
+name offsets change, and the code, data and relocations keep their bytes. The module
+is too far from the ROM for a relative call, so each entry loads the routine's
+address (`opxy_boot_rom_<name>`, from the record) into P1 and jumps, adding no
+frame of its own: the routine returns straight to the machine and may use the
+caller's 12-byte argument area, as any GNU callee may. An object that defines one of these
+names itself is refused. Other machines' objects are not touched, their float
+operations link libgcc's members as before, and a build without a declaring
+machine links neither the unit nor any reference to the addresses.
+
+**Calling convention.** Each routine takes its operands in R0 and R1 and
+returns R0, as the GNU helpers do. In the simulator, over 2000 to 3400 operands
+of each routine, every edge case among them, called as GNU code calls it with every
+callee-saved register, FP and the I, M and B registers set to known words and
+the L registers 0, no routine changed any of them, SP, or the
+caller's 12-byte argument area except `sinf`, `logf` and `log10f`, which may
+write it (as a GNU callee may), and none left an L register nonzero. The
+registers a GNU call may change (R0 to R3, P0 to P2, A0, A1, ASTAT and the loop
+registers) were not checked and may change.
+
+**Memory.** Read from the vendor's images, the routines and the ROM routines
+they call store only to their own stack frames, read only their arguments and
+constants in the ROM, and jump nowhere computed, so they keep no state between
+calls: two callers may use them at the same time, on either processor that
+maps the ROM. Stock's
+instruction and data page tables map the ROM (two 256 KB pages at
+`0x04000000`, read-only), so a call needs no page-table change. This was read
+from the start-up code in stock's OS image, not established for each
+processor separately. The routines have run on a device in a test image in
+which many machines declared the key, through a benchmark of every machine and a
+listening run, with no faults; their edge-case results
+([ROM float](api.md#rom-float)) were measured only in the simulator.
+
+**Stack.** The audio stack bound counts an entry as its routine's
+`stack_bytes` and follows nothing further from it. That is the deepest stack
+the simulator saw the routine write over those operands, and it equals, for
+every routine, the sum of the stack reservations (pushes, `LINK` and SP
+adjustments) along the deepest path of its call tree in the vendor's code.
