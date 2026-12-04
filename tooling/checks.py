@@ -434,6 +434,8 @@ def unclean(git):
                                     '--directory').splitlines()
                if path not in IGNORED_FOLDERS and not (path.endswith('__pycache__/') and
                                                        not path.startswith('extensions/'))]
+    # --directory may list a folder as well as the paths under it: name the deepest.
+    ignored = [path for path in ignored if not any(other != path and other.startswith(path) for other in ignored)]
     if ignored:
         return 'it holds ignored files the tests may read: ' + ', '.join(ignored[:5])
     return None

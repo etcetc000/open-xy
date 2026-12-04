@@ -415,16 +415,14 @@ class PackageTests(unittest.TestCase):
     OWNERS = {'tests/' + PACKAGE_TESTS, 'tests/test_checks.py', 'tooling/checks.py'}
 
     def readers(self, root):
-        """Every script under root, but the package tests and the checks that set them up, that names the package's
-        variables or the fixture table (FIXTURES, native_package) they are reached through."""
-        found = []
-        for path in sorted(Path(root).rglob('*')):
-            name = path.relative_to(root).as_posix()
-            if (path.suffix in ('.py', '.mjs', '.js', '.cjs') and 'node_modules' not in path.parts
-                    and name not in self.OWNERS and path.is_file()
-                    and self.READS.search(path.read_text(encoding='utf-8', errors='replace'))):
-                found.append(name)
-        return found
+        """Every tracked script of the checkout at root, but the package tests and the checks that set them up,
+        that names the package's variables or the fixture table (FIXTURES, native_package) they are reached
+        through. Tracked files are all a reused pass vouches for: a clean checkout has no other file the suite runs
+        (checks.unclean), and what is parked in the ignored folders must not decide this test."""
+        names = subprocess.run(['git', 'ls-files', '-z', '--', '*.py', '*.mjs', '*.js', '*.cjs'], cwd=root,
+                               capture_output=True, check=True).stdout.decode('utf-8').split('\0')
+        return sorted(name for name in names if name and name not in self.OWNERS and self.READS.search(
+            (Path(root) / name).read_text(encoding='utf-8', errors='replace')))
 
     def test_only_the_package_tests_read_the_package(self):
         self.assertEqual(self.readers(ROOT), [])
@@ -443,6 +441,10 @@ class PackageTests(unittest.TestCase):
                 (Path(temp) / name).write_text(text, encoding='utf-8')
             (Path(temp) / 'tests/test_drum.py').write_text('# test_native_package checks it\n', encoding='utf-8')
             (Path(temp) / 'tests/machines.py').write_text("FIXTURES = 'fixtures/machines'\n", encoding='utf-8')
+            (Path(temp) / 'local/old').mkdir(parents=True)  # not tracked: a parked copy decides nothing
+            (Path(temp) / 'local/old/test_zz.py').write_text(probes['tests/test_zz.py'], encoding='utf-8')
+            subprocess.run(['git', 'init', '-q'], cwd=temp, check=True)
+            subprocess.run(['git', 'add', '--', 'tests', 'tools', 'builder'], cwd=temp, check=True)
             self.assertEqual(self.readers(temp), sorted(probes))
 
 class KitCheckTests(unittest.TestCase):

@@ -323,8 +323,8 @@ counts for it:
    date with.
 3. Merge the PR into `staging`.
 4. Back on `staging`, pulled to the merge, run
-   `python sdk.py release --reuse-check` with the same inputs. The release
-   fetches `staging`, so the base is the merge itself. If the tree, stock files
+   `python sdk.py release --reuse-check` with the same inputs. The pull updates
+   `origin/staging`, so the base is the merge itself. If the tree, stock files
    or tools differ, it says so and runs the whole suite.
 
 The branch's check compared its tree with the `staging` it started from; after
