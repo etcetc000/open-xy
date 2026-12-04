@@ -167,6 +167,19 @@ class PlayerDrawnPage(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r'of its 720 frames are invalid'):
             drawn_player(m, HOST_CXX, scratch)
 
+    def test_sdk_test_names_clash_with_nothing_a_player_names(self):
+        # A player whose own code names a frame(), a state(), a display_state() or a next_update():
+        # the check's own names are its own, so it still compiles and draws every frame.
+        m = self.machine()
+        own = ('inline opxy::u32 frame() { return 1; }\ninline opxy::u32 state() { return 2; }\n'
+               'inline opxy::u32 display_state() { return 3; }\ninline opxy::u32 next_update() { return 4; }\n'
+               'inline opxy::u32 controls() { return 5; }\n')
+        (self.root / 'player.cpp').write_text(PLAYER.replace('namespace probedraw {\n', 'namespace probedraw {\n' + own, 1),
+                                              encoding='utf-8', newline='\n')
+        scratch = Path(self.temp.name) / 'scratch'
+        scratch.mkdir()
+        self.assertEqual(drawn_player(m, HOST_CXX, scratch), 720)
+
     def test_sdk_test_compiles_the_display_as_the_device_unit_does(self):
         m = self.machine()
         scratch = Path(self.temp.name) / 'scratch'

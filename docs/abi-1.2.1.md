@@ -38,6 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
+| Player lifecycle | none; two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for the player menu, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
@@ -2620,6 +2621,73 @@ service has none. `8d587708` indexes the project at `[0x840a0524]` by track
 stock calls it too; note callbacks read only the published byte, and any other
 track reads 0. The getter's and the predicate's instructions are checked
 against the authenticated stock image by `tests/test_players.py`.
+
+### Players: lifecycle
+
+The lifecycle options (SDK 1.38: `controlUpdates`, `lifecycle`, `saveShift`) add
+no hook site. Only a build with a player declaring one links the
+`player_lifecycle` service (`player_lifecycle.cpp`, `player_lifecycle_hooks.s`);
+any other build applies the factory hook (`8d57ee6c`) and Maestro's turn hook
+(`8c084d18`) as before. With the service those hooks enter
+`sdk_life_player_build` and `sdk_life_player_turn` in place of
+`extensions_player_build` and `extensions_player_turn` (the records' `symbols`;
+the `players` service lists the three options among its users, so a shared
+record's services keep the same users): the same handlers but for the C++ they
+call, which calls `sdk_player_build` and `sdk_player_turn` as before. The
+declaring player's own unit compiles with `OPXY_PLAYER_CONTROL_UPDATES`,
+`OPXY_PLAYER_LIFECYCLE` or `OPXY_PLAYER_SAVE_SHIFT` (the shift row's length);
+everything they add to `player_object.cpp.in` is inside those conditions, so a
+player declaring none preprocesses to its unit without them. `players.cpp` and
+every other unit compile as in a build without the service.
+
+The service keeps 108 bytes of words at `+0x1080` of the track's 64 KiB slot,
+after the input (which ends at `+0x1044`), and from `+0x1100` one copy of
+`State` and the input (2116 bytes, at a 2128-byte stride) per owned type 6..31,
+which ends at `+0xe8e0`. Stock objects end below `+0x480`, and the factory
+constructs only that object in the slot.
+
+- **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
+  `+0x2c` first on every call and starts, steps and stops the player's clock on
+  its answer; `8d57f23e` calls it for each track holding a player from the
+  sequencer's tick (`8d5980e0`), which is not gated on the transport's play flags
+  (`+0x305d`, `+0x305e` of the sequencer); the clock itself returns before
+  stepping only when the byte at `86bd0094` is set and both flags are clear.
+  Maestro's own `+0x2c` (`8d57d464`) answers whether it holds a chord record.
+  The table's entry 11 is that stock method for a player declaring neither
+  `controlUpdates` nor `lifecycle`, and the adapter's `active` otherwise: with
+  `controlUpdates` it first drains `update` when the words it read last (copied
+  after every drain) differ from the controls, or no drain has read them since
+  the build, unless the GUI role asks (`gui_role`); it then answers Maestro's
+  method, or with `lifecycle` also `running`, except while the quiet word is set.
+  Stock's track update `8d57f004` calls all-notes-off and reset while `+0x2c` is
+  true to switch a player off; reset and all-notes-off set the quiet word and
+  clear every record, so it calls them once.
+- **All-notes-off.** Maestro's all-notes-off (`8d57d414`) silences the track and
+  keeps its records; with `lifecycle` the adapter then calls Maestro's reset
+  (`8d57d9a2`), which clears them, before clearing `State`.
+- **Kept copies.** Switching a track's player through the menu (`8c0af2a4`)
+  stores the type (`8d5861f0`), calls `8d57f114(track, type, 1)`, which removes
+  the old player through `8d57ed9a` (all-notes-off, then reset, then the
+  object's pointer cleared) and builds the new one through the factory with the
+  flag set, then stores the catalog's eight `default_params` through the
+  parameter setter `8d586474` (each `<< 16`). The service's build entry clears the
+  track's kept types on a build without the flag (a project or pattern load, a
+  lazy build), lets `sdk_player_build` build, sets the quiet and seen words to 0
+  for an owned type, and with the flag restores the copy reset or all-notes-off
+  kept for that type on that track this boot (a bit per type in 16 words of the
+  service). The copies are the player's own: the adapter keeps them only for a
+  player declaring `lifecycle`.
+- **Shift row in words 4..7.** A `saveShift` player's routing-mode method
+  (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
+  player's does; the turn entry knows such a player by it. While Shift is held
+  it takes the selected track's turn as `players.cpp` does (index 0..3, or 4..7
+  should stock pass Shift's row so; one page, so row 0), adds its detents to
+  `shift_turns`, and for an entry of the row writes word `4 + k` through the
+  setter `8d586474` with the entry's next choice, from the word the getter
+  `8d5863d8` returns. The setter stores the live parameter and the pattern's, as
+  for a paged player's second page; the catalog entry's `default_params` 4..7
+  are the row's defaults. The player's adapter reads `shift_value[k]` from
+  `value[4 + k]`; every other turn continues to `sdk_player_turn`.
 
 ## Effect pages and shift rows
 
