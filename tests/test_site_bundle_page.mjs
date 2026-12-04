@@ -433,11 +433,11 @@ test('a locked card and the side panel take the unlock file too, chosen or dropp
   assert.equal(page.card('wisp').dataset.drag, 'true');
   page.card('wisp').ondragleave({relatedTarget: null});
   assert.equal(page.card('wisp').dataset.drag, 'false');
-  // While locked machines exist, the side panel offers every locked bundle's target.
+  // The side panel offers no unlock while it shows a machine that needs none (the site's, shown first).
   const panel = () => page.ofClass(page.$('inspector-unlock'), 'unlock-panel');
-  assert.equal(page.$('inspector-unlock').hidden, false);
-  assert.equal(panel().length, 2);
-  // Showing a locked machine narrows it to that machine's bundle, named by its tag.
+  assert.equal(page.$('inspector-unlock').hidden, true);
+  assert.deepEqual(panel(), []);
+  // Showing a locked machine offers that machine's bundle only, named by its tag.
   page.ofClass(page.card('moss'), 'card-open')[0].onclick();
   assert.equal(panel().length, 1);
   assert.equal(page.ofClass(panel()[0], 'unlock-text')[0].children[0].textContent, 'Unlock Bundle B');
@@ -448,10 +448,20 @@ test('a locked card and the side panel take the unlock file too, chosen or dropp
   assert.equal(page.result(), 'This file does not unlock these machines.');
   assert.equal(page.ofClass(panel()[0], 'unlock-status')[0].textContent, 'This file does not unlock these machines.');
   assert.deepEqual(page.locked(), ['WISP', 'GLINT', 'MOSS']);
-  // The right one, chosen in the panel: the whole bundle unlocks; the panel keeps A's target only.
+  // The right one, chosen in the panel: the whole bundle unlocks. Its machines, and the site's, offer no unlock.
   await page.ofClass(panel()[0], 'unlock-file')[0].onchange({target: {files: [page.file(B().file)], value: ''}});
   assert.deepEqual(page.locked(), ['WISP', 'GLINT']);
-  page.ofClass(page.card('probe'), 'card-open')[0].onclick();
+  for (const id of ['moss', 'probe']) {
+    page.ofClass(page.card(id), 'card-open')[0].onclick();
+    assert.equal(page.$('inspector-unlock').hidden, true, id);
+    assert.deepEqual(panel(), [], id);
+  }
+  // Unlock targets appear only in a locked bundle's section and on its locked cards.
+  for (const title of ['Yours', 'Bundle B'])
+    assert.deepEqual(page.ofClass(page.section(title), 'unlock-zone'), [], title);
+  assert.equal(page.ofClass(page.section('Bundle A'), 'unlock-zone').length, 1);
+  assert.deepEqual(page.cards().filter(c => c.dataset.hint).map(c => c.dataset.card), ['wisp', 'glint']);
+  page.ofClass(page.card('glint'), 'card-open')[0].onclick();
   assert.equal(panel().length, 1);
   assert.equal(page.ofClass(panel()[0], 'unlock-text')[0].children[0].textContent, 'Unlock Bundle A');
   // Dropped on a card, A unlocks whole, and the panel's target goes.

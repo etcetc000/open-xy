@@ -706,8 +706,6 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-panel { flex-wrap:wrap; margin:8px 0; padding:14px; }
 .unlock-panel .unlock-text { flex-basis:calc(100% - 40px); }
 .unlock-panel .unlock-choose { width:100%; justify-content:center; }
-.inspector-unlock[data-locked=false] .unlock-panel { padding:10px 12px; }
-.inspector-unlock[data-locked=false] .unlock-note { display:none; }
 .machine-card.locked:is(:hover,[data-drag=true])::after { content:attr(data-hint); position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; font-size:11px; line-height:1.35; color:var(--ink); background:#000e; border:1px dashed var(--accent); border-radius:7px; pointer-events:none; }
 .machine-card.locked[data-drag=true] { background:var(--soft); }
 .machine-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }

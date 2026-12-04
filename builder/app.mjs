@@ -917,20 +917,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     lockedCards.set(bundle.id + '/' + m.id, {card, face});
     return card;
   }
-  // The side panel's unlock targets: the bundle of the locked machine it shows, else every bundle still locked.
-  // Remade only when they change, so a drag over the panel is not cut short by the gallery redrawing.
+  // The side panel's unlock target: only while it shows a locked machine, for that machine's bundle.
+  // Remade only when it changes, so a drag over the panel is not cut short by the gallery redrawing.
   let inspectorUnlocks = null;
   function renderInspectorUnlock() {
     const locked = listedBundles().filter(b => !unlockedBundles.includes(b));
-    const shown = inspectedLocked ? locked.filter(b => inspectedLocked.startsWith(b.id + '/')) : locked;
-    const same = inspectorUnlocks?.locked === Boolean(inspectedLocked) && inspectorUnlocks.shown.length === shown.length &&
-      shown.every((b, i) => inspectorUnlocks.shown[i] === b);
-    if (same) return;
-    inspectorUnlocks = {shown, locked: Boolean(inspectedLocked)};
+    const shown = inspectedLocked ? locked.filter(b => inspectedLocked.startsWith(b.id + '/')) : [];
+    if (inspectorUnlocks && inspectorUnlocks.length === shown.length && shown.every((b, i) => inspectorUnlocks[i] === b)) return;
+    inspectorUnlocks = shown;
     panelStatus = [];
     $('inspector-unlock').replaceChildren(...shown.map(b => unlockZone(b, 'panel', panelStatus)));
     $('inspector-unlock').hidden = !shown.length;
-    $('inspector-unlock').dataset.locked = String(Boolean(inspectedLocked));
   }
   // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
   // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
