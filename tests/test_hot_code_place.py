@@ -258,6 +258,8 @@ class StrictPage(unittest.TestCase):
         self.assertEqual(hot_code.hc.decode(after.read, MODULE)[1:3], ('imm64', home))
         self.assertEqual(after.read(MODULE + 8, 4), H(0x0062, 0x0010))
         hot_code.verify(linked, placed, self.stock, report, self.facts, PINNED)
+        # unplace points the load back at stock's render: recovery gets back the module the step started from.
+        self.assertEqual(hot_code.unplace(placed, PINNED, PROFILE), linked)
         # verify: the load must be the moved render's, and was the render's.
         moved = bytearray(placed)
         for offset, lo, n in after.pieces(MODULE + 4, 2):
@@ -279,7 +281,7 @@ class StrictPage(unittest.TestCase):
         code = H(0xda0a, SLOT >> 16, SLOT & 0xffff, 0, 0x0062, 0x0010)
         linked = image(code + bytes(0x100 - len(code)))
         placed, report = self.place(linked, functions=frozenset({MODULE}))
-        script = ("import {place, verify, Facts, sha256Sync, View} from './builder/hot_code.mjs';\n"
+        script = ("import {place, verify, unplace, Facts, sha256Sync, View} from './builder/hot_code.mjs';\n"
                   "import {readLdr, header} from './builder/core.mjs';\n"
                   "const [linked, stock, symbols, functions, plan, profile] = JSON.parse(process.argv[1]);\n"
                   "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex'));\n"
@@ -291,16 +293,19 @@ class StrictPage(unittest.TestCase):
                   "for (const [o, lo, n] of view.pieces(at + 4, 2)) moved.set([0x34, 0x12].slice(lo - at - 4, lo - at - 4 + n), o);\n"
                   "let refused = '';\n"
                   "try { verify(raw, moved, stockRaw, report, facts, plan, readLdr); } catch (e) { refused = e.message; }\n"
-                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.drumline.module_loads, refused]));")
+                  "const back = unplace(image, plan, profile, {readLdr, header});\n"
+                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.drumline.module_loads, refused,"
+                  " Buffer.from(back).toString('hex')]));")
         profile = dict(PROFILE, module_base=MODULE)
         result = subprocess.run(['node', '--input-type=module', '-e', script,
                                  json.dumps([linked.hex(), self.stock.hex(), SYMBOLS, [MODULE], PINNED, profile])],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        image_hex, loads, refused = json.loads(result.stdout)
+        image_hex, loads, refused, back = json.loads(result.stdout)
         self.assertEqual(bytes.fromhex(image_hex), placed)
         self.assertEqual(loads, report['drumline']['module_loads'])
         self.assertIn('is not of the moved render', refused)
+        self.assertEqual(bytes.fromhex(back), linked)
 
     def test_a_split_load_written_the_old_way_is_refused_and_says_what_to_do(self):
         # sdk_sample_slice_send as GCC compiled a cast integer: P2.H = 0x11a0; R2 = R1 + R3; P2.L = 0x0ec0;
