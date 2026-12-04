@@ -2435,7 +2435,8 @@ built, before any turn. With no record held an update can release nothing, so
 such a drain only reads; a player stock steps keeps draining right before each
 step, as without the option. No step is added and no tone moves: stock's clock,
 and when every tone sounds and ends, are as without the option. Drains run on
-the sequencer role, as every other drain does, never on the GUI. `update` may be called with no root held;
+stock's sequencer thread, as every other drain does; on the OP-XY that thread
+runs on the GUI processor. `update` may be called with no root held;
 an update naming a root that is not held changes nothing, as before. A control
 that changes and changes back before the next tick is not seen, and one that
 does not move (a turn at the end of its range) is not a change.

@@ -67,8 +67,9 @@ int main() {
     controls.shift_turns[3]=-2; require(active(slot)==0 && s.updates==4);
     controls.shift_value[3]=7; require(active(slot)==0 && s.updates==5);
     require(active(slot)==0 && s.updates==5 && steps==0);
-    // Never from the GUI: the next sequencer ask reads it.
-    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==5);
+    // The device's clock asks on the GUI processor (its sequencer thread runs there): the
+    // ask drains whatever the role flag says.
+    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==6);
     fake_gui=false; require(active(slot)==0 && s.updates==6);
     // While stock steps the player (a record held) the ask never drains: an update then could
     // release tones off the step. step_player drains right before the step, as without the option.
