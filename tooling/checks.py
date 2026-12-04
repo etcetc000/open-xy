@@ -20,8 +20,9 @@ FIXTURES = {
     'stock_content': ('OPXY_TEST_STOCK_CONTENT', 'op1_factory.json'),
     'native_package': ('OPXY_TEST_NATIVE_PACKAGE', 'analysis/module.elf'),
 }
-# The inputs of the last native suite that passed on a clean checkout. The suite tests the commit, the stock
-# files and the tools; only PACKAGE_TESTS test the package itself, so a kit's fresh package reuses the rest.
+# The inputs of the last native suite that passed on a clean checkout. The suite tests the checked-out tree, the
+# stock files and the tools. Only PACKAGE_TESTS read the package (OPXY_TEST_NATIVE_PACKAGE), and a reused pass runs
+# them again on the package in hand, so a record never vouches for a package (test_checks PackageTests).
 RECORD = ROOT / 'local/checks/native-suite.json'
 PACKAGE_TESTS = 'test_native_package.py'
 # Each module's last duration and whether it failed, per kind of run (public or native): the parallel suite starts
@@ -409,17 +410,20 @@ def folder_fingerprint(folder):
 
 
 def suite_record(options):
-    """The commit, stock files, Blackfin tools and --host-cxx a native suite ran with, or None when the checkout has
-    local changes or an input cannot be read. Host tools are not recorded: reusing a pass is the
-    maintainer's call (sdk.py kit --reuse-check)."""
+    """The tree, stock files, Blackfin tools and --host-cxx a native suite ran with, or None when the checkout has
+    local changes or untracked files that are not ignored, or an input cannot be read. The tree (HEAD^{tree}), not
+    the commit: merging a branch already up to date with its base makes a new commit of the same tree, and the
+    branch's pass counts for it (docs/build.md#release-verification). Host tools are not recorded: reusing a pass
+    is the maintainer's call (sdk.py kit --reuse-check)."""
     def git(*arguments):
         return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, errors='replace',
                               check=True).stdout.strip()
     try:
-        if git('status', '--porcelain'):
+        # Spelled out so a local status.showUntrackedFiles or submodule setting cannot hide a change.
+        if git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'):
             print('This checkout has local changes: a native pass is neither reused nor recorded.')
             return None
-        return dict(commit=git('rev-parse', 'HEAD'),
+        return dict(tree=git('rev-parse', 'HEAD^{tree}'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
                     toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
@@ -438,7 +442,7 @@ def save_record(record):
         partial.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
         os.replace(partial, RECORD)
     except OSError as error:
-        print(f'Warning: the pass was not recorded ({error}); a kit of this commit runs the whole suite.',
+        print(f'Warning: the pass was not recorded ({error}); a kit of this tree runs the whole suite.',
               file=sys.stderr)
         try:
             partial.unlink(missing_ok=True)
@@ -478,7 +482,7 @@ def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False):
 def main(argv=None, fresh_package=False, reuse=False):
     """fresh_package: only sdk.py kit, whose package it has just built from this checkout, passes it. It skips
     the independent rebuild (sdk.py build recompiled and compared the package). reuse (kit --reuse-check): when
-    the native suite passed on this clean commit with the same stock files, Blackfin tools and --host-cxx, run only the
+    the native suite passed on this clean tree with the same stock files, Blackfin tools and --host-cxx, run only the
     package tests (docs/build.md#release-verification)."""
     parser = argparse.ArgumentParser(description=__doc__)
     for name in (*FIXTURES, 'toolchain'):
@@ -517,15 +521,15 @@ def main(argv=None, fresh_package=False, reuse=False):
         record = suite_record(args) if native else None
         reused = reuse and passed_before(record)
         if reuse and not reused:
-            print(('No passing native check on this commit with these stock files, tools and --host-cxx '
+            print(('No passing native check of this tree with these stock files, tools and --host-cxx '
                    f'({RECORD})' if record else 'No native pass can be reused (above)') +
                   ': running the whole suite.')
         if reused:
-            print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
+            print(f'The native suite passed on tree {record["tree"][:12]} with these stock files and tools '
                   f'({RECORD}): checking only the package.')
             run('Package checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--require-all',
                                    '--pattern', PACKAGE_TESTS, *(['--fail-fast'] if args.fail_fast else [])])
-            print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
+            print('\nPASS: package checked; this tree\'s native suite passed earlier with the same inputs.')
             print('Host checks only: device timing, behavior and recovery are not covered.')
             return 0
         if native:  # only a passing run on a clean checkout records; any other leaves no earlier pass standing
@@ -545,7 +549,7 @@ def main(argv=None, fresh_package=False, reuse=False):
                               *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else [])])
         if record and suite_record(args) != record:
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
-        elif record:  # a later kit export of this commit reuses it
+        elif record:  # a later kit export of this tree reuses it
             save_record(record)
         print('\nPASS: ' + ('fresh package; all fixture tests required.' if args.fresh_package else
                            'native package verified; all fixture tests required.' if native else

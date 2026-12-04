@@ -67,7 +67,7 @@ def main(argv=None):
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--reuse-check', action='store_true',
-                        help="reuse this commit's passing native check with the same stock files, tools and --host-cxx "
+                        help="reuse this tree's passing native check with the same stock files, tools and --host-cxx "
                              '(sdk.py kit --reuse-check)')
     parser.add_argument('--fail-fast', action='store_true',
                         help='stop the release checks at the first failing test module (sdk.py kit --fail-fast)')

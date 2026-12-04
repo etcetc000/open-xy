@@ -253,9 +253,20 @@ need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
 
-A passing run on a clean checkout records its commit, the stock files, the
-Blackfin toolchain and compiler and the `--host-cxx` name in
-`local/checks/native-suite.json`, keeping only the latest pass. A kit's own
+A passing run on a clean checkout records what it ran with in
+`local/checks/native-suite.json`, keeping only the latest pass:
+
+- the checked-out tree (`git rev-parse HEAD^{tree}`), not the commit, so a
+  merge commit of the same files counts;
+- the SHA-256 of the stock OS and of the stock content's factory catalog;
+- a digest of every file under the Blackfin toolchain and under the compiler;
+- the `--host-cxx` name.
+
+Clean means `git status` lists nothing: no edits, staged or not, and no
+untracked files outside `.gitignore`. A run on any other checkout neither
+reuses nor records. The record never vouches for a package: only
+`tests/test_native_package.py` reads it, and a reused run runs that again on
+the package in hand. A kit's own
 passing check counts too; any other run of the whole native suite removes the
 record, while a reused run leaves it. `sdk.py kit` (and so `sdk.py release`) checks the package
 it has just built without `sdk.py verify`: `sdk.py build` already recompiles
@@ -265,6 +276,31 @@ runs only the package's own tests (`tests/test_native_package.py`). The record
 covers nothing else on the host, such as the host C++ compiler's files, CCES, Node,
 Clang or Python packages: pass `--reuse-check` only when none of those changed
 since the check.
+
+### Rerunning a release after a fix
+
+A release that fails is fixed on a branch, and the fix lands through a GitHub
+merge commit. That commit is new, but when the branch was already up to date
+with `staging` its tree is the branch's tree, so the branch's passing check
+counts for it:
+
+1. Bring the fix branch up to date with `staging` (merge or rebase
+   `origin/staging` into it) and push it. Any later change to `staging` before
+   the merge changes the merged tree, and the release then runs the whole suite.
+2. In the checkout the release runs from (the record is that checkout's own
+   `local/checks`), check out the fix branch with no local edits and run
+   `python sdk.py kit` with the same `--stock-os`, `--stock-content`,
+   `--toolchain`, `--compiler` and `--host-cxx` the release will use, or
+   `python sdk.py check --native-package <package>` with those inputs. It must
+   pass in full.
+3. Merge the PR into `staging`.
+4. Back on `staging`, pulled to the merge, run
+   `python sdk.py release --reuse-check` with the same inputs. If the tree,
+   stock files or tools differ, it says so and runs the whole suite.
+
+The branch's check compared the SDK units against the tree it started from
+(`tests/test_stock_l1_loads.py`); on `staging` after the merge that base is
+the merge itself, so the branch's run is the stricter of the two.
 
 `--fail-fast` on `sdk.py check`, `sdk.py kit` or `sdk.py release` stops the
 Python checks at the first failing test module and ends the modules still
