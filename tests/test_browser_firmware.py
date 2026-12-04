@@ -41,7 +41,8 @@ class BrowserFirmware(unittest.TestCase):
         self.assertEqual(release.selection_services(kit, result), set())
         result['extensions'] = ['drumline_page']
         self.assertEqual(release.selection_services(kit, result),
-                         {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
+                         {'extensions', 'control_keys', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks',
+                          'drumline'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
     def test_a_sample_studio_extension_adds_its_services(self):
