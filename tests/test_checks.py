@@ -246,8 +246,18 @@ class KitCheckTests(unittest.TestCase):
 
 
 def running(pid):
-    """Whether a process runs (POSIX). An ended one waiting to be reaped (a zombie, where PID 1 reaps nothing) does
+    """Whether a process runs. On POSIX an ended one waiting to be reaped (a zombie, where PID 1 reaps nothing) does
     not."""
+    if os.name == 'nt':  # os.kill would end it
+        import ctypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:  # access denied: a process has the number, perhaps not ours: not proof that it ended
+            return ctypes.get_last_error() == 5
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            kernel.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

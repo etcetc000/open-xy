@@ -41,20 +41,6 @@ for letter in 'abcd':
                                           '        open(os.environ["OPXY_CHECKS_ORDER"], "a").write(__name__ + "\\n")\n')
 
 
-def alive(pid):
-    if os.name != 'nt':
-        return test_checks.running(pid)
-    import ctypes  # os.kill would end it on Windows
-    kernel = ctypes.windll.kernel32
-    handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
-    if not handle:
-        return False
-    try:
-        return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
-    finally:
-        kernel.CloseHandle(handle)
-
-
 def write(folder, names):
     for name in names:
         (Path(folder) / name).write_text(MODULES[name], encoding='utf-8')
@@ -107,7 +93,7 @@ class FailFastTests(unittest.TestCase):
             self.assertNotIn('=== test_a_hang.py ===', out)
             pid = int(child.read_text())
             for _ in range(100):
-                if not alive(pid):
+                if not test_checks.running(pid):
                     break
                 time.sleep(0.1)
             else:

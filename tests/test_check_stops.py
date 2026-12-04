@@ -17,11 +17,9 @@ class SuiteStopTests(unittest.TestCase):
     MODULES = test_checks.ParallelSuiteTests.MODULES
     suite = test_checks.ParallelSuiteTests.suite
 
-    @unittest.skipIf(os.name == 'nt', 'POSIX signals')
     def test_a_killed_suite_leaves_nothing_running(self):
-        # However the suite ends (here SIGKILL, as a hang guard or a cancelled CI job ends it), a module's process
-        # still running ends itself and what it started.
-        import signal
+        # However the suite ends (here SIGKILL, or TerminateProcess on Windows, as a hang guard or a cancelled CI job
+        # ends it), a module's process still running ends itself and what it started.
         import subprocess
         import sys
         with tempfile.TemporaryDirectory() as temp:
@@ -40,7 +38,8 @@ class SuiteStopTests(unittest.TestCase):
             else:
                 self.fail('the running test did not start its program')
             pid = int(child.read_text())
-            suite.send_signal(signal.SIGKILL)
+            self.assertTrue(running(pid))
+            suite.kill()  # SIGKILL; TerminateProcess on Windows: the suite gets no chance to clean up
             suite.wait()
             for _ in range(100):
                 if not running(pid):
@@ -58,15 +57,15 @@ class SuiteStopTests(unittest.TestCase):
             self.assertLess(time.monotonic() - began, 90)
             self.assertFalse(ok)
             self.assertIn('test_hang.py: still running when the suite stopped after 20s', out)
-            if os.name != 'nt':  # the hung test's own program was ended with its process
-                self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
-                pid = int(child.read_text())
-                for _ in range(50):
-                    if not running(pid):
-                        break
-                    time.sleep(0.1)
-                else:
-                    self.fail(f'process {pid} started by the hung test still runs')
+            # The hung test's own program was ended with its process.
+            self.assertTrue(child.exists(), 'the hung test did not start its program within the timeout')
+            pid = int(child.read_text())
+            for _ in range(50):
+                if not running(pid):
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail(f'process {pid} started by the hung test still runs')
 
     def test_a_process_that_never_exits_fails_its_module(self):
         (ok, _run, _skipped), out = self.suite('test_never_exits.py', timeout=10)
