@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -115,7 +115,12 @@ MACHINE_TITLE_SDK = (1, 32)
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
-SDK_VERSION = (1, 36)
+# 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
+# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). 1.37 is left to an open draft
+# that claims it. Players that declare none build as before.
+# 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
+# Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
+SDK_VERSION = (1, 39)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -597,6 +602,18 @@ def reads_track_instrument(root):
                if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
 
 
+# A player's running(const State&) (opxy/player.hpp, lifecycle), outside comments.
+RUNNING = re.compile(r'\bbool\s+running\s*\(\s*const\s+State\s*&')
+
+
+def defines_running(root):
+    """Whether a machine's own C++, its tests and tools aside, defines running(const State&), which
+    the SDK asks only of a player declaring resources.lifecycle."""
+    return any(RUNNING.search(COMMENTS.sub(' ', path.read_text(encoding='utf-8', errors='replace')))
+               for path in tree(root)
+               if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
+
+
 # The device identity's reader by name: code that declares it itself, without the header.
 DEVICE_IDENTITY_READER = re.compile(r'\bopxy_device_identity\b')
 
@@ -667,6 +684,15 @@ def machine_at(root, identity=None):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):
         require_sdk(version, SDK_1_25, 'Drum value editing across models (modelEdit)')
+    # A player's lifecycle options (SDK 1.38): the declarations themselves, even as 0.
+    if kind == 'player' and any(k in definition['resources'] for k in PLAYER_LIFECYCLE_OPTIONS):
+        require_sdk(version, PLAYER_LIFECYCLE_SDK, "A note player's lifecycle (controlUpdates, lifecycle, saveShift)")
+    # running() keeps a player stepping only with lifecycle: without it the SDK would never ask.
+    require(kind != 'player' or definition['resources'].get('lifecycle', 0) == 1 or not defines_running(root),
+            'A note player defining running(const State&) declares resources.lifecycle (SDK %d.%d)' % PLAYER_LIFECYCLE_SDK)
+    # A player's Shift buttons (SDK 1.39): the declaration itself.
+    if kind == 'player' and 'shiftButtons' in definition['resources']:
+        require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
     # The declaration itself, even as 0, needs 1.31.
     if 'trackInstrument' in definition['resources']:
         require_sdk(version, TRACK_INSTRUMENT_SDK, "A note player's track instrument (trackInstrument)")

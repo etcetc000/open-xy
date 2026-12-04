@@ -38,6 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
+| Player lifecycle | none; two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for the player menu, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
@@ -446,7 +447,7 @@ no file I/O; the GUI presenter uses the stock SVG loader. These controls and the
 only for a collection with a `monitor_input` action owner.
 
 The eight hooks replace the controller-update call at `0x8c0baaf0`, queued key
-dispatch at `0x8c0b6184`, normalized live onset/release at `0x8d594376` and
+dispatch at `0x8c0b6184` (a site shared with [players' Shift buttons](#players-shift-buttons)), normalized live onset/release at `0x8d594376` and
 `0x8d59420a`, accepted-note bookkeeping at `0x8d595844`, recorder tick at
 `0x8d59819c`, Stop cleanup at `0x8d597db8`, and the host stack's start at
 `0x8c073c34` ([USB host drivers](#usb-host-drivers)).
@@ -2672,9 +2673,9 @@ C++ it calls, which at a frame's first slot publishes each instrument track's
 kind of instrument (`Controls.instrument`) into eight bytes of the service,
 then runs the compositor's step (`sdk_screen_next`) as without it. The
 declaring player's own units compile with `OPXY_PLAYER_INSTRUMENT`; their
-`player_controls` calls reach `sdk_instrument_controls`, which takes the
-112-byte `Controls` from `players.cpp` (by its symbol, returned in memory the
-caller provides) and appends the track's published kind. `players.cpp` and
+`player_controls` calls reach `sdk_instrument_controls`, which has
+`players.cpp` copy its 112-byte `Controls` into its own (`player_base_controls`)
+and appends the track's published kind. `players.cpp` and
 every other player compile as in a build without the service. The kinds come
 from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 8d587708`, `R0 = [P1 + 0x18]`: the engine word of the current pattern's track
@@ -2688,6 +2689,157 @@ service has none. `8d587708` indexes the project at `[0x840a0524]` by track
 stock calls it too; note callbacks read only the published byte, and any other
 track reads 0. The getter's and the predicate's instructions are checked
 against the authenticated stock image by `tests/test_players.py`.
+
+### Players: lifecycle
+
+The lifecycle options (SDK 1.38: `controlUpdates`, `lifecycle`, `saveShift`) add
+no hook site. Only a build with a player declaring one links the
+`player_lifecycle` service (`player_lifecycle.cpp`, `player_lifecycle_hooks.s`);
+any other build applies the factory hook (`8d57ee6c`) and Maestro's turn hook
+(`8c084d18`) as before. With the service those hooks enter
+`sdk_life_player_build` and `sdk_life_player_turn` in place of
+`extensions_player_build` and `extensions_player_turn` (the records' `symbols`;
+the `players` service lists the three options among its users, so a shared
+record's services keep the same users): the same handlers but for the C++ they
+call, which calls `sdk_player_build` and `sdk_player_turn` as before. The
+declaring player's own unit compiles with `OPXY_PLAYER_CONTROL_UPDATES`,
+`OPXY_PLAYER_LIFECYCLE` or `OPXY_PLAYER_SAVE_SHIFT` (the shift row's length);
+everything they add to `player_object.cpp.in` is inside those conditions, so a
+player declaring none preprocesses to its unit without them. `players.cpp` and
+every other unit compile as in a build without the service.
+
+The service keeps 112 bytes of words at `+0x1080` of the track's 64 KiB slot
+(108 before SDK 1.39 appended the Shift button counts a drain read), after the
+input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
+`shift_presses`), and from `+0x1100` one copy of `State` and the input (2120
+bytes, at a 2128-byte stride) per owned type 6..31, the last of which ends at
+`+0xe918` (`+0xe920` by stride). Stock objects end below `+0x480`, and the factory
+constructs only that object in the slot.
+
+- **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
+  `+0x2c` first on every call and starts, steps and stops the player's clock on
+  its answer; `8d57f23e` calls it for each track holding a player from the
+  sequencer's tick (`8d5980e0`) whenever the tick's elapsed count is positive,
+  and for the selected track separately (`8d5985bc`); neither is gated on the transport's play flags
+  (`+0x305d`, `+0x305e` of the sequencer); the clock itself returns before
+  stepping only when the byte at `86bd0094` is set and both flags are clear.
+  Maestro's own `+0x2c` (`8d57d464`) answers whether it holds a chord record.
+  The table's entry 11 is that stock method for a player declaring neither
+  `controlUpdates` nor `lifecycle`, and the adapter's `active` otherwise. It
+  answers Maestro's method, or with `lifecycle` also `running`, except while the
+  quiet word is set. With `controlUpdates`, when both answers are false (stock
+  will not step the player, and with no record an update can release nothing)
+  it drains `update` when the words it read last (copied after every drain)
+  differ from the controls, or no drain has read them since the build, with no
+  role test: stock creates the thread that runs the tick (`8d598040`, loop
+  `8c0babcc`) only where `stock_gui_role` is set (`8c0b68ec`), so every ask
+  comes from the GUI processor; a stepped player drains only in its step
+  wrapper, right before stock's step, as without the option.
+- **Clock start on a press.** When `+0x2c` turns true with the clock's started
+  byte (`+0x08`) clear, `8d57e9fc` takes its start path (`8d57ec98..8d57ecd2`):
+  start = the current tick (`86bd006c`) with the transport stopped, 0 while
+  playing. When it turns false, `8d57e936` zeroes the start and calls `+0x20`
+  (Maestro's empty `8d57d408`), then clears the byte. A `running` player keeps
+  `+0x2c` true, so with `lifecycle` a taken press finding no record clears the
+  byte itself (also for a press whose plan sounds nothing), and the next call
+  takes the start path as for a stock press; skipping `8d57e936` loses nothing,
+  since the start path rewrites the start. Starting playback (`8d5921e4` ->
+  `8d5aaa38`) zeroes the tick counter at `86bd006c` (`8d5aaa4e..aa52`) and calls
+  `8d57ee34`, which runs `8d57e936` on the player objects, so a clock that kept
+  running from a stopped transport steps on the song's grid, as a stock
+  player's does.
+  Stock's track update `8d57f004` calls all-notes-off and reset while `+0x2c` is
+  true to switch a player off; reset and all-notes-off set the quiet word and
+  clear every record, so it calls them once.
+- **All-notes-off.** Maestro's all-notes-off (`8d57d414`) silences the track and
+  keeps its records; with `lifecycle` the adapter then calls Maestro's reset
+  (`8d57d9a2`), which clears them, before clearing `State`.
+- **Kept copies.** Switching a track's player through the menu (`8c0af2a4`)
+  stores the type (`8d5861f0`), calls `8d57f114(track, type, 1)`, which removes
+  the old player through `8d57ed9a` (all-notes-off, then reset, then the
+  object's pointer cleared) and builds the new one through the factory with the
+  flag set, then stores the catalog's eight `default_params` through the
+  parameter setter `8d586474` (each `<< 16`). The service's build entry clears the
+  track's kept types on a build without the flag (a project or pattern load, a
+  lazy build), lets `sdk_player_build` build, sets the quiet and seen words to 0
+  for an owned type, and with the flag restores the copy reset or all-notes-off
+  kept for that type on that track this boot (a bit per type in 16 words of the
+  service). The copies are the player's own: the adapter keeps them only for a
+  player declaring `lifecycle`.
+- **Shift row in words 4..7.** A `saveShift` player's routing-mode method
+  (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
+  player's does; the turn entry knows such a player by it. While Shift is held
+  it takes the selected track's turn as `players.cpp` does (index 0..3, or 4..7
+  should stock pass Shift's row so; one page, so row 0), adds its detents to
+  `shift_turns`, and for an entry of the row writes word `4 + k` through the
+  setter `8d586474` with the entry's next choice, from the word the getter
+  `8d5863d8` returns. The setter stores the live parameter and the pattern's, as
+  for a paged player's second page; the catalog entry's `default_params` 4..7
+  are the row's defaults. The player's adapter reads `shift_value[k]` from
+  `value[4 + k]`; every other turn continues to `sdk_player_turn`.
+
+### Players: Shift buttons
+
+The Shift buttons (SDK 1.39, `shiftButtons`) add no hook site. Stock's queued
+key dispatch (the call to `8c0b5d58` at `8c0b6184`, the extensions' key site
+above) becomes a site the extensions and the `player_buttons` service share:
+its record's service is `control_keys`, whose users are an extension and a
+player declaring `shiftButtons`, and its `symbols` enter
+`sdk_buttons_key_queue` (`player_buttons.cpp`) whenever the build links that
+service, else `sdk_extensions_key_queue` as before. Without either, the site is
+not patched. Both entries return the queue address the span's following load
+gave (`0x08023c78`). The buttons' entry takes an event for minus (53) or plus
+(54) when it is a press while Shift is held (`8d51f184`), key input is enabled
+(the byte at `08023c48`, which `8c0b5d58` itself tests first), the GUI's screen
+(`8400b9d0`, the mode switcher's current mode) is 8, the mode of the player
+page's controller (the seq manager, vtable `8400d320`, whose constructor
+`8c0af664` passes 8 to the controller base `8c086794`; stock's global key
+handler sets mode 8 for key 0x16), so a menu or overlay pushed over the page,
+which sets its own mode, keeps its keys (the extensions' router refuses chords
+on mode 8, so they never defer on this page), the last GUI
+frame's selected page is Maestro's (46, published by the compositor's
+substitute in `players.cpp`, `player_page_selected`) and the selected track's
+player (`8d4d6f14`, its type `8d57efb8`, its object in the player table) is an
+owned type whose record sets that button's bit (`Player::shift_buttons`, a byte
+in what was padding after `clicks`, so a record without buttons has the same
+bytes). It adds one to the button's byte in the player's input (`+0x1044`,
+`PlayerInput::shift_presses`, which `sdk_player_build` zeroes) and keeps that
+button's repeats and release from stock until the release; it tracks each
+button's press so a press it passed on keeps its repeats and release on the
+same path. A taken press whose release never reaches this site (one dispatched
+through the other caller below, or a flushed queue) leaves its route taken: the
+next event of that button, pressed or not, is then neither counted nor given to
+stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
+router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
+`8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
+`kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
+recognises by address.
+
+In `8c0b5d58` a press with Shift held goes to the top controller's shifted key
+handler (`8c0b5b80`: its method `+0x10`, else the global shifted handler
+`8c092304`), then to the held-key list (`8d5b8100`); a release leaves the list
+(`8d5b8030`) and goes to `8c0b5bbc`. A taken press and its release skip all of
+these together. What the player page's controller does with Shift + 53 or 54
+was not traced. `8c0b5d58` has one other caller, `8c0b6394`, which the hook does
+not see; minus and plus reaching stock that way is not excluded by this reading
+(the extensions' chords make the same assumption). With an extension's chord
+modifier held (Record, or Metronome with a checkpoint), a taken Shift + button
+never reaches the router, so the router replays the modifier's press to stock
+as a tap at its release rather than at once.
+
+The declaring player's own units compile with `OPXY_PLAYER_BUTTONS`: its
+`player_controls` calls (the adapter's `OPXY_PLAYER_CONTROLS`) reach
+`controls_with_presses` (`players.hpp`), which has `players.cpp`
+(`player_base_controls`, a copy of `player_controls`' result) or, with
+`trackInstrument`, the track instrument (`sdk_instrument_controls_into`) write
+the controls before the new member into its own `Controls`, then appends the
+four bytes from the input. `player_controls` itself, which every other player
+calls, is unchanged. The
+service finds the selected track's player with `players.cpp`'s lookup
+(`player_owned`). With `controlUpdates` the drain also compares and copies
+those bytes (`PlayerLife::shift_presses`, `+0x10ec`). `players.cpp` now zeroes
+the four bytes when it builds a player and exports the published page; every
+player's own unit without the declaration compiles to the same object as before.
 
 ## Effect pages and shift rows
 

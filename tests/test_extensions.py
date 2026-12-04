@@ -262,7 +262,9 @@ class Extensions(unittest.TestCase):
         monitor = Extension('monitor', PROBE, (), ('monitor_input',), {})
         machines = native.Collection([fixture('probesynth')], [monitor])
         services = native.active_services(config(), native.service_users(machines))
-        self.assertEqual(services, {'extensions', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu', 'motion_runtime'})
+        # control_keys: the queued key site the extensions share with players' Shift buttons (SDK 1.39).
+        self.assertEqual(services, {'extensions', 'control_keys', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu',
+                                    'motion_runtime'})
         steps = {step for _, _, step in native.plan(machines)}
         self.assertIn('input_monitor_audio', steps)
         self.assertIn('input_monitor_ui', steps)

@@ -19,12 +19,12 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
 from .contributors import validate_source_boundary
-from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
+from .definitions import device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
 from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
@@ -378,6 +378,11 @@ MASTER_SHARED_DEFINE = '-DOPXY_MASTER_SHARED=1'
 # or SDK 1.25 to 1.30, alone: its Controls.instrument (opxy/player.hpp), which the track_instrument service's
 # unit gives it (track_instrument.cpp). No SDK unit, and no other machine's, compiles with it.
 PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
+# Defined for the own units of a note player declaring resources.shiftButtons (SDK 1.39):
+# its Controls.shift_presses (opxy/player.hpp), which players.hpp appends to its controls;
+# the player_buttons service counts them (player_buttons.cpp). No SDK unit, and no other
+# machine's, compiles with it.
+PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
@@ -393,11 +398,30 @@ HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
 
 
+# Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
+# adapters.player_lifecycle): player_object.cpp.in's code for it. saveShift's is the shift
+# row's length (1..4). No SDK unit, and no other machine's, compiles with them.
+PLAYER_LIFECYCLE_DEFINES = {'controlUpdates': '-DOPXY_PLAYER_CONTROL_UPDATES=1',
+                            'lifecycle': '-DOPXY_PLAYER_LIFECYCLE=1', 'saveShift': '-DOPXY_PLAYER_SAVE_SHIFT=%d'}
+
+
+def controls_defines(m):
+    """The defines that shape a note player's Controls (opxy/player.hpp), for every unit that
+    compiles its code (its own units, its preview and its page check): Controls.instrument
+    for a player reading its track instrument (adapters.player_instrument: one declaring
+    resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
+    shiftButtons (adapters.player_buttons, SDK 1.39); none otherwise."""
+    return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
+            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()))
+
+
 def own_unit_defines(m):
     """The defines machine `m`'s own units compile with, whatever else its build holds: a
-    player that reads its track instrument (adapters.player_instrument: one declaring
-    resources.trackInstrument, or SDK 1.25 to 1.30), Controls.instrument; none otherwise."""
-    return (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
+    player's Controls defines (controls_defines); a player's lifecycle options
+    (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
+    lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
+                      else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
+    return controls_defines(m) + lifecycle
 
 
 def compile_machine_cxx(gcc, tools, m, source, obj, offered):
@@ -617,7 +641,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
-             'track_instrument', 'track_instrument_hooks',
+             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -661,6 +685,12 @@ UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
 # A note player's track instrument (SDK 1.31, track_instrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('track_instrument', 'track_instrument_hooks'), 'track_instrument'))
+# A note player's lifecycle (SDK 1.38, player_lifecycle.cpp): the factory's and the turn's entries
+# and the kept copies, only with a player declaring controlUpdates, lifecycle or saveShift.
+UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'), 'player_lifecycle'))
+# A note player's Shift buttons (SDK 1.39, player_buttons.cpp): the queued key dispatch's entry,
+# only with a player declaring shiftButtons.
+UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -730,7 +760,8 @@ def service_users(machines):
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
     or ampEnvelope, and 'ampEnvelope' one declaring ampEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
-    deviceIdentity; 'trackInstrument': a note player declaring it;
+    deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
+    'saveShift', 'shiftButtons': a note player declaring them;
     'romFloat': a machine of any kind declaring romFloat),
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none), the capabilities they declare ('master_filter',
@@ -758,6 +789,8 @@ def service_users(machines):
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
+            [k for m in machines for k in player_lifecycle(m)] +
+            ['shiftButtons' for m in machines if player_buttons(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +
@@ -925,6 +958,11 @@ def service_fallbacks(services, shared=False):
         # (device_identity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
+    if 'player_buttons' in services:
+        # The queued key dispatch's next step after a player's Shift buttons (player_buttons.cpp):
+        # the extensions' router when the build links it; kit_absent tells it to call stock's
+        # own dispatcher instead.
+        fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
@@ -1496,15 +1534,17 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
-    a native build with it on compiles them ({object name: bytes}), and every served machine's plan and table
-    verdicts, from the package's own link and, for a machine the package does not link, from a link of that
-    machine alone. Returns (objects, {'plans', 'left', 'verdicts'})."""
+    a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
+    and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
+    that machine alone. With `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on
+    compiles in their place, under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {}
+    otherwise. Returns (objects, {'plans', 'left', 'verdicts'}, wide objects)."""
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
-    services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
+    services = (active_services(profile, service_users(machines)) - {l2_loader.WIDE_SERVICE}) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
                              shared_headers(machines), services, version,
                              unit_sources(machines, profile))
@@ -1534,7 +1574,17 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
-    return objects, dict(plans=plans, left=left, verdicts=verdicts)
+    wide_objects = {}
+    if wide:
+        # After every link above, which read the scratch folder's units: the wide unit is built where they were.
+        source = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services | {l2_loader.WIDE_SERVICE}, version, unit_sources(machines, profile))
+        obj = directory / 'sdk' / 'l2_loader.o'
+        build_sdk_unit(gcc, tools, source(obj.parent, 'l2_loader'), obj)
+        obj.write_bytes(normalize_object(read(obj)))
+        wide_objects['sdk/l2_loader.o'] = read(obj)
+        require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
+    return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
 
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the

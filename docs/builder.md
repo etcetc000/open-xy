@@ -354,7 +354,11 @@ beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
 behind. With `--deploy`, `--dry-run` does everything except publish; without
 `--deploy` it stops after the kit. `--toolchain` and `--compiler` name the
-pinned tools when they are not in `local/toolchain`.
+pinned tools when they are not in `local/toolchain`. With `--reuse-check`, when
+the native check (`sdk.py check --native-package`, or a kit's own) last passed on this clean tree with the same
+stock files, Blackfin tools and `--host-cxx`, the kit runs only the package's own tests
+instead of the whole fixture suite; see
+[release verification](build.md#release-verification) for what you vouch for.
 `--out` must be a new folder outside every checkout; the kit and the site are
 written inside it.
 
@@ -421,6 +425,21 @@ by what each needs:
   (`fast_helpers`) chooses which source two units every build links compile
   from: the kit holds both values' objects (`unitSources`) and links the chosen
   one under the same names, in the same place.
+  A switch whose units change at 1 (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
+  works the same way: a kit whose collection declares the switch holds the units
+  a build with it on compiles (`switchUnits`) and links them at 1 in place of its
+  own of the same names. It is kept apart from `unitSources` because a switch does
+  not fit that mechanism: `unitSources` is for a capability with no image edits
+  whose units are plain SDK units every build links, it carries both values'
+  objects, and the export's GNU ld check and recovery try each value alone. A
+  switch has edits (recovery reads it from them), its units are a service's that
+  link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
+  holds its 0 objects, and its links at 1 hold the loader's records, which the GNU
+  ld check does not link as extra setting rows. The per-service alternates (`requiresService`,
+  `unlessService`) do not fit either: they choose between two objects of
+  different names by whether a service is linked, for a fixed set of input
+  overlay units. A new alternate-object need should use one of these three, not
+  add a fourth.
 - **machine code**: a capability marked `"adapters": true` in the registry
   (`idle`, [deprecated](cpu-capabilities.md#idle)) changes the code generated
   for every machine. A kit's objects serve every selection, so `sdk.py kit`
@@ -431,7 +450,7 @@ by what each needs:
   a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
   audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
   build`'s byte for byte, profiling on or off
-  (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
+  (`tests/test_browser_kit_export_hot_code.py`). It needs the collection's hot-code
   plan: a kit exported from a collection that names one carries it (`hotCode`);
   a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
   selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
@@ -473,11 +492,17 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- checked machine selections fit with extensions off. The check compares each optional
-  extension choice against GNU ld, including symbols and BSS for choices that fit,
-  and capacity rejection for choices that exceed the selected memory layout.
+- checked machine selections fit with extensions off. The check compares links
+  against GNU ld, including symbols and BSS for choices that fit, and capacity
+  rejection for choices that exceed the selected memory layout, in both memory
+  layouts. The linked machines are linked with every extension choice. Every
+  other selection is linked with no extension, each extension alone and each
+  largest choice.
   A unit capability's other value is checked with its extension alone and with
-  the largest extension choice that holds it;
+  the largest extension choice that holds it. Links run one per CPU at once (by
+  default at most 16) and firmware checks in at most 8 workers, since each holds
+  the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
+  firmware workers up to 8;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

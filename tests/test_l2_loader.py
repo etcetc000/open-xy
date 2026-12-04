@@ -183,6 +183,48 @@ class Records(unittest.TestCase):
         run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(run.returncode, 0, run.stderr[-2000:])
         self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+        # With l2_wide the records name both ranges, in both builders (core.mjs l2RecordsData's `wide`).
+        js = js.replace('l2RecordsData([blob], 0x8d0c0000)', 'l2RecordsData([blob], 0x8d0c0000, true)')
+        run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000, True).hex())
+        self.assertNotEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_builders_limits_are_the_tooling_s(self):
+        # builder/core.mjs L2: its arena, second range and table limits are tooling/l2_loader.py's and l2_hot's.
+        script = ("import {L2} from './builder/core.mjs';\n"
+                  "process.stdout.write(JSON.stringify([L2.arenaStart, L2.arenaEnd, L2.wideStart, L2.wideEnd, "
+                  "L2.tableCap, L2.tableLimit]));")
+        out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(json.loads(out.stdout), [l2_loader.ARENA_START, l2_loader.ARENA_END, l2_loader.WIDE_START,
+                                                  l2_loader.WIDE_END, l2_loader.TABLE_CAP, l2_hot.TABLE_LIMIT])
+        self.assertEqual(l2_loader.WIDE_END - l2_loader.WIDE_START, l2_loader.BLOB_LIMIT)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_table_limit_with_wide_is_the_same_in_both_builders(self):
+        # With l2_wide, linkKit finalizes with L2's own second range and table limit: a table of exactly
+        # l2_hot.TABLE_LIMIT bytes is copied and one 4 bytes larger stays in DDR, in both builders, with the same records.
+        js = FAKE_JS.replace('link, 0x08034c00 - 0x08025000)', 'link, L2.wideEnd - L2.wideStart, L2.tableLimit)')
+        js = js.replace('import {l2Finalize, l2RecordsData}', 'import {L2, l2Finalize, l2RecordsData}')
+        js = js.replace('l2RecordsData([blob], 0x8d0c0000)', 'l2RecordsData([blob], 0x8d0c0000, true)')
+        self.assertNotEqual(js, FAKE_JS)
+        for size, copied in ((l2_hot.TABLE_LIMIT, True), (l2_hot.TABLE_LIMIT + 4, False)):
+            with self.subTest(size=size):
+                big = copy.deepcopy(FAKE)
+                big['plan']['tables'] = [['m.o', '.rodata.t', 0, size, 'tab']]
+                big['sections'][3] = ['m.o', '.rodata.t', 0x8d002004, size]
+                blobs, left = l2_loader.finalize_all({'m': big['plan']}, [], big['verdicts'], FakeLink(big), ['m'], True)
+                self.assertEqual((len(blobs), left), (1, []))
+                blob = blobs[0]
+                self.assertEqual(bool(blob['tables']), copied)
+                data = json.dumps({**big, 'halves': {str(k): v for k, v in big['halves'].items()},
+                                   'words': {str(k): v for k, v in big['words'].items()}})
+                run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True,
+                                     text=True)
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000, True).hex())
 
     def test_map(self):
         found = l2_loader.input_sections(MAP)
@@ -537,7 +579,7 @@ class Loader(unittest.TestCase):
                            str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                # About 35 s on the release host.
+                # A few seconds: the fixture keeps its memory in flat arrays.
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue(result.stdout.startswith('ok'), result.stdout)
