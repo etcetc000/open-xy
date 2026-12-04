@@ -20,9 +20,10 @@ FIXTURES = {
     'stock_content': ('OPXY_TEST_STOCK_CONTENT', 'op1_factory.json'),
     'native_package': ('OPXY_TEST_NATIVE_PACKAGE', 'analysis/module.elf'),
 }
-# The inputs of the last native suite that passed on a clean checkout. The suite tests the checked-out tree, the
-# stock files and the tools. Only PACKAGE_TESTS read the package (OPXY_TEST_NATIVE_PACKAGE), and a reused pass runs
-# them again on the package in hand, so a record never vouches for a package (test_checks PackageTests).
+# The inputs of the last native suite that passed on a clean checkout. The suite tests the checked-out tree (and
+# the base it is compared with), the stock files and the tools. Only PACKAGE_TESTS read the package
+# (OPXY_TEST_NATIVE_PACKAGE), and a reused pass runs them again on the package in hand, so a record never vouches
+# for a package (test_checks PackageTests).
 RECORD = ROOT / 'local/checks/native-suite.json'
 PACKAGE_TESTS = 'test_native_package.py'
 # Each module's last duration and whether it failed, per kind of run (public or native): the parallel suite starts
@@ -409,21 +410,51 @@ def folder_fingerprint(folder):
     return digest.hexdigest()
 
 
+# The base the history-dependent tests compare against: test_stock_l1_loads.base_tree (also used by test_hot_code)
+# builds the merge base of HEAD and this ref, as this checkout last fetched it.
+BASE_REF = 'origin/staging'
+# The only git-ignored paths a clean checkout may hold (docs/build.md#release-verification): root folders no test
+# reads, and Python's bytecode caches outside extensions/ (an extension's folder is read whole, ignored files too).
+IGNORED_FOLDERS = ('local/', 'node_modules/', 'build/', 'dist/')
+
+
+def unclean(git):
+    """Why this checkout is not exactly HEAD's tree, or None. Only the repository's own .gitignore files count:
+    .git/info/exclude and core.excludesFile are local, so a file they hide is still a difference."""
+    if git('status', '--porcelain', '--untracked-files=all', '--ignore-submodules=none'):
+        return 'it has local changes'
+    flagged = [line for line in git('ls-files', '-v').splitlines() if not line.startswith('H ')]
+    if flagged:  # S skip-worktree (and every file a sparse checkout leaves out), lowercase assume-unchanged
+        return f'git is told to overlook {len(flagged)} tracked files (skip-worktree, assume-unchanged or unmerged)'
+    if git('config', '--get', '--bool', 'core.sparseCheckout', check=False) == 'true':
+        return 'it is a sparse checkout'
+    if git('ls-files', '--others', '--exclude-per-directory=.gitignore'):
+        return 'it has untracked files (hidden by a local exclude)'
+    ignored = [path for path in git('ls-files', '--others', '--ignored', '--exclude-per-directory=.gitignore',
+                                    '--directory').splitlines()
+               if path not in IGNORED_FOLDERS and not (path.endswith('__pycache__/') and
+                                                       not path.startswith('extensions/'))]
+    if ignored:
+        return 'it holds ignored files the tests may read: ' + ', '.join(ignored[:5])
+    return None
+
+
 def suite_record(options):
-    """The tree, stock files, Blackfin tools and --host-cxx a native suite ran with, or None when the checkout has
-    local changes or untracked files that are not ignored, or an input cannot be read. The tree (HEAD^{tree}), not
-    the commit: merging a branch already up to date with its base makes a new commit of the same tree, and the
-    branch's pass counts for it (docs/build.md#release-verification). Host tools are not recorded: reusing a pass
-    is the maintainer's call (sdk.py kit --reuse-check)."""
-    def git(*arguments):
+    """The tree, the tree it is compared against (BASE_REF), stock files, Blackfin tools and --host-cxx a native
+    suite ran with, or None when the checkout is not exactly HEAD's tree (unclean) or an input cannot be read. The
+    tree (HEAD^{tree}), not the commit: merging a branch already up to date with its base makes a new commit of the
+    same tree, and the branch's pass counts for it (docs/build.md#release-verification). Host tools are not
+    recorded: reusing a pass is the maintainer's call (sdk.py kit --reuse-check)."""
+    def git(*arguments, check=True):
         return subprocess.run(['git', *arguments], cwd=ROOT, capture_output=True, text=True, errors='replace',
-                              check=True).stdout.strip()
+                              check=check).stdout.strip()
     try:
-        # Spelled out so a local status.showUntrackedFiles or submodule setting cannot hide a change.
-        if git('status', '--porcelain', '--untracked-files=normal', '--ignore-submodules=none'):
-            print('This checkout has local changes: a native pass is neither reused nor recorded.')
+        why = unclean(git)
+        if why:
+            print(f'This checkout is not exactly its commit ({why}): a native pass is neither reused nor recorded.')
             return None
         return dict(tree=git('rev-parse', 'HEAD^{tree}'),
+                    base=git('rev-parse', git('merge-base', 'HEAD', BASE_REF) + '^{tree}'),
                     stock_os=sha(read(Path(options.stock_os))),
                     stock_content=sha(read(Path(options.stock_content) / 'op1_factory.json')),
                     toolchain=folder_fingerprint(options.toolchain), compiler=folder_fingerprint(options.compiler),
@@ -458,11 +489,19 @@ def forget_record():
 
 
 def passed_before(record):
-    """Whether the native suite last passed with exactly these inputs."""
+    """Whether the native suite last passed with exactly these inputs. The base may differ only where it is this
+    tree: after merging the branch that passed, the history-dependent tests compare the tree with itself."""
+    if record is None:
+        return False
     try:
-        return record is not None and json.loads(RECORD.read_text(encoding='utf-8')) == record
+        saved = json.loads(RECORD.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return False
+    if not isinstance(saved, dict) or saved.keys() != record.keys():
+        return False
+    if any(saved[key] != record[key] for key in record if key != 'base'):
+        return False
+    return saved['base'] == record['base'] or record['base'] == record['tree']
 
 
 def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False):
