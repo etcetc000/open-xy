@@ -2669,8 +2669,13 @@ constructs only that object in the slot.
   playing. When it turns false, `8d57e936` zeroes the start and calls `+0x20`
   (Maestro's empty `8d57d408`), then clears the byte. A `running` player keeps
   `+0x2c` true, so with `lifecycle` a taken press finding no record clears the
-  byte itself, and the next call takes the start path as for a stock press;
-  skipping `8d57e936` loses nothing, since the start path rewrites the start.
+  byte itself (also for a press whose plan sounds nothing), and the next call
+  takes the start path as for a stock press; skipping `8d57e936` loses nothing,
+  since the start path rewrites the start. Starting playback (`8d5921e4` ->
+  `8d5aaa38`) zeroes the tick counter at `86bd006c` (`8d5aaa4e..aa52`) and calls
+  `8d57ee34`, which runs `8d57e936` on the player objects, so a clock that kept
+  running from a stopped transport steps on the song's grid, as a stock
+  player's does.
   Stock's track update `8d57f004` calls all-notes-off and reset while `+0x2c` is
   true to switch a player off; reset and all-notes-off set the quiet word and
   clear every record, so it calls them once.

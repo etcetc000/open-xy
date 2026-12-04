@@ -2458,12 +2458,12 @@ does not move (a turn at the end of its range) is not a change.
   clock): `update` runs before every step, as with a held chord. It is not
   asked from a reset or an all-notes-off until the next press, so stopping
   the transport or switching the player off stops it. A taken press with no
-  chord record held restarts stock's clock, as stock's own press does (its
-  steps from the press with the transport stopped, the song's while playing),
-  so a press's tones sound when they would without `running`. Not verified:
-  whether a clock that started while the transport was stopped and kept running
-  falls back onto the song's steps when the transport starts (stock resets it
-  only if the tick counter falls below its start).
+  chord record held, even one that sounds nothing, restarts stock's clock, as
+  stock's own press does (its steps from the press with the transport stopped,
+  the song's while playing), so a press's tones sound when they would without
+  `running`. Starting the transport zeroes every player clock's start
+  (`8d57ee34`) and the tick counter, so steps follow the song, as for a stock
+  player.
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
 
