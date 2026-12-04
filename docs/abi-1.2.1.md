@@ -2643,22 +2643,34 @@ every other unit compile as in a build without the service.
 The service keeps 108 bytes of words at `+0x1080` of the track's 64 KiB slot,
 after the input (which ends at `+0x1044`), and from `+0x1100` one copy of
 `State` and the input (2116 bytes, at a 2128-byte stride) per owned type 6..31,
-which ends at `+0xe8e0`. Stock objects end below `+0x480`, and the factory
+the last of which ends at `+0xe914` (`+0xe920` by stride). Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
 
 - **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
   `+0x2c` first on every call and starts, steps and stops the player's clock on
   its answer; `8d57f23e` calls it for each track holding a player from the
-  sequencer's tick (`8d5980e0`), which is not gated on the transport's play flags
+  sequencer's tick (`8d5980e0`) whenever the tick's elapsed count is positive,
+  and for the selected track separately (`8d5985bc`); neither is gated on the transport's play flags
   (`+0x305d`, `+0x305e` of the sequencer); the clock itself returns before
   stepping only when the byte at `86bd0094` is set and both flags are clear.
   Maestro's own `+0x2c` (`8d57d464`) answers whether it holds a chord record.
   The table's entry 11 is that stock method for a player declaring neither
-  `controlUpdates` nor `lifecycle`, and the adapter's `active` otherwise: with
-  `controlUpdates` it first drains `update` when the words it read last (copied
-  after every drain) differ from the controls, or no drain has read them since
-  the build, unless the GUI role asks (`gui_role`); it then answers Maestro's
-  method, or with `lifecycle` also `running`, except while the quiet word is set.
+  `controlUpdates` nor `lifecycle`, and the adapter's `active` otherwise. It
+  answers Maestro's method, or with `lifecycle` also `running`, except while the
+  quiet word is set. With `controlUpdates`, when both answers are false (stock
+  will not step the player, and with no record an update can release nothing)
+  it drains `update` when the words it read last (copied after every drain)
+  differ from the controls, or no drain has read them since the build, unless
+  the GUI role asks (`gui_role`); a stepped player drains only in its step
+  wrapper, right before stock's step, as without the option.
+- **Clock start on a press.** When `+0x2c` turns true with the clock's started
+  byte (`+0x08`) clear, `8d57e9fc` takes its start path (`8d57ec98..8d57ecd2`):
+  start = the current tick (`86bd006c`) with the transport stopped, 0 while
+  playing. When it turns false, `8d57e936` zeroes the start and calls `+0x20`
+  (Maestro's empty `8d57d408`), then clears the byte. A `running` player keeps
+  `+0x2c` true, so with `lifecycle` a taken press finding no record clears the
+  byte itself, and the next call takes the start path as for a stock press;
+  skipping `8d57e936` loses nothing, since the start path rewrites the start.
   Stock's track update `8d57f004` calls all-notes-off and reset while `+0x2c` is
   true to switch a player off; reset and all-notes-off set the quiet word and
   clear every record, so it calls them once.

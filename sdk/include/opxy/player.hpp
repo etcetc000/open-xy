@@ -59,13 +59,16 @@ struct Plan {
 // SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
 // - controlUpdates: update() also drains at the sequencer tick after a control
 //   it reads changes (value, shift_value, shift_turns, clicks), and once after
-//   the player is built, with nothing held. No step is added.
+//   the player is built, while stock does not step it (no chord record, not
+//   running): no step is added and no tone moves. A stepped player drains
+//   before its steps, as without the option.
 // - lifecycle: all-notes-off also clears every chord record; choosing the
 //   player again from the player menu restores State (and the shift row and
 //   clicks beside it) as its reset left them; and an optional
 //     bool running(const State&);
 //   keeps stock stepping the player (update() before every step) without a
 //   chord record, except from a reset or all-notes-off until the next press.
+//   A press with no record restarts stock's clock as a stock press does.
 // - saveShift: a one-page player's shift row is its parameter words 4..7,
 //   saved with the pattern; shift_value[k] is value[4 + k].
 enum UpdateMode { Replace, Add };

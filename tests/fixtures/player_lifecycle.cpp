@@ -70,12 +70,17 @@ int main() {
     // Never from the GUI: the next sequencer ask reads it.
     fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==5);
     fake_gui=false; require(active(slot)==0 && s.updates==6);
-    // A held record keeps stock's 1; the drain still comes first.
-    holds=1; controls.clicks[0]=2; require(active(slot)==1 && s.updates==7); holds=0;
-    // A press's drain reads the controls too, and a step's.
-    controls.clicks[1]=4; require(on(slot,60,0,0,100)==1 && s.updates==8);
+    // While stock steps the player (a record held) the ask never drains: an update then could
+    // release tones off the step. step_player drains right before the step, as without the option.
+    holds=1; controls.clicks[0]=2; require(active(slot)==1 && s.updates==6);
+    step(slot); require(steps==1 && s.updates==7); holds=0;
+    require(active(slot)==0 && s.updates==7);
+    controls.clicks[0]=3; holds=1; require(active(slot)==1 && s.updates==7); holds=0;
     require(active(slot)==0 && s.updates==8);
-    controls.clicks[1]=5; step(slot); require(steps==1 && s.updates==9 && active(slot)==0 && s.updates==9);
+    // A press's drain reads the controls too, and a step's.
+    controls.clicks[1]=4; require(on(slot,60,0,0,100)==1 && s.updates==9);
+    require(active(slot)==0 && s.updates==9);
+    controls.clicks[1]=5; step(slot); require(steps==2 && s.updates==10 && active(slot)==0 && s.updates==10);
 #endif
 #if OPXY_PLAYER_SAVE_SHIFT
     // The shift row (two entries) is parameter words 4 and 5; past the row, the input's words.
@@ -92,6 +97,16 @@ int main() {
 #if OPXY_PLAYER_LIFECYCLE
     // running() keeps it stepping without a record.
     s.run=1; require(active(slot)==1);
+#if OPXY_PLAYER_CONTROL_UPDATES
+    // A running player is stepped: its drains stay before its steps, never in the ask.
+    { const u32 u=s.updates; controls.clicks[3]=7; require(active(slot)==1 && s.updates==u);
+      step(slot); require(s.updates==u+1 && active(slot)==1 && s.updates==u+1); }
+#endif
+    // Stock's clock keeps its started byte (+0x08) while +0x2c stays true. A taken press with
+    // no record clears it, so the clock restarts at the press as for a stock press; with a
+    // record held the clock is already the press's, as stock's is.
+    slot[8]=1; holds=1; require(on(slot,64,0,0,100)==1 && slot[8]==1);
+    holds=0; require(on(slot,65,0,0,100)==1 && slot[8]==0);
     // All-notes-off: stock's, then stock's reset clears the chord records; quiet until
     // the next press, and State as reset left it kept for the player menu.
     const u32 r0=resets, o0=offs;
@@ -102,6 +117,8 @@ int main() {
     require(on(slot,62,0,0,100)==1 && life->quiet==0 && active(slot)==1);
     reset(slot); require(resets==r0+2 && life->quiet==1 && kept==2 && active(slot)==0);
 #else
+    // Without lifecycle a press leaves stock's clock alone.
+    slot[8]=1; require(on(slot,64,0,0,100)==1 && slot[8]==1);
     const u32 r0=resets;
     alloff(slot); require(offs==1 && resets==r0 && kept==0);
     reset(slot); require(resets==r0+1 && kept==0);

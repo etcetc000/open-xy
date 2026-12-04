@@ -100,6 +100,14 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     opxy::platform::player_life(object)->quiet = 0;
 #endif
     if (!@NAMESPACE@::press(state(object), OPXY_PLAYER_CONTROLS(object), note, velocity, plan)) return 0;
+#if OPXY_PLAYER_LIFECYCLE
+    // A taken press with no chord record held: clear the clock's started byte (+0x08), so
+    // stock's clock (8d57e9fc) takes its own start path at its next call, as for a stock
+    // press: its steps from the press with the transport stopped, the song's while playing.
+    // Without it, a clock running() kept going would place this press's tones on its old steps.
+    if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
+        static_cast<volatile opxy::u8*>(object)[8] = 0;
+#endif
     opxy::platform::play_plan(object, note, plan);
     apply_updates(object);
     return 1;
@@ -137,18 +145,30 @@ static void all_off(void* object) {
 // +0x2c: stock's clock asks every player this once per sequencer tick, on the
 // sequencer role, and steps it only while it is true (8d57e9fc); switching the
 // player off calls all-notes-off and reset while it is (8d57f004). Maestro answers
-// whether it holds a chord record. With controlUpdates the SDK first drains
+// whether it holds a chord record. With lifecycle, running() also keeps the player
+// stepping, except from reset or all-notes-off until the next press. With
+// controlUpdates a player stock will not step (no record, not running) drains
 // update() here when the controls changed since the last drain (or none has read
-// them since the build): that adds no step, so stock's clock and every tone keep
-// their timing. With lifecycle, running() also keeps the player stepping, except
-// from reset or all-notes-off until the next press.
-static u32 active(void* object) {
-#if OPXY_PLAYER_CONTROL_UPDATES
-    if (!opxy::platform::gui_role() && unread(object, OPXY_PLAYER_CONTROLS(object))) apply_updates(object);
-#endif
-    if (opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object)) return 1;
+// them since the build): no step is added and no tone can be released, so stock's
+// clock and every tone keep their timing; a stepped player drains before its steps.
+static bool runs(void* object) {
 #if OPXY_PLAYER_LIFECYCLE
-    if (!opxy::platform::player_life(object)->quiet && keeps_running(state(object), 0)) return 1;
+    return !opxy::platform::player_life(object)->quiet && keeps_running(state(object), 0);
+#else
+    (void)object;
+    return false;
+#endif
+}
+static u32 active(void* object) {
+    if (opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object)) return 1;
+    if (runs(object)) return 1;
+#if OPXY_PLAYER_CONTROL_UPDATES
+    // Only a player stock will not step: with no record an update can release nothing, so the
+    // drain only reads; a stepped player's drains stay right before its steps (step_player).
+    if (!opxy::platform::gui_role() && unread(object, OPXY_PLAYER_CONTROLS(object))) {
+        apply_updates(object);
+        return runs(object) ? 1 : 0;
+    }
 #endif
     return 0;
 }

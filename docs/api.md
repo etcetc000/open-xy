@@ -2427,12 +2427,15 @@ feature.
 so without this option `update` reads a turn, a Shift + turn or a click made
 with nothing sounding only at the next key. Stock asks every track's player
 once per sequencer tick whether it holds one, playing or stopped. With
-`controlUpdates` the SDK answers that question after draining `update`
+`controlUpdates`, while stock will not step the player (no chord record held,
+and with `lifecycle` not running), the SDK drains `update` before answering
 whenever the controls it reads (`value`, `shift_value`, `shift_turns` and
 `clicks`) differ from those the last drain read, and once after the player is
-built, before any turn. That adds no step: stock's clock, and when every tone
-sounds, are as without the option. Drains run on the sequencer role, as every
-other drain does, never on the GUI. `update` may be called with no root held;
+built, before any turn. With no record held an update can release nothing, so
+such a drain only reads; a player stock steps keeps draining right before each
+step, as without the option. No step is added and no tone moves: stock's clock,
+and when every tone sounds and ends, are as without the option. Drains run on
+the sequencer role, as every other drain does, never on the GUI. `update` may be called with no root held;
 an update naming a root that is not held changes nothing, as before. A control
 that changes and changes back before the next tick is not seen, and one that
 does not move (a turn at the end of its range) is not a change.
@@ -2454,11 +2457,13 @@ does not move (a turn at the end of its range) is not a change.
   a chord record, for an engine that moves on its own (physics, a free-running
   clock): `update` runs before every step, as with a held chord. It is not
   asked from a reset or an all-notes-off until the next press, so stopping
-  the transport or switching the player off stops it. While it runs with the
-  transport stopped, stock's clock keeps the steps it started when the player
-  started running, so a press's tones sound on that clock's next step (at most
-  one step, about 2 ms at 120 BPM, after the step a clock started by the press
-  would have given). With the transport playing, steps follow the song either way.
+  the transport or switching the player off stops it. A taken press with no
+  chord record held restarts stock's clock, as stock's own press does (its
+  steps from the press with the transport stopped, the song's while playing),
+  so a press's tones sound when they would without `running`. Not verified:
+  whether a clock that started while the transport was stopped and kept running
+  falls back onto the song's steps when the transport starts (stock resets it
+  only if the tick counter falls below its start).
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
 
