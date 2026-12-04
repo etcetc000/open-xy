@@ -49,6 +49,12 @@ void* player_state(void* object);
 volatile PlayerInput* player_input(void* object);
 // The track's player object when it has this method table, else null.
 void* player_object(u32 track, const void* const* vtable);
+// The linked player of this stock type, else null (building the machine tables first).
+const Player* player_owned(u32 type);
+// The controls players.cpp builds for every player (Controls up to clicks, without
+// SDK 1.31's instrument and SDK 1.39's shift_presses), written to the first bytes of
+// *into, which a declaring player's larger Controls extends.
+void player_base_controls(void* object, void* into);
 // Registers a player's own page (sdk_register_screen) and, once one is in
 // place, lets the compositor paint it for the Maestro page. Installs the
 // per-frame Shift publication and routes the press either way: the press
@@ -66,34 +72,28 @@ const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), wh
 // A player declaring resources.trackInstrument (or SDK 1.25 to 1.30) compiles its own units with
 // OPXY_PLAYER_INSTRUMENT (tooling/native.py): its controls come from the track
 // instrument's unit, which adds Controls.instrument to players.cpp's.
+// The track instrument's controls with instrument (track_instrument.cpp), written to
+// the first bytes of *into, as player_base_controls.
+void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
+static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
 #if !OPXY_PLAYER_BUTTONS
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
-#else
-struct ControlsBeforePresses { u32 words[__builtin_offsetof(opxy::player::Controls, shift_presses) / 4]; };
-ControlsBeforePresses sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
-static inline ControlsBeforePresses controls_before_presses(void* object) { return sdk_instrument_controls(object); }
 #endif
 #else
+static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
 #if !OPXY_PLAYER_BUTTONS
 opxy::player::Controls player_controls(void* object);
-#else
-struct ControlsBeforePresses { u32 words[__builtin_offsetof(opxy::player::Controls, shift_presses) / 4]; };
-// players.cpp's, which returns Controls without shift_presses (a function's symbol
-// leaves its return type out, so this names the same function).
-ControlsBeforePresses player_controls(void* object);
-static inline ControlsBeforePresses controls_before_presses(void* object) { return player_controls(object); }
 #endif
 #endif
 #if OPXY_PLAYER_BUTTONS
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
-// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above (returned in
-// memory the caller provides, without shift_presses), with the Shift + button presses
-// counted in the input beside State appended (player_buttons.cpp counts them).
+// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above, filled in
+// place, with the Shift + button presses counted in the input beside State appended
+// (player_buttons.cpp counts them).
 static inline opxy::player::Controls controls_with_presses(void* object) {
-    const ControlsBeforePresses before = controls_before_presses(object);
     opxy::player::Controls controls;
-    __builtin_memcpy(&controls, &before, sizeof before);
+    own_base_controls(object, &controls);
     const volatile PlayerInput* input = player_input(object);
     for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
     return controls;

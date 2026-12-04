@@ -123,11 +123,17 @@ int main() {
     *reinterpret_cast<void**>(page+0xc768)=slot;
     const volatile platform::PlayerInput* in=platform::player_input(slot);
 
-    // Built: State zeroed, the shift row at its defaults, counters zero.
+    // Built: State zeroed, the shift row at its defaults, counters zero, whatever a
+    // previous player left in the slot (Shift + button presses, SDK 1.39, among them).
     slot[0x900]=1;
+    {
+        volatile platform::PlayerInput* left=platform::player_input(slot);
+        for(u32 i=0;i<4;++i) { left->clicks[i]=static_cast<u8>(0xa5+i); left->shift_presses[i]=static_cast<u8>(0xb5+i); }
+    }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);
     require(in->shift_turns[1]==0 && in->clicks[2]==0);
+    for(u32 i=0;i<4;++i) require(in->clicks[i]==0 && in->shift_presses[i]==0);
 
     // Shift is published once per compositor frame.
     fake_shift=true;

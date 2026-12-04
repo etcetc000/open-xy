@@ -2605,9 +2605,9 @@ C++ it calls, which at a frame's first slot publishes each instrument track's
 kind of instrument (`Controls.instrument`) into eight bytes of the service,
 then runs the compositor's step (`sdk_screen_next`) as without it. The
 declaring player's own units compile with `OPXY_PLAYER_INSTRUMENT`; their
-`player_controls` calls reach `sdk_instrument_controls`, which takes the
-112-byte `Controls` from `players.cpp` (by its symbol, returned in memory the
-caller provides) and appends the track's published kind. `players.cpp` and
+`player_controls` calls reach `sdk_instrument_controls`, which has
+`players.cpp` copy its 112-byte `Controls` into its own (`player_base_controls`)
+and appends the track's published kind. `players.cpp` and
 every other player compile as in a build without the service. The kinds come
 from stock calls on the GUI: the track's engine getter `8d58781c` (`LINK`, `CALL
 8d587708`, `R0 = [P1 + 0x18]`: the engine word of the current pattern's track
@@ -2722,7 +2722,10 @@ service, else `sdk_extensions_key_queue` as before. Without either, the site is
 not patched. Both entries return the queue address the span's following load
 gave (`0x08023c78`). The buttons' entry takes an event for minus (53) or plus
 (54) when it is a press while Shift is held (`8d51f184`), key input is enabled
-(the byte at `08023c48`, which `8c0b5d58` itself tests first), the last GUI
+(the byte at `08023c48`, which `8c0b5d58` itself tests first), the GUI's screen
+(`8400b9d0`) is a normal performance screen (0/1 instrument/aux, 5, 7, 13,
+40/41: `stock.hpp` `normal_screen`, the test the extensions' router makes before
+it defers a chord, so a menu or overlay keeps its keys), the last GUI
 frame's selected page is Maestro's (46, published by the compositor's
 substitute in `players.cpp`, `player_page_selected`) and the selected track's
 player (`8d4d6f14`, its type `8d57efb8`, its object in the player table) is an
@@ -2732,7 +2735,10 @@ bytes). It adds one to the button's byte in the player's input (`+0x1044`,
 `PlayerInput::shift_presses`, which `sdk_player_build` zeroes) and keeps that
 button's repeats and release from stock until the release; it tracks each
 button's press so a press it passed on keeps its repeats and release on the
-same path. Every other event goes to `sdk_extensions_key` (the extensions'
+same path. A taken press whose release never reaches this site (one dispatched
+through the other caller below, or a flushed queue) leaves its route taken: the
+next event of that button, pressed or not, is then neither counted nor given to
+stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
 router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
 `kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
@@ -2745,14 +2751,21 @@ handler (`8c0b5b80`: its method `+0x10`, else the global shifted handler
 these together. What the player page's controller does with Shift + 53 or 54
 was not traced. `8c0b5d58` has one other caller, `8c0b6394`, which the hook does
 not see; minus and plus reaching stock that way is not excluded by this reading
-(the extensions' chords make the same assumption).
+(the extensions' chords make the same assumption). With an extension's chord
+modifier held (Record, or Metronome with a checkpoint), a taken Shift + button
+never reaches the router, so the router replays the modifier's press to stock
+as a tap at its release rather than at once.
 
 The declaring player's own units compile with `OPXY_PLAYER_BUTTONS`: its
 `player_controls` calls (the adapter's `OPXY_PLAYER_CONTROLS`) reach
-`controls_with_presses` (`players.hpp`), which takes the controls from
-`players.cpp` or, with `trackInstrument`, `sdk_instrument_controls`, by symbol,
-in memory the caller provides, without the new member, and appends the four
-bytes from the input. With `controlUpdates` the drain also compares and copies
+`controls_with_presses` (`players.hpp`), which has `players.cpp`
+(`player_base_controls`, a copy of `player_controls`' result) or, with
+`trackInstrument`, the track instrument (`sdk_instrument_controls_into`) write
+the controls before the new member into its own `Controls`, then appends the
+four bytes from the input. `player_controls` itself, which every other player
+calls, is unchanged. The
+service finds the selected track's player with `players.cpp`'s lookup
+(`player_owned`). With `controlUpdates` the drain also compares and copies
 those bytes (`PlayerLife::shift_presses`, `+0x10ec`). `players.cpp` now zeroes
 the four bytes when it builds a player and exports the published page; every
 player's own unit without the declaration compiles to the same object as before.

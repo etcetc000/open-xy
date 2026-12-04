@@ -17,20 +17,14 @@ const void* minus_table[16], * both_table[16], * none_table[16];
 const opxy::platform::Player minus_player={reinterpret_cast<const char*>(7),"Minus",minus_table,nullptr,nullptr,{},false,false,1,nullptr};
 const opxy::platform::Player both_player={reinterpret_cast<const char*>(8),"Both",both_table,nullptr,nullptr,{},false,false,3,nullptr};
 const opxy::platform::Player none_player={reinterpret_cast<const char*>(9),"None",none_table,nullptr,nullptr,{},false,false};
-const opxy::platform::Player* first() { return &minus_player; }
-const opxy::platform::Player* second() { return &both_player; }
-const opxy::platform::Player* third() { return &none_player; }
-const opxy::platform::PlayerEntry entries[3]={{first},{second},{third}};
+const opxy::platform::Player* const players[3]={&minus_player,&both_player,&none_player};
 u32 selected=8, dispatched=0, routed=0, last_key=0, last_pressed=0;
 const void* const* tables[2];
 void dispatch(const u32* event) { ++dispatched; last_key=event[0]; last_pressed=event[1]; }
 u32 selected_type() { return selected; }
 }
-const opxy::platform::PlayerEntry* sdk_players=entries;
-u32 sdk_player_count=3;
-void sdk_machine_tables() {}
 u32 fake_track=1, fake_input=1;
-bool fake_shift=false;
+bool fake_shift=false, fake_normal=true;
 extern "C" int kit_absent() { return 0; }
 #if FIXTURE_EXTENSIONS
 extern "C" void sdk_extensions_key(const u32* event) { ++routed; last_key=event[0]; last_pressed=event[1]; }
@@ -45,6 +39,10 @@ const void* stock_address(u32 address) {
 }
 namespace opxy { namespace platform {
 volatile u32 player_page_selected=kMaestroPage;
+const Player* player_owned(u32 type) {
+    for (const Player* p : players) if (p->type()==type) return p;
+    return nullptr;
+}
 volatile PlayerInput* player_input(void* object) {
     return reinterpret_cast<volatile PlayerInput*>(static_cast<char*>(object)+0x800+player::state_bytes);
 }
@@ -101,19 +99,21 @@ int main() {
     opxy::platform::player_page_selected=opxy::platform::kMaestroPage;
     // Key input disabled: stock's (which ignores it).
     fake_input=0; key(53,1); key(53,0); require(forwarded()==14); fake_input=1;
+    // A menu or overlay over the page (not a normal performance screen): stock's.
+    fake_normal=false; key(53,1); key(53,0); require(forwarded()==16); fake_normal=true;
     // A player claiming minus only: plus stays stock's.
     selected=7; tables[1]=minus_table;
-    key(54,1); key(54,0); require(forwarded()==16);
-    key(53,1); key(53,0); require(forwarded()==16 && input(1)->shift_presses[minus_button]==2);
+    key(54,1); key(54,0); require(forwarded()==18);
+    key(53,1); key(53,0); require(forwarded()==18 && input(1)->shift_presses[minus_button]==2);
     // A player declaring none, an unowned type, a track without the player object, a track
     // outside the eight: stock's.
-    selected=9; tables[1]=none_table; key(53,1); key(53,0); require(forwarded()==18);
-    selected=3; key(53,1); key(53,0); require(forwarded()==20);
-    selected=8; tables[1]=nullptr; key(53,1); key(53,0); require(forwarded()==22);
-    tables[1]=both_table; fake_track=9; key(53,1); key(53,0); require(forwarded()==24);
+    selected=9; tables[1]=none_table; key(53,1); key(53,0); require(forwarded()==20);
+    selected=3; key(53,1); key(53,0); require(forwarded()==22);
+    selected=8; tables[1]=nullptr; key(53,1); key(53,0); require(forwarded()==24);
+    tables[1]=both_table; fake_track=9; key(53,1); key(53,0); require(forwarded()==26);
     // Only the selected track's player counts.
     fake_track=0; tables[0]=both_table; key(54,1); key(54,0);
-    require(input(0)->shift_presses[plus_button]==1 && input(1)->shift_presses[plus_button]==0 && forwarded()==24);
+    require(input(0)->shift_presses[plus_button]==1 && input(1)->shift_presses[plus_button]==0 && forwarded()==26);
     std::free(slots);
     std::puts("player Shift buttons take only their own presses");
 }

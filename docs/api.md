@@ -2368,7 +2368,11 @@ two loops of exactly eight words and four bytes, and the tempo a fixed
 decoding, so the cost does not vary with the player. At roughly one cycle per
 instruction that is about 100 cycles a call, 0.02 % of the 580,352-cycle
 audio block, plus up to three cache-line fills when the 72-byte input area (68 bytes before SDK 1.39) is
-not in cache. Counted from the compiler's listing, not timed on a device.
+not in cache. A player declaring [`shiftButtons`](#a-players-shift-buttons-sdk-139)
+(SDK 1.39) pays about 50 instructions more a call: one more call, the 112 bytes
+copied once more (28 words) into its 116- or 120-byte `Controls`, and four bytes
+appended; the same for every such player, and nothing for any other. Counted from the
+compiler's listing, not timed on a device.
 
 Shift values and counters live beside `State` in the player object: they
 start at the row's defaults and zero when the player is built (chosen, or a
@@ -2508,7 +2512,8 @@ if (minus != state.last_minus) { /* act once per press */ state.last_minus = min
 ```
 
 A press counts only while all of these hold when it arrives: Shift is held,
-stock takes key input, the last GUI frame showed the player page (the page a
+stock takes key input, no menu or overlay is open (the screen is one where the
+extensions' chords work too), the last GUI frame showed the player page (the page a
 player's own page replaces), and the selected track's player is this one and
 declares that button. Any other press is stock's, as is a press of a button
 the player does not declare: the -/+ keys alone keep changing the track's

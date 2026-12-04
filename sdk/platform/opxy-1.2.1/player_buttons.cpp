@@ -7,14 +7,14 @@
 // keys outside the keyboard's immediate 26..49) is one hook site, which the extensions
 // service also needs. With this service the site enters sdk_buttons_key_queue here (the
 // record's `symbols`, the control_keys service): a press of a claimed button with Shift
-// held, while the selected track's player claims it and its page is shown, is counted
+// held, while the selected track's player claims it and its page is shown on a normal
+// performance screen (stock.hpp normal_screen, as the extensions' chords), is counted
 // in that player's input (players.hpp PlayerInput::shift_presses) and never reaches
 // stock, nor do its repeats and its release. Every other event goes on as without the
 // service: to the extensions' router (extension_stock.cpp sdk_extensions_key) in a build
 // that links it, else to stock's dispatcher. A press stock received keeps its repeats
 // and release with stock, even when Shift is pressed meanwhile.
 #include "players.hpp"
-#include "machine_record.hpp"
 #include "stock.hpp"
 
 extern "C" {
@@ -27,7 +27,7 @@ int kit_absent() __asm__("kit_absent");
 
 namespace opxy { namespace platform {
 namespace {
-const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored type
+const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored type (players.cpp)
 const u32 kDispatch = 0x8c0b5d58;      // stock's queued key dispatch (event)
 const u32 kQueue = 0x08023c78;         // the queue address stock loads after the call
 const u32 kInputEnabled = 0x08023c48;  // byte: stock takes key input
@@ -38,22 +38,15 @@ const u32 kButtonKeys[kButtons] = {53, 54};
 enum Route : u8 { kIdle, kStock, kTaken };
 Route routes[kButtons];
 
-const Player* owned(u32 type) {
-    sdk_machine_tables();
-    for (u32 i = 0; i < sdk_player_count; ++i) {
-        const Player* p = sdk_players[i].player();
-        if (p && p->type() == type) return p;
-    }
-    return nullptr;
-}
-
-// The input of the player that takes button b now: Shift held, key input enabled, the
-// player's page shown (the last frame selected the Maestro page, which it replaces) on
-// the selected track, and that track's player claiming b. Null otherwise.
+// The input of the player that takes button b now: Shift held, key input enabled, a
+// normal performance screen (no menu or overlay; the extensions' chords test the same),
+// the player's page shown (the last frame selected the Maestro page, which it replaces)
+// on the selected track, and that track's player claiming b. Null otherwise.
 volatile PlayerInput* taker(u32 b) {
-    if (!shift_held() || !byte(kInputEnabled) || player_page_selected != kMaestroPage) return nullptr;
+    if (!shift_held() || !byte(kInputEnabled) || !normal_screen() || player_page_selected != kMaestroPage)
+        return nullptr;
     const u32 track = selected_track();
-    const Player* p = track < kTracks ? owned(stock<u32()>(kSelectedType)()) : nullptr;
+    const Player* p = track < kTracks ? player_owned(stock<u32()>(kSelectedType)()) : nullptr;
     if (!p || !(p->shift_buttons >> b & 1)) return nullptr;
     void* object = player_object(track, p->vtable);
     return object ? player_input(object) : nullptr;

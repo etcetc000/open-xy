@@ -1030,7 +1030,7 @@ BUTTONS_STOCK = """#pragma once
 #include <opxy/types.hpp>
 #include <cstdlib>
 const void* stock_address(opxy::u32);
-extern bool fake_shift;
+extern bool fake_shift, fake_normal;
 extern opxy::u32 fake_track, fake_input;
 namespace opxy { namespace platform {
 typedef __UINTPTR_TYPE__ Address;
@@ -1039,6 +1039,7 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
 inline u32 selected_track() { return fake_track; }
 inline bool shift_held() { return fake_shift; }
 inline u32 byte(u32 a) { if (a != 0x08023c48) std::abort(); return fake_input; }
+inline bool normal_screen() { return fake_normal; }
 }}
 """
 KEY_HOOK = 'sdk_extensions_key_queue'
@@ -1192,7 +1193,6 @@ class PlayerShiftButtons(unittest.TestCase):
         folder.mkdir()
         (folder / 'buttons_under_test.cpp').write_bytes((PLATFORM / 'player_buttons.cpp').read_bytes())
         (folder / 'stock.hpp').write_text(BUTTONS_STOCK, encoding='utf-8')
-        (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         for name, defines in (('stock', ()), ('extensions', ('-DFIXTURE_EXTENSIONS=1',))):
             with self.subTest(next_step=name):

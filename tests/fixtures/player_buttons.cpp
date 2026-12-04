@@ -33,19 +33,18 @@ volatile PlayerInput* player_input(void* object) {
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
 void player_keep_state(void*,u32) {}
-// players.cpp's controls (or the track instrument's), which carry no presses: a marker
-// in the first word and, past the base, bytes the adapter must not read.
-ControlsBeforePresses base(void*) {
+// players.cpp's controls (or the track instrument's), which carry no presses: written
+// in place up to shift_presses, a marker in the first word; past them the adapter's own.
+void base(void* into) {
     ++base_calls;
-    ControlsBeforePresses c;
-    std::memset(&c, 0, sizeof c);
-    c.words[0] = 0x1234;
-    return c;
+    std::memset(into, 0, __builtin_offsetof(player::Controls, shift_presses));
+    const u32 marker = 0x1234;
+    std::memcpy(into, &marker, 4);
 }
 #if OPXY_PLAYER_INSTRUMENT
-ControlsBeforePresses sdk_instrument_controls(void* o) { return base(o); }
+void sdk_instrument_controls_into(void*, void* into) { base(into); }
 #else
-ControlsBeforePresses player_controls(void* o) { return base(o); }
+void player_base_controls(void*, void* into) { base(into); }
 #endif
 }}
 extern "C" u32 sdk_life_routing(void*) { return 0; }
