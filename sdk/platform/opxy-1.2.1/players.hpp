@@ -13,12 +13,14 @@ struct PlayerShift {
     i32 defaults[8];         // each default choice's centre word
 };
 // GUI-written input beside a player's State (players.cpp): the shift row's
-// words, Shift+turn detent sums and encoder click counts. Words, written only
-// by the GUI and read on any role.
+// words, Shift+turn detent sums, encoder click counts and (SDK 1.39, the
+// player_buttons service) Shift + button press counts. Written only by the
+// GUI and read on any role.
 struct PlayerInput {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
+    u8 shift_presses[4];
 };
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
@@ -31,6 +33,7 @@ struct Player {
     u8 steps[8];            // enum choice counts; one is an absent slot; zero keeps stock editing
     bool paged;              // a press switches the page between the first four and the last four
     bool clicks;             // "press": "click": encoder 4's press is only a click, never stock's toggle
+    u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
     const PlayerShift* shift;  // its shift row, or null
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
@@ -54,15 +57,47 @@ void* player_object(u32 track, const void* const* vtable);
 int register_player_page(const Record* record, const Screen* screen);
 // The first parameter the track's page shows: 4 on a paged player's second page, else 0.
 u32 player_row(u32 track);
+// The page stock selected for the last GUI frame (players.cpp, published by the
+// compositor's substitute); kMaestroPage while a player's page is shown.
+extern volatile u32 player_page_selected;
+const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), which a player's page replaces
 // The track's eight parameters.
 #if OPXY_PLAYER_INSTRUMENT
 // A player declaring resources.trackInstrument (or SDK 1.25 to 1.30) compiles its own units with
 // OPXY_PLAYER_INSTRUMENT (tooling/native.py): its controls come from the track
 // instrument's unit, which adds Controls.instrument to players.cpp's.
+#if !OPXY_PLAYER_BUTTONS
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
 #else
+struct ControlsBeforePresses { u32 words[__builtin_offsetof(opxy::player::Controls, shift_presses) / 4]; };
+ControlsBeforePresses sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
+static inline ControlsBeforePresses controls_before_presses(void* object) { return sdk_instrument_controls(object); }
+#endif
+#else
+#if !OPXY_PLAYER_BUTTONS
 opxy::player::Controls player_controls(void* object);
+#else
+struct ControlsBeforePresses { u32 words[__builtin_offsetof(opxy::player::Controls, shift_presses) / 4]; };
+// players.cpp's, which returns Controls without shift_presses (a function's symbol
+// leaves its return type out, so this names the same function).
+ControlsBeforePresses player_controls(void* object);
+static inline ControlsBeforePresses controls_before_presses(void* object) { return player_controls(object); }
+#endif
+#endif
+#if OPXY_PLAYER_BUTTONS
+// SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
+// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above (returned in
+// memory the caller provides, without shift_presses), with the Shift + button presses
+// counted in the input beside State appended (player_buttons.cpp counts them).
+static inline opxy::player::Controls controls_with_presses(void* object) {
+    const ControlsBeforePresses before = controls_before_presses(object);
+    opxy::player::Controls controls;
+    __builtin_memcpy(&controls, &before, sizeof before);
+    const volatile PlayerInput* input = player_input(object);
+    for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
+    return controls;
+}
 #endif
 // Appends one chord record that stock plays from the next step and releases
 // with the key `root`; drops the plan when the object already holds eight.
@@ -92,6 +127,7 @@ struct PlayerLife {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
+    u8 shift_presses[4];     // SDK 1.39, with shiftButtons
 };
 const u32 kPlayerLifeOffset = 0x1080;
 inline volatile PlayerLife* player_life(void* object) {

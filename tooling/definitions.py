@@ -169,7 +169,14 @@ TRACK_INSTRUMENT_SDK = (1, 31)
 # SDK_VERSION and its history (tooling/machines.py) and the "1.38" text in the docs and tests.
 PLAYER_LIFECYCLE_SDK = (1, 38)
 PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
-PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS)
+# SDK 1.39: shiftButtons, the buttons a note player takes while Shift is held, by name, in
+# opxy::player's button order (minus_button, plus_button): their presses on its page count in
+# Controls.shift_presses and never reach stock (the player_buttons service,
+# docs/api.md#a-players-shift-buttons-sdk-139). A renumber changes this line, SDK_VERSION and its
+# history (tooling/machines.py) and the "1.39" text in the docs, the headers and tests.
+PLAYER_BUTTONS_SDK = (1, 39)
+SHIFT_BUTTONS = ('minus', 'plus')
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -273,7 +280,7 @@ def validate_definition(value, kind):
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
     keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
-                                                                   'tailFrames', 'trackStage')),
+                                                                   'tailFrames', 'trackStage', 'shiftButtons')),
             'Numeric resource requirements must be integers')
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
@@ -282,6 +289,11 @@ def validate_definition(value, kind):
         if resources.get('saveShift'):
             require(value.get('shift') and not paged(value),
                     'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')
+        if 'shiftButtons' in resources:
+            buttons = resources['shiftButtons']
+            require(isinstance(buttons, list) and buttons and all(b in SHIFT_BUTTONS for b in buttons) and
+                    len(set(buttons)) == len(buttons),
+                    'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if kind == 'synth':

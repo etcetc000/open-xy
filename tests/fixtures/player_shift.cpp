@@ -43,7 +43,7 @@ const void* const shifted_vtable[16]={};
 const void* const plain_vtable[16]={};
 const platform::PlayerShift row={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* shifted() {
-    static const platform::Player player={reinterpret_cast<const char*>(6),"shifted",shifted_vtable,nullptr,nullptr,{4,0,0,0},false,false,&row};
+    static const platform::Player player={reinterpret_cast<const char*>(6),"shifted",shifted_vtable,nullptr,nullptr,{4,0,0,0},false,false,0,&row};
     return &player;
 }
 const platform::Player* plain() {
@@ -73,7 +73,7 @@ const platform::PlayerShift row8={8,{2,3,4,5,6,7,8,9},
     {centre(0,2),centre(0,3),centre(0,4),centre(0,5),centre(5,6),centre(0,7),centre(0,8),centre(8,9)}};
 const platform::Player* paged8() {
     static const platform::Player player={reinterpret_cast<const char*>(9),"paged8",paged_vtable,nullptr,&page_ready,
-                                          {0,0,0,0,0,0,0,0},true,false,&row8};
+                                          {0,0,0,0,0,0,0,0},true,false,0,&row8};
     return &player;
 }
 // A player of one page whose presses are its own clicks ("press": "click"): four
@@ -82,7 +82,7 @@ const void* const clicker_vtable[16]={};
 const platform::PlayerShift row2={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* clicker() {
     static const platform::Player player={reinterpret_cast<const char*>(10),"clicker",clicker_vtable,nullptr,nullptr,
-                                          {7,14,29,2},false,true,&row2};
+                                          {7,14,29,2},false,true,0,&row2};
     return &player;
 }
 }

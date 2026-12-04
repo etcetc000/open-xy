@@ -19,8 +19,8 @@ i32 set_value=0, words[8]={0,0,0,0, 0x40000000,0x10000000,0,0};
 const void* saved_table[16], * plain_table[16];
 u32 plain_routing(void*) { return 0; }
 const opxy::platform::PlayerShift row={2,{3,4},{0,0}};
-const opxy::platform::Player saved={reinterpret_cast<const char*>(7),"Saved",saved_table,nullptr,nullptr,{},false,false,&row};
-const opxy::platform::Player plain={reinterpret_cast<const char*>(8),"Plain",plain_table,nullptr,nullptr,{},false,false,&row};
+const opxy::platform::Player saved={reinterpret_cast<const char*>(7),"Saved",saved_table,nullptr,nullptr,{},false,false,0,&row};
+const opxy::platform::Player plain={reinterpret_cast<const char*>(8),"Plain",plain_table,nullptr,nullptr,{},false,false,0,&row};
 const opxy::platform::Player* first() { return &saved; }
 const opxy::platform::Player* second() { return &plain; }
 const opxy::platform::PlayerEntry entries[2]={{first},{second}};

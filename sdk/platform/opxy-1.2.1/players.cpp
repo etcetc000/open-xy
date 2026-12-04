@@ -44,7 +44,6 @@ const u32 kParameters = 0x8d5863d8;    // (track) -> the track's eight parameter
 const u32 kArpeggio = 2, kMaestro = 4, kStockTypes = 5;
 const u32 kPlayers = 0x84efc768;       // each track's player object, or null
 const u32 kPlayerSlots = 16;           // one per track
-const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg)
 const u32 kContinue = 0xffffffffu;
 
 // OS 1.2.1 Maestro object fields: chord records from +0x10c, count at +0x34c.
@@ -62,8 +61,8 @@ const u32 kInputOffset = kStateOffset + opxy::player::state_bytes;
 static_assert(kInputOffset + sizeof(PlayerInput) <= 0x10000, "Player input exceeds the stock slot");
 
 // Published by the GUI once per compositor frame (sdk_player_substitute):
-// whether Shift is held, and the page stock selected.
-volatile u32 shift_published, page_selected;
+// whether Shift is held (and, players.hpp, the page stock selected).
+volatile u32 shift_published;
 
 char* bytes(void* object) { return static_cast<char*>(object); }
 
@@ -96,7 +95,7 @@ const Player* paged(u32 track) {
 // turn and without Shift) for the selected track's player while the last frame
 // selected the Maestro page, which its own page replaces.
 void count_click(u32 encoder) {
-    if (encoder >= 4 || page_selected != kMaestroPage) return;
+    if (encoder >= 4 || player_page_selected != kMaestroPage) return;
     const Player* p = owned(stock<u32()>(kSelectedType)());
     const u32 track = selected_track();
     if (!p || track >= kTracks) return;
@@ -128,6 +127,8 @@ bool equal(const StockString* string, const char* name) {
     return true;
 }
 }
+
+volatile u32 player_page_selected;
 
 void* player_state(void* object) { return bytes(object) + kStateOffset; }
 volatile PlayerInput* player_input(void* object) {
@@ -209,7 +210,7 @@ void* sdk_player_build(u32 track, u32 type, u32) {
             input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
             input->shift_turns[i] = 0;
         }
-        for (u32 i = 0; i < 4; ++i) input->clicks[i] = 0;
+        for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -313,7 +314,7 @@ u32 sdk_player_substitute(u32 selected) {
     // instrument (Controls.instrument) is published by track_instrument.cpp.
     refresh_keyboard_octaves();
     shift_published = shift_held() ? 1 : 0;
-    page_selected = selected;
+    player_page_selected = selected;
     if (selected != kMaestroPage) return 0;
     const u32 track = selected_track();
     for (u32 i = 0; i < sdk_player_count; ++i) {

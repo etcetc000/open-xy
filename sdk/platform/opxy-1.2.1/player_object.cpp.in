@@ -9,6 +9,10 @@
 // (tooling/native.py own_unit_defines) and its build links the player_lifecycle
 // service. Everything they add is inside those conditions, so any other player's
 // unit preprocesses to what it was without them.
+//
+// SDK 1.39: a player declaring shiftButtons compiles this unit with OPXY_PLAYER_BUTTONS
+// (its Controls carry shift_presses, players.hpp controls_with_presses) and its build
+// links the player_buttons service, which counts the presses; likewise conditional.
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
@@ -18,6 +22,11 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
+#if OPXY_PLAYER_BUTTONS
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
+#else
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
+#endif
 using State = @NAMESPACE@::State;
 static_assert(sizeof(State) <= opxy::player::state_bytes, "Player state exceeds the SDK state area");
 static_assert(alignof(State) <= opxy::player::state_alignment, "Player state alignment exceeds the SDK state area");
@@ -28,13 +37,13 @@ State& state(void* object) { return *static_cast<State*>(opxy::platform::player_
 // saveShift: the shift row (OPXY_PLAYER_SAVE_SHIFT entries) is parameter words 4..7,
 // which stock saves with the pattern and the service's turn entry edits.
 opxy::player::Controls saved_shift_controls(void* object) {
-    opxy::player::Controls controls = opxy::platform::player_controls(object);
+    opxy::player::Controls controls = OPXY_PLAYER_BASE_CONTROLS(object);
     for (u32 k = 0; k < OPXY_PLAYER_SAVE_SHIFT; ++k) controls.shift_value[k] = controls.value[4 + k];
     return controls;
 }
 #define OPXY_PLAYER_CONTROLS(object) saved_shift_controls(object)
 #else
-#define OPXY_PLAYER_CONTROLS(object) opxy::platform::player_controls(object)
+#define OPXY_PLAYER_CONTROLS(object) OPXY_PLAYER_BASE_CONTROLS(object)
 #endif
 template<class S> auto next_update(S& s, const opxy::player::Controls& c,
                                   opxy::player::Update& u, int) -> decltype(update(s, c, u)) {
@@ -59,6 +68,10 @@ bool unread(void* object, const opxy::player::Controls& c) {
             life->shift_turns[i] != c.shift_turns[i]) return true;
     for (u32 i = 0; i < 4; ++i)
         if (life->clicks[i] != c.clicks[i]) return true;
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i)
+        if (life->shift_presses[i] != c.shift_presses[i]) return true;
+#endif
     return false;
 }
 void note_read(void* object, const opxy::player::Controls& c) {
@@ -69,6 +82,9 @@ void note_read(void* object, const opxy::player::Controls& c) {
         life->shift_turns[i] = c.shift_turns[i];
     }
     for (u32 i = 0; i < 4; ++i) life->clicks[i] = c.clicks[i];
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i) life->shift_presses[i] = c.shift_presses[i];
+#endif
     life->seen = 1;
 }
 #endif
@@ -202,6 +218,6 @@ const void* const @PREFIX@_player_vtable[16] = {
     reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
 };
 }
-@SHIFT_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@SHIFT@};
+@SHIFT_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@};
 const opxy::platform::Player* @PREFIX@_player() { return &player; }
 @PAGE_UNIT@

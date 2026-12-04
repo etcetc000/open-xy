@@ -408,7 +408,8 @@ class PlayerShiftRow(unittest.TestCase):
         centre = 0x7fffffff // 3 // 2
         self.assertIn('static const opxy::platform::PlayerShift player_shift = {6, {3, 3, 3, 3, 3, 3, 0, 0}, '
                       '{%s, 0, 0}};' % ', '.join([str(centre)] * 6), generated)
-        self.assertIn('{0, 0, 0, 0, 0, 1, 1, 1}, true, false, &player_shift};', generated)
+        # SDK 1.39: the record's Shift buttons (none here) sit before the row, where padding was.
+        self.assertIn('{0, 0, 0, 0, 0, 1, 1, 1}, true, false, 0, &player_shift};', generated)
 
     def test_exactly_one_click_function_the_hook_calls(self):
         # The encoder 4 click hook calls sdk_player_click from assembly and reads R0
@@ -436,10 +437,10 @@ class PlayerShiftRow(unittest.TestCase):
                       '        sdk_player_press(encoder);', press)
 
     def test_player_without_shift_generates_as_before(self):
-        # The source is the template's expansion with the SDK 1.16 placeholders left out.
+        # The source is the template's expansion with the SDK 1.16 and 1.39 placeholders left out.
         m = self.machine(sdk='1.8')
         template = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
-        before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '')
+        before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
@@ -1005,6 +1006,217 @@ class PlayerLifecycle(unittest.TestCase):
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', folder / 'service.o',
                            native.includes())
         for name in ('adapter.o', 'service.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
+
+
+BUTTONS_PLAYER = r"""#include <opxy/player.hpp>
+namespace probebuttons {
+// A minimal test player: it records the first control word and the Shift + button
+// presses each press and update() sees, and counts update() calls.
+struct State { opxy::u32 marker, minus, plus, updates; };
+void see(State& s, const opxy::player::Controls& c) {
+    s.marker = static_cast<opxy::u32>(c.value[0]);
+    s.minus = c.shift_presses[opxy::player::minus_button];
+    s.plus = c.shift_presses[opxy::player::plus_button];
+}
+bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
+    plan.count = 0; see(s, c); return true;
+}
+bool release(State&, opxy::u32) { return true; }
+bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) { ++s.updates; see(s, c); return false; }
+}
+"""
+BUTTONS_STOCK = """#pragma once
+#include <opxy/types.hpp>
+#include <cstdlib>
+const void* stock_address(opxy::u32);
+extern bool fake_shift;
+extern opxy::u32 fake_track, fake_input;
+namespace opxy { namespace platform {
+typedef __UINTPTR_TYPE__ Address;
+const u32 kTracks = 8;
+template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
+inline u32 selected_track() { return fake_track; }
+inline bool shift_held() { return fake_shift; }
+inline u32 byte(u32 a) { if (a != 0x08023c48) std::abort(); return fake_input; }
+}}
+"""
+KEY_HOOK = 'sdk_extensions_key_queue'
+
+
+class PlayerShiftButtons(unittest.TestCase):
+    """A note player's Shift buttons (SDK 1.39): resources.shiftButtons. A declaring player's
+    own units compile with OPXY_PLAYER_BUTTONS (Controls.shift_presses) and its build links the
+    player_buttons service at the queued key dispatch, which the extensions share; every other
+    player keeps its Controls and code, and a build without one keeps that site as it was."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probebuttons', sdk='1.39', buttons=('minus', 'plus'), extra=None, shift=0):
+        resources = {'shiftButtons': list(buttons) if isinstance(buttons, tuple) else buttons} if buttons is not None else {}
+        resources.update(extra or {})
+        folder = self.root / name
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
+                                                             description='Player buttons fixture.')), encoding='utf-8')
+        definition = dict(schema=1, id=name, name='Buttons', presets={}, resources=resources,
+                          parameters=[dict(id='p%d' % i, label='P%d' % i, default=0,
+                                           mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
+                                      for i in range(4)])
+        if shift:
+            definition['shift'] = [dict(id='s%d' % i, label='S%d' % i, default=0, display='enum',
+                                        mapping=dict(kind='enum', labels=['a', 'b'])) for i in range(shift)]
+        (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+        (folder / 'player.cpp').write_text(BUTTONS_PLAYER.replace('namespace probebuttons', 'namespace ' + name),
+                                           encoding='utf-8')
+        return assign_numbers([machine_at(folder)])[0][0]
+
+    def test_declarations_select_the_service_the_define_and_the_key_entry(self):
+        from tooling.adapters import player_buttons
+        from tooling.definitions import PLAYER_BUTTONS_SDK, SHIFT_BUTTONS
+        from tooling.firmware import hook_symbol, patch_active
+        from tooling.machines import SDK_VERSION
+        from off_path_code import player_folder
+        self.assertEqual(PLAYER_BUTTONS_SDK, (1, 39))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_BUTTONS_SDK)
+        self.assertEqual(SHIFT_BUTTONS, ('minus', 'plus'))
+        both, minus = self.player(), self.player(name='buttonsminus', buttons=('minus',))
+        self.assertEqual((player_buttons(both), player_buttons(minus)), (3, 1))
+        self.assertEqual(native.own_unit_defines(both), (native.PLAYER_BUTTONS_DEFINE,))
+        self.assertEqual(native.controls_defines(both), (native.PLAYER_BUTTONS_DEFINE,))
+        mixed = self.player(name='buttonsmixed', extra=dict(trackInstrument=1, controlUpdates=1))
+        self.assertEqual(native.own_unit_defines(mixed), (native.PLAYER_INSTRUMENT_DEFINE, native.PLAYER_BUTTONS_DEFINE,
+                                                          '-DOPXY_PLAYER_CONTROL_UPDATES=1'))
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        self.assertEqual((player_buttons(plain), native.own_unit_defines(plain)), (0, ()))
+        self.assertNotIn('OPXY_PLAYER_BUTTONS', ' '.join(native.sdk_unit_defines(config(), [both, plain])))
+        profile = config()
+        services = native.active_services(profile, native.service_users([both, plain]))
+        self.assertTrue({'player_buttons', 'control_keys', 'players'} <= services)
+        self.assertNotIn('extensions', services)
+        plain_services = native.active_services(profile, native.service_users([plain]))
+        self.assertFalse({'player_buttons', 'control_keys'} & plain_services)
+        names = [name for name, _m, _step in native.plan([both, plain], profile)]
+        self.assertIn('sdk/player_buttons.o', names)
+        self.assertEqual([n for n in native.plan([plain], profile) if 'player_buttons' in n[0]], [])
+        # One stock site, the queued key dispatch: applied only with a declaring player or an
+        # extension, entering the buttons' entry whenever the build has the service.
+        patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
+        self.assertEqual(patch['service'], 'control_keys')
+        self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
+        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons'])
+        self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
+        self.assertFalse(patch_active(patch, plain_services))
+        self.assertTrue(patch_active(patch, services))
+        self.assertEqual(hook_symbol(patch, services), 'sdk_buttons_key_queue')
+        self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions'}), KEY_HOOK)
+        self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions', 'player_buttons'}), 'sdk_buttons_key_queue')
+        # Its next step: the extensions' router, or kit_absent (stock's dispatcher) without them.
+        self.assertEqual(native.service_fallbacks(services)['extensions'], {'sdk_extensions_key': 'kit_absent'})
+        self.assertNotIn('extensions', native.service_fallbacks(plain_services))
+        # The extensions still feed queued_control from that site.
+        from tooling.extensions import check_profile
+        check_profile(profile)
+
+    def test_the_declaration_is_refused_where_it_does_not_apply(self):
+        from tooling.definitions import validate_definition
+        from machine_fixtures import fixture
+        with self.assertRaisesRegex(Exception, "player's Shift buttons"):
+            self.player(name='buttonsold', sdk='1.38')
+        for i, value in enumerate(([], ['record'], ['minus', 'minus'], 'minus', 3, [1], ['Minus'])):
+            with self.assertRaisesRegex(Exception, 'shiftButtons lists the buttons'):
+                self.player(name='buttonsbad%d' % i, buttons=value)
+        for m in (fixture('probesynth'), fixture('probekit25')):
+            definition = json.loads(json.dumps(m.definition))
+            definition['resources']['shiftButtons'] = ['minus']
+            with self.assertRaisesRegex(Exception, 'resources'):
+                validate_definition(definition, m.kind)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_adapter_appends_the_counted_presses(self):
+        m = self.player(extra=dict(controlUpdates=1))
+        folder = self.root / 'adapter'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(m, display='stock'))
+        self.assertIn('false, false, 3, nullptr};', source.read_text(encoding='utf-8'))
+        (folder / 'player.cpp').write_text(BUTTONS_PLAYER, encoding='utf-8')
+        (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        for name, defines in (('buttons', (native.PLAYER_BUTTONS_DEFINE,)),
+                              ('instrument', (native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
+                              ('updates', native.own_unit_defines(m))):
+            with self.subTest(defines=name):
+                binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
+                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                str(ROOT / 'tests/fixtures/player_buttons.cpp'), '-o', str(binary)],
+                               check=True, capture_output=True, timeout=120, **flags)
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_a_player_without_it_keeps_its_source_and_controls(self):
+        # A player declaring none: its generated adapter is as before the option (its record's
+        # initializer names no buttons) and preprocesses without any of its code.
+        from off_path_code import player_folder
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        folder = self.root / 'plain'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(plain, display='stock'))
+        text = source.read_text(encoding='utf-8')
+        self.assertRegex(text, r'_player_vtable, nullptr, nullptr, \{[0-9, ]+\}, false, false\};')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        preprocessed = result.stdout.decode(errors='replace')
+        self.assertNotIn('controls_with_presses(object)', preprocessed)
+        self.assertNotIn('life->shift_presses', preprocessed)
+        self.assertIn('opxy::platform::player_controls(object)', preprocessed)
+        # A shift row's player gets an explicit 0 where the record's padding was.
+        row = self.player(name='buttonsrow', buttons=None, shift=2)
+        text = adapters.generate_player_object(folder, replace(row, display='stock')).read_text(encoding='utf-8')
+        self.assertIn('false, false, 0, &player_shift};', text)
+        both = self.player(name='buttonsboth', shift=1)
+        text = adapters.generate_player_object(folder, replace(both, display='stock')).read_text(encoding='utf-8')
+        self.assertIn('false, false, 3, &player_shift};', text)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_service_takes_only_its_players_presses(self):
+        folder = self.root / 'service'
+        folder.mkdir()
+        (folder / 'buttons_under_test.cpp').write_bytes((PLATFORM / 'player_buttons.cpp').read_bytes())
+        (folder / 'stock.hpp').write_text(BUTTONS_STOCK, encoding='utf-8')
+        (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        for name, defines in (('stock', ()), ('extensions', ('-DFIXTURE_EXTENSIONS=1',))):
+            with self.subTest(next_step=name):
+                binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
+                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                str(ROOT / 'tests/fixtures/player_buttons_service.cpp'), '-o', str(binary)],
+                               check=True, capture_output=True, timeout=120, **flags)
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        folder = self.root / 'device'
+        folder.mkdir()
+        for m in (self.player(extra=dict(controlUpdates=1, lifecycle=1)),
+                  self.player(name='buttonsinst', extra=dict(trackInstrument=1), shift=2)):
+            source = adapters.generate_player_object(folder, replace(m, display='stock'))
+            native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_buttons.cpp', folder / 'service.o',
+                           native.includes())
+        for name in ('probebuttons.o', 'buttonsinst.o', 'service.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 
