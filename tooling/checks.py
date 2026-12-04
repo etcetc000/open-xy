@@ -79,14 +79,15 @@ def jobs_value(text):
 
 def end_tree(process):
     """Ends a running module process and the processes it started: its process group on POSIX (a program a test puts
-    in a session of its own is outside it), its live process tree on Windows. Programs a module leaves behind after
-    its process exited are left, as the serial run leaves them."""
+    in a session of its own is outside it), its live process tree on Windows. Only the suite's stop calls it: a
+    module that ends by itself leaves its programs, as the serial run does, though one ending just as the suite
+    stops may have them ended too."""
     if process.poll() is None:
         if os.name == 'nt':
             subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True)
         else:
             import signal
-            try:  # still running, so not reaped: the group is its own
+            try:  # its group: the suite started it as the group's leader
                 os.killpg(process.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
