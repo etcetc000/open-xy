@@ -7,7 +7,7 @@ import json
 import subprocess
 import unittest
 
-from browser_kit_export_support import KitExport, needs_tools, stock_os
+from browser_kit_export_support import RECOVER_L2, KitExport, needs_tools, stock_os
 from off_path_code import FIXTURES
 from tooling.pipeline import ROOT
 
