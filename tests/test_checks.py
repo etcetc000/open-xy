@@ -197,7 +197,7 @@ class RecordTests(unittest.TestCase):
 
 class KitCheckTests(unittest.TestCase):
     """sdk.py kit checks its fresh package in process, and any refusal fails the export."""
-    def kit(self, status, personal=False):
+    def kit(self, status, personal=False, extra=()):
         from tooling import browser_kit
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
@@ -214,7 +214,7 @@ class KitCheckTests(unittest.TestCase):
                  patch('builtins.print'), patch('sys.stderr'), check as main:
                 try:
                     result = browser_kit.main(['--stock-os', 's', '--out', str(out), '--host-cxx', 'cxx',
-                                               *(['--personal'] if personal else [])])
+                                               *(['--personal'] if personal else []), *extra])
                 except SystemExit as error:
                     result = error.code
         return result, main

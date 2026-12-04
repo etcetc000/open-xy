@@ -23,6 +23,10 @@ FIXTURES = {
 # files and the tools; only PACKAGE_TESTS test the package itself, so a kit's fresh package reuses the rest.
 RECORD = ROOT / 'local/checks/native-suite.json'
 PACKAGE_TESTS = 'test_native_package.py'
+# Each module's last duration and whether it failed, per kind of run (public or native): the parallel suite starts
+# last run's failures first, then the longest modules. Only an order: it never decides what runs or passes.
+ORDER = ROOT / 'local/checks/suite-order.json'
+TESTS = ROOT / 'tests'
 
 
 def fixture_environment(options, inherited):
@@ -139,18 +143,67 @@ def module_process(start, name, out):
     return 0
 
 
-def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False):
+def read_order(order):
+    """The recorded modules of order (path, kind): {name: {'seconds', 'failed'}}, or {} without a readable one."""
+    try:
+        modules = json.loads(Path(order[0]).read_text(encoding='utf-8')).get(order[1], {})
+        return {name: dict(seconds=float(m['seconds']), failed=bool(m['failed'])) for name, m in modules.items()}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def run_order(names, recorded):
+    """Last run's failures first, then modules not yet recorded, then the rest, longest first within each, so the
+    parallel slots finish together. Without a record, names keep their order."""
+    def key(name):
+        module = recorded.get(name)
+        return (0 if module['failed'] else 2, -module['seconds']) if module else (1, 0.0)
+    return sorted(names, key=key) if recorded else list(names)
+
+
+def save_order(order, start, finished):
+    """Records the modules that ran to their end (a module ended by --fail-fast, or never started, keeps its earlier
+    entry) and drops those no longer under start. Replaced in one step; a record that cannot be written only means
+    the next run starts in name order."""
+    path, kind = Path(order[0]), order[1]
+    try:
+        whole = json.loads(path.read_text(encoding='utf-8'))
+        whole = whole if isinstance(whole, dict) else {}
+    except (OSError, ValueError):
+        whole = {}
+    modules = {name: m for name, m in read_order(order).items() if (Path(start) / name).is_file()}
+    modules.update({m['name']: dict(seconds=round(m['seconds'], 1), failed=not m['ok'])
+                    for m in finished if not m.get('cut')})
+    whole[kind] = dict(sorted(modules.items()))
+    partial = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        partial.write_text(json.dumps(whole, indent=1) + '\n', encoding='utf-8')
+        os.replace(partial, path)
+    except OSError:
+        try:
+            partial.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False, fail_fast=False,
+                   order=None):
     """Every module matching pattern under start, each in a process of its own, jobs at a time. A module fails when
     its tests fail or its process does not end cleanly (a crash, an exit code, a hang past the timeout). At the
-    timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report
-    (and every skip, with name_skips) and a summary; returns (ok, tests run, tests skipped)."""
+    timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report as
+    it fails, then again with every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
+    fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
+    with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
+    (run_order) and records this run's (save_order)."""
     names = sorted(path.name for path in Path(start).glob(pattern))
     # Discovery would also run packages below start; the parallel run starts only the top level.
     packages = sorted(str(p.parent) for p in Path(start).glob('*/__init__.py'))
     require(not packages, f'The parallel suite runs only top-level test modules; run --jobs 1 or move {packages}')
     jobs = max(1, min(jobs, len(names) or 1))
-    began, done, queue, live = time.monotonic(), {}, list(reversed(names)), set()
-    lock, stop, ended = threading.Lock(), threading.Event(), set()
+    began, done, live = time.monotonic(), {}, set()
+    queue = list(reversed(run_order(names, read_order(order)) if order else names))
+    lock, stop, ended, halted = threading.Lock(), threading.Event(), set(), []
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
 
@@ -191,6 +244,9 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         seconds = time.monotonic() - started
         if process in ended and (result is None or code):
             # Still running when the suite ended it (in its tests, or at exit after them), or ending just then.
+            if halted:  # --fail-fast ended it: not a failure of its own
+                return dict(failed(name, f'ended unfinished when {halted[0]} failed (--fail-fast)', progress(out),
+                                   seconds), cut=True)
             why = f'still running when the suite stopped after {timeout}s (code {code})'
             return failed(name, why, progress(out), seconds) if result is None else \
                 dict(result, ok=False, report=result['report'] + f'{name}: {why}\n')
@@ -215,6 +271,16 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
             with lock:
                 done[name] = result
             print('.' if result['ok'] else 'F', end='', flush=True)
+            if not result['ok'] and not result.get('cut'):
+                # As it fails, not only at the end of a long run.
+                print(f'\n=== {name} ===\n{result["report"]}', file=sys.stderr, flush=True)
+                if fail_fast:
+                    with lock:
+                        first = not halted
+                        if first:
+                            halted.append(name)
+                    if first:
+                        end_all()
 
     def end_all():
         with lock:
@@ -241,10 +307,14 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         results.cleanup()
     for name in names:
         if name not in done:
-            done[name] = failed(name, f'not started when the suite stopped after {timeout}s')
+            done[name] = dict(failed(name, f'not run: {halted[0]} failed first (--fail-fast)' if halted else
+                                     f'not started when the suite stopped after {timeout}s'), cut=True)
     print()
     finished = [done[name] for name in names]
-    failures = [m for m in finished if not m['ok']]
+    if order:
+        save_order(order, start, finished)
+    # Under --fail-fast, a module ended or never started is not a failure of its own: it is listed below instead.
+    failures = [m for m in finished if not m['ok'] and not (halted and m.get('cut'))]
     for module in failures:
         print(f'\n=== {module["name"]} ===\n{module["report"]}', file=sys.stderr)
     if name_skips:
@@ -254,6 +324,14 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     slowest = ', '.join(f'{m["name"]} {m["seconds"]:.0f}s' for m in sorted(finished, key=lambda m: -m['seconds'])[:5])
     print(f'Ran {run_count} tests in {len(names)} modules in {time.monotonic() - began:.1f}s with {jobs} processes '
           f'(skipped={skipped}). Slowest: {slowest}')
+    if halted:
+        def listed(modules):
+            return ', '.join(m['name'] for m in modules) or 'none'
+        print(f'Stopped at the first failure (--fail-fast): {halted[0]}')
+        print('Finished: ' + listed(m for m in finished if not m.get('cut')))
+        print('Failed: ' + listed(failures))
+        print('Ended unfinished: ' + listed(m for m in finished if m.get('cut') and m['seconds']))
+        print('Not run: ' + listed(m for m in finished if m.get('cut') and not m['seconds']))
     print('FAILED: ' + ', '.join(m['name'] for m in failures) if failures else 'OK')
     return not failures, run_count, skipped
 
@@ -339,12 +417,13 @@ def passed_before(record):
         return False
 
 
-def run_suite(require_all=False, jobs=1, pattern=PATTERN):
+def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False):
     if jobs > 1:
-        ok, _run, skipped = parallel_suite(ROOT / 'tests', jobs, pattern, name_skips=require_all)
-    else:
-        suite = unittest.TestLoader().discover(str(ROOT / 'tests'), pattern=pattern)
-        result = unittest.TextTestRunner(verbosity=1).run(suite)
+        ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, name_skips=require_all, fail_fast=fail_fast,
+                                           order=(ORDER, 'native' if require_all else 'public'))
+    else:  # one process: unittest's own failfast stops at the first failing test
+        suite = unittest.TestLoader().discover(str(TESTS), pattern=pattern)
+        result = unittest.TextTestRunner(verbosity=1, failfast=fail_fast).run(suite)
         ok, skipped = result.wasSuccessful(), len(result.skipped)
     if require_all and skipped:
         print('FAIL: private qualification may not skip tests.', file=sys.stderr)
@@ -365,6 +444,9 @@ def main(argv=None, fresh_package=False, reuse=False):
     parser.add_argument('--jobs', type=jobs_value, default=default_jobs(),
                         help='processes for the Python checks, each running whole test modules (default: one per '
                              f'CPU, at most {DEFAULT_JOBS}; 1 runs them in one process, as unittest does)')
+    parser.add_argument('--fail-fast', action='store_true',
+                        help='stop the Python checks at the first failing module: end the running ones, start no '
+                             'more, and list what finished, failed and did not run')
     args = parser.parse_args(argv)
     args.fresh_package = fresh_package
     try:
@@ -398,7 +480,7 @@ def main(argv=None, fresh_package=False, reuse=False):
             print(f'The native suite passed on {record["commit"][:12]} with these stock files and tools '
                   f'({RECORD}): checking only the package.')
             run('Package checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--require-all',
-                                   '--pattern', PACKAGE_TESTS])
+                                   '--pattern', PACKAGE_TESTS, *(['--fail-fast'] if args.fail_fast else [])])
             print('\nPASS: package checked; this commit\'s native suite passed earlier with the same inputs.')
             print('Host checks only: device timing, behavior and recovery are not covered.')
             return 0
@@ -414,8 +496,9 @@ def main(argv=None, fresh_package=False, reuse=False):
                  '--toolchain', args.toolchain.resolve(), '--compiler', args.compiler.resolve()])
         # One pass: SDK code checks with require(), never assert (test_checks), so
         # python -O would run the same checks again.
+        # A failing suite raises here, so only a complete passing run is recorded below.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--jobs', str(args.jobs),
-                              *(['--require-all'] if native else [])])
+                              *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else [])])
         if record and suite_record(args) != record:
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this commit reuses it
@@ -438,9 +521,10 @@ if __name__ == '__main__':
         suite.add_argument('--require-all', action='store_true')
         suite.add_argument('--jobs', type=jobs_value, default=1)
         suite.add_argument('--pattern', default=PATTERN)
+        suite.add_argument('--fail-fast', action='store_true')
         options = suite.parse_args(sys.argv[2:])
         try:
-            raise SystemExit(run_suite(options.require_all, options.jobs, options.pattern))
+            raise SystemExit(run_suite(options.require_all, options.jobs, options.pattern, options.fail_fast))
         except ValueError as error:
             print(f'FAIL: {error}', file=sys.stderr)
             raise SystemExit(1)

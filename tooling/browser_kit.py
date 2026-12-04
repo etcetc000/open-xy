@@ -528,6 +528,8 @@ def main(argv=None):
                         help='if the native check last passed on this clean commit with the same stock files, '
                              'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
                              'else the tests use on this host has changed since (not with --personal)')
+    parser.add_argument('--fail-fast', action='store_true',
+                        help='stop the release checks at the first failing test module (sdk.py check --fail-fast)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
@@ -559,7 +561,8 @@ def main(argv=None):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
         if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
             try:
-                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
+                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx,
+                                      *(['--fail-fast'] if args.fail_fast else [])],
                                      fresh_package=True, reuse=args.reuse_check)
             except SystemExit as error:  # its argument parser refused the options
                 status = error.code

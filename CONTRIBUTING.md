@@ -81,6 +81,15 @@ to four (`--jobs` sets another number);
 `--jobs 1` runs them in a single process, as plain `unittest` does. In a
 container with a CPU quota, pass `--jobs` to match it.
 
+A failing module's report prints as soon as it fails, and again in the
+summary at the end. `--fail-fast` stops at the first failing module: no
+other module starts, the running ones are ended with whatever they started,
+and the summary lists the modules that finished, failed, were ended unfinished
+or were not run (with `--jobs 1`, unittest stops at the first failing test).
+Modules start in the order `local/checks/suite-order.json` records: those that
+failed last time first, then the longest. Without that file they start in name
+order.
+
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles
