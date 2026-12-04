@@ -579,7 +579,7 @@ class Loader(unittest.TestCase):
                            str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                # About 35 s on the release host.
+                # A few seconds: the fixture keeps its memory in flat arrays.
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue(result.stdout.startswith('ok'), result.stdout)

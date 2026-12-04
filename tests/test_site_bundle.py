@@ -426,16 +426,19 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'Invalid bundle entry'):
                 site_bundle.release_bundles('0.0.8', self.catalog(dict(schema=1, bundles=[bad])))
 
-    def test_the_repository_builds_every_feature_reserves_numbers_and_lists_no_bundles(self):
-        # The site builds its shared units for its bundles' machines and holds their numbers; where a bundle is
-        # published is decided at release, so none is listed.
+    def test_the_repository_builds_every_feature_reserves_numbers_and_lists_valid_bundles(self):
+        # The site builds its shared units for its bundles' machines and holds their numbers. A listed bundle
+        # names the release it was sealed for; every listing must be one a release accepts.
         value = json.loads((ROOT / 'catalog/bundles.json').read_text(encoding='utf-8'))
         self.assertEqual(sorted(value), ['bundles', 'features', 'reserved', 'schema'])
         self.assertEqual(site_features(), ('control_interaction', 'kit_controls', 'model_edit'))
         reserved = site_reserved()
         self.assertEqual(reserved, value['reserved'])
         self.assertTrue(reserved)
-        self.assertEqual(value['bundles'], [])
+        for entry in value['bundles']:
+            with self.subTest(entry=entry):
+                listed = site_bundle.release_bundles(entry['release'], ROOT / 'catalog/bundles.json')
+                self.assertIn(entry['url'], [bundle['url'] for bundle in listed])
 
     def test_a_kit_without_reservations_or_bundles_is_unchanged(self):
         kit = site_kit()

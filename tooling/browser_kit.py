@@ -525,15 +525,19 @@ def main(argv=None):
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
     parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
     parser.add_argument('--reuse-check', action='store_true',
-                        help='if the native check last passed on this clean commit with the same stock files, '
+                        help='if the native check last passed on this clean tree with the same stock files, '
                              'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '
                              'else the tests use on this host has changed since (not with --personal)')
+    parser.add_argument('--fail-fast', action='store_true',
+                        help='stop the release checks at the first failing test module (sdk.py check --fail-fast)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
     if args.personal and args.reuse_check:
         parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
+    if args.personal and args.fail_fast:
+        parser.error('--fail-fast applies to release kits; a personal kit runs no release check')
     try:
         if not args.personal:
             require_release_host()
@@ -557,9 +561,10 @@ def main(argv=None):
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
-        if not args.personal:  # the package's tests, and this commit's native suite unless it already passed
+        if not args.personal:  # the package's tests, and this tree's native suite unless it already passed
             try:
-                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx],
+                status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx,
+                                      *(['--fail-fast'] if args.fail_fast else [])],
                                      fresh_package=True, reuse=args.reuse_check)
             except SystemExit as error:  # its argument parser refused the options
                 status = error.code

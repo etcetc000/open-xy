@@ -856,10 +856,20 @@ def verify(before, after, stock_raw, rep, facts, pinned=None, claims=()):
                 fixups=nfix, direct_calls=len(seen), drumline_home=hex(home), checks='all passed')
 
 
+def module_render_loads(view, facts, home, render):
+    """The module's whole loads (`Rn = imm32`, decoded as such) of `render`, the moved render's address, in the module
+    reservation outside the moved group's own record `home`: the loads place pointed there (module_loads)."""
+    lo, hi = facts.module
+    return sorted({at for k, at, _v in hc.references(view, {render}, []) if k == 'imm64' and lo <= at < hi and
+                   not home['target'] <= at < home['target'] + home['count'] and
+                   hc.decode(view.read, at)[1] == 'imm64'})
+
+
 def unplace(image, plan, profile):
     """The image the step started from, from one it made with `plan` (as place left it): the moved group back in the
     slot from its loader record, its near calls as stock has them; each entry window back from its copy in the slot,
-    the copy's transfers pointed where the original's go; each direct call back to its entry; the method slot and
+    the copy's transfers pointed where the original's go; each direct call back to its entry; the module's whole loads
+    of the render back to stock's render; the method slot and
     jump table back to stock's values; and the group's record (the last before FINAL) dropped. Recovery reads stock
     from it (builder/core.mjs recoverFirmware, which does the same with builder/hot_code.mjs unplace)."""
     facts = Facts(profile)
@@ -911,6 +921,12 @@ def unplace(image, plan, profile):
         for pc, k, t in info['out']:
             if k in ('calla', 'jumpa') and t in clone_of:
                 put(pc, hc.enc_abs(0xde00 if k == 'calla' else 0xdc00, clone_of[t]))
+    # The module's whole loads of the render, which place pointed at its new place (module_loads), back to stock's.
+    # Only a rebuild that makes this image again is accepted, so a load named here that place did not point can only
+    # fail the recovery, never pass a wrong one.
+    render = home['target'] + facts.method_entry - lo_slot
+    for at in module_render_loads(view, facts, home, render):
+        put(at + 2, struct.pack('<2H', facts.method_entry >> 16, facts.method_entry & 0xffff))
     put(facts.method_slot, struct.pack('<I', facts.method_entry))
     put(facts.jump_table, struct.pack('<%dI' % len(facts.jump_entries), *facts.jump_entries))
     put(lo_slot, bytes(slot))

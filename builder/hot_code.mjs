@@ -1,7 +1,7 @@
 // The hot_code capability's post-link step in the browser builder: the same step as sdk.py build's
 // (tooling/hot_code.py, tooling/l1_decode.py), line for line, on the image patchFirmware assembles, so the
-// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export.py). Every check of the
-// Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
+// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export_hot_code.py). Every check
+// of the Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
 // readLdr and header are core.mjs's, passed in (no import cycle).
 
 const FORMAT = 'opxy-hot-code/1';
@@ -980,9 +980,19 @@ export function verify(before, after, stockRaw, rep, facts, pinned, readLdr, cla
     bridges: Object.keys(rep.bridges).length, fixups: nfix, direct_calls: seen.size, drumline_home: hex(home), checks: 'all passed'};
 }
 
+// The module's whole loads (`Rn = imm32`, decoded as such) of `render`, the moved render's address, in the module
+// reservation outside the moved group's own record `home`: the loads place pointed there (module_loads).
+function moduleRenderLoads(view, facts, home, render) {
+  const read = view.read.bind(view);
+  return [...new Set(references(view, new Set([render]), []).filter(([k, at]) => k === 'imm64' &&
+    facts.module[0] <= at && at < facts.module[1] && !(home.target <= at && at < home.target + home.count) &&
+    decode(read, at)[1] === 'imm64').map(([, at]) => at))];
+}
+
 // The image the step started from, from one it made with `plan` (tooling/hot_code.py unplace): the moved group back
 // in the slot, its near calls as stock has them; each entry window back from its copy, the copy's transfers pointed
-// where the original's go; each direct call back to its entry; the method slot and jump table back; the group's
+// where the original's go; each direct call back to its entry; the module's whole loads of the render back to
+// stock's render; the method slot and jump table back; the group's
 // record (the last before FINAL) dropped. recoverFirmware reads stock from it.
 export function unplace(image, plan, profile, {readLdr, header}) {
   const facts = new Facts(profile), [loSlot, hiSlot] = facts.slot;
@@ -1027,6 +1037,12 @@ export function unplace(image, plan, profile, {readLdr, header}) {
   for (const d of plan.direct_calls ?? [])
     for (const [pc, k, t] of region(read, h(d.caller), h(d.end)).out)
       if ((k === 'calla' || k === 'jumpa') && cloneOf.has(t)) put(pc, encAbs(k === 'calla' ? 0xde00 : 0xdc00, cloneOf.get(t)));
+  // The module's whole loads of the render, which place pointed at its new place (module_loads), back to stock's.
+  // Only a rebuild that makes this image again is accepted (recoverFirmware), so a load named here that place did not
+  // point can only fail the recovery, never pass a wrong one.
+  const render = home.target + facts.method_entry - loSlot;
+  for (const at of moduleRenderLoads(view, facts, home, render))
+    put(at + 2, le16(facts.method_entry >>> 16, facts.method_entry & 0xffff));
   put(facts.method_slot, le32(facts.method_entry));
   put(facts.jump_table, le32(...facts.jump_entries));
   put(loSlot, slot);
