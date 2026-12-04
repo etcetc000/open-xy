@@ -347,7 +347,7 @@ test('packaging converts only selected screens and preserves the template, menu,
     assert.deepEqual(zip.subarray(start, start + size), grayscale[name]);
     offset = start + size;
   }
-  await assert.rejects(buildAssets(kit, ['probe', 'other'], catalog, {}, {graphics:'grayscale'}), /other graphics.*Unsupported SVG paint/);
+  await assert.rejects(buildAssets(kit, ['probe', 'other'], catalog, {}, {graphics:'grayscale'}), /Could not prepare Probe \(other\) graphics: Unsupported SVG paint/);
   await assert.rejects(buildAssets(kit, [], catalog, {}, {graphics:'grey'}), /Invalid machine graphics setting/);
   kit.screenTemplate += ' ';
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}), /Platform screen template differs/);
@@ -394,6 +394,9 @@ test('Extensions graphics defaults to original designs without firmware extensio
     closest() { return new Element(); }
     reportValidity() { return true; }
   }
+  // The gallery's check boxes, one per machine card, in order.
+  const below = element => element.children.flatMap(child => child instanceof Element ? [child, ...below(child)] : []);
+  const machineChecks = () => below($('machines')).filter(e => e.className === 'card-check');
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const nav = html.match(/<nav class="steps"[\s\S]*?<\/nav>/)[0];
   assert.deepEqual([...nav.matchAll(/data-step="(\d)"/g)].map(m => Number(m[1])), [1, 2, 3, 4]);
@@ -786,8 +789,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   recoverResult = null;
   await builder.loadCollection(currentFixture.kit);
   // Loading verified firmware must preserve the user's edited empty selection.
-  for (const row of $('machines').children) {
-    const checkbox = row.children[0].children[0];
+  for (const checkbox of machineChecks()) {
     if (checkbox.checked) { checkbox.checked = false; checkbox.onchange(); }
   }
   assert.deepEqual(wizardOptions.getSelected(), []);
@@ -812,7 +814,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
     arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
   assert.equal(Number($('extension-settings').children[0].children[1].value), -36);
   assert.equal(savedBrowserState.has('open-xy-selection'), false);
-  const include = $('machines').children[0].children[0].children[0];
+  const include = machineChecks()[0];
   include.checked = false; include.onchange();
   await builder.loadCollection(settingsKit);
   recoverResult.settings = {release_floor:-30};

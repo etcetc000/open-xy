@@ -4,6 +4,25 @@
 #include <opxy/transport.hpp>
 #include <opxy/types.hpp>
 
+// Stock OS 1.2.1 data the fast_memory capability can move into L1 data memory
+// (tooling/data_moves.py, docs/cpu-capabilities.md#fast_memory). Each name is a link-time
+// symbol (the profile's "data_symbols"): stock's own address, or its place in L1 in a build
+// with fast_memory, so one object serves both builds and a build without it links the same as one
+// without the capability.
+// SDK code names an address in a moved block only through these (tests/test_data_moves.py);
+// assembly uses the two block symbols plus an offset.
+extern "C" {
+// 84c696fc: the audio engine object, the audio loop's first argument.
+extern unsigned char stock_audio_engine[] __asm__("stock_audio_engine");
+// 84c69700: the engine's dry word per track (engine + 4 + 4 * track).
+extern const opxy::i32 stock_dry_words[] __asm__("stock_dry_words");
+// 84c69824: the audio clock's tempo, two words: BPM (IEEE-754 binary32 bits) and the delay's tempo.
+extern const volatile opxy::u32 stock_audio_tempo[] __asm__("stock_audio_tempo");
+// 84caa140, 84caa340: the FX I and FX II send buses (64 interleaved stereo frames each).
+extern opxy::i32 stock_fx1_bus[] __asm__("stock_fx1_bus");
+extern opxy::i32 stock_fx2_bus[] __asm__("stock_fx2_bus");
+}
+
 namespace opxy { namespace platform {
 typedef __UINTPTR_TYPE__ Address;
 
@@ -34,7 +53,6 @@ inline u32 byte(u32 address) { return *reinterpret_cast<const volatile unsigned 
 const u32 kSelectedTrack = 0x840a0534;     // byte: the GUI's selected track
 const u32 kScreen = 0x8400b9d0;            // current GUI screen
 const u32 kSampleBrowserScreen = 4;        // kScreen while the sample browser is open
-const u32 kAudioBpm = 0x84c69824;          // audio clock tempo, IEEE-754 binary32 bits
 const u32 kPitchIncrements = 0x11902c00;   // 64 per-sample phase increments of the voice being rendered
 const u32 kCurrentSample = 0x84052fc0;     // sample object the allocator publishes before a factory call
 const u32 kVoiceDefaultMethod = 0x8d5051c4;  // stock voice method-table entry +40
@@ -45,7 +63,7 @@ const u32 kNoEngine = 33;                  // stock "none" engine ID
 // BPM without floating-point helpers; 0 outside 20..300 BPM. The bounded
 // exponent gives shifts 15..19; mantissa*10 and rounding fit u32.
 inline u32 audio_bpm_x10() {
-    const u32 bits = word(kAudioBpm);
+    const u32 bits = stock_audio_tempo[0];  // 84c69824 (a data symbol, above)
     if (bits < 0x41a00000u || bits > 0x43960000u) return 0;
     const u32 shift = 150u - (bits >> 23);
     return (((bits & 0x007fffffu) | 0x00800000u) * 10u + (1u << (shift - 1u))) >> shift;

@@ -33,7 +33,8 @@ absolute call or jump such a function makes to a cloned entry is pointed at the 
 The plan names each region by its STOCK bytes (stock_sha256). pin() derives this build's view of it from the
 build's own edits and symbols: every byte of a region that differs from stock must lie in one SDK edit the
 build applied, never in an entry window: a hook (one branch or call instruction of the region going to its SDK
-symbol, outside every region) or a fixed-byte edit (`limit`, no setting: whole instructions of the build's decode of the region, such as load_governor's). So the
+symbol, outside every region) or a fixed-byte edit (`limit` with no setting, or a `move`: whole instructions of the build's decode of the region, such as
+load_governor's, or fast_memory's address immediates). So the
 plan needs no re-pinning for a build; a region the build changed any other way is refused. Every byte written
 is checked first against what it must replace, and verify() re-checks the output independently; any failure
 fails the build.

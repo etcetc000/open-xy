@@ -93,7 +93,10 @@ class Generation(unittest.TestCase):
 
     def test_only_a_build_with_such_a_kit_compiles_the_shared_editor_with_the_define(self):
         new, old = fixture('probekit25'), fixture('probekit21')
-        self.assertEqual(native.sdk_defines([old, fixture('probesynth')]), ())
+        # Without such a kit, only a site declaring the feature (catalog/bundles.json) builds the editor with it.
+        from tooling.machines import site_features
+        site = (native.MODEL_EDIT_DEFINE,) if 'model_edit' in site_features() else ()
+        self.assertEqual(native.sdk_defines([old, fixture('probesynth')]), site)
         self.assertEqual(native.sdk_defines([old, new]), (native.MODEL_EDIT_DEFINE,))
         # A player reading its track instrument adds no SDK unit define (native.own_unit_defines).
         self.assertEqual(native.sdk_defines([new, fixture('probepads')]), (native.MODEL_EDIT_DEFINE,))

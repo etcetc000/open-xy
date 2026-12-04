@@ -41,7 +41,7 @@ u32 whole_voice_average() {
 // It sets knobs 0..3 to midpoint, holds note 60/velocity 127 for 1000
 // 64-sample blocks, releases for 500, and emits one 120-byte report.
 void run(const Test* test, u32 index, u32 total) {
-    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(at<void>(0x84c696fc), test, index, total);
+    stock<void(void*, const Test*, u32, u32)>(0x8d57c848)(static_cast<void*>(stock_audio_engine), test, index, total);  // the engine: a data symbol (stock.hpp)
 }
 }
 

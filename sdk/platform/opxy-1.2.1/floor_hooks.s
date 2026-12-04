@@ -252,7 +252,7 @@ sdk_tape_tail:
     R0 = B[P1] (Z);
     CC = R0 == 0;
     IF !CC JUMP 9f;
-    P0.L = 0x89fc; P0.H = 0x84c6;
+    P0.L = stock_engine_state + 0x60; P0.H = stock_engine_state + 0x60;  /* 84c689fc */
     R0 = B[P0] (X);
     CC = R0 == 0;
     IF CC JUMP 9f;
@@ -279,7 +279,7 @@ sdk_tape_tail:
      * ramp. */
     [SP + 0x34] = R7;
     P2 = R7;
-    P5.L = 0x8c12; P5.H = 0x84c6;
+    P5.L = stock_engine_state + 0x276; P5.H = stock_engine_state + 0x276;  /* 84c68c12 */
     R3 = 0;
     R0 = B[P5] (Z);
     R2.L = 0xb0de; R2.H = 0x5b6d;
@@ -302,7 +302,7 @@ sdk_tape_tail:
     R3 >>>= R2;
     [P1] = R3;
 4:  /* 8d50fb4e..8d50fb94: the pan ramp. */
-    P1.L = 0x8c1e; P1.H = 0x84c6;
+    P1.L = stock_engine_state + 0x282; P1.H = stock_engine_state + 0x282;  /* 84c68c1e */
     R7 = 0;
     R1 = B[P1] (Z);
     P0 = P1;
@@ -341,7 +341,7 @@ sdk_tape_tail:
     P0.L = 0x3600; P0.H = 0x1190;
     R2 = [P0];
     R2 = ABS R2;
-    P1.L = 0x9c64; P1.H = 0x84ca;
+    P1.L = stock_mix_buses + 0xc0; P1.H = stock_mix_buses + 0xc0;  /* 84ca9c64 */
     R1 = [P1 + 0x13c];
     R2 = R2 << 0x8 (S);
     R3 = R1 - R2 (S);
