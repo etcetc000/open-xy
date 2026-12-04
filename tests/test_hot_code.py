@@ -158,8 +158,9 @@ class OffUnlessSetToOne(unittest.TestCase):
 
 class BrowserKit(unittest.TestCase):
     def test_a_kit_carries_it_with_its_setting(self):
-        # The builder runs the step as sdk.py build does (builder/hot_code.mjs; tests/test_browser_kit_export.py
-        # compares the images), so a kit carries the capability and its setting, at 0 or 1.
+        # The builder runs the step as sdk.py build does (builder/hot_code.mjs;
+        # tests/test_browser_kit_export_hot_code.py compares the images), so a kit carries the capability and its
+        # setting, at 0 or 1.
         cpu = extension_at(ROOT / 'extensions/cpu')
         browser_kit.refuse_adapter_capabilities([cpu])
         row = extensions.metadata([cpu], {'cpu': 'official'})[0]
@@ -201,8 +202,8 @@ class Home(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), self.expected())
 
     def test_a_kit_takes_a_collection_offering_it(self):
-        # The site offers 1 from the same objects it builds at 0 (tests/test_browser_kit_export.py): no refusal, and
-        # every SDK unit compiles with the hot-code define.
+        # The site offers 1 from the same objects it builds at 0 (tests/test_browser_kit_export_hot_code.py): no
+        # refusal, and every SDK unit compiles with the hot-code define.
         self.assertFalse(hasattr(browser_kit, 'refuse_hot_code_plan'))
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'], None, PLAN)))
         self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))

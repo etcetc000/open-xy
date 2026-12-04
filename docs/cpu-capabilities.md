@@ -530,7 +530,8 @@ With `hot_code`: the two work together. The step takes a move inside a region as
 the build (the clone keeps the moved address), adds its record beside the moves' fills, and
 leaves every move as it is; `hot_code` at 0 beside it leaves `fast_memory`'s image byte for byte.
 `tests/test_hot_code.py` builds each alone, both, and `hot_code` at 0 with `fast_memory`; its plan has a region
-holding six move sites, and `tests/test_browser_kit_export.py` builds that in the builder as `sdk.py build` does.
+holding six move sites, and `tests/test_browser_kit_export_hot_code_recovery.py` builds that in the builder as
+`sdk.py build` does.
 
 With `l2_loader`: no shared stock site and no shared memory (the moves' blocks go to L1 data bank B; the loader's
 ring to the module reservation's top, its arena to on-chip L2). The loader reads stock's voice wrappers, which are
@@ -697,8 +698,8 @@ one-region plan made from the stock OS, with `load_governor`'s edits inside it a
 pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
 gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
-compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export.py` (an offering
-site's kit at 0 and at 1, profiling on and off, against `sdk.py build`).
+compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export_hot_code.py` (an
+offering site's kit at 0 and at 1, profiling on and off, against `sdk.py build`).
 
 ### Hot functions
 
@@ -862,7 +863,7 @@ removes it with the others.
 for byte the one without it. The builder offers it with the same image as `sdk.py build`: a kit declaring it carries
 the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L2_WIDE`), which the builder links at 1
 in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
-(`tests/test_browser_kit_export.py`); a kit exported before this SDK refuses 1. At 1 the loader gets a
+(`tests/test_browser_kit_export_cpu.py`); a kit exported before this SDK refuses 1. At 1 the loader gets a
 second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
 maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
 

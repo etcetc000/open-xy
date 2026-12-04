@@ -1092,7 +1092,7 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 // The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
 // tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
-// the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
+// the export from its native link) and this link. tests/test_browser_kit_export_cpu.py builds both and compares.
 // With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
 // wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
 // l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
@@ -2101,7 +2101,8 @@ function checkPresetDefaults(value) {
 }
 
 // Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
-// (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
+// (vite.config.mjs) serves only kits made of these, and tests/browser_kit_export_support.py checks each export
+// against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
   'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
