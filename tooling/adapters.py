@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -422,6 +422,16 @@ def player_lifecycle(m):
         return ()
     resources = m.definition['resources']
     return tuple(k for k in PLAYER_LIFECYCLE_OPTIONS if resources.get(k, 0))
+
+
+def player_buttons(m):
+    """The buttons a note player takes with Shift (resources.shiftButtons, SDK 1.39), as a mask by
+    opxy::player's button index (SHIFT_BUTTONS order): its own units compile with
+    OPXY_PLAYER_BUTTONS and its build links the player_buttons service (native.py). 0 for a player
+    declaring none, and for every other kind."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
 
 
 def model_edit(m):
@@ -1633,6 +1643,12 @@ def generate_player_object(directory, m):
     steps = [1 if p.get('absent') else enum_steps(p) for p in m.definition['parameters']]
     values['STEPS'] = ', '.join(map(str, steps + [1] * (8 - len(steps))))
     values.update(player_shift_values(m))
+    # Its Shift buttons (SDK 1.39), in the record's padding before the shift row: written only
+    # where the row follows or the player declares some, so any other player's source stays as it was.
+    buttons = player_buttons(m)
+    values['BUTTONS'] = ', %d' % buttons if buttons or values['SHIFT'] else ''
+    if buttons and not values['SHIFT']:
+        values['SHIFT'] = ', nullptr'
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]

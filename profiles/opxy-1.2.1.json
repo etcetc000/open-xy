@@ -220,6 +220,10 @@
     "extensions": [
       "extension"
     ],
+    "control_keys": [
+      "extension",
+      "shiftButtons"
+    ],
     "live_input": [
       "live_input"
     ],
@@ -248,7 +252,8 @@
       "player",
       "controlUpdates",
       "lifecycle",
-      "saveShift"
+      "saveShift",
+      "shiftButtons"
     ],
     "track_instrument": [
       "trackInstrument"
@@ -257,6 +262,9 @@
       "controlUpdates",
       "lifecycle",
       "saveShift"
+    ],
+    "player_buttons": [
+      "shiftButtons"
     ],
     "octaves": [
       "sample",
@@ -2257,7 +2265,11 @@
       "before": "ffe3eafd00da0208783c0000",
       "symbol": "sdk_extensions_key_queue",
       "call": true,
-      "service": "extensions",
+      "service": "control_keys",
+      "symbols": {
+        "player_buttons": "sdk_buttons_key_queue",
+        "extensions": "sdk_extensions_key_queue"
+      },
       "events": [
         "queued_control"
       ]
