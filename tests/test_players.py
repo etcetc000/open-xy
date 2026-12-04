@@ -1030,16 +1030,17 @@ BUTTONS_STOCK = """#pragma once
 #include <opxy/types.hpp>
 #include <cstdlib>
 const void* stock_address(opxy::u32);
-extern bool fake_shift, fake_normal;
-extern opxy::u32 fake_track, fake_input;
+extern bool fake_shift;
+extern opxy::u32 fake_track, fake_input, fake_screen;
 namespace opxy { namespace platform {
 typedef __UINTPTR_TYPE__ Address;
 const u32 kTracks = 8;
 template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
 inline u32 selected_track() { return fake_track; }
 inline bool shift_held() { return fake_shift; }
+const u32 kScreen = 0x8400b9d0;
 inline u32 byte(u32 a) { if (a != 0x08023c48) std::abort(); return fake_input; }
-inline bool normal_screen() { return fake_normal; }
+inline u32 word(u32 a) { if (a != kScreen) std::abort(); return fake_screen; }
 }}
 """
 KEY_HOOK = 'sdk_extensions_key_queue'

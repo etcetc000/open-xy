@@ -53,14 +53,6 @@ inline u32 byte(u32 address) { return *reinterpret_cast<const volatile unsigned 
 const u32 kSelectedTrack = 0x840a0534;     // byte: the GUI's selected track
 const u32 kScreen = 0x8400b9d0;            // current GUI screen
 const u32 kSampleBrowserScreen = 4;        // kScreen while the sample browser is open
-// Whether the GUI shows a normal performance screen: instrument/aux (0/1), project (5),
-// mix (7), bar (13), arrange/song (40/41). Modal screens (menus, overlays) keep stock's keys.
-inline bool normal_screen() {
-    switch (word(kScreen)) {
-        case 0: case 1: case 5: case 7: case 13: case 40: case 41: return true;
-        default: return false;
-    }
-}
 const u32 kPitchIncrements = 0x11902c00;   // 64 per-sample phase increments of the voice being rendered
 const u32 kCurrentSample = 0x84052fc0;     // sample object the allocator publishes before a factory call
 const u32 kVoiceDefaultMethod = 0x8d5051c4;  // stock voice method-table entry +40

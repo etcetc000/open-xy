@@ -2512,8 +2512,8 @@ if (minus != state.last_minus) { /* act once per press */ state.last_minus = min
 ```
 
 A press counts only while all of these hold when it arrives: Shift is held,
-stock takes key input, no menu or overlay is open (the screen is one where the
-extensions' chords work too), the last GUI frame showed the player page (the page a
+stock takes key input, no menu or overlay is open over the player page, the last
+GUI frame showed the player page (the page a
 player's own page replaces), and the selected track's player is this one and
 declares that button. Any other press is stock's, as is a press of a button
 the player does not declare: the -/+ keys alone keep changing the track's

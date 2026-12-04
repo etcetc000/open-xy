@@ -7,8 +7,8 @@
 // keys outside the keyboard's immediate 26..49) is one hook site, which the extensions
 // service also needs. With this service the site enters sdk_buttons_key_queue here (the
 // record's `symbols`, the control_keys service): a press of a claimed button with Shift
-// held, while the selected track's player claims it and its page is shown on a normal
-// performance screen (stock.hpp normal_screen, as the extensions' chords), is counted
+// held, while the selected track's player claims it and its page is shown with nothing
+// over it (the GUI's screen is the player page's own, 8), is counted
 // in that player's input (players.hpp PlayerInput::shift_presses) and never reaches
 // stock, nor do its repeats and its release. Every other event goes on as without the
 // service: to the extensions' router (extension_stock.cpp sdk_extensions_key) in a build
@@ -31,6 +31,9 @@ const u32 kSelectedType = 0x8d57efb8;  // the selected track's live or stored ty
 const u32 kDispatch = 0x8c0b5d58;      // stock's queued key dispatch (event)
 const u32 kQueue = 0x08023c78;         // the queue address stock loads after the call
 const u32 kInputEnabled = 0x08023c48;  // byte: stock takes key input
+// kScreen while the player page's controller (stock's seq manager, built with mode 8) is
+// on top; a menu or overlay pushed over it sets its own mode.
+const u32 kPlayerScreen = 8;
 // The buttons by opxy::player's index: minus and plus (opxy/extension.hpp keys).
 const u32 kButtons = 2;
 const u32 kButtonKeys[kButtons] = {53, 54};
@@ -38,12 +41,13 @@ const u32 kButtonKeys[kButtons] = {53, 54};
 enum Route : u8 { kIdle, kStock, kTaken };
 Route routes[kButtons];
 
-// The input of the player that takes button b now: Shift held, key input enabled, a
-// normal performance screen (no menu or overlay; the extensions' chords test the same),
-// the player's page shown (the last frame selected the Maestro page, which it replaces)
-// on the selected track, and that track's player claiming b. Null otherwise.
+// The input of the player that takes button b now: Shift held, key input enabled, the
+// player page's screen with no menu or overlay over it, the player's page shown (the last
+// frame selected the Maestro page, which it replaces) on the selected track, and that
+// track's player claiming b. Null otherwise.
 volatile PlayerInput* taker(u32 b) {
-    if (!shift_held() || !byte(kInputEnabled) || !normal_screen() || player_page_selected != kMaestroPage)
+    if (!shift_held() || !byte(kInputEnabled) || word(kScreen) != kPlayerScreen ||
+        player_page_selected != kMaestroPage)
         return nullptr;
     const u32 track = selected_track();
     const Player* p = track < kTracks ? player_owned(stock<u32()>(kSelectedType)()) : nullptr;

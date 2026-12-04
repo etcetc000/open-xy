@@ -23,8 +23,9 @@ const void* const* tables[2];
 void dispatch(const u32* event) { ++dispatched; last_key=event[0]; last_pressed=event[1]; }
 u32 selected_type() { return selected; }
 }
-u32 fake_track=1, fake_input=1;
-bool fake_shift=false, fake_normal=true;
+// The GUI's screen word: 8 while the player page's controller is on top (stock's seq manager).
+u32 fake_track=1, fake_input=1, fake_screen=8;
+bool fake_shift=false;
 extern "C" int kit_absent() { return 0; }
 #if FIXTURE_EXTENSIONS
 extern "C" void sdk_extensions_key(const u32* event) { ++routed; last_key=event[0]; last_pressed=event[1]; }
@@ -99,21 +100,23 @@ int main() {
     opxy::platform::player_page_selected=opxy::platform::kMaestroPage;
     // Key input disabled: stock's (which ignores it).
     fake_input=0; key(53,1); key(53,0); require(forwarded()==14); fake_input=1;
-    // A menu or overlay over the page (not a normal performance screen): stock's.
-    fake_normal=false; key(53,1); key(53,0); require(forwarded()==16); fake_normal=true;
+    // The instrument screen (0), or a menu or overlay over the page (its own mode): stock's.
+    fake_screen=0; key(53,1); key(53,0); require(forwarded()==16);
+    fake_screen=9; key(53,1); key(53,0); require(forwarded()==18);
+    fake_screen=8; key(53,1); key(53,0); require(forwarded()==18 && input(1)->shift_presses[minus_button]==2);
     // A player claiming minus only: plus stays stock's.
     selected=7; tables[1]=minus_table;
-    key(54,1); key(54,0); require(forwarded()==18);
-    key(53,1); key(53,0); require(forwarded()==18 && input(1)->shift_presses[minus_button]==2);
+    key(54,1); key(54,0); require(forwarded()==20);
+    key(53,1); key(53,0); require(forwarded()==20 && input(1)->shift_presses[minus_button]==3);
     // A player declaring none, an unowned type, a track without the player object, a track
     // outside the eight: stock's.
-    selected=9; tables[1]=none_table; key(53,1); key(53,0); require(forwarded()==20);
-    selected=3; key(53,1); key(53,0); require(forwarded()==22);
-    selected=8; tables[1]=nullptr; key(53,1); key(53,0); require(forwarded()==24);
-    tables[1]=both_table; fake_track=9; key(53,1); key(53,0); require(forwarded()==26);
+    selected=9; tables[1]=none_table; key(53,1); key(53,0); require(forwarded()==22);
+    selected=3; key(53,1); key(53,0); require(forwarded()==24);
+    selected=8; tables[1]=nullptr; key(53,1); key(53,0); require(forwarded()==26);
+    tables[1]=both_table; fake_track=9; key(53,1); key(53,0); require(forwarded()==28);
     // Only the selected track's player counts.
     fake_track=0; tables[0]=both_table; key(54,1); key(54,0);
-    require(input(0)->shift_presses[plus_button]==1 && input(1)->shift_presses[plus_button]==0 && forwarded()==26);
+    require(input(0)->shift_presses[plus_button]==1 && input(1)->shift_presses[plus_button]==0 && forwarded()==28);
     std::free(slots);
     std::puts("player Shift buttons take only their own presses");
 }

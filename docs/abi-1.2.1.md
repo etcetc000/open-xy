@@ -2723,9 +2723,12 @@ not patched. Both entries return the queue address the span's following load
 gave (`0x08023c78`). The buttons' entry takes an event for minus (53) or plus
 (54) when it is a press while Shift is held (`8d51f184`), key input is enabled
 (the byte at `08023c48`, which `8c0b5d58` itself tests first), the GUI's screen
-(`8400b9d0`) is a normal performance screen (0/1 instrument/aux, 5, 7, 13,
-40/41: `stock.hpp` `normal_screen`, the test the extensions' router makes before
-it defers a chord, so a menu or overlay keeps its keys), the last GUI
+(`8400b9d0`, the mode switcher's current mode) is 8, the mode of the player
+page's controller (the seq manager, vtable `8400d320`, whose constructor
+`8c0af664` passes 8 to the controller base `8c086794`; stock's global key
+handler sets mode 8 for key 0x16), so a menu or overlay pushed over the page,
+which sets its own mode, keeps its keys (the extensions' router refuses chords
+on mode 8, so they never defer on this page), the last GUI
 frame's selected page is Maestro's (46, published by the compositor's
 substitute in `players.cpp`, `player_page_selected`) and the selected track's
 player (`8d4d6f14`, its type `8d57efb8`, its object in the player table) is an

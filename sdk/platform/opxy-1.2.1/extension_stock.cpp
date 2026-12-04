@@ -207,10 +207,16 @@ void claimed_control(const u32* event, u32 modifier, bool enabled) {
     stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
     extensions_queued_control(control);
 }
+bool normal_controls() {
+    switch (word(kScreen)) {
+        case 0: case 1: case 5: case 7: case 13: case 40: case 41: return true;
+        default: return false;
+    }
+}
 }
 void sdk_extensions_key(const u32* event) {
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
-    control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_screen(), host);
+    control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }
 u32 sdk_extensions_key_queue(const u32* event) {
     sdk_extensions_key(event);
