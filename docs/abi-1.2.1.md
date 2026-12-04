@@ -2660,8 +2660,10 @@ constructs only that object in the slot.
   quiet word is set. With `controlUpdates`, when both answers are false (stock
   will not step the player, and with no record an update can release nothing)
   it drains `update` when the words it read last (copied after every drain)
-  differ from the controls, or no drain has read them since the build, unless
-  the GUI role asks (`gui_role`); a stepped player drains only in its step
+  differ from the controls, or no drain has read them since the build, with no
+  role test: stock creates the thread that runs the tick (`8d598040`, loop
+  `8c0babcc`) only where `stock_gui_role` is set (`8c0b68ec`), so every ask
+  comes from the GUI processor; a stepped player drains only in its step
   wrapper, right before stock's step, as without the option.
 - **Clock start on a press.** When `+0x2c` turns true with the clock's started
   byte (`+0x08`) clear, `8d57e9fc` takes its start path (`8d57ec98..8d57ecd2`):

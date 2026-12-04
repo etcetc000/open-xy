@@ -165,7 +165,10 @@ static u32 active(void* object) {
 #if OPXY_PLAYER_CONTROL_UPDATES
     // Only a player stock will not step: with no record an update can release nothing, so the
     // drain only reads; a stepped player's drains stay right before its steps (step_player).
-    if (!opxy::platform::gui_role() && unread(object, OPXY_PLAYER_CONTROLS(object))) {
+    // No role test: stock's clock asks from its sequencer thread, which runs on the GUI
+    // processor (stock starts it only where stock_gui_role is set, 8c0b68ec), so gui_role()
+    // is always true here.
+    if (unread(object, OPXY_PLAYER_CONTROLS(object))) {
         apply_updates(object);
         return runs(object) ? 1 : 0;
     }
