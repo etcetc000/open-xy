@@ -677,11 +677,37 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .section-count { font-size:12px; color:var(--muted); margin-right:auto; }
 .section-head button { min-height:32px; padding:4px 12px; font-size:12px; }
 .section-head .section-select { color:var(--ink); border-color:var(--line); }
-.unlock-banner { display:flex; align-items:center; flex-wrap:wrap; gap:12px 16px; margin:0 0 12px; padding:14px 16px; border:1px dashed #777; border-radius:12px; }
-.unlock-banner p { flex:1; min-width:220px; margin:0; font-size:13px; }
-.unlock-icon { width:24px; flex:none; color:var(--muted); }
+/* A section's heading folds it. */
+.section-heading { margin:0; }
+.section-head .section-fold { display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:2px 4px 2px 0; font:inherit; font-size:17px; color:var(--ink); background:none; border:0; }
+.section-head .section-fold:not(:disabled):hover { background:none; color:var(--accent-hover); }
+.section-chevron { display:inline-block; width:8px; height:8px; margin:0 4px 4px 2px; border:solid var(--muted); border-width:0 2px 2px 0; transform:rotate(45deg); transition:transform .12s; }
+.section-head .section-fold:hover .section-chevron { border-color:var(--ink); }
+.section-fold[aria-expanded=false] .section-chevron { margin:0 6px 0 0; transform:rotate(-45deg); }
+.machine-section[data-folded=true] .section-head { margin-bottom:0; }
+/* Where a locked bundle's unlock file goes: its section's banner and the side panel, each a label over a file input,
+   as the OS file's drop is (clicked, it chooses the file; dropped on, it takes it), and each locked card, which takes
+   a dropped file and says so on hover and while a file is dragged over it. */
+.unlock-zone { position:relative; display:flex; align-items:center; gap:12px 16px; cursor:pointer; border:1px dashed #888; border-radius:12px; background:#161616; }
+.unlock-zone:hover,.unlock-zone[data-drag=true] { background:var(--soft); border-color:var(--accent); }
+.unlock-zone:focus-within { outline:2px solid var(--accent); outline-offset:3px; }
+.unlock-zone input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.unlock-text { display:grid; gap:2px; flex:1; min-width:0; font-size:13px; line-height:1.45; }
+.unlock-text strong { font-size:15px; font-weight:400; color:var(--ink); }
+.unlock-what { color:var(--ink); }
+.unlock-note,.unlock-status { font-size:12px; color:var(--muted); }
+.unlock-status:empty { display:none; }
+.unlock-status { color:#ffe083; }
+.unlock-icon { width:24px; flex:none; color:var(--ink); }
 .unlock-icon svg,.card-lock svg { display:block; width:100%; }
-.unlock-banner .unlock-choose { min-height:36px; padding:6px 14px; color:var(--ink); border-color:var(--line); }
+.unlock-zone .unlock-choose { display:inline-flex; align-items:center; flex:none; min-height:36px; padding:6px 14px; font-size:13px; color:var(--accent-ink); background:var(--accent); border:1px solid var(--accent); border-radius:7px; }
+.unlock-banner { flex-wrap:wrap; margin:0 0 12px; padding:16px 18px; }
+.unlock-banner .unlock-text { min-width:220px; }
+.unlock-panel { flex-wrap:wrap; margin:8px 0; padding:14px; }
+.unlock-panel .unlock-text { flex-basis:calc(100% - 40px); }
+.unlock-panel .unlock-choose { width:100%; justify-content:center; }
+.machine-card.locked:is(:hover,[data-drag=true])::after { content:attr(data-hint); position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; font-size:11px; line-height:1.35; color:var(--ink); background:#000e; border:1px dashed var(--accent); border-radius:7px; pointer-events:none; }
+.machine-card.locked[data-drag=true] { background:var(--soft); }
 .machine-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }
 .machine-card { position:relative; min-width:0; background:#1e1e1e; border:1px solid transparent; border-radius:9px; }
 .machine-card:is([data-origin="bundled"],[data-origin="official"]) { background:#333; }
@@ -712,12 +738,27 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-card .card-favorite[aria-pressed=true] { color:var(--accent-hover); }
 .machine-card .card-info { display:none; position:absolute; top:13px; left:13px; width:24px; height:24px; min-height:0; padding:0; font:italic 13px/1 Georgia,serif; color:var(--ink); background:#000b; border:0; border-radius:50%; }
 .machine-card.locked { border:1px dashed var(--line); }
+.machine-card.locked[data-drag=true] { border-color:var(--accent); }
 .machine-card.locked .card-open { opacity:.5; }
 .machine-card.locked:has(.card-open[aria-pressed=true]) .card-open { opacity:.75; }
 .gallery-inspector .inspector-close { display:none; }
 .gallery-inspector .inspect-select { width:100%; margin:4px 0 8px; }
 .gallery-inspector .inspect-select.secondary { min-height:46px; color:var(--ink); border-color:var(--line); }
 .gallery-inspector .detail-bundle { color:var(--ink); }
+/* The gallery's panel is compact: it fits each machine's summary rather than the tallest one, without gaps. */
+.gallery-inspector .summary-sizing { display:none; }
+.gallery-inspector .inspector-top { margin-bottom:6px; }
+.gallery-inspector h2 { font-size:21px; margin:0 0 4px; }
+.gallery-inspector .detail-description { min-height:0; margin:0 0 6px; }
+.gallery-inspector .detail-keywords { margin:0 0 6px; }
+.gallery-inspector .detail-source { margin:0 0 10px; }
+.gallery-inspector .community-notice { margin-bottom:10px; }
+.gallery-inspector #art-caption { min-height:0; margin:6px 0 8px; }
+.gallery-inspector #art-caption:empty { display:none; }
+.gallery-inspector .inspect-select { margin:8px 0 6px; }
+.gallery-inspector .preview-options,.gallery-inspector>details { margin:4px 0; }
+.gallery-inspector .machine-facts { min-height:0; margin-top:8px; }
+.gallery-inspector .unlock-panel { margin:8px 0 4px; }
 @media(min-width:1000px) {
   .gallery-inspector { position:sticky; top:16px; max-height:calc(100dvh - 140px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:14px 16px; border:1px solid var(--line); border-radius:12px; }
 }
