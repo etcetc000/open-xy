@@ -4,7 +4,7 @@ profiles/opxy-1.2.1.json `experimental_memory` moves only the module base and th
 two heap immediates (builder/core.mjs expandedProfile, tooling/memory.py). These checks
 hold it to the same stock instruction forms and table placement as the standard layout,
 and a standard build to exactly the reviewed profile and linker script. A real build at
-both sizes against the builder is in test_browser_kit_export.py.
+both sizes against the builder is in test_browser_kit_export_machines.py.
 """
 import importlib.util
 import json

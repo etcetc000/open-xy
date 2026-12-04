@@ -450,7 +450,7 @@ by what each needs:
   a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
   audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
   build`'s byte for byte, profiling on or off
-  (`tests/test_browser_kit_export.py`). It needs the collection's hot-code
+  (`tests/test_browser_kit_export_hot_code.py`). It needs the collection's hot-code
   plan: a kit exported from a collection that names one carries it (`hotCode`);
   a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
   selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing

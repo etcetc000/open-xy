@@ -1,7 +1,7 @@
 // The hot_code capability's post-link step in the browser builder: the same step as sdk.py build's
 // (tooling/hot_code.py, tooling/l1_decode.py), line for line, on the image patchFirmware assembles, so the
-// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export.py). Every check of the
-// Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
+// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export_hot_code.py). Every check
+// of the Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
 // readLdr and header are core.mjs's, passed in (no import cycle).
 
 const FORMAT = 'opxy-hot-code/1';
