@@ -1902,7 +1902,11 @@ export async function recoverFirmware(kit, input, layout = null) {
     if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
       check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
         'OS file (os.ldr) instead.');
-      input = unplace(input, kit.hotCode, p, {readLdr, header});
+      // The step's facts at the layout the image loads its module at (the experimental larger memory's base and
+      // reservation differ): unplace finds the module's loads of the moved render inside that reservation.
+      const layouts = [p, ...(offersExpandedMemory(p) ? [expandedProfile(p)] : [])];
+      const at = layouts.find(q => readLdr(input).some(b => !b.fill && b.target === q.module_base)) ?? p;
+      input = unplace(input, kit.hotCode, at, {readLdr, header});
       stepped = true;
     }
   }
