@@ -685,10 +685,11 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .section-head .section-fold:hover .section-chevron { border-color:var(--ink); }
 .section-fold[aria-expanded=false] .section-chevron { margin:0 6px 0 0; transform:rotate(-45deg); }
 .machine-section[data-folded=true] .section-head { margin-bottom:0; }
-/* Where a locked bundle's unlock file goes: its section's banner, the side panel and each locked card. Each is a
-   label over a file input, as the OS file's drop is: clicked, it chooses the file; dropped on, it takes it. */
+/* Where a locked bundle's unlock file goes: its section's banner and the side panel, each a label over a file input,
+   as the OS file's drop is (clicked, it chooses the file; dropped on, it takes it), and each locked card, which takes
+   a dropped file and says so on hover and while a file is dragged over it. */
 .unlock-zone { position:relative; display:flex; align-items:center; gap:12px 16px; cursor:pointer; border:1px dashed #888; border-radius:12px; background:#161616; }
-.unlock-zone:hover,.unlock-zone[data-drag=true],.machine-card.locked[data-drag=true] .unlock-zone { background:var(--soft); border-color:var(--accent); }
+.unlock-zone:hover,.unlock-zone[data-drag=true] { background:var(--soft); border-color:var(--accent); }
 .unlock-zone:focus-within { outline:2px solid var(--accent); outline-offset:3px; }
 .unlock-zone input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
 .unlock-text { display:grid; gap:2px; flex:1; min-width:0; font-size:13px; line-height:1.45; }
@@ -707,9 +708,8 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-panel .unlock-choose { width:100%; justify-content:center; }
 .inspector-unlock[data-locked=false] .unlock-panel { padding:10px 12px; }
 .inspector-unlock[data-locked=false] .unlock-note { display:none; }
-.unlock-card { gap:6px; margin:0 9px 9px; padding:6px 8px; border-radius:7px; font-size:11px; color:var(--ink); }
-.unlock-card .unlock-icon { width:12px; }
-.unlock-card .unlock-text { font-size:11px; }
+.machine-card.locked:is(:hover,[data-drag=true])::after { content:attr(data-hint); position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; font-size:11px; line-height:1.35; color:var(--ink); background:#000e; border:1px dashed var(--accent); border-radius:7px; pointer-events:none; }
+.machine-card.locked[data-drag=true] { background:var(--soft); }
 .machine-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }
 .machine-card { position:relative; min-width:0; background:#1e1e1e; border:1px solid transparent; border-radius:9px; }
 .machine-card:is([data-origin="bundled"],[data-origin="official"]) { background:#333; }
@@ -747,6 +747,20 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .gallery-inspector .inspect-select { width:100%; margin:4px 0 8px; }
 .gallery-inspector .inspect-select.secondary { min-height:46px; color:var(--ink); border-color:var(--line); }
 .gallery-inspector .detail-bundle { color:var(--ink); }
+/* The gallery's panel is compact: it fits each machine's summary rather than the tallest one, without gaps. */
+.gallery-inspector .summary-sizing { display:none; }
+.gallery-inspector .inspector-top { margin-bottom:6px; }
+.gallery-inspector h2 { font-size:21px; margin:0 0 4px; }
+.gallery-inspector .detail-description { min-height:0; margin:0 0 6px; }
+.gallery-inspector .detail-keywords { margin:0 0 6px; }
+.gallery-inspector .detail-source { margin:0 0 10px; }
+.gallery-inspector .community-notice { margin-bottom:10px; }
+.gallery-inspector #art-caption { min-height:0; margin:6px 0 8px; }
+.gallery-inspector #art-caption:empty { display:none; }
+.gallery-inspector .inspect-select { margin:8px 0 6px; }
+.gallery-inspector .preview-options,.gallery-inspector>details { margin:4px 0; }
+.gallery-inspector .machine-facts { min-height:0; margin-top:8px; }
+.gallery-inspector .unlock-panel { margin:8px 0 4px; }
 @media(min-width:1000px) {
   .gallery-inspector { position:sticky; top:16px; max-height:calc(100dvh - 140px); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:14px 16px; border:1px solid var(--line); border-radius:12px; }
 }

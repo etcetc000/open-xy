@@ -372,15 +372,15 @@ const OTHERS = [
   {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
   {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
 
-test("a site's bundles are listed after its own machines and before the community's", async t => {
+test("a site's bundles are listed first, before its own machines and the community's", async t => {
   const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
   await page.tick(() => page.locked().length === 3);
-  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+  assert.deepEqual(page.sections(), ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
   assert.deepEqual(page.$('source-filters').children.map(chip => chip.textContent),
-    ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+    ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
   // Unlocked, in the same place.
   await page.unlock('Bundle B', B().file);
-  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+  assert.deepEqual(page.sections(), ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
 });
 
 test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {
@@ -391,7 +391,7 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   chip('core').onclick();
   assert.deepEqual(page.sections(), ['Core']);
   chip(bundled).onclick();
-  assert.deepEqual(page.sections(), ['Core', 'Bundle A']);
+  assert.deepEqual(page.sections(), ['Bundle A', 'Core']);
   assert.deepEqual(['core', 'community'].map(s => chip(s)['aria-pressed']), ['true', 'false']);
   chip('core').onclick();
   assert.deepEqual(page.sections(), ['Bundle A']);
@@ -417,17 +417,22 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   // Clear filters shows every source again; folded sections stay folded.
   again.$('machine-search').oninput({target: {value: 'nothing like it'}});
   page.ofClass(again.$('machines'), 'machine-empty')[0].children.at(-1).onclick();
-  assert.deepEqual(again.sections(), ['Core', 'Bundle A', 'Community', 'Yours']);
+  assert.deepEqual(again.sections(), ['Bundle A', 'Core', 'Community', 'Yours']);
   assert.equal(again.ofClass(again.section('Community'), 'section-fold')[0]['aria-expanded'], 'false');
 });
 
 test('a locked card and the side panel take the unlock file too, chosen or dropped, and say which file it is', async t => {
   const page = await bundlePage(t, {bundles: [A(), B()]});
   await page.tick(() => page.locked().length === 3);
-  // Each locked card has its own drop target, which names the file.
-  const zone = id => page.ofClass(page.card(id), 'unlock-card')[0];
-  assert.match(zone('wisp').title, /^Drop Bundle A file here to unlock Bundle A$/);
-  assert.match(page.ofClass(zone('wisp'), 'unlock-file')[0]['aria-label'], /^Choose Bundle A file to unlock Bundle A$/);
+  // A locked card takes the dropped file itself, with no target of its own; its hover hint names the file.
+  assert.deepEqual(page.ofClass(page.card('wisp'), 'unlock-zone'), []);
+  assert.equal(page.card('wisp').dataset.hint, 'Drop Bundle A file here to unlock');
+  assert.equal(page.card('wisp').title, 'Drop Bundle A file here to unlock Bundle A');
+  // Dragged over, it is marked, and the mark goes when the file leaves.
+  page.card('wisp').ondragover({preventDefault() {}, stopPropagation() {}});
+  assert.equal(page.card('wisp').dataset.drag, 'true');
+  page.card('wisp').ondragleave({relatedTarget: null});
+  assert.equal(page.card('wisp').dataset.drag, 'false');
   // While locked machines exist, the side panel offers every locked bundle's target.
   const panel = () => page.ofClass(page.$('inspector-unlock'), 'unlock-panel');
   assert.equal(page.$('inspector-unlock').hidden, false);

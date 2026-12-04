@@ -755,7 +755,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('keyword-filters').append(more);
     syncBrowsing();
   }
-  // The machines as a gallery: a section per source (Core, each site bundle, Community, then your own), each a grid
+  // The machines as a gallery: a section per source (each site bundle, Core, Community, then your own), each a grid
   // of cards, its heading folding it away. Clicking a card shows it in the side panel; only its check box, or the panel's button, selects it.
   // Cards are cheap to make; their screen previews render one at a time as they scroll into view.
   const SOURCE_NAMES = {core: 'Core', community: 'Community', personal: 'Yours'};
@@ -769,8 +769,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const bundle = bundleOf(m.id);
     return bundle ? 'bundle:' + bundle.id : m.origin === 'catalog' ? 'community' : m.origin === 'personal' ? 'personal' : 'core';
   };
-  // The site's own machines, then its bundles' (the site offers them, locked or not), before the community's.
-  const sourceOrder = () => ['core', ...listedBundles().map(b => 'bundle:' + b.id), 'community', 'personal'];
+  // The site's bundles first (the site offers them, locked or not), then its own machines, then the community's.
+  const sourceOrder = () => [...listedBundles().map(b => 'bundle:' + b.id), 'core', 'community', 'personal'];
   // The sources toggled on that this collection offers (renderSources); a toggled source it lacks, such as a bundle
   // still loading, is kept for when it is offered.
   let shownSources = [];
@@ -861,9 +861,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     cards.set(m.id, {card, check, face});
     return card;
   }
-  // Where a locked bundle's unlock file goes: its section, each of its cards and the side panel. Each takes the file
-  // dropped on it, or opens the file chooser when clicked, and unlocks the whole bundle. `variant` is banner (the
-  // section's), panel (the side panel's) or card (a locked card's, which names the file in its label only).
+  // Where a locked bundle's unlock file goes: its section's banner and the side panel, each taking the file dropped
+  // on it or opening the file chooser when clicked, and each of its locked cards, which takes a dropped file. Any of
+  // them unlocks the whole bundle. `variant` is banner (the section's) or panel (the side panel's).
   // Each status line shown, the gallery's remade with it (renderMachines), the panel's with its targets.
   const unlockStatus = new WeakMap();
   let galleryStatus = [], panelStatus = [];
@@ -884,11 +884,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     file.onchange = e => { const chosen = e.target.files[0]; e.target.value = ''; return chosen ? unlockBundle(bundle, chosen) : undefined; };
     const lock = node('span', undefined, 'unlock-icon'); lock.setAttribute('aria-hidden', 'true');
     lock.append(visuals.icon('lock', LOCK));
-    if (variant === 'card') {
-      zone.title = 'Drop ' + label + ' here to unlock ' + bundle.listing.title;
-      zone.append(lock, node('span', 'Drop file or choose…', 'unlock-text'), file);
-      return zone;
-    }
     const count = bundle.listing.machines.length;
     const text = node('span', undefined, 'unlock-text');
     text.append(node('strong', 'Unlock ' + (variant === 'panel' ? tag : plural(count, 'machine'))),
@@ -908,14 +903,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     unlockStatus.set(bundle, text);
     for (const shown of [...galleryStatus, ...panelStatus]) if (shown.bundle === bundle) shown.status.textContent = text;
   }
-  // A site bundle's machine before it is unlocked: shown in the side panel, never selected; its file dropped on it,
-  // or chosen from it, unlocks its bundle.
+  // A site bundle's machine before it is unlocked: shown in the side panel, never selected; its file dropped on it
+  // unlocks its bundle, which a hint says on hover and while a file is dragged over it.
   function lockedCard({bundle, ...m}) {
     const card = node('article', undefined, 'machine-card locked');
     card.dataset.card = m.id; card.dataset.origin = 'locked';
     const face = cardFace(m, {bundle, locked: true}), show = () => inspectLocked(bundle, m);
     face.onclick = () => { show(); if (narrow()) openDrawer(face); };
-    card.append(face, infoButton(m, show), unlockZone(bundle, 'card'));
+    card.dataset.hint = 'Drop ' + bundle.listing.unlock.label + ' here to unlock';
+    card.title = 'Drop ' + bundle.listing.unlock.label + ' here to unlock ' + bundle.listing.title;
+    card.append(face, infoButton(m, show));
     acceptUnlockDrop(card, bundle);
     lockedCards.set(bundle.id + '/' + m.id, {card, face});
     return card;
