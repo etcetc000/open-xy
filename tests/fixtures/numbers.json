@@ -1,5 +1,5 @@
 {
-  "about": "Machine numbering cases for tooling.machines.number_layout and builder/core.mjs numberLayout. Each case numbers `machines` ([id, kind, requested], null where a machine asks for no number, as SDK 1.5 machines do) against `layout` and the fixed numbers (tooling.machines.FIXED_NUMBERS, with each machine's kind); `numbers` is the layout after, less the fixed machines, or `error` a fragment of the refusal. A number a machine asks for is given first; any other comes from its preferred place, FNV-1a of its ID modulo the pool size, upward with wraparound (pools: engines 34..255, pages 82..255, the free effect numbers). An engine is never given an effect number, and a layout's engine number among them is let go: that machine keeps its page and is given an engine number from its own place, in ID order, before machines new to the layout.",
+  "about": "Machine numbering cases for tooling.machines.number_layout and builder/core.mjs numberLayout. Each case numbers `machines` ([id, kind, requested], null where a machine asks for no number, as SDK 1.5 machines do) against `layout` and the fixed numbers (tooling.machines.FIXED_NUMBERS, with each machine's kind); `numbers` is the layout after, less the fixed machines, or `error` a fragment of the refusal. A number a machine asks for is given first; any other comes from its preferred place, FNV-1a of its ID modulo the pool size, upward with wraparound (pools: engines 34..255, pages 82..255, the free effect numbers). An engine is never given an effect number, and a layout's engine number among them is let go: that machine keeps its page and is given an engine number from its own place, in ID order, before machines new to the layout. A case's `reserved` lists numbers the site reserves (tooling.machines.site_reserved), each naming its machine by the first 16 hex digits of its ID's SHA-256: held as fixed numbers are, by that machine when the layout or the machines name it.",
   "fixed": [
     ["fm2op", "synth", {"engine": 34, "page": 82}],
     ["macroosc", "synth", {"engine": 26, "page": 83}],
@@ -159,6 +159,29 @@
      "machines": [["fm2op", "synth", {"engine": null, "page": null}], ["macroosc", "synth", {"engine": 26, "page": 83}]],
      "numbers": {}},
     {"name": "a layout's engine number among the effect numbers but outside the engine pool is held, as before", "layout": {"old": {"engine": 23, "page": 90}}, "machines": [["old", "synth", {"engine": null, "page": null}]], "numbers": {"old": {"engine": 23, "page": 90}}},
-    {"name": "a let-go machine keeps its page, which another layout entry cannot share", "layout": {"a": {"engine": 40, "page": 90}, "b": {"engine": 70, "page": 90}}, "machines": [], "error": "a and b both hold page 90 in this layout"}
+    {"name": "a let-go machine keeps its page, which another layout entry cannot share", "layout": {"a": {"engine": 40, "page": 90}, "b": {"engine": 70, "page": 90}}, "machines": [], "error": "a and b both hold page 90 in this layout"},
+    {"name": "reserved numbers are held for the machine they name when it is absent",
+     "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
+     "machines": [["pluck", "synth", {"engine": 250, "page": 250}]],
+     "numbers": {"pluck": {"engine": 68, "page": 254}}},
+    {"name": "reserved numbers go to the machine they name",
+     "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
+     "machines": [["wisp", "synth", {"engine": null, "page": null}], ["glint", "effect", {"effect": null, "page": 21}]],
+     "numbers": {"wisp": {"engine": 250, "page": 250}, "glint": {"effect": 62, "page": 21}}},
+    {"name": "a layout keeps reserved numbers for their own machine, built or not",
+     "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
+     "layout": {"wisp": {"engine": 250, "page": 250}},
+     "machines": [["pluck", "synth", {"engine": null, "page": null}]],
+     "numbers": {"wisp": {"engine": 250, "page": 250}, "pluck": {"engine": 68, "page": 254}}},
+    {"name": "a layout that gives a reserved number to another machine is refused",
+     "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
+     "layout": {"pluck": {"engine": 250, "page": 90}},
+     "machines": [["pluck", "synth", {"engine": null, "page": null}]],
+     "error": "which this site reserves"},
+    {"name": "a layout that gives a machine other numbers than its reserved ones is refused",
+     "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
+     "layout": {"wisp": {"engine": 251, "page": 250}},
+     "machines": [["wisp", "synth", {"engine": null, "page": null}]],
+     "error": "the layout gives it others"}
   ]
 }

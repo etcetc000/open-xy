@@ -140,6 +140,92 @@ class Records(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_blob_over_64_kib(self):
+        # With l2_wide a blob may pass 64 KiB (32-bit record offsets): a 72 KiB code section whose last instruction
+        # calls out of the blob (a veneer), and a 48 KiB table after it. The patch, the table and its address records
+        # sit past 64 KiB; both builders make the same records, and the loader's writes land where the offsets say.
+        big = copy.deepcopy(FAKE)
+        size = 72 * 1024
+        big['plan']['code'] = [['m.o', '.text.a']]
+        big['plan']['tables'] = [['m.o', '.rodata.t', 0, 48 * 1024, 'tab']]
+        big['sections'] = [['m.o', '.text.a', 0x8d000000, size], ['m.o', '.rodata.t', 0x8d100000, 48 * 1024],
+                           ['m.o', '.data.vt', 0x8d200000, 8]]
+        call, out, far = 0x8d000000 + size - 8, 0x8d300000, 0x8d100000 + 0x100
+        big['relocations'] = {'m.o|.text.a': [[size - 6, 10, out], [size - 14, 6, far], [size - 10, 7, far]],
+                              'm.o|.data.vt': [[4, 18, 0x8d000000]]}
+        span = ((out - call) >> 1) & 0xffffff
+        big['halves'] = {call: 0xe300 | span >> 16, call + 2: span & 0xffff, 0x8d000000 + size - 14: far & 0xffff,
+                         0x8d000000 + size - 10: far >> 16}
+        big['words'] = {0x8d200004: 0x8d000000}
+        big['verdicts'] = {f'm.o|.text.a|{size - 14}': '', f'm.o|.text.a|{size - 10}': ''}
+        blob, reason = l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big), l2_loader.BLOB_LIMIT,
+                                          l2_hot.TABLE_LIMIT)
+        self.assertIsNone(reason)
+        self.assertGreater(blob['bytes'], 0x10000)
+        self.assertEqual(blob['veneers'], 1)
+        self.assertEqual([t['bytes'] for t in blob['tables']], [48 * 1024])
+        self.assertTrue(all(off > 0xffff for off, _h, _t in blob['addresses']))
+        self.assertTrue(all(off > 0xffff for off, _v in blob['patches']))
+        # Without l2_wide (the 64,512-byte arena) it has none.
+        self.assertIsNone(l2_loader.finalize(big['plan'], big['verdicts'], FakeLink(big),
+                                             l2_loader.ARENA_END - l2_loader.ARENA_START)[0])
+        at = l2_loader.WIDE_START
+        self.assertEqual(blob['segments'][0][2], 0)
+        image = l2_loader.apply([bytes(n) for _s, n, _o in blob['segments']], blob, at)
+        copy_at = at + blob['tables'][0]['offset'] + 0x100
+        self.assertEqual(struct.unpack_from('<H', image, size - 14)[0], copy_at & 0xffff)
+        self.assertEqual(struct.unpack_from('<H', image, size - 10)[0], copy_at >> 16)
+        js = FAKE_JS.replace('link, 0x08034c00 - 0x08025000)', f'link, {l2_loader.BLOB_LIMIT}, {l2_hot.TABLE_LIMIT})')
+        self.assertNotEqual(js, FAKE_JS)
+        data = json.dumps({**big, 'halves': {str(k): v for k, v in big['halves'].items()},
+                           'words': {str(k): v for k, v in big['words'].items()}})
+        run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+        # With l2_wide the records name both ranges, in both builders (core.mjs l2RecordsData's `wide`).
+        js = js.replace('l2RecordsData([blob], 0x8d0c0000)', 'l2RecordsData([blob], 0x8d0c0000, true)')
+        run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+        self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000, True).hex())
+        self.assertNotEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_builders_limits_are_the_tooling_s(self):
+        # builder/core.mjs L2: its arena, second range and table limits are tooling/l2_loader.py's and l2_hot's.
+        script = ("import {L2} from './builder/core.mjs';\n"
+                  "process.stdout.write(JSON.stringify([L2.arenaStart, L2.arenaEnd, L2.wideStart, L2.wideEnd, "
+                  "L2.tableCap, L2.tableLimit]));")
+        out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(json.loads(out.stdout), [l2_loader.ARENA_START, l2_loader.ARENA_END, l2_loader.WIDE_START,
+                                                  l2_loader.WIDE_END, l2_loader.TABLE_CAP, l2_hot.TABLE_LIMIT])
+        self.assertEqual(l2_loader.WIDE_END - l2_loader.WIDE_START, l2_loader.BLOB_LIMIT)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_table_limit_with_wide_is_the_same_in_both_builders(self):
+        # With l2_wide, linkKit finalizes with L2's own second range and table limit: a table of exactly
+        # l2_hot.TABLE_LIMIT bytes is copied and one 4 bytes larger stays in DDR, in both builders, with the same records.
+        js = FAKE_JS.replace('link, 0x08034c00 - 0x08025000)', 'link, L2.wideEnd - L2.wideStart, L2.tableLimit)')
+        js = js.replace('import {l2Finalize, l2RecordsData}', 'import {L2, l2Finalize, l2RecordsData}')
+        js = js.replace('l2RecordsData([blob], 0x8d0c0000)', 'l2RecordsData([blob], 0x8d0c0000, true)')
+        self.assertNotEqual(js, FAKE_JS)
+        for size, copied in ((l2_hot.TABLE_LIMIT, True), (l2_hot.TABLE_LIMIT + 4, False)):
+            with self.subTest(size=size):
+                big = copy.deepcopy(FAKE)
+                big['plan']['tables'] = [['m.o', '.rodata.t', 0, size, 'tab']]
+                big['sections'][3] = ['m.o', '.rodata.t', 0x8d002004, size]
+                blobs, left = l2_loader.finalize_all({'m': big['plan']}, [], big['verdicts'], FakeLink(big), ['m'], True)
+                self.assertEqual((len(blobs), left), (1, []))
+                blob = blobs[0]
+                self.assertEqual(bool(blob['tables']), copied)
+                data = json.dumps({**big, 'halves': {str(k): v for k, v in big['halves'].items()},
+                                   'words': {str(k): v for k, v in big['words'].items()}})
+                run = subprocess.run(['node', '--input-type=module', '-e', js, data], cwd=ROOT, capture_output=True,
+                                     text=True)
+                self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+                self.assertEqual(run.stdout, l2_loader.records_data([blob], 0x8d0c0000, True).hex())
+
     def test_map(self):
         found = l2_loader.input_sections(MAP)
         self.assertEqual(found[('sdk/startup.o', '.text')], (0x8d0d0380, 0x40))
@@ -212,12 +298,19 @@ class Records(unittest.TestCase):
         shorts = sum(len(re.findall(r',', line)) + 1 for line in text.splitlines() if line.strip().startswith('.short'))
         self.assertEqual(4 * longs + 2 * shorts, l2_loader.records_bytes(blobs))
         self.assertIn('.Lpat0, 2, .Ladr0\n', text)   # the record ends at its addresses (l2_loader.hpp Blob)
-        # A segment record is 8 bytes (l2_loader.hpp Segment: u32 source, u16 bytes, u16 offset).
-        self.assertIn('    .long 0x8d100000\n    .short 8, 64', text)
+        # Every record member is 32 bits (l2_loader.hpp): a segment 12 bytes, a patch 8, an address 12.
+        self.assertIn('    .long 0x8d100000, 8, 64', text)
+        self.assertNotIn('.short', text)
         self.assertEqual(l2_loader.records_bytes(blobs) -
-                         l2_loader.records_bytes([dict(b, segments=[]) for b in blobs]), 8 * 3)
+                         l2_loader.records_bytes([dict(b, segments=[]) for b in blobs]), 12 * 3)
+        self.assertEqual(l2_loader.records_bytes(blobs) -
+                         l2_loader.records_bytes([dict(b, patches=[]) for b in blobs]), 8 * 3)
+        self.assertEqual(l2_loader.records_bytes(blobs) -
+                         l2_loader.records_bytes([dict(b, addresses=[]) for b in blobs]), 12 * 2)
         header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
-        self.assertIn('struct Segment { u32 source; u16 bytes, offset; };', header)
+        self.assertIn('struct Segment { u32 source, bytes, offset; };', header)
+        self.assertIn('struct Patch { u32 offset, value; };', header)
+        self.assertIn('struct Address { u32 offset, high, target; };', header)
         self.assertIn('const u32 kRanges = 1;', header)
         self.assertIn('#ifdef OPXY_L2_WIDE' + chr(10) + '// The arena', header)
         self.assertIn('const u32 kRanges = 2;', header)
@@ -229,11 +322,13 @@ class Records(unittest.TestCase):
         self.assertEqual(l2_loader.records_data(blobs, 0x8d400000, True)[:20],
                          struct.pack('<5I', 2, l2_loader.ARENA_START, l2_loader.ARENA_END - l2_loader.ARENA_START,
                                      l2_loader.WIDE_START, l2_loader.WIDE_END - l2_loader.WIDE_START))
+        # A segment past 64 KiB has a record; one past the largest blob (l2_wide's range) has none.
+        self.assertIn('.long 0x8d000100, 70000, 0', l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 70000, 0)])]))
         with self.assertRaises(ValueError):
-            l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 0x10000, 0)])])
+            l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, l2_loader.BLOB_LIMIT + 32, 0)])])
         # bfin-elf-as reads `.align n` as n bytes: the records' words need 4.
         self.assertNotIn('.align 2', text)
-        self.assertEqual(text.count('.align 4'), 1 + len(blobs))
+        self.assertEqual(text.count('.align 4'), 1)
         # The empty table (the first link's) is the count and the arena.
         self.assertEqual(l2_loader.records_bytes([]), 4 + 8)
         self.assertIn(f'    .long {l2_loader.ARENA_START:#x}, {l2_loader.ARENA_END - l2_loader.ARENA_START}',
@@ -553,6 +648,177 @@ class Build(unittest.TestCase):
             self.assertEqual(int(loader['records_address'], 16), table)
             end = max(s['address'] + s['size'] for s in sections.values() if s['flags'] & 2)
             self.assertLessEqual(end, l2_loader.RING_HOME)
+
+
+# ----------------------------------------------------------------------------------------- callees no list names
+CALLEES = ROOT / 'tests/fixtures/l2_callees'
+
+
+def build_callees(work):
+    """tests/fixtures/l2_callees compiled with the build's flags and linked at a module address: (program, link,
+    disassembly text). Objects are named as a build names them (`<machine>/<unit>.o`)."""
+    from types import SimpleNamespace
+    from tooling import native
+    compiler = blackfin_compiler()
+    tools = compiler.parent
+    (work / 'callee').mkdir()
+    asm = work / 'callee/voice.s'
+    subprocess.run([str(compiler), *native.CXX_FLAGS, '-S', str(CALLEES / 'voice.cpp'), '-o', str(asm)], check=True,
+                   **HIDDEN)
+    assembler = tools / ('bfin-elf-as.exe' if os.name == 'nt' else 'bfin-elf-as')
+    for source, obj in ((asm, 'voice'), (CALLEES / 'native_count.s', 'native_count'),
+                        (CALLEES / 'native_out.s', 'native_out')):
+        subprocess.run([str(assembler), '-mcpu=bf707', str(source), '-o', str(work / 'callee' / (obj + '.o'))],
+                       check=True, **HIDDEN)
+    names = ['callee/voice.o', 'callee/native_count.o', 'callee/native_out.o']
+    ld = tools / ('bfin-elf-ld.exe' if os.name == 'nt' else 'bfin-elf-ld')
+    subprocess.run([str(ld), '-e', '0', '-Ttext', f'{MODULE:#x}', '-Map', 'module.map', '-o', 'module.elf', *names],
+                   cwd=work, check=True, **HIDDEN)
+    objdump = tools / ('bfin-elf-objdump.exe' if os.name == 'nt' else 'bfin-elf-objdump')
+    text = subprocess.run([str(objdump), '-d', 'module.elf'], cwd=work, check=True, capture_output=True, text=True,
+                          **HIDDEN).stdout
+    objects = l2_hot.read_objects(work, names, ())
+    program = l2_hot.Program(objects, {'callee/voice.o': asm}, (), ())
+    sections, symbols = elf32((work / 'module.elf').read_bytes())
+    link = l2_loader.Link(objects, l2_loader.input_sections((work / 'module.map').read_text(encoding='utf-8')),
+                          l2_loader.Image(sections), symbols)
+    machines = [SimpleNamespace(id=m, prefix=m, kind='synth') for m in ('callee', 'outcall')]
+    return program, link, text, machines, sections
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class Callees(unittest.TestCase):
+    """A render loop calling the machine's own functions, none of them listed anywhere: the planner follows the calls
+    itself, copies a callee holding a switch with its jump table, and calls one that cannot be copied through a
+    veneer; a call out of a fixed object is still refused."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory(prefix='l2-callees-')
+        cls.program, cls.link, cls.text, cls.machines, cls.sections = build_callees(Path(cls.work.name))
+        cls.found, cls.left = l2_loader.plans(cls.program, cls.machines)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.work.cleanup()
+
+    def test_the_switch_callee_is_copied_and_the_fixed_one_is_a_long_call(self):
+        plan = self.found['callee']
+        switch = [plan['tables'][k] for group in plan['switches'] for k in group]
+        self.assertEqual(len(switch), 1)
+        self.assertEqual(switch[0][3], 8 * 4)                 # eight cases
+        # The switch's table is named by index in the plan's `switches`; the long call inside the loop is in the
+        # compile report only.
+        self.assertEqual(sorted(plan), ['cls', 'code', 'number', 'owner', 'slots', 'switches', 'tables', 'vtable'])
+        self.assertEqual(plan['switches'], [[plan['tables'].index(switch[0])]])
+        looped = l2_loader.loop_calls(self.program, self.machines)
+        self.assertEqual({k: [t for _f, t in v] for k, v in looped.items()}, {'callee': ['_native_count']})
+
+    def test_a_switch_table_whose_length_differs_from_the_assembly_is_not_taken(self):
+        # switch_tables locates each table from the relocations; when their number or lengths are not the ones the
+        # assembly shows, it takes none: the plan has no `switches`, so the copy's dispatch enters the DDR original.
+        unit = self.program.units['callee/voice.o']
+        block = next(b for b in unit.blocks.values() if b.switches)
+        node = ('F', 'callee/voice.o', block.name)
+        self.assertEqual([t[2] for t in l2_loader.switch_tables(self.program, node)], [8 * 4])
+        kept = list(block.switches)
+        try:
+            label, entries, section = kept[0]
+            block.switches = [(label, entries[:-1], section)]          # one case fewer than the relocations
+            self.assertIsNone(l2_loader.switch_tables(self.program, node))
+            block.switches = kept + [kept[0]]                          # one table more than the relocations
+            self.assertIsNone(l2_loader.switch_tables(self.program, node))
+            found, _left = l2_loader.plans(self.program, self.machines)
+            self.assertNotIn('switches', found['callee'])
+            self.assertFalse([t for t in found['callee']['tables'] if 'jump table' in t[4]])
+        finally:
+            block.switches = kept
+
+    def test_a_call_out_of_a_fixed_object_is_still_refused(self):
+        self.assertEqual([x['owner'] for x in self.left], ['outcall'])
+        self.assertIn('no veneer in a fixed object', self.left[0]['reason'])
+
+    def blob(self, code):
+        plan = self.found['callee']
+        proven = l2_loader.verdicts(plan, self.link, code)
+        blob, reason = l2_loader.finalize(plan, proven, self.link, l2_loader.ARENA_END - l2_loader.ARENA_START)
+        self.assertIsNone(reason)
+        return plan, blob
+
+    @staticmethod
+    def switch_label(plan):
+        return plan['tables'][plan['switches'][0][0]][4]
+
+    def case_words(self, plan, blob, at):
+        """The copied jump table's words for arena address `at`, and its DDR words, or None when it stayed in DDR."""
+        label = self.switch_label(plan)
+        obj, name, value, size, _ = next(t for t in plan['tables'] if t[4] == label)
+        ddr = self.link.section(obj, name)[0] + value
+        segments = [self.link.image.read(start, n) for start, n, _off in blob['segments']]
+        image = l2_loader.apply(segments, blob, at)
+        copy = next((off for start, n, off in blob['segments'] if start == ddr), None)
+        words = lambda data, o: list(struct.unpack_from(f'<{size // 4}I', data, o))
+        return (None if copy is None else words(image, copy)), [self.link.word(ddr + j) for j in range(0, size, 4)]
+
+    def test_the_jump_table_names_the_copy_when_proven(self):
+        from tooling import l2_escape
+        plan, blob = self.blob(l2_escape.Code(self.text))
+        self.assertIn(self.switch_label(plan), [t['name'] for t in blob['tables']])
+        at = l2_loader.ARENA_START
+        copied, ddr = self.case_words(plan, blob, at)
+        runs = [(s, s + n, off) for s, n, off in blob['segments'][:len(blob['segments']) - len(blob['tables'])]]
+        self.assertEqual(copied, [at + l2_loader.blob_offset(runs, w) for w in ddr])
+
+    def test_without_the_proof_the_table_and_its_words_stay_in_ddr(self):
+        # The escape proof without the switch's targets fails closed (an indirect jump): the table is not copied, so
+        # the copy's dispatch reads the DDR table and enters the DDR original, the same code.
+        from tooling import l2_escape
+        code = l2_escape.Code(self.text)
+        code.dispatch = type('NoDispatch', (dict,), {'setdefault': lambda self, k, v: v})()
+        plan, blob = self.blob(code)
+        self.assertNotIn(self.switch_label(plan), [t['name'] for t in blob['tables']])
+        kept = next(t for t in blob['tables_kept'] if t['name'] == self.switch_label(plan))
+        self.assertIn('indirect jump', kept['reason'])
+        copied, _ddr = self.case_words(plan, blob, l2_loader.ARENA_START)
+        self.assertIsNone(copied)
+
+    def test_a_table_inside_a_body_with_anything_else_keeps_it_in_ddr(self):
+        text = '\n'.join(['.text;', '.align 4', '.global _f;', '.type _f, STT_FUNC;', '_f:', '\tP0.H = .L4;',
+                          '\tP0.L = .L4;', '\tP2 = [P0];', '\tjump (P2);', '\t.section\t.rodata', '.L4:',
+                          '\t.dd\t.L5;', '\t.long\t7;', '.text;', '.L5:', '\trts;', '\t.size\t_f, .-_f'])
+        unit = l2_hot.Unit('x.o', text)
+        self.assertEqual(unit.blocks['_f'].problem, 'switches section inside its body')
+        good = unit.lines[:12] + unit.lines[13:]
+        self.assertIsNone(l2_hot.Unit('x.o', '\n'.join(good)).blocks['_f'].problem)
+        # A code label whose address the body forms itself (a computed goto) is not a switch.
+        goto = good[:7] + ['\tP1.H = .L5;', '\tP1.L = .L5;'] + good[7:]
+        self.assertEqual(l2_hot.Unit('x.o', '\n'.join(goto)).blocks['_f'].problem, 'a code label of its body is addressed')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_builders_agree_on_the_jump_table(self):
+        from tooling import l2_escape
+        plan, blob = self.blob(l2_escape.Code(self.text))
+        proven = l2_loader.verdicts(plan, self.link, l2_escape.Code(self.text))
+        self.assertTrue(blob['tables'])
+        keys = {(o, n) for o, n in plan['code']} | {(t[0], t[1]) for t in plan['tables']} | {tuple(plan['vtable'][:2])}
+        sections = [[o, n, a, s] for (o, n), (a, s) in ((k, self.link.section(*k)) for k in keys)]
+        for o, n, a, s in self.link.placed():
+            if [o, n, a, s] not in sections and a >= MODULE:
+                sections.append([o, n, a, s])
+        relocations = {f'{o}|{n}': [list(r) for r in self.link.relocations(o, n) or []] for o, n, _a, _s in sections}
+        halves, words = {}, {}
+        for o, n, a, s in sections:
+            data = self.link.image.read(a, s) if s else b''
+            for j in range(0, s - 1, 2):
+                halves[str(a + j)] = struct.unpack_from('<H', data, j)[0]
+            for j in range(0, s - 3, 2):
+                words[str(a + j)] = struct.unpack_from('<I', data, j)[0]
+        fake = dict(plan=plan, sections=sections, relocations=relocations, halves=halves, words=words,
+                    symbols={plan['number']: self.link.symbol(plan['number'])}, verdicts=proven)
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, json.dumps(fake)], cwd=ROOT,
+                             capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
 
 
 # ------------------------------------------------------------------------------------------------- the simulator

@@ -18,7 +18,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -27,7 +27,7 @@ from .contributors import validate_source_boundary
 from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
-from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
+from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
 from .memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
 from .memory import summary as memory_label
@@ -146,9 +146,11 @@ def hot_code_offered(machines, profile):
 
 def sdk_unit_defines(profile, machines):
     """The defines every SDK unit of a build compiles with (machines' own units take none of them): with
-    HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects and the variants
-    it carries for pack machines are built as the native build's are, and its build record says so."""
-    defines = (KIT_CONTROLS_DEFINE,) if 'kit_controls' in active_services(profile, service_users(machines)) else ()
+    HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects are built as the
+    native build's are."""
+    # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
+    kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
+    defines = (KIT_CONTROLS_DEFINE,) if kit else ()
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
@@ -208,6 +210,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     if 'experimental_memory' not in profile or not moved:
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
+    offered = hot_code_offered(machines, profile)
     built = {}
     for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
         for m in moved:
@@ -217,8 +221,8 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
                 obj = child(Path(directory) / memory, name)
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 source = adapter_source(obj.parent, m, step, sweep, services, memory)
-                compile_cxx(gcc['cxx'], tools['as'], str(source), obj, includes(m), own_unit_defines(m))
-                obj.write_bytes(normalize_object(read(obj)))
+                compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+                obj.write_bytes(finish_machine_object(read(obj), m, step))
                 require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
                 if memory == voice_heap.STANDARD:
                     require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
@@ -254,6 +258,7 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     stock_limits.check_profile(profile)
     release_floor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
     load_governor.check_profile(profile, document(ROOT / extensions.PROFILE)['capabilities'])
+    data_moves.check_profile(profile)
     l2_loader.check_profile(profile)
     extensions.check_profile(profile)
     rom_float.check_profile(profile)
@@ -263,6 +268,10 @@ def configuration(entries=None, layout=None, memory=STANDARD):
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
     extensions.check_coverage(profile, machines.extensions)
+    # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
+    require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
+            'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
+            'fast_memory moves where stock keeps it')
     # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
     # collection then offers it, hot_code_offered).
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
@@ -314,12 +323,6 @@ def sdk_sources():
                                     if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.md')
                   if tracked is None or name in tracked}
     return {name: sha(read(child(ROOT, name))) for name in paths}
-
-
-def sdk_digest():
-    """One digest of sdk_sources: kits and machine packs built from the same SDK revision share it
-    (builder/core.mjs importMachinePack), whatever machines they hold."""
-    return sha(json.dumps(sorted(sdk_sources().items())).encode('utf-8'))
 
 
 def provenance(machines):
@@ -397,9 +400,33 @@ def own_unit_defines(m):
     return (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
 
 
+def compile_machine_cxx(gcc, tools, m, source, obj, offered):
+    """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
+    its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
+    one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
+    and layout_objects both compile machine units with it, so the 4 MiB layout's rebuild for standard memory
+    gives back the native build's object. Returns compile_cxx's result."""
+    return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+                       (hot_functions(m) or ()) if offered else None)
+
+
+def finish_machine_object(data, m, step):
+    """A machine unit's compiled object as every build keeps it: normalized (normalize_object), and for a
+    romFloat machine's compiled units with the ROM's entries as the targets of its float operations and maths
+    functions (rom_float.rename_imports): every object of it, audio code included, so its audio follows the
+    ROM's results (docs/api.md#rom-float, which states how they differ from a host's). Its native routines
+    keep libgcc's helpers and have no maths functions: nothing checks that they leave the argument area the
+    ROM's functions write. compile_collection and layout_objects both finish machine objects with it."""
+    data = normalize_object(data)
+    if rom_float.declares(m.definition) and not step.startswith('native:'):
+        data = rom_float.rename_imports(data)
+    return data
+
+
 def sdk_defines(machines):
-    """The SDK 1.25 define a build's machines ask for: none for a build without a modelEdit kit."""
-    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) else ()
+    """The SDK 1.25 define a build's machines ask for, or its site declares (site_features): none for a build
+    without a modelEdit kit."""
+    return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
 
 
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
@@ -504,259 +531,17 @@ def includes(m=None):
     return paths
 
 
+def shared_headers(machines):
+    """The header-tied units and shared-unit forms a build's machines include (SHARED_HEADERS), and the last control
+    touched where its site declares it (site_features): synth_controls is then always built with it captured."""
+    return [h for h in SHARED_HEADERS if includes_header(machines, h) or
+            h == 'control_interaction' and 'control_interaction' in site_features()]
+
+
 def includes_header(machines, header):
     """Whether a machine's own C++ (its tests and tools aside) includes opxy/<header>.hpp."""
     from .machines import reads_sample_overview
     return any(reads_sample_overview(m.root, header) for m in machines if getattr(m, 'root', None))
-
-
-def shared_build(profile, machines):
-    """What, beyond the SDK revision's sources, shapes a build's SDK objects and its machines'
-    own: the profile services it links (their units, startup's calls into them and the
-    fallbacks), the defines every SDK unit compiles with and the header-tied units its
-    machines include. Each is the union of its machines' (machine_build) and its
-    extensions' contributions; a machine's own units depend on itself alone
-    (own_unit_defines). A machine pack
-    records its own (tooling/machine_pack.py), and a site imports a pack machine only when
-    the machine adds nothing to the site's but what its kit carries (builder/core.mjs
-    importMachinePack, carried_variants): its
-    objects then link as a native build of the site's collection with that machine does."""
-    defines = sdk_unit_defines(profile, machines)
-    return dict(services=sorted(active_services(profile, service_users(machines))), defines=list(defines),
-                headers=[h for h in SHARED_HEADERS if includes_header(machines, h)])
-
-
-def machine_build(profile, m):
-    """What machine `m` alone adds to shared_build beyond its services, which its kind and
-    features name (tooling/browser_kit.py machine_entry): defines and header-tied units."""
-    return dict(defines=list(sdk_unit_defines(profile, [m])),
-                headers=[h for h in SHARED_HEADERS if includes_header([m], h)])
-
-
-# A site kit's variants (kit_variants): what its SDK objects can also be built for, so that
-# the builder imports a pack machine needing it by swapping those objects in
-# (builder/core.mjs importMachinePack), as a native build of the site's collection with that
-# machine compiles them. Each define and service a pack machine may add, with the service any
-# machine needing it also uses: a site without that one refuses such a machine anyway, so its
-# kit carries nothing for it. None: a service any machine of its kind may switch on by a feature
-# alone (a synth's or effect's audio snapshots, a synth's track stage, the device identity), which
-# every site kit lacking it carries.
-VARIANT_DEFINES = {KIT_CONTROLS_DEFINE: 'drums', MODEL_EDIT_DEFINE: 'drums'}
-VARIANT_SERVICES = {'played_pad': 'drums', 'kit_controls': 'drums', 'amp_envelope': 'drums', 'track_instrument': 'players',
-                    'telemetry': None, 'audio_tick': None, 'track_stage': None, 'track_call': None,
-                    'device_identity': None, 'parameter_receive': None}
-# The define a build linking a service compiles its SDK units with (sdk_unit_defines: an
-# ampEnvelope kit is a kitControls one).
-SERVICE_DEFINES = {'kit_controls': KIT_CONTROLS_DEFINE, 'amp_envelope': KIT_CONTROLS_DEFINE}
-# The SDK units each header-tied unit reshapes, rather than links (sdk_unit_source): a kit
-# carries their variants; it carries none for a header that links a unit (UNIT_HEADERS).
-HEADER_SHAPES = {'control_interaction': ('synth_controls',)}
-# The SDK unit defines in the order sdk_unit_defines gives them (the master bus's comes from
-# the collection's extensions, never from a pack machine, so every variant keeps the site's).
-DEFINE_ORDER = (KIT_CONTROLS_DEFINE, MODEL_EDIT_DEFINE, MASTER_SHARED_DEFINE, HOT_CODE_DEFINE)
-
-
-def carried_variants(profile, machines):
-    """What a site kit of `machines` carries variants for: the VARIANT_SERVICES and
-    VARIANT_DEFINES its build lacks while linking the service each goes with (if any), and the
-    HEADER_SHAPES headers its machines do not include (shared_build)."""
-    build = shared_build(profile, machines)
-    carried = dict(services=[s for s in sorted(VARIANT_SERVICES) if s not in build['services'] and
-                             (VARIANT_SERVICES[s] is None or VARIANT_SERVICES[s] in build['services'])],
-                   defines=[d for d in DEFINE_ORDER if d in VARIANT_DEFINES and d not in build['defines'] and
-                            VARIANT_DEFINES[d] in build['services']],
-                   headers=[h for h in sorted(HEADER_SHAPES) if h not in build['headers']])
-    # A service and its define come together, unless the site's units have the define already.
-    require(all((s in carried['services']) == (d in carried['defines']) for s, d in SERVICE_DEFINES.items()
-                if d not in build['defines'] and (s in carried['services'] or d in carried['defines'])),
-            'Unexpected kit variants')
-    return carried
-
-
-def preprocess_cxx(cxx, source, include_paths, defines):
-    """The preprocessed text compile_cxx compiles: two builds of a unit with the same text give
-    the same object, since no define reaches the object otherwise."""
-    generated = Path(source).is_absolute()
-    flags = [*CXX_FLAGS, *defines, *('-I' + str((ROOT / path).resolve()) for path in include_paths)]
-    return subprocess.run([str(cxx), *flags, '-E', Path(source).name if generated else source],
-                          cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True,
-                          timeout=300, **hidden_process()).stdout
-
-
-def _subsets(items):
-    return [[x for i, x in enumerate(items) if mask >> i & 1] for mask in range(1 << len(items))]
-
-
-def kit_variants(directory, tools, compiler, profile, machines, objects, version, definitions, sweep=False):
-    """A site kit's variants (tooling/browser_kit.py), or None when it carries none
-    (carried_variants): for every build the site's collection would become with pack machines
-    adding carried services, defines and headers, each SDK object that differs from `objects`
-    (the native build's, by name), compiled as compile_collection would compile it there, and
-    the SDK units those services add. Machines' own objects never differ (own_unit_defines).
-    Each is listed once with every build it belongs to: its SDK unit defines and the headers
-    that reshape it (HEADER_SHAPES). Also: every reviewed arithmetic runtime member beyond the
-    kit's (runtime.MEMBERS), which a pack machine's own objects or these may need and a link takes
-    only when they do (runtime.select); the fallbacks each service they add brings
-    (carried_fallbacks) and the link order of every SDK object such a build may link.
-    Units are compiled only where their preprocessed text differs from the site's, and each
-    such unit is rebuilt for the site too, which must give the native build's object back."""
-    carried = carried_variants(profile, machines)
-    # Each define and header set is built with every carried service at once, which holds for any subset
-    # only while no carried service changes a shared unit's source (sdk_unit_source: startup's services).
-    require(not set(carried['services']) & STARTUP_SERVICES, 'A carried service changes the startup unit')
-    directory, gcc = Path(directory), compiler_paths(compiler)
-    members = carried_runtime(gcc, objects)
-    if not any(carried.values()) and not members:
-        return None
-    site = shared_build(profile, machines)
-    site_services, linked = set(site['services']), linked_extensions(machines)
-    chosen_sources = unit_sources(machines, profile)
-    unit_headers = lambda headers: [h for h in UNIT_HEADERS.values() if h in headers]
-    found = {}  # (name, bytes) -> the entry, its builds included
-
-    def kit_plan(services, headers):
-        plain = plain_extension_variants(services)
-        mixed_aux = {'aux', 'input_overlay'} <= services
-        for name, owner, step in sdk_plan(services, unit_headers(headers), linked, master_shared(machines)):
-            yield name, owner, step
-            if mixed_aux and step in ('aux_tracks', 'aux_hooks'):
-                yield name.removesuffix('.o') + '_plain.o', owner, step
-            elif name in plain:
-                yield 'sdk/plain/' + Path(name).name, owner, step
-            if step == 'input_monitor_stock':
-                yield 'sdk/input_monitor_absent.o', None, 'input_monitor_absent'
-
-    def kit_source(defines, headers, services):
-        normal = sdk_unit_source(machines, defines, headers, services, version, chosen_sources)
-        plain = sdk_unit_source(machines, defines, headers, services, version, chosen_sources, input_features=False)
-        return lambda folder, step, name: (plain if '/plain/' in name or name.endswith('_plain.o') else normal)(folder, step)
-
-    def add(name, data, build, service=None):
-        entry = found.setdefault((name, data), dict(name=name, owner=None, builds=[], data=data))
-        if service is not None:
-            entry['service'] = service
-        entry['builds'].append(build)
-
-    def normalized(obj):
-        obj.write_bytes(normalize_object(read(obj)))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + obj.name)
-        return read(obj)
-
-    def compiled(folder, name, how):
-        obj = child(folder, name)
-        obj.parent.mkdir(parents=True, exist_ok=True)
-        build_sdk_unit(gcc, tools, how, obj, sdk_assembler_flags(site['defines']))
-        return normalized(obj)
-
-    def text(how):
-        return preprocess_cxx(gcc['cxx'], how[1], how[2], how[3])
-
-    site_source = kit_source(tuple(site['defines']), site['headers'], site_services)
-    site_text, rebuilt = {}, set()
-    (directory / 'site').mkdir(parents=True, exist_ok=True)
-    work = 0
-    for extra_defines in _subsets(carried['defines']):
-        defines = tuple(d for d in DEFINE_ORDER if d in site['defines'] or d in extra_defines)
-        # The carried services a build with these defines may link.
-        services = site_services | {s for s in carried['services'] if s not in SERVICE_DEFINES or SERVICE_DEFINES[s] in defines}
-        for extra_headers in _subsets(carried['headers']):
-            if not extra_defines and not extra_headers and services == site_services:
-                continue
-            headers = [h for h in SHARED_HEADERS if h in site['headers'] or h in extra_headers]
-            source = kit_source(defines, headers, services)
-            work += 1
-            (directory / str(work)).mkdir()
-            for name, _m, step in kit_plan(services, headers):
-                reshaped = [h for h in headers if step in HEADER_SHAPES.get(h, ())]
-                # A header reshapes only its units: the others are this define set's without it.
-                if extra_headers and not any(step in HEADER_SHAPES[h] for h in extra_headers):
-                    continue
-                folder = directory / str(work)
-                how = source(folder, step, name)
-                build = dict(defines=list(defines), **({'headers': reshaped} if reshaped else {}))
-                service = UNIT_SERVICES.get(step)
-                if name not in objects:
-                    # A unit a carried service adds: built for each define set it links with.
-                    require(service in carried['services'], 'Unexpected kit variant unit: ' + name)
-                    add(name, compiled(folder, name, how), build, service)
-                    continue
-                if how[0] != 'cxx' or step.startswith('extension:'):
-                    continue  # assembled, or an extension's (no defines): the native build's object
-                if name not in site_text:
-                    site_text[name] = text(site_source(directory / 'site', step, name))
-                if text(how) == site_text[name]:
-                    continue
-                data = compiled(folder, name, how)
-                if name not in rebuilt:
-                    require(compiled(directory / 'site', name, site_source(directory / 'site', step, name)) == objects[name],
-                            name + ": rebuilt for the site's build, it differs from the native build's")
-                    rebuilt.add(name)
-                if data != objects[name]:
-                    add(name, data, build, service)
-    stack_usage(directory)
-    # A unit capability's sources (unit_sources) are the same under every define set.
-    declared = {c for e in extensions_of(machines) for c in e.capabilities}
-    for capability, units in UNIT_SOURCES.items():
-        if capability not in declared:
-            continue
-        for unit, fast in units.items():
-            for path in (fast, PLAIN_SOURCES[unit]):
-                if path.endswith('.s'):
-                    continue
-                texts = {preprocess_cxx(gcc['cxx'], path, includes(),
-                                        tuple(d for d in DEFINE_ORDER if d in site['defines'] or d in extra))
-                         for extra in _subsets(carried['defines'])}
-                require(len(texts) == 1, f'{path} differs between the kit variants, which do not carry its objects')
-    entries = list(found.values())
-    # The arithmetic runtime members, which a link selects lazily as a native build does.
-    entries += [dict(name=name, owner=None, runtime=True, data=data) for name, data in members.items()]
-    inputs = list(objects.values()) + [e['data'] for e in entries]
-    require(not runtime.needs_runtime(inputs, definitions) or gcc['runtime'] is not None,
-            'This compiler profile has no authenticated arithmetic runtime')
-    every = site_services | set(carried['services'])
-    order = [name for name, _m, _step in kit_plan(every, site['headers'])]
-    # The SDK's objects ('sdk' is a reserved machine prefix), its arithmetic runtime aside.
-    shared = [name for name in objects if name.startswith('sdk/') and not name.startswith(runtime.PREFIX)]
-    require([name for name in order if name in objects] == [name for name in shared if name in order] and
-            set(shared) <= set(order), "The kit variants' link order differs from the native build's")
-    fallbacks = carried_fallbacks(site_services, carried['services'], master_shared(machines))
-    return dict(build=carried, order=order, shapes={h: [f'sdk/{u}.o' for u in units] for h, units in HEADER_SHAPES.items()},
-                serviceFallbacks=fallbacks, objects=entries)
-
-
-def carried_runtime(gcc, objects):
-    """Object name -> bytes of every reviewed arithmetic runtime member (runtime.MEMBERS) of the
-    authenticated archive that `objects` (a kit's, by name) lack; none for a compiler profile
-    without that archive. A site kit carries them so a pack machine's own floating-point or
-    64-bit arithmetic links as a native build of the site's collection with it links it: the
-    link takes a member only when an object needs it (runtime.select, builder/core.mjs
-    selectRuntime), so a selection that needs none links none of them. Each is carried without its
-    debug information (runtime.strip_metadata), which no link places."""
-    if gcc['runtime'] is None:
-        return {}
-    archive = runtime.archive_members(read(gcc['runtime']))
-    return {runtime.object_name(name): runtime.strip_metadata(runtime.normalize_member(data))
-            for name, data in sorted(archive.items())
-            if name.endswith('.o') and name[:-2] in runtime.MEMBERS and runtime.object_name(name) not in objects}
-
-
-def carried_fallbacks(site, carried, shared=False):
-    """What each carried service adds to service_fallbacks of a site linking `site`: {carried service:
-    {service: {entry point: fallback}}}, which the builder adds for each it links (builder/core.mjs
-    variantKit). Their union for any set of carried services is service_fallbacks of the site with them."""
-    base = service_fallbacks(set(site), shared)
-    added = {}
-    for service in carried:
-        whole = service_fallbacks(set(site) | {service}, shared)
-        added[service] = {k: {s: f for s, f in v.items() if s not in base.get(k, {})} for k, v in whole.items()}
-        added[service] = {k: v for k, v in added[service].items() if v}
-    for chosen in _subsets(list(carried)):
-        merged = {k: dict(v) for k, v in base.items()}
-        for service in chosen:
-            for k, v in added[service].items():
-                merged.setdefault(k, {}).update(v)
-        require(merged == service_fallbacks(set(site) | set(chosen), shared), 'Unexpected kit variant fallbacks')
-    return {s: v for s, v in added.items() if v}
 
 
 def host_units(m):
@@ -1049,9 +834,9 @@ def object_services(machines, profile=None):
 
 def data_symbols(profile, services):
     """The profile's data symbols (`data_symbols`): the names SDK code reads stock data through, defined in
-    every link at stock's address, so an object naming one is the same in every build. A capability that moves
-    stock data defines them where it moved it (builder/core.mjs dataSymbols)."""
-    return {name: int(address, 16) for name, address in profile.get('data_symbols', {}).items()}
+    every link, at stock's address, or where the fast_memory capability moves its blocks when `services` has it
+    (tooling/data_moves.py symbols, builder/core.mjs dataSymbols). An object naming one is the same in every build."""
+    return data_moves.symbols(profile, services)
 
 
 def runtime_objects(directory, gcc, units, definitions):
@@ -1132,7 +917,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')
     if 'track_stage' in services:
         fallbacks['mixer'] = {'sdk_mixer_begin': 'kit_absent'}
-    if 'kit_controls' in services:
+    # Also where the site declares them (site_features): its shared drum units then call them in every build.
+    if 'kit_controls' in services or 'kit_controls' in site_features():
         fallbacks['kit_controls'] = dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent')
     if 'device_identity' in services:
         # The global parameter receiver's next step after the device identity's
@@ -1216,7 +1002,8 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                                                 master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
-    # The data symbols SDK code names stock data through (data_symbols): every link defines them.
+    # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
+    # addresses or where fast_memory moves them.
     definitions = {**definitions, **absent_numbers(absent), **data_symbols(profile, used)}
     # The l2_loader capability's records are the module's last initialised data (tooling/l2_loader.py): their object
     # is the link's last, so nothing of code or constant data moves when they grow.
@@ -1485,7 +1272,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
-    sdk_unit = sdk_unit_source(machines, defines, [h for h in SHARED_HEADERS if includes_header(machines, h)],
+    sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
                                active_services(profile, service_users(machines)), version, chosen_sources)
     sdk_asm = sdk_assembler_flags(defines)
 
@@ -1493,12 +1280,10 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
 
-    def cxx(source, obj, m=None):
-        unit_defines = defines if m is None else own_unit_defines(m)
+    def cxx(source, obj, m):
         # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
-        hot = None if m is None or not offered else (hot_functions(m) or ())
-        found = compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), unit_defines, hot)
-        if hot:
+        found = compile_machine_cxx(gcc, tools, m, source, obj, offered)
+        if offered and hot_functions(m):
             names, functions = hot_found.setdefault(m.id, (set(), set()))
             names.update(found[0])
             functions.update(found[1])
@@ -1507,7 +1292,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     input_features = 'motion_runtime' in services
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
-                                     [h for h in SHARED_HEADERS if includes_header(machines, h)],
+                                     shared_headers(machines),
                                      services, version, chosen_sources, input_features=False)
 
     def build_plain_aux(step, obj):
@@ -1533,14 +1318,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         obj = directory / name
         build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
-        data = normalize_object(read(obj))
-        # A romFloat machine's compiled float operations and maths functions call the ROM's
-        # entries: every object of it, audio code included, so its audio follows the ROM's results
-        # (docs/api.md#rom-float, which states how they differ from a host's). Its native routines keep libgcc's helpers and have no maths functions: nothing
-        # checks that they leave the argument area the ROM's functions write.
-        if m is not None and rom_float.declares(m.definition) and not step.startswith('native:'):
-            data = rom_float.rename_imports(data)
-        obj.write_bytes(data)
+        obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
     for m in machines:
         if offered and hot_functions(m) is not None:
@@ -1661,6 +1439,8 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
     program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
     found, left = l2_loader.plans(program, machines)
+    for p in found.values():
+        l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
     proven = {}
     for p in found.values():
         proven.update(l2_loader.verdicts(p, view, code))
@@ -1669,8 +1449,12 @@ def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='
 
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
     """The selection's blobs from the module linked last (l2_loader.finalize), and the records table's address."""
-    _program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
+    program, view, _code, symbols = l2_loader_view(directory, tools, profile, linked, runtime_members)
     blobs, left = l2_loader.finalize_all(found, left, proven, view, [m.id for m in linked], l2_wide_on(profile, linked))
+    looped = l2_loader.loop_calls(program, linked)
+    for b in blobs:
+        if b['owner'] in looped:
+            b['loop_calls_out'] = looped[b['owner']]      # the report only (veneers inside loops)
     return blobs, left, symbols[l2_loader.TABLE]['value']
 
 
@@ -1712,17 +1496,19 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
-    a native build with it on compiles them ({object name: bytes}), and every served machine's plan and table
-    verdicts, from the package's own link and, for a machine the package does not link, from a link of that
-    machine alone. Returns (objects, {'plans', 'left', 'verdicts'})."""
+    a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
+    and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
+    that machine alone. With `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on
+    compiles in their place, under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {}
+    otherwise. Returns (objects, {'plans', 'left', 'verdicts'}, wide objects)."""
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
-    services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
+    services = (active_services(profile, service_users(machines)) - {l2_loader.WIDE_SERVICE}) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
-                             [h for h in SHARED_HEADERS if includes_header(machines, h)], services, version,
+                             shared_headers(machines), services, version,
                              unit_sources(machines, profile))
     objects = {}
     for unit in ('l2_loader', 'l2_loader_hooks'):
@@ -1750,7 +1536,17 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
-    return objects, dict(plans=plans, left=left, verdicts=verdicts)
+    wide_objects = {}
+    if wide:
+        # After every link above, which read the scratch folder's units: the wide unit is built where they were.
+        source = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services | {l2_loader.WIDE_SERVICE}, version, unit_sources(machines, profile))
+        obj = directory / 'sdk' / 'l2_loader.o'
+        build_sdk_unit(gcc, tools, source(obj.parent, 'l2_loader'), obj)
+        obj.write_bytes(normalize_object(read(obj)))
+        wide_objects['sdk/l2_loader.o'] = read(obj)
+        require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
+    return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
 
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
@@ -1758,18 +1554,12 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
 
-# The services whose presence changes the generated startup unit (sdk_unit_source).
-STARTUP_SERVICES = frozenset({'control', 'aux', 'drum_locks', 'drumline', 'extensions', 'input_monitor', 'checkpoint',
-                              'motion_runtime', 'input_overlay'})
-
-
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
     (SHARED_HEADERS), `services` those it links and `chosen_sources` a unit capability's sources
-    (unit_sources). A site kit's variants (kit_variants) make the same units for other defines,
-    headers and services."""
+    (unit_sources)."""
     chosen_sources = chosen_sources or {}
     # A build offering hot_code (its SDK units take HOT_CODE_DEFINE, sdk_unit_defines) compiles the audio snapshot
     # transport's units one section per function, whatever its machines list, so the audio code placement takes only

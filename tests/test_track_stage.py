@@ -27,6 +27,7 @@ from tooling.firmware import active_services, decode_branch, hook_symbol, patch_
 from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
+from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 import test_service_links
@@ -244,7 +245,7 @@ class Plan(unittest.TestCase):
     def test_without_per_key_sends_the_handler_resets_nothing(self):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
-                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}})
+                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls()})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 

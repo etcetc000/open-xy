@@ -27,7 +27,7 @@ test('dev server serves browser sources and rejects private paths and writes', a
     const html = await page.text();
     assert.match(html,/@vite\/client/);
     assert.match(html,/src="\/entry.mjs"/);
-    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs']) {
+    for (const path of ['/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -75,7 +75,7 @@ test('collection builds require fresh external output, including config override
   const profileSource = await readFile(new URL('../../profiles/opxy-1.2.1.json',import.meta.url));
   // Public profile plus authored metadata; no firmware, stock catalog or tools.
   const screenTemplate = await readFile(new URL('../../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
-  const collection = {format:'opxy-browser-kit/1',version:'0.0.2',sdk:'a'.repeat(64),profile:JSON.parse(profileSource),
+  const collection = {format:'opxy-browser-kit/1',version:'0.0.2',profile:JSON.parse(profileSource),
     profileSource:profileSource.toString('base64'),objects:[],stockCatalog:'',screenTemplate,
     fixed:{fixture:{engine:34,page:82}}, linked:['fixture'],
     machines:[{id:'fixture',kind:'synth',identity:{engine:34,page:82},origin:'personal',
@@ -97,7 +97,7 @@ test('collection builds require fresh external output, including config override
     await build({configFile,mode:'release',logLevel:'silent'});
     assert.deepEqual(await builtCollection(external),collection);
     // The builder modules, unbundled and unchanged, at the kit's version.
-    for (const file of ['builder/core.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
+    for (const file of ['builder/core.mjs','builder/hot_code.mjs','sdk/browser/graphics.mjs','tooling/default_preset.json']) {
       assert.deepEqual(await readFile(join(external,'sdk/0.0.2',file)),await readFile(new URL('../../' + file,import.meta.url)),file);
     }
     await assert.rejects(readFile(join(external,'kit.json')),/ENOENT/);

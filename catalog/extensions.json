@@ -92,6 +92,18 @@
       "kind": "extension",
       "maintainer": "codebrulee",
       "status": "reserved"
+    },
+    {
+      "id": "bar_controls",
+      "kind": "extension",
+      "maintainer": "erhenius",
+      "status": "reserved"
+    },
+    {
+      "id": "aux_lfo",
+      "kind": "extension",
+      "maintainer": "erhenius",
+      "status": "reserved"
     }
   ]
 }
