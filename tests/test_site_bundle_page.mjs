@@ -372,15 +372,15 @@ const OTHERS = [
   {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
   {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
 
-test("a site's bundles are listed first, before its own machines and the community's", async t => {
+test("a site's bundles are listed after its own machines and before the community's", async t => {
   const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
   await page.tick(() => page.locked().length === 3);
-  assert.deepEqual(page.sections(), ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
   assert.deepEqual(page.$('source-filters').children.map(chip => chip.textContent),
-    ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
+    ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
   // Unlocked, in the same place.
   await page.unlock('Bundle B', B().file);
-  assert.deepEqual(page.sections(), ['Bundle A', 'Bundle B', 'Core', 'Community', 'Yours']);
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
 });
 
 test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {
@@ -391,7 +391,7 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   chip('core').onclick();
   assert.deepEqual(page.sections(), ['Core']);
   chip(bundled).onclick();
-  assert.deepEqual(page.sections(), ['Bundle A', 'Core']);
+  assert.deepEqual(page.sections(), ['Core', 'Bundle A']);
   assert.deepEqual(['core', 'community'].map(s => chip(s)['aria-pressed']), ['true', 'false']);
   chip('core').onclick();
   assert.deepEqual(page.sections(), ['Bundle A']);
@@ -417,7 +417,7 @@ test('source chips toggle each on its own, sections fold, and the session keeps 
   // Clear filters shows every source again; folded sections stay folded.
   again.$('machine-search').oninput({target: {value: 'nothing like it'}});
   page.ofClass(again.$('machines'), 'machine-empty')[0].children.at(-1).onclick();
-  assert.deepEqual(again.sections(), ['Bundle A', 'Core', 'Community', 'Yours']);
+  assert.deepEqual(again.sections(), ['Core', 'Bundle A', 'Community', 'Yours']);
   assert.equal(again.ofClass(again.section('Community'), 'section-fold')[0]['aria-expanded'], 'false');
 });
 

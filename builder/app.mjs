@@ -755,7 +755,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('keyword-filters').append(more);
     syncBrowsing();
   }
-  // The machines as a gallery: a section per source (each site bundle, Core, Community, then your own), each a grid
+  // The machines as a gallery: a section per source (Core, each site bundle, Community, then your own), each a grid
   // of cards, its heading folding it away. Clicking a card shows it in the side panel; only its check box, or the panel's button, selects it.
   // Cards are cheap to make; their screen previews render one at a time as they scroll into view.
   const SOURCE_NAMES = {core: 'Core', community: 'Community', personal: 'Yours'};
@@ -769,8 +769,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const bundle = bundleOf(m.id);
     return bundle ? 'bundle:' + bundle.id : m.origin === 'catalog' ? 'community' : m.origin === 'personal' ? 'personal' : 'core';
   };
-  // The site's bundles first (the site offers them, locked or not), then its own machines, then the community's.
-  const sourceOrder = () => [...listedBundles().map(b => 'bundle:' + b.id), 'core', 'community', 'personal'];
+  // The site's own machines, then its bundles' (the site offers them, locked or not), before the community's.
+  const sourceOrder = () => ['core', ...listedBundles().map(b => 'bundle:' + b.id), 'community', 'personal'];
   // The sources toggled on that this collection offers (renderSources); a toggled source it lacks, such as a bundle
   // still loading, is kept for when it is offered.
   let shownSources = [];
