@@ -245,10 +245,18 @@
       "ampEnvelope"
     ],
     "players": [
-      "player"
+      "player",
+      "controlUpdates",
+      "lifecycle",
+      "saveShift"
     ],
     "track_instrument": [
       "trackInstrument"
+    ],
+    "player_lifecycle": [
+      "controlUpdates",
+      "lifecycle",
+      "saveShift"
     ],
     "octaves": [
       "sample",
@@ -2435,6 +2443,10 @@
       "length": 4,
       "before": "00e80000",
       "symbol": "extensions_player_build",
+      "symbols": {
+        "player_lifecycle": "sdk_life_player_build",
+        "players": "extensions_player_build"
+      },
       "service": "players",
       "call": false
     },
@@ -2605,6 +2617,10 @@
       "length": 8,
       "before": "05301930ffe3f0fe",
       "symbol": "extensions_player_turn",
+      "symbols": {
+        "player_lifecycle": "sdk_life_player_turn",
+        "players": "extensions_player_turn"
+      },
       "service": "players",
       "call": true
     },

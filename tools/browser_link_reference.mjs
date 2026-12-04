@@ -2,14 +2,15 @@
 import assert from 'node:assert/strict';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {execFileSync} from 'node:child_process';
+import {execFile} from 'node:child_process';
+import {availableParallelism} from 'node:os';
 import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
 
 // The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
 // sections first, as tooling/native.py placed_script writes it.
 const PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n';
 
-export function referenceLink(ld, script, prefix, linked, objectDir) {
+export async function referenceLink(ld, script, prefix, linked, objectDir) {
   // A placed link names its sections by object path, as sdk.py build's does: GNU ld runs in the object
   // folder with relative object names.
   const placed = linked.codePlacement;
@@ -24,16 +25,68 @@ export function referenceLink(ld, script, prefix, linked, objectDir) {
     .map(([key, value]) => `--defsym=${key}=0x${value.toString(16)}`);
   const args = ['-T', script, '-e', 'extensions_synth_exit', '-Map=' + prefix + '.map', '-o', prefix + '.elf', ...definitions,
     // A unit capability's other value links its own objects (core.mjs linkKit), kept apart by path;
-    // the selection's records object is the browser's own (core.mjs recordsObject), written beside.
+    // the selection's records object and the on-chip loader's are the browser's own (core.mjs recordsObject,
+    // l2RecordsObject), written beside.
     ...linked.objects.map(o => {
       if (!o.elf) return placed ? o.path ?? o.name : resolve(objectDir, o.path ?? o.name);
-      writeFileSync(prefix + '.records.o', o.elf);
-      return prefix + '.records.o';
+      const file = prefix + (o.name === 'sdk/l2_loader_records.o' ? '.l2-records.o' : '.records.o');
+      writeFileSync(file, o.elf);
+      return file;
     })];
   // The catalog can exceed Windows' command-line limit even with short output paths.
   const response = prefix + '.args';
   writeFileSync(response, args.map(arg => '"' + arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"').join('\n'));
-  execFileSync(ld, ['@' + response], {stdio:'pipe', windowsHide:true, ...(placed ? {cwd: objectDir} : {})});
+  await run(ld, ['@' + response], placed ? {cwd: objectDir} : {});
+}
+
+// Runs a tool and resolves when it succeeds. A tool that ran and failed carries status (its exit code or null),
+// signal, stdout and stderr as Buffers, as execFileSync's would, for requireCapacityRejection; one that could not
+// run, or whose output overflowed, fails with execFile's own error and no status.
+export function run(file, args, options = {}) {
+  return new Promise((resolve, reject) => execFile(file, args, {encoding: 'buffer', windowsHide: true, maxBuffer: 64 * 1024 ** 2, ...options},
+    (error, stdout, stderr) => {
+      if (!error) return resolve();
+      if (typeof error.code !== 'number' && !error.signal) return reject(error);
+      reject(Object.assign(error, {status: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, stdout, stderr}));
+    }));
+}
+
+// How many checks the release check runs at once: OPXY_RELEASE_JOBS as given, or one per CPU the process may use, at
+// most `most`. A check whose workers each hold the whole kit caps the result itself (check_browser_firmware.mjs).
+export function releaseJobs(env = process.env, most = Infinity) {
+  const jobs = env.OPXY_RELEASE_JOBS;
+  assert.ok(jobs === undefined || /^[1-9][0-9]*$/.test(jobs), 'OPXY_RELEASE_JOBS is a whole number, at least 1');
+  return jobs ? Number(jobs) : Math.min(availableParallelism(), most);
+}
+
+// Runs each task (an async function) with at most `limit` running at once, and resolves with their results in
+// task order. The first failure rejects once the running tasks settle, and starts no further task.
+export async function inPool(tasks, limit) {
+  const results = new Array(tasks.length);
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (!failure && next < tasks.length) {
+      const i = next++;
+      try { results[i] = await tasks[i](); }
+      catch (error) { failure ??= {error}; }
+    }
+  };
+  await Promise.all(Array.from({length: Math.max(1, Math.min(limit, tasks.length))}, worker));
+  if (failure) throw failure.error;
+  return results;
+}
+
+// The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
+// share a claim), the same in both memory layouts: the 4 MiB one links its own objects for heap voices
+// (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
+// choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
+// and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension
+// lands in it. So each new extension adds a link per selection rather than doubling them.
+// Returns the full choice list and the indexes (into it) of the choices checked.
+export function checkedChoices(kit, every = false) {
+  const all = extensionChoices(kit);
+  const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
+  return {all, checked: all.flatMap((choice, i) => every || choice.length <= 1 || largest(choice) ? [i] : [])};
 }
 
 export function capacityInputs(linked, expanded, standard) {

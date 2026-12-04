@@ -1,21 +1,17 @@
 """Site features (catalog/bundles.json "features", tooling/machines.py site_features) on real objects, with the pinned
-Blackfin compiler: a site that declares none compiles its module byte for byte as one without the catalog, and every
-SDK unit each feature changes still compiles in its "on" form."""
+Blackfin compiler: a site that declares none compiles its module byte for byte as one without the catalog, and each
+feature compiles exactly its own units in another form, every other object byte for byte the same."""
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest import mock
 
-from machine_fixtures import fixture
 from off_path_code import FIXTURES, toolchain
-from tooling import native
 from tooling.machines import SITE_FEATURES
-from tooling.pipeline import ROOT, config
+from tooling.pipeline import ROOT
 
 # The direct native compile (sdk.py compile) with catalog/bundles.json read from the file given first.
 COMPILE = '''
@@ -27,10 +23,14 @@ from tooling import native
 with mock.patch('tooling.machines.BUNDLE_CATALOG', Path(sys.argv[2])):
     raise SystemExit(native.main(sys.argv[3:], 'compile'))
 '''
-# A site's kinds without any machine using a feature: a synth, a sample engine, an effect, a drum kit.
-MACHINES = ('probesynth', 'probesample', 'probefx', 'probekit16')
-# The shared units each feature compiles in another form (docs/catalog.md#site-features).
-FEATURE_UNITS = {'kit_controls': ('sample_cache', 'drum_values_stock', 'drum_synthesis_stock'),
+# A site's kinds without any machine using a feature: a synth, a sample engine, an effect, a drum kit with the
+# played-pad snapshot (SDK 1.21), and a synth with a Shift row (which links the step locks' unit, as a padMix kit does).
+MACHINES = ('probesynth', 'probesample', 'probefx', 'probekit21', 'probeshift')
+# Every SDK unit each feature compiles in another form (docs/catalog.md#site-features); every other object of the
+# build stays byte for byte the same. drum_values.hpp's unpack (OPXY_KIT_CONTROLS) reaches the played-pad snapshot
+# (drum_trigger) and the step locks' note-start pad payload (drum_locks).
+FEATURE_UNITS = {'kit_controls': ('drum_locks', 'drum_synthesis_stock', 'drum_trigger', 'drum_values_stock',
+                                  'sample_cache'),
                  'model_edit': ('drum_synthesis_stock',), 'control_interaction': ('synth_controls',)}
 
 
@@ -66,35 +66,21 @@ class SiteFeatureBuilds(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(empty[name], without[name])
 
-    def test_every_unit_a_feature_changes_compiles_in_its_on_form(self):
-        machines = [fixture(name) for name in MACHINES]
-        profile, gcc = config(), native.compiler_paths(toolchain())
-        assembler = str(toolchain() / 'bin' / ('bfin-elf-as' + ('.exe' if os.name == 'nt' else '')))
-
-        def units(folder, features):
-            with mock.patch('tooling.machines.BUNDLE_CATALOG', self.catalog(folder, features)):
-                services = native.active_services(profile, native.service_users(machines))
-                defines = native.sdk_unit_defines(profile, machines)
-                source = native.sdk_unit_source(machines, defines, native.shared_headers(machines), services, '0.0.1')
-                made = {}
-                for _name, m, step in native.plan(machines, profile):
-                    if m is None:
-                        unit = source(folder, step)
-                        path = Path(unit[1])
-                        made[step] = (unit, path.read_bytes() if path.is_absolute() and path.is_relative_to(folder)
-                                      else None)
-                return made
-
+    def test_each_feature_changes_exactly_its_units(self):
+        off = self.module([])
+        units = sorted(name for name in off if name.endswith('.o'))
         for feature in SITE_FEATURES:
             with self.subTest(feature):
-                off_folder, on_folder = self.work(), self.work()
-                off, on = units(off_folder, []), units(on_folder, [feature])
-                # Each of its units is made otherwise with the feature on, and compiles.
-                for step in FEATURE_UNITS[feature]:
-                    self.assertNotEqual(on[step], off[step], step)
-                    _kind, source, includes, defines = on[step][0]
-                    native.compile_cxx(gcc['cxx'], assembler, source, on_folder / (step + '.o'), includes, defines)
-                    self.assertTrue((on_folder / (step + '.o')).stat().st_size > 0, step)
+                on = self.module([feature])
+                self.assertEqual(sorted(name for name in on if name.endswith('.o')), units)
+                changed = sorted(name for name in units if on[name] != off[name])
+                self.assertEqual(changed, sorted(self.object(units, unit) for unit in FEATURE_UNITS[feature]))
+
+    def object(self, objects, unit):
+        """The one object the build writes for an SDK unit (sdk/<unit>.o in its plan)."""
+        found = [name for name in objects if name == f'sdk/{unit}.o' or name.endswith(f'/sdk/{unit}.o')]
+        self.assertEqual(len(found), 1, unit)
+        return found[0]
 
 
 if __name__ == '__main__':

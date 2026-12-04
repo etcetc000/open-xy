@@ -22,9 +22,13 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
 def vtable():
+    """The template's method table as a player declaring none of the lifecycle options (SDK 1.38)
+    has it: +0x0c and +0x2c are macros, whose last definitions (the #else branches) are its."""
     source = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
     start = source.index('_player_vtable[16] = {')
     body = source[start:source.index('};', start)].split('{', 1)[1]
+    for macro in ('OPXY_PLAYER_ROUTING', 'OPXY_PLAYER_ACTIVE'):
+        body = body.replace(macro, re.findall(r'^#define %s (.+)$' % macro, source, re.M)[-1])
     return [entry.strip() for entry in body.split(',') if entry.strip()]
 
 
@@ -236,38 +240,6 @@ bool release(State& s, opxy::u32 note) {
 }
 }
 ''', encoding='utf-8')
-        self.compile_adapter('player_adapter.cpp')
-
-    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
-    def test_clock_survives_silence_and_stops_at_idle(self):
-        from tooling.machines import PLAYER_CLOCK_SDK
-        machine = replace(self.machine, display='stock', sdk=PLAYER_CLOCK_SDK)
-        adapters.generate_player_object(self.root, machine)
-        (self.root / 'player.cpp').write_text('''#include <opxy/player.hpp>
-namespace probeplayer {
-struct State { unsigned remaining, ticks; };
-bool press(State& s, const opxy::player::Controls&, opxy::u32 note,
-           opxy::u32 velocity, opxy::player::Plan& plan) {
-    if (note == 80) {
-        s.remaining = 3;
-        plan.count = 0;
-    } else {
-        plan.count = 1;
-        plan.tones[0] = {static_cast<opxy::u8>(note), static_cast<opxy::u8>(velocity), 0};
-    }
-    return true;
-}
-bool release(State&, opxy::u32 note) { return note == 80; }
-bool clock_pending(const State& s) { return s.remaining != 0; }
-void clock_step(State& s) { --s.remaining; ++s.ticks; }
-}
-''', encoding='utf-8')
-        self.compile_adapter('player_clock.cpp')
-        # An older machine may already use those names for its own functions.
-        adapters.generate_player_object(self.root, replace(self.machine, display='stock'))
-        self.compile_adapter('player_clock.cpp', '-DLEGACY_CLOCK_TEST')
-
-    def compile_adapter(self, fixture, *defines):
         (self.root / 'stock.hpp').write_text('''#include <opxy/types.hpp>
 const void* stock_address(opxy::u32);
 namespace opxy { namespace platform {
@@ -278,7 +250,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
-                        *defines, str(ROOT/'tests/fixtures'/fixture), '-o', str(binary)],
+                        str(ROOT/'tests/fixtures/player_adapter.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
 
@@ -471,7 +443,7 @@ class PlayerShiftRow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
-                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false', CLOCK_SDK='0',
+                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false',
                       PAGE=f'{m.prefix}_page_id', PAGE_READY=f'{m.prefix}_screen_ready')
         for key, value in values.items():
             before = before.replace('@' + key + '@', value)
@@ -788,6 +760,293 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
 
+LIFE_PLAYER = r'''#include <opxy/player.hpp>
+namespace probelife {
+// A minimal test player: it counts update() calls, records the shift row a press sees,
+// keeps `keep` across reset and runs on its own while `run` is set.
+struct State { opxy::u32 updates, keep, run; opxy::i32 shift[3]; };
+bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
+    plan.count = 0; s.keep = 1;
+    for (opxy::u32 k = 0; k < 3; ++k) s.shift[k] = c.shift_value[k];
+    return true;
+}
+bool release(State&, opxy::u32) { return true; }
+bool update(State& s, const opxy::player::Controls&, opxy::player::Update&) { ++s.updates; return false; }
+void reset(State& s) { s.run = 0; }
+bool running(const State& s) { return s.run != 0; }
+}
+'''
+RUNNING_LINE = 'bool running(const State& s) { return s.run != 0; }'
+LIFE_STOCK = '''#pragma once
+#include <opxy/types.hpp>
+const void* stock_address(opxy::u32);
+extern bool fake_gui;
+namespace opxy { namespace platform {
+template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
+inline bool gui_role() { return fake_gui; }
+}}
+'''
+SERVICE_STOCK = '''#pragma once
+#include <opxy/types.hpp>
+const void* stock_address(opxy::u32);
+extern bool fake_shift;
+extern opxy::u32 fake_track;
+namespace opxy { namespace platform {
+const u32 kTracks = 8;
+template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*>(stock_address(a))); }
+inline u32 selected_track() { return fake_track; }
+inline bool shift_held() { return fake_shift; }
+}}
+'''
+
+
+class PlayerLifecycle(unittest.TestCase):
+    """A note player's lifecycle options (SDK 1.38): controlUpdates, lifecycle and saveShift. A
+    declaring player's own units compile with their defines and its build links the
+    player_lifecycle service; every other unit, and every build without such a player, stays
+    as it was."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probelife', sdk='1.38', options=('controlUpdates', 'lifecycle', 'saveShift'),
+               shift=2, parameters=4, source=None, values=None):
+        """The test player: `parameters` linear controls, a `shift`-entry enum shift row (3, 4, 5 and 6
+        choices) and resources declaring `options` at 1 (or as `values` gives them). Its running()
+        is left out unless it declares lifecycle."""
+        resources = dict(values if values is not None else {k: 1 for k in options})
+        if source is None:
+            source = LIFE_PLAYER if resources.get('lifecycle') == 1 else LIFE_PLAYER.replace(RUNNING_LINE, '')
+        folder = self.root / name
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
+                                                             description='Player lifecycle fixture.')), encoding='utf-8')
+        definition = dict(schema=1, id=name, name='Life', presets={},
+                          resources=resources,
+                          parameters=[dict(id='p%d' % i, label='P%d' % i, default=0.25 * (i % 4),
+                                           mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
+                                      for i in range(parameters)])
+        if parameters > 4:
+            definition['press'] = 'page'
+        if shift:
+            definition['shift'] = [dict(id='s%d' % i, label='S%d' % i, default=0.5, display='enum',
+                                        mapping=dict(kind='enum', labels=[str(n) for n in range(3 + i)]))
+                                   for i in range(shift)]
+        (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+        (folder / 'player.cpp').write_text(source.replace('namespace probelife', 'namespace ' + name), encoding='utf-8')
+        return assign_numbers([machine_at(folder)])[0][0]
+
+    def test_declarations_select_the_service_and_the_defines(self):
+        from tooling.adapters import player_lifecycle
+        from tooling.definitions import PLAYER_LIFECYCLE_SDK
+        from tooling.firmware import hook_symbol
+        from tooling.machines import SDK_VERSION
+        from off_path_code import player_folder
+        self.assertEqual(PLAYER_LIFECYCLE_SDK, (1, 38))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_LIFECYCLE_SDK)
+        life = self.player()
+        self.assertEqual(player_lifecycle(life), ('controlUpdates', 'lifecycle', 'saveShift'))
+        self.assertEqual(native.own_unit_defines(life), ('-DOPXY_PLAYER_CONTROL_UPDATES=1', '-DOPXY_PLAYER_LIFECYCLE=1',
+                                                         '-DOPXY_PLAYER_SAVE_SHIFT=2'))
+        each = {k: self.player(name='life' + k[:4].lower(), options=(k,)) for k in ('controlUpdates', 'lifecycle', 'saveShift')}
+        self.assertEqual(native.own_unit_defines(each['lifecycle']), ('-DOPXY_PLAYER_LIFECYCLE=1',))
+        zero = self.player(name='lifezero', values=dict(controlUpdates=0, lifecycle=1, saveShift=0))
+        self.assertEqual(player_lifecycle(zero), ('lifecycle',))
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        self.assertEqual(player_lifecycle(plain), ())
+        self.assertEqual(native.own_unit_defines(plain), ())
+        self.assertNotIn('OPXY_PLAYER_LIFECYCLE', ' '.join(native.sdk_unit_defines(config(), [life, plain])))
+        # Only a build with a declaring player links the service, its hooks among its units.
+        profile = config()
+        for m in (life, *each.values()):
+            services = native.active_services(profile, native.service_users([m, plain]))
+            self.assertIn('player_lifecycle', services)
+            self.assertIn('players', services)
+        plain_services = native.active_services(profile, native.service_users([plain]))
+        self.assertNotIn('player_lifecycle', plain_services)
+        names = [name for name, _m, _step in native.plan([life, plain], profile)]
+        self.assertIn('sdk/player_lifecycle.o', names)
+        self.assertIn('sdk/player_lifecycle_hooks.o', names)
+        self.assertEqual([n for n in native.plan([plain], profile) if 'player_lifecycle' in n[0]], [])
+        # With the service the factory and turn hooks enter its entries; without, players.cpp's.
+        for symbol, entry in (('extensions_player_build', 'sdk_life_player_build'),
+                              ('extensions_player_turn', 'sdk_life_player_turn')):
+            patch = next(p for p in profile['patches'] if p.get('symbol') == symbol)
+            self.assertEqual(patch['symbols'], {'player_lifecycle': entry, 'players': symbol})
+            self.assertEqual(hook_symbol(patch, plain_services), symbol)
+            self.assertEqual(hook_symbol(patch, plain_services | {'player_lifecycle'}), entry)
+        self.assertEqual(profile['services']['player_lifecycle'], ['controlUpdates', 'lifecycle', 'saveShift'])
+
+        # Each entry is players.cpp's own, instruction for instruction, but for the C++ it calls.
+        def body(text, name):
+            start = text.index(name + ':\n')
+            return text[start:text.index('.size ' + name, start)].replace(name, 'HANDLER').splitlines()
+        hooks = (PLATFORM / 'player_hooks.s').read_text(encoding='utf-8')
+        life_hooks = (PLATFORM / 'player_lifecycle_hooks.s').read_text(encoding='utf-8')
+        for own, entry, own_call, call in (('extensions_player_build', 'sdk_life_player_build', 'sdk_player_build', 'sdk_life_build'),
+                                           ('extensions_player_turn', 'sdk_life_player_turn', 'sdk_player_turn', 'sdk_life_turn')):
+            stock, mine = body(hooks, own), body(life_hooks, entry)
+            self.assertEqual([l for l in stock if 'CALL ' + own_call not in l], [l for l in mine if 'CALL ' + call not in l])
+            self.assertEqual(sum(('CALL ' + own_call + ';') in l for l in stock), 1)
+            self.assertEqual(sum(('CALL ' + call + ';') in l for l in mine), 1)
+
+    def test_save_shift_catalog_defaults_are_the_rows(self):
+        # Selecting a player stores its eight catalog defaults through stock's setter
+        # (StockPlayer.test_selecting_a_type_stores_eight_catalog_defaults): a saveShift
+        # player's words 4..7 start at its shift row's defaults; any other player's stay 0.
+        saved = self.player(options=('saveShift',))
+        plain = self.player(name='lifeplain', options=('lifecycle',))
+        self.assertEqual(adapters.catalog_defaults(saved.definition), [0, 8192, 16384, 24575, 16384, 16384, 0, 0])
+        self.assertEqual(adapters.catalog_defaults(plain.definition), [0, 8192, 16384, 24575, 0, 0, 0, 0])
+        # The default word chooses the row's default choice, as the input's default does.
+        choice = lambda word, choices: ((word >> 16) * choices) >> 15
+        for k, choices in ((0, 3), (1, 4)):
+            self.assertEqual(choice(adapters.catalog_defaults(saved.definition)[4 + k] << 16, choices),
+                             choice(adapters.player_shift_row(saved)[1][k], choices))
+
+    def test_the_declarations_are_refused_where_they_do_not_apply(self):
+        from tooling.definitions import validate_definition
+        from machine_fixtures import fixture
+        for k in ('controlUpdates', 'lifecycle', 'saveShift'):
+            with self.assertRaisesRegex(Exception, r"player's lifecycle"):
+                self.player(name='old' + k[:4].lower(), sdk='1.36', options=(k,))
+            for i, value in enumerate((2, -1, True, '1')):
+                with self.assertRaisesRegex(Exception, k + ' must be 0 or 1|Numeric resource'):
+                    self.player(name='bad%s%d' % (k[:4].lower(), i), values={k: value})
+            for m in (fixture('probesynth'), fixture('probekit25')):
+                definition = json.loads(json.dumps(m.definition))
+                definition['resources'][k] = 1
+                with self.assertRaisesRegex(Exception, 'resources'):
+                    validate_definition(definition, m.kind)
+        # saveShift needs a shift row on a one-page player: words 4..7 are free only there.
+        with self.assertRaisesRegex(Exception, 'saveShift needs a shift row'):
+            self.player(name='lifenorow', options=('saveShift',), shift=0)
+        with self.assertRaisesRegex(Exception, 'saveShift needs a shift row'):
+            self.player(name='lifepaged', options=('saveShift',), parameters=6)
+        # running() without lifecycle would never be asked: refused, outside comments only.
+        with self.assertRaisesRegex(Exception, 'declares resources.lifecycle'):
+            self.player(name='liferun', options=('controlUpdates',), source=LIFE_PLAYER)
+        with self.assertRaisesRegex(Exception, 'declares resources.lifecycle'):
+            self.player(name='liferunzero', values=dict(lifecycle=0), source=LIFE_PLAYER)
+        quiet = LIFE_PLAYER.replace(RUNNING_LINE, '// ' + RUNNING_LINE)
+        self.player(name='lifecomment', options=('controlUpdates',), source=quiet)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_timed_short_tap_runs_after_release_until_both_deadlines(self):
+        source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')
+        for version in ('1.38', '1.39'):
+            machine = self.player(sdk=version, source=source)
+            self.assertEqual('-DOPXY_PLAYER_TIMED_STEP=1' in native.own_unit_defines(machine), version == '1.39')
+            folder = self.root / version
+            folder.mkdir()
+            adapters.generate_player_object(folder, replace(machine, display='stock'))
+            (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+            (folder / 'player.cpp').write_text(source, encoding='utf-8')
+            binary = folder / ('timed.exe' if os.name == 'nt' else 'timed')
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
+                       *native.own_unit_defines(machine), '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
+                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
+            built = subprocess.run(command, capture_output=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+            subprocess.run([str(binary)], check=True, timeout=30)
+            (self.root / 'probelife').rename(folder / 'machine')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_adapter_runs_each_option_and_none_without_them(self):
+        life = self.player()
+        folder = self.root / 'adapter'
+        folder.mkdir()
+        adapters.generate_player_object(folder, replace(life, display='stock'))
+        (folder / 'player.cpp').write_text(LIFE_PLAYER, encoding='utf-8')
+        (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        for name, defines in (('every', native.own_unit_defines(life)), ('none', ()),
+                              ('updates', ('-DOPXY_PLAYER_CONTROL_UPDATES=1',)), ('lifecycle', ('-DOPXY_PLAYER_LIFECYCLE=1',)),
+                              ('shift', ('-DOPXY_PLAYER_SAVE_SHIFT=2',))):
+            with self.subTest(defines=name):
+                binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
+                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)],
+                               check=True, capture_output=True, timeout=120, **flags)
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_a_player_without_the_options_preprocesses_without_their_code(self):
+        # A player declaring none: its adapter, preprocessed, has none of their code, and its
+        # +0x0c and +0x2c are its own routing mode and stock's record query.
+        from off_path_code import player_folder
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        folder = self.root / 'plain'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(plain, display='stock'))
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        text = result.stdout.decode(errors='replace')
+        for absent in ('saved_shift_controls', 'keeps_running', 'note_read', 'u32 active(', 'player_keep_state(object',
+                       'sdk_life_routing)', 'OPXY_PLAYER'):
+            self.assertNotIn(absent, text)
+        table = re.sub(r'\s+', ' ', text[text.index('_player_vtable[16] = {'):])
+        self.assertIn('reinterpret_cast<const void*>(&type), reinterpret_cast<const void*>(&routing_mode),', table)
+        self.assertIn('reinterpret_cast<const void*>(&all_off), reinterpret_cast<const void*>(0x8d57d464),', table)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_service_keeps_states_and_saves_the_shift_row(self):
+        folder = self.root / 'service'
+        folder.mkdir()
+        (folder / 'lifecycle_under_test.cpp').write_bytes((PLATFORM / 'player_lifecycle.cpp').read_bytes())
+        (folder / 'stock.hpp').write_text(SERVICE_STOCK, encoding='utf-8')
+        (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
+        binary = folder / ('service.exe' if os.name == 'nt' else 'service')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                        str(ROOT / 'tests/fixtures/player_lifecycle_service.cpp'), '-o', str(binary)],
+                       check=True, capture_output=True, timeout=120, **flags)
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_timed_player_links_with_lifecycle_for_blackfin(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
+        source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')
+        player = self.player(sdk='1.39', source=source)
+        folder = self.root / 'native-tap'
+        folder.mkdir()
+        unit = adapters.generate_player_object(folder, replace(player, display='stock'))
+        adapter, service = folder / 'adapter.o', folder / 'service.o'
+        native.compile_cxx(compiler, assembler, unit, adapter, native.includes(player), native.own_unit_defines(player))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', service, native.includes())
+        for obj in (adapter, service):
+            obj.write_bytes(native.normalize_object(obj.read_bytes()))
+        result = subprocess.run([str(linker), '-r', str(adapter), str(service), '-o', str(folder / 'tap.o')],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        life = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(life, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(life), native.own_unit_defines(life))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', folder / 'service.o',
+                           native.includes())
+        for name in ('adapter.o', 'service.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
+
+
 def player_trace(m, folder, defines=()):
     """Everything player `m` decides over tests/fixtures/player_parity.cpp's seeded sequence, its own
     source compiled for the host with `defines`."""
@@ -968,6 +1227,6 @@ class StockPlayer(unittest.TestCase):
             if i not in {2, 3, 5, 6, 7, 10, 13}:
                 self.assertEqual(int(entry.split('(')[1].rstrip(')'), 16), words[i])
         header = (PLATFORM / 'players.hpp').read_text(encoding='utf-8')
-        for index, name in ((6, 'Release'), (7, 'Reset'), (10, 'AllOff'), (13, 'Step')):
+        for index, name in ((6, 'Release'), (7, 'Reset'), (10, 'AllOff'), (11, 'Active'), (13, 'Step')):
             address = int(re.search(r'kMaestro'+name+r' = (0x[0-9a-f]+)', header)[1], 16)
             self.assertEqual(address, words[index])

@@ -161,7 +161,15 @@ SDK_1_25 = (1, 25)
 # exists only for a player declaring it. A renumber changes this line, SDK_VERSION and its
 # history (tooling/machines.py) and the "1.31" text in the docs and fixtures.
 TRACK_INSTRUMENT_SDK = (1, 31)
-PLAYER_OPTIONS = ('trackInstrument',)
+# SDK 1.38: a note player's lifecycle options, each 0 or 1 (the player_lifecycle service,
+# docs/api.md#a-players-lifecycle-sdk-138): controlUpdates, update() reads control changes
+# with nothing held; lifecycle, all-notes-off clears the chord records, an optional running()
+# and State kept across a switch through the player menu; saveShift, the shift row saved with
+# the pattern in parameter words 4..7 (a one-page player). A renumber changes this line,
+# SDK_VERSION and its history (tooling/machines.py) and the "1.38" text in the docs and tests.
+PLAYER_LIFECYCLE_SDK = (1, 38)
+PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS)
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -269,6 +277,11 @@ def validate_definition(value, kind):
             'Numeric resource requirements must be integers')
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
+        for flag in PLAYER_LIFECYCLE_OPTIONS:
+            require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
+        if resources.get('saveShift'):
+            require(value.get('shift') and not paged(value),
+                    'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if kind == 'synth':

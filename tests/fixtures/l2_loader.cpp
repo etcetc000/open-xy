@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iterator>
 #include <map>
 #include <vector>
 #include "l2_loader.hpp"
@@ -29,15 +28,33 @@ u32 rng = 12345;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 const u32 kA0 = 0x08025000, kA0n = 0xfc00;   // tooling/l2_loader.py ARENA: one range
-#ifdef OPXY_L2_WIDE
 // With l2_wide (compiled a second time, -DOPXY_L2_WIDE): the second range, checked usable (State::wide 1).
 const u32 kA1 = 0x08040000, kA1n = 0x40000;
+#ifdef OPXY_L2_WIDE
 #define WIDE_ON() (s.wide = 1)
 #else
 #define WIDE_ON() ((void)0)
 #endif
-const u32 kDdr = 0x8d100000, kVt = 0x8d300000;
-std::map<u32, u16> mem;                // halfwords by address (DDR and arena)
+const u32 kDdr = 0x8d100000, kDdrn = 0x200000, kVt = 0x8d300000, kVtn = 0x1000;
+// Halfwords by address: flat arrays for the scenario's regions (the arenas, the blobs' DDR sources, the vtable
+// words), a map for anything else (a stray write lands there and is counted by check_write).
+struct Memory {
+    struct Region { u32 start; std::vector<u16> half; };
+    std::vector<Region> regions;
+    std::map<u32, u16> other;
+    // The arena ranges first (Dirty uses only those).
+    explicit Memory(u32 count = 4) {
+        const u32 spans[][2] = {{kA0, kA0n}, {kA1, kA1n}, {kDdr, kDdrn}, {kVt, kVtn}};
+        for (u32 r = 0; r < count; ++r) regions.push_back({spans[r][0], std::vector<u16>(spans[r][1] / 2, 0)});
+    }
+    u16& operator[](u32 a) {
+        require(!(a & 1), "an odd halfword address");   // the loader moves whole halfwords: every address is even
+        for (auto& r : regions)
+            if (a - r.start < 2 * r.half.size()) return r.half[(a - r.start) / 2];
+        return other[a];
+    }
+};
+Memory mem;
 u32 flagv = 0;
 u32 since[ll::kMaxBlobs];              // flips since the blob was re-pointed (while leaving)
 std::vector<ll::Blob> blobs;
@@ -57,14 +74,29 @@ bool in_range(u32 a, u32 bytes) {
     return a >= kA0 && a + bytes <= kA0 + kA0n;
 }
 bool in_arena(u32 a) { return in_range(a, 1); }
-std::map<u32, bool> dirty;            // arena halfwords written and not yet flushed
+// Arena halfwords written and not yet flushed: a flag per halfword of the arena ranges, and how many are set.
+struct Dirty {
+    Memory flags{2};   // the two arena ranges' layout: nonzero = dirty
+    u32 count = 0;
+    bool empty() const { return count == 0; }
+    void mark(u32 a) { u16& f = flags[a]; if (!f) { f = 1; ++count; } }
+    void clear(u32 first, u32 end) {
+        for (u32 r = 0; r < 2; ++r) {
+            auto& g = flags.regions[r];
+            const u32 lo = first > g.start ? first : g.start, top = g.start + 2 * static_cast<u32>(g.half.size());
+            const u32 hi = end < top ? end : top;
+            for (u32 a = lo & ~1u; a < hi; a += 2) { u16& f = g.half[(a - g.start) / 2]; if (f) { f = 0; --count; } }
+        }
+    }
+};
+Dirty dirty;
 u32 unflushed_stores = 0, flush_misaligned = 0;
 void check_write(u32 a) {
 #ifdef OPXY_L2_WIDE
     if (s.wide != 1 && a >= kA1 && a < kA1 + kA1n) ++refused_writes;
 #endif
     if (!in_arena(a)) { ++writes_outside; return; }
-    dirty[a] = true;
+    dirty.mark(a);
     for (u32 i = 0; i < blobs.size(); ++i)
         if (s.leaving[i] && a >= s.at[i] && a < s.at[i] + blobs[i].bytes) ++early_writes;
 }
@@ -78,8 +110,7 @@ void f_half(u32 at, u16 v) { check_write(at); mem[at] = v; }
 void f_flush(u32 first, u32 end) {
     // The platform flushes whole 32-byte lines from first's line up to end (l2_loader.cpp flush).
     if (first % 32 || end % 32) ++flush_misaligned;
-    for (auto it = dirty.begin(); it != dirty.end();)
-        it = it->first >= (first & ~31u) && it->first < end ? dirty.erase(it) : std::next(it);
+    dirty.clear(first & ~31u, end);
 }
 bool alive[256];                       // machine numbers with a voice or effect alive (stock's state, simulated)
 bool f_in_use(const ll::Blob& b) { return alive[b.number & 255]; }
@@ -92,6 +123,22 @@ u32 round_robin() { return rr++; }
 void flip() {
     flagv ^= 0x1000;
     for (u32 i = 0; i < blobs.size(); ++i) if (s.leaving[i]) ++since[i];
+}
+
+// Per blob and halfword of its copy: the DDR address it copies from, kPatch | value for a patched one, or kUnknown
+// (gaps between segments). Built once per blob: its segments and patches never change.
+const u32 kUnknown = 0xffffffffu, kPatch = 0x00010000u;   // below every address the scenario uses
+std::vector<std::vector<u32>> expected;
+std::vector<u32>& expected_from(u32 i) {
+    if (expected.size() != blobs.size()) expected.assign(blobs.size(), {});
+    std::vector<u32>& from = expected[i];
+    if (!from.empty()) return from;
+    const ll::Blob& b = blobs[i];
+    from.assign(b.bytes / 2, kUnknown);
+    for (u32 k = 0; k < b.segments; ++k)
+        for (u32 h = 0; h < b.segment[k].bytes; h += 2) from[(b.segment[k].offset + h) / 2] = b.segment[k].source + h;
+    for (u32 k = 0; k < b.patches; ++k) from[b.patch[k].offset / 2] = kPatch | b.patch[k].value;
+    return from;
 }
 
 void invariants() {
@@ -108,16 +155,14 @@ void invariants() {
         for (u32 j = i + 1; j < blobs.size(); ++j)
             if (s.at[j]) require(s.at[j] + blobs[j].bytes <= a || a + b.bytes <= s.at[j], "two blobs overlap");
         if (s.leaving[i]) continue;
-        std::vector<u16> expect(b.bytes / 2, 0xdead);
-        bool known[1 << 15] = {};
-        for (u32 k = 0; k < b.segments; ++k)
-            for (u32 h = 0; h < b.segment[k].bytes; h += 2) {
-                expect[(b.segment[k].offset + h) / 2] = mem[b.segment[k].source + h];
-                known[(b.segment[k].offset + h) / 2] = true;
-            }
-        for (u32 k = 0; k < b.patches; ++k) { expect[b.patch[k].offset / 2] = b.patch[k].value; known[b.patch[k].offset / 2] = true; }
-        for (u32 h = 0; h < b.bytes / 2; ++h)
-            if (known[h]) require(mem[a + 2 * h] == expect[h], "a loaded blob's bytes differ");
+        // Each known halfword: the segment's DDR source, or a patch (patches applied last, as the loader does).
+        std::vector<u32>& from = expected_from(i);
+        for (u32 h = 0; h < b.bytes / 2; ++h) {
+            const u32 f = from[h];
+            if (f == kUnknown) continue;
+            const u16 want = f < 0x00020000u ? static_cast<u16>(f) : mem[f];
+            require(mem[a + 2 * h] == want, "a loaded blob's bytes differ");
+        }
     }
     require(refused_writes == 0, "a write into the second range while it is refused");
     require(writes_outside == 0, "a write outside the arena");
@@ -127,6 +172,7 @@ void invariants() {
 }
 
 void build(u32 count) {
+    expected.clear();   // expected_from builds each blob's table again from the new blobs
     blobs.assign(count, ll::Blob());
     segs.assign(count, {}); ents.assign(count, {}); pats.assign(count, {});
     u32 ddr = kDdr;

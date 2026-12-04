@@ -48,8 +48,6 @@ struct Plan {
     Tone tones[max_tones];
 };
 
-// Optional bool clock_pending(const State&) and void clock_step(State&) keep
-// sequencer steps running through silence until pending work completes. See docs/api.md.
 // Optional update(State&, const Controls&, Update&) yields changes to roots
 // already sounding after a press or release, and before every player step.
 // At most eight updates are drained per event/step, on the sequencer role.
@@ -57,6 +55,22 @@ struct Plan {
 // and appends pitches not already present, up to max_tones. Updates never start
 // a released root. Optional reset(State&) clears held inputs on stock reset or
 // all-notes-off; without it the SDK zeroes State.
+//
+// SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
+// - controlUpdates: update() also drains at the sequencer tick after a control
+//   it reads changes (value, shift_value, shift_turns, clicks), and once after
+//   the player is built, while stock does not step it (no chord record, not
+//   running): no step is added and no tone moves. A stepped player drains
+//   before its steps, as without the option.
+// - lifecycle: all-notes-off also clears every chord record; choosing the
+//   player again from the player menu restores State (and the shift row and
+//   clicks beside it) as its reset left them; and an optional
+//     bool running(const State&);
+//   keeps stock stepping the player (update() before every step) without a
+//   chord record, except from a reset or all-notes-off until the next press.
+//   A press with no record restarts stock's clock as a stock press does.
+// - saveShift: a one-page player's shift row is its parameter words 4..7,
+//   saved with the pattern; shift_value[k] is value[4 + k].
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;
@@ -95,7 +109,8 @@ struct Update {
 // press switches its page (while that page is in place), so its clicks stay 0.
 // Compare with a copy kept in State to see new ones. Shift values and counters live beside
 // State: they start at the row's defaults and zero when the player is built
-// (selected, or a project loads) and are not saved with the project.
+// (selected, or a project loads) and are not saved with the project (but see
+// saveShift above).
 // The members after lowest_key were appended: value[] and lowest_key keep
 // their offsets (0 and 32).
 //

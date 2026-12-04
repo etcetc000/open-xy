@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -505,7 +505,7 @@ function moduleVoices(pool) {
 
 test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
   const {kit, stock} = await heapFixture();
-  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', heapVoices:pool + 3})),
+  const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', title:'Heavy Pad', heapVoices:pool + 3})),
     layoutObjects:{expanded:[moduleVoices(pool)]}};
   // Standard memory links the kit's own units, as a kit without the layout's would.
   const {layoutObjects: _, ...without} = heavy;
@@ -525,10 +525,11 @@ test('the 4 MiB layout keeps heap voices in module memory, counted there', async
   assert.equal(heavy.objects[0].path, undefined);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
-  // Voices that do not fit the larger module memory either are refused, and the message says why.
+  // Voices that do not fit the larger module memory either are refused, and the message says why, naming the machine
+  // by its title.
   const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 4096 KiB available: a 4096\.0 KiB, voices included: with the experimental memory, Heavy keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 4096 KiB available: Heavy Pad 4096\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
@@ -1372,4 +1373,79 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   }
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
+  // The kit's loader unit (service l2_loader) and the one a native build with l2_wide compiles (kit.switchUnits,
+  // tooling/browser_kit.py export), told apart by the symbol each defines.
+  const k = fixture();
+  const render = {name: 'a/voice.o', owner: 'a', sections: [{index: 0, name: '', size: 0},
+    {index: 1, name: '.text.a_render', group: 'text', type: 1, flags: 6, alignment: 4, size: 4, data: new Uint8Array([0, 0, 0, 0])},
+    {index: 2, name: '.data', group: 'data', type: 1, flags: 3, alignment: 4, size: 12, data: new Uint8Array(12)},
+    {index: 3, name: '.data.number', group: 'data', type: 1, flags: 3, alignment: 4, size: 4, data: new Uint8Array(4)}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: 'a_render', value: 0, size: 4, binding: 1, type: 2, section: 1},
+    {name: '_a_vtable', value: 0, size: 12, binding: 1, type: 1, section: 2},
+    {name: 'a_number', value: 0, size: 4, binding: 1, type: 1, section: 3}],
+  relocations: [{section: 2, offset: 8, type: 18, symbol: 1, addend: 0}]};
+  const unit = symbol => ({...readObject(elf(symbol)), name: 'sdk/l2_loader.o', owner: null, service: 'l2_loader'});
+  k.objects = [render, unit('loader_own')];
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['l2_loader', 'l2_wide'],
+    settings: {l2_loader: {value: 0}, l2_wide: {value: 0}}}];
+  k.switches = ['l2_loader', 'l2_wide'];
+  k.l2 = {left: {}, verdicts: {}, plans: {a: {cls: 0, code: [['a/voice.o', '.text.a_render']], number: 'a_number',
+    owner: 'a', slots: [8], tables: [], vtable: ['a/voice.o', '.data', 0, '_a_vtable']}}};
+  const without = {...k};
+  k.switchUnits = {l2_wide: [unit('loader_wide')]};
+  const link = (kit, loader, wide) => linkKit(kit, ['a'], null, ['cpu'], {l2_loader: loader, l2_wide: wide});
+  const words = linked => {
+    const at = linked.l2.records - k.profile.module_base, d = new DataView(linked.module.buffer, linked.module.byteOffset);
+    return Array.from({length: 5}, (_, n) => d.getUint32(at + 4 * n, true));
+  };
+  // At 0 the kit's own unit and one range, exactly as a kit without the wide unit links.
+  for (const loader of [0, 1]) {
+    const off = link(k, loader, 0);
+    assert.deepEqual(off.module, link(without, loader, 0).module);
+    assert.ok(!off.globals.has('loader_wide') && off.globals.has('loader_own') === Boolean(loader));
+    assert.ok(!off.services.has('l2_wide'));
+  }
+  assert.deepEqual(words(link(k, 1, 0)).slice(0, 3), [1, 0x08025000, 0x08034c00 - 0x08025000]);
+  // At 1 the wide unit, the records' second range and the page-table edits' service.
+  const wide = link(k, 1, 1);
+  assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
+  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
+  assert.equal(wide.l2.blobs.length, 1);
+  // The records object as a relocatable file for the GNU ld reference link: the same section bytes and table symbol.
+  const records = wide.objects.at(-1), elfRecords = readObject(records.elf);
+  assert.equal(records.name, 'sdk/l2_loader_records.o');
+  assert.deepEqual(elfRecords.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]),
+    records.sections.filter(x => x.group).map(x => [x.name, x.group, x.flags, x.alignment, [...x.data]]));
+  assert.deepEqual(elfRecords.symbols.filter(x => x.binding === 1).map(x => [x.name, x.value, x.size, x.type, x.section]),
+    [['sdk_l2_table', 0, records.sections[1].size, 1, 1]]);
+  assert.deepEqual(elfRecords.relocations, []);
+  // Without the loader it would edit stock's page tables for nothing; a kit without the wide unit cannot build it.
+  assert.throws(() => link(k, 0, 1), /needs On-chip L2/);
+  assert.throws(() => link(without, 1, 1), /Export it again/);
+});
+
+test('a machine is named to people by its title, else its name, and by both title and ID where the ID matters', async () => {
+  assert.equal(machineTitle({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One');
+  assert.equal(machineTitle({id:'pad', name:'pad1'}), 'pad1');
+  assert.equal(machineTitle({id:'pad'}), 'pad');
+  assert.equal(machineLabel({id:'pad', name:'pad1', title:'Pad One'}), 'Pad One (pad)');
+  assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
+  // An error that needs the exact ID names the machine by both.
+  const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
+  await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
+  // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.
+  const n=fixture(); n.machines.push({...machine('b',null,null,'personal'),title:'Bee Pad'},machine('c',null,null,'personal'));
+  assert.throws(() => assignNumbers(n,['b','c'],{b:{engine:80,page:100},c:{engine:80,page:101}}),
+    /^Error: c and Bee Pad \(b\) both hold engine 80 in this layout$/);
+  // So do a missing method table and an audio slot that is not a relocated word.
+  const pad={id:'pad',prefix:'pad',kind:'synth',title:'Pad One'};
+  assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
+  const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
+  assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
 });

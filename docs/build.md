@@ -246,9 +246,95 @@ maintainer runs:
 python sdk.py check --native-package <builds>/mine-001 --stock-os <stock-1.2.1>/os.ldr --stock-content profiles/opxy-1.2.1/content
 ```
 
-It independently rebuilds the package (`sdk.py verify`) and runs the fixture
+It rebuilds the package independently (`sdk.py verify`) and runs the fixture
 tests that need the package and stock files; missing inputs or skipped tests
 fail. The sample-service fixtures
 need a host C++11 compiler (`--host-cxx`, default `g++`) on PATH. A changed
 source requires a new package, not a manually changed manifest. Public `check`
 ignores inherited fixture variables. A personal build doesn't need this step.
+
+A passing run on a clean checkout records what it ran with in
+`local/checks/native-suite.json`, keeping only the latest pass:
+
+- the checked-out tree (`git rev-parse HEAD^{tree}`), not the commit, so a
+  merge commit of the same files counts;
+- the base tree: the tree of `git merge-base HEAD origin/staging`, as this
+  checkout last fetched `origin/staging`. `tests/test_stock_l1_loads.py` and
+  `tests/test_hot_code.py` compare what this tree builds with what the base
+  builds;
+- the SHA-256 of the stock OS and of the stock content's factory catalog;
+- a digest of every file under the Blackfin toolchain and under the compiler;
+- the `--host-cxx` name.
+
+A pass is reused only when all of these match, except that the base may
+differ when the current base is the tree itself: right after a merge, those two
+tests compare the tree with itself.
+
+Clean means the checkout is exactly its commit, by the repository's own
+`.gitignore` files and nothing local:
+
+- `git status` lists no edits, staged or not, and no untracked files;
+- no tracked file is marked skip-worktree or assume-unchanged, and the
+  checkout is not sparse;
+- no untracked file is hidden only by `.git/info/exclude` or a global
+  `core.excludesFile`;
+- the only ignored files are under the root `local/`, `node_modules/`,
+  `build/` and `dist/` folders, or in `__pycache__/` folders outside
+  `extensions/` (an extension's folder is read whole, ignored files too).
+
+A run on any other checkout neither reuses nor records. The record never
+vouches for a package: only `tests/test_native_package.py` reads it (a test
+in `tests/test_checks.py` keeps it so), and a reused run runs that again on
+the package in hand. A kit's own
+passing check counts too; any other run of the whole native suite removes the
+record, while a reused run leaves it. `sdk.py kit` (and so `sdk.py release`) checks the package
+it has just built without `sdk.py verify`: `sdk.py build` already recompiles
+every package it writes and compares the result. It runs the whole fixture
+suite unless you pass `--reuse-check` and that record matches, in which case it
+runs only the package's own tests (`tests/test_native_package.py`).
+
+The record does not cover anything else on the host. Pass `--reuse-check`
+only when none of these changed since the check:
+
+- the Python interpreter's version (the suite uses only the standard library);
+- Node's version (the suite's Node tests use only `builder/`, not
+  `node_modules`);
+- the `clang++`, `g++` and `node` found on PATH (only the `--host-cxx` name is
+  recorded) and the DLLs the Blackfin tools load from PATH;
+- `OPXY_WASM_CXX`, which the checks pass through;
+- CCES at its default path.
+
+### Rerunning a release after a fix
+
+A release that fails is fixed on a branch, and the fix lands through a GitHub
+merge commit. That commit is new, but when the branch was already up to date
+with `staging` its tree is the branch's tree, so the branch's passing check
+counts for it:
+
+1. Fetch, bring the fix branch up to date with `origin/staging` (merge or
+   rebase it in) and push it. Any later change to `staging` before the merge
+   changes the merged tree, and the release then runs the whole suite.
+2. In the checkout the release runs from (the record is that checkout's own
+   `local/checks`), fetch `origin/staging`, check out the fix branch with no
+   local edits and run `python sdk.py kit` with the same `--stock-os`,
+   `--stock-content`, `--toolchain`, `--compiler` and `--host-cxx` the release
+   will use, or `python sdk.py check --native-package <package>` with those
+   inputs. It must pass in full. Its base is the `staging` the branch is up to
+   date with.
+3. Merge the PR into `staging`.
+4. Back on `staging`, pulled to the merge, run
+   `python sdk.py release --reuse-check` with the same inputs. The pull updates
+   `origin/staging`, so the base is the merge itself. If the tree, stock files
+   or tools differ, it says so and runs the whole suite.
+
+The branch's check compared its tree with the `staging` it started from; after
+the merge the two history-dependent tests would compare the tree with itself,
+so the branch's run is the stricter one. A tree reached another way, such as
+a fix cherry-picked onto a newer `staging`, has another base and runs the
+whole suite.
+
+`--fail-fast` on `sdk.py check`, `sdk.py kit` or `sdk.py release` stops the
+Python checks at the first failing test module and ends the modules still
+running ([contributing](../CONTRIBUTING.md)). A run it stops fails and records
+no pass; a fail-fast run that passes ran every module, and records as usual.
+A personal kit runs no release checks and refuses `--fail-fast`.

@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -412,6 +412,16 @@ def player_instrument(m):
     if sdk < TRACK_INSTRUMENT_SDK:
         return sdk >= SDK_1_25
     return bool(m.definition['resources'].get('trackInstrument', 0))
+
+
+def player_lifecycle(m):
+    """A note player's lifecycle options (SDK 1.38) that it declares, in PLAYER_LIFECYCLE_OPTIONS order:
+    its own units compile with their defines and its build links the player_lifecycle service
+    (native.py); a player declaring none, and every other kind, has none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return ()
+    resources = m.definition['resources']
+    return tuple(k for k in PLAYER_LIFECYCLE_OPTIONS if resources.get(k, 0))
 
 
 def model_edit(m):
@@ -1586,8 +1596,13 @@ def aux_preset_files(m):
 
 
 def catalog_defaults(definition):
-    """Eight Q15 stock parameter defaults from normalized definition defaults."""
+    """Eight Q15 stock parameter defaults from normalized definition defaults. A note player
+    declaring saveShift (SDK 1.38) keeps its shift row in words 4..7: their defaults are the
+    row's, so selecting the player stores them as it stores the four controls'."""
     defaults = [math.floor(p['default'] * 32767 + 0.5) for p in definition['parameters']]
+    if definition['resources'].get('saveShift'):
+        defaults += [0] * (4 - len(defaults))
+        defaults += [math.floor(p['default'] * 32767 + 0.5) for p in shift_parameters(definition)]
     return defaults + [0] * (8 - len(defaults))
 
 
@@ -1609,8 +1624,7 @@ def generate_player_object(directory, m):
     """A player's stock object methods around its press and release, and its own page: the SDK's
     dot page (screen_player.hpp), or the one its display draws (SDK 1.26, screen_player_drawing.hpp)."""
     from .native import player_header_ids, player_page_ids
-    from .machines import PLAYER_CLOCK_SDK
-    values = dict(CLOCK_SDK=int(getattr(m, 'sdk', (1, 0)) >= PLAYER_CLOCK_SDK), PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
+    values = dict(PREFIX=m.prefix, NAMESPACE=m.definition['id'], NAME=m.native_name,
                   PAGE='nullptr', PAGE_READY='nullptr', PAGE_DECLARATIONS='', PAGE_UNIT='',
                   PAGED='true' if paged(m.definition) else 'false',
                   CLICKS='true' if m.definition.get('press') == 'click' else 'false')

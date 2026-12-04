@@ -64,8 +64,6 @@ static inline opxy::player::Controls player_controls(void* object) { return sdk_
 #else
 opxy::player::Controls player_controls(void* object);
 #endif
-// Maintain or retire an empty stock record for an opted-in sequencer clock.
-void player_clock_pending(void* object, bool pending);
 // Appends one chord record that stock plays from the next step and releases
 // with the key `root`; drops the plan when the object already holds eight.
 void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
@@ -78,11 +76,39 @@ const u32 kMaestroVtable = 0x8409f6d0;
 const u32 kMaestroRelease = 0x8d57d744;  // +0x18 (object, note)
 const u32 kMaestroReset = 0x8d57d9a2;    // +0x1c (object)
 const u32 kMaestroAllOff = 0x8d57d414;   // +0x28 (object)
+const u32 kMaestroActive = 0x8d57d464;   // +0x2c (object): whether it holds a chord record
 const u32 kMaestroStep = 0x8d57d8cc;     // +0x34 (object), sequencer role
+
+// SDK 1.38, the player_lifecycle service (player_lifecycle.cpp), linked only with a
+// player declaring controlUpdates, lifecycle or saveShift: these words follow the
+// input in the track's slot. The service's build entry sets quiet and seen to 0
+// whenever it builds an owned type; otherwise only the player's own unit writes
+// them, on the sequencer role (seen and the copy in a drain; quiet in press,
+// reset and all-notes-off).
+struct PlayerLife {
+    u32 quiet;               // lifecycle: 1 from reset or all-notes-off until the next press
+    u32 seen;                // controlUpdates: 0 until a drain has read the controls
+    i32 value[8];            // controlUpdates: the controls that drain read
+    i32 shift_value[8];
+    i32 shift_turns[8];
+    u8 clicks[4];
+};
+const u32 kPlayerLifeOffset = 0x1080;
+inline volatile PlayerLife* player_life(void* object) {
+    return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
+}
+// lifecycle: keeps a copy of State and input, as reset or all-notes-off left them,
+// for the track and the player's type. Selecting that type on the track from the
+// player menu again restores it (player_lifecycle.cpp).
+void player_keep_state(void* object, u32 type);
 }}
 
 extern "C" {
 // The table startup builds from the selected machines' records (machine_tables.cpp).
 extern const opxy::platform::PlayerEntry* sdk_players __asm__("sdk_players");
 extern opxy::u32 sdk_player_count __asm__("sdk_player_count");
+// saveShift: the routing-mode method (+0x0c) of a player whose shift row is its
+// parameter words 4..7. It answers 0 as every player's does; the service's turn
+// entry knows such a player by it (player_lifecycle.cpp).
+opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
 }
