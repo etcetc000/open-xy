@@ -197,7 +197,7 @@ class RecordTests(unittest.TestCase):
 
 class KitCheckTests(unittest.TestCase):
     """sdk.py kit checks its fresh package in process, and any refusal fails the export."""
-    def kit(self, status, personal=False):
+    def kit(self, status, personal=False, extra=()):
         from tooling import browser_kit
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp)
@@ -214,7 +214,7 @@ class KitCheckTests(unittest.TestCase):
                  patch('builtins.print'), patch('sys.stderr'), check as main:
                 try:
                     result = browser_kit.main(['--stock-os', 's', '--out', str(out), '--host-cxx', 'cxx',
-                                               *(['--personal'] if personal else [])])
+                                               *(['--personal'] if personal else []), *extra])
                 except SystemExit as error:
                     result = error.code
         return result, main
@@ -246,8 +246,23 @@ class KitCheckTests(unittest.TestCase):
 
 
 def running(pid):
-    """Whether a process runs (POSIX). An ended one waiting to be reaped (a zombie, where PID 1 reaps nothing) does
+    """Whether a process runs. On POSIX an ended one waiting to be reaped (a zombie, where PID 1 reaps nothing) does
     not."""
+    if os.name == 'nt':  # os.kill would end it
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:  # access denied: a process has the number, perhaps not ours: not proof that it ended
+            return ctypes.get_last_error() == 5
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: still running
+        finally:
+            kernel.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
