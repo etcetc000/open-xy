@@ -70,6 +70,10 @@ void* sdk_player_build(u32 track, u32 type, u32) {
     return object;
 }
 u32 sdk_player_turn(u32, const i32*) { ++passed_turns; return 5; }
+// What startup.cpp gives a build without players' project state: the publication and each build pass.
+u32 published = 0, restores = 0;
+void sdk_project_players_publish(u32 project) { published = project; }
+void sdk_project_players_restore(u32, u32, void*) { ++restores; }
 void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
 int main() {
     slots=static_cast<char*>(std::calloc(2,0x10000));
@@ -180,7 +184,7 @@ int main() {
     std::memset(object+0x800,0x5a,16); player_keep_state(object,7);
     sdk_life_build(0,8,1);
     const u32 r0=removed;
-    require(sdk_life_project()==0x1234 && removed==r0+2 && removed_tracks==3);
+    require(sdk_life_project()==0x1234 && removed==r0+2 && removed_tracks==3 && published==0x1234);
     object=static_cast<char*>(sdk_life_build(1,7,0));
     require(object[0x800]==0);
     object=static_cast<char*>(sdk_life_build(1,7,1));

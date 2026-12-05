@@ -1660,6 +1660,7 @@ def generate_player_object(directory, m):
     values['BUTTONS'] = ', %d' % buttons if buttons or values['SHIFT'] else ''
     if buttons and not values['SHIFT']:
         values['SHIFT'] = ', nullptr'
+    values.update(player_saved_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1725,6 +1726,29 @@ def player_shift_values(m):
     table = (f'static const opxy::platform::PlayerShift player_shift = {{{len(shift)}, '
              f'{{{", ".join(map(str, choices))}}}, {{{", ".join(map(str, defaults))}}}}};\n')
     return dict(SHIFT_TABLE=table, SHIFT=', &player_shift')
+
+
+def player_project_state(m):
+    """Whether a note player keeps its own bytes with the project (resources.projectState, SDK 1.41):
+    its Player then names its save and load (player_project.cpp) and its build links the
+    player_project service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
+
+
+def player_saved_values(m, values):
+    """A player's project state calls (SDK 1.41) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_project_state(m):
+        return dict(SAVED_TABLE='', SAVED='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 saved_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    return {namespace}::load(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerSaved player_saved = {{"{m.id}", &saved_save, &saved_load}};\n')
+    return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_row(m):

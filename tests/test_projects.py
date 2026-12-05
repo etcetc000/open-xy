@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from tooling.machines import LAYOUT_FORMAT
-from tooling import native
+from tooling import native, projects
 from tooling.adapters import generate_project_companion_table
 from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
@@ -104,7 +104,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp'):
+    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp'):
         (folder / name).write_bytes((platform / name).read_bytes())
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
@@ -115,6 +115,106 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     return binary
+
+
+def player_bytes(seed, count):
+    """What the fixture's player saves (tests/fixtures/player_project.cpp place)."""
+    return bytes((seed + i * 7) & 255 for i in range(4, 4 + count))
+
+
+def player_sum(data):
+    total = 0
+    for b in data:
+        total = (total * 31 + b) & 0xffffffff
+    return total
+
+
+class PlayerProjectState(unittest.TestCase):
+    """Players' project state (SDK 1.41): the real companion writer and reader with the real
+    player_project service (tests/fixtures/player_project.cpp)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='players-')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='players-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.song = Path(self.temp.name) / 'song.xy'
+
+    def save(self):
+        self.assertEqual(subprocess.run([str(self.binary), 'save', str(self.song)], timeout=30).returncode, 0)
+        return json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
+
+    def load(self, *extra):
+        result = subprocess.run([str(self.binary), 'load', str(self.song), *extra], capture_output=True, text=True,
+                                timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def rewrite(self, document):
+        self.song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+
+    NONE = ['0:none', '1:none', '2:none', '3:none', '5:none', 'again:none']
+
+    def test_each_track_saves_its_players_bytes_whole_or_not_at_all(self):
+        document = self.save()
+        raw = self.song.with_suffix('.oxy').read_bytes()
+        parsed = projects.parse(raw)
+        # Track 0's 300 bytes and track 5's full 1024; track 1's answer of 2000 is too large and
+        # track 3's 0 is nothing: neither is listed, nor beta's track, which keeps none.
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
+                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(sorted(document['sections']), ['open-xy.machines', 'open-xy.players'])
+        self.assertEqual(document['sections']['open-xy.players']['version'], 1)
+        # The canonical form: sorted keys, two-space indentation, a final newline.
+        self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
+
+    def test_a_load_gives_the_saved_bytes_to_each_tracks_next_build_once(self):
+        self.save()
+        self.assertEqual(self.load(), ['0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',
+                                       '3:none', '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
+
+    def test_another_project_published_gets_nothing(self):
+        self.save()
+        self.assertEqual(self.load('other'), self.NONE)
+
+    def test_a_project_without_the_section_or_whose_companion_does_not_match_gets_nothing(self):
+        document = self.save()
+        del document['sections']['open-xy.players']
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
+        document = self.save()
+        with self.song.open('ab') as f:
+            f.write(b'\0')  # saved since by stock: the companion no longer describes it
+        self.assertEqual(self.load(), self.NONE)
+
+    def test_entries_beyond_the_limit_or_invalid_are_dropped_and_the_rest_kept(self):
+        document = self.save()
+        tracks = document['sections']['open-xy.players']['tracks']
+        full = tracks['5']
+        tracks['0'] = {'player': 'alpha', 'state': base64.b64encode(bytes(1025)).decode()}  # one byte over
+        tracks['1'] = {'player': 'alpha', 'state': 'not base64!'}
+        tracks['2'] = {'player': 'unknown', 'state': base64.b64encode(b'x').decode()}
+        tracks['3'] = {'player': 'alpha', 'state': ''}
+        tracks['9'] = full
+        self.rewrite(document)
+        self.assertEqual(self.load(), ['0:none', '1:none', '2:none', '3:none',
+                                       '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
+        self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
+                                                self.song.read_bytes()),
+                         {2: ('unknown', b'x'), 5: ('gamma', player_bytes(5, 1024))})
+        document['sections']['open-xy.players']['version'] = 2  # a newer version: nothing
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
 
 
 class FirmwareWriter(unittest.TestCase):

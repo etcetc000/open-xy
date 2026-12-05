@@ -22,6 +22,13 @@ struct PlayerInput {
     u8 clicks[4];
     u8 shift_presses[4];
 };
+// SDK 1.41: a player declaring projectState (player_project.cpp): its machine ID and its
+// adapter's calls of its own save and load on a State (opxy/player.hpp).
+struct PlayerSaved {
+    const char* id;
+    u32 (*save)(const void* state, u8* out, u32 capacity);
+    bool (*load)(void* state, const u8* in, u32 size);
+};
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
 struct Player {
@@ -35,6 +42,7 @@ struct Player {
     bool clicks;             // "press": "click": encoder 4's press is only a click, never stock's toggle
     u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
     const PlayerShift* shift;  // its shift row, or null
+    const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;

@@ -38,6 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
+| Player project state | none | Writes and reads the companion's `open-xy.players` through the project companion's save and load hooks, and gives each track's player its saved bytes at its first build after the project is published (the lifecycle service's entries); linked only with a player declaring [`projectState`](#players-project-state) |
 | Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
@@ -2752,6 +2753,41 @@ constructs only that object in the slot.
   for a paged player's second page; the catalog entry's `default_params` 4..7
   are the row's defaults. The player's adapter reads `shift_value[k]` from
   `value[4 + k]`; every other turn continues to `sdk_player_turn`.
+
+### Players: project state
+
+Players' project state (SDK 1.41, `projectState`) adds no hook site. A build
+with a declaring player links the `player_project` service
+(`player_project.cpp`); the project companion and the lifecycle service reach
+it through `startup.cpp`'s `sdk_project_players_*` calls, which answer 0 or do
+nothing in a build without it (and resolve to `kit_absent` in a browser kit's
+selection without one). A declaring player's `Player` ends with a pointer to
+its machine ID and its adapter's calls of its own `save` and `load` on a
+`State`; every other player's `Player` leaves it null.
+
+- **Save.** The companion writer (`project_companion.cpp`, after stock's save
+  `8d599074`) asks the service's size first: 96 bytes plus 1447 per instrument
+  track whose live player (its method table is a declaring player's, as
+  `players.cpp` finds it) declares the option,
+  the most each entry may take. `open-xy.locks` is sized in the room left, and
+  `open-xy.control` leaves room for both. After `open-xy.master-filter` the
+  service writes the section itself: for each such track it copies `State`
+  (2048 bytes) into its own buffer, calls the player's `save` with a 1024-byte
+  buffer, and lists the track only for an answer of 1 to 1024.
+- **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
+  entry of a version 1 section to the service, which stages it whole (track,
+  ID, bytes) or not at all. Only when the companion's binding matches the
+  project does the service note the project buffer they were loaded for.
+- **Publication.** `sdk_life_project` (the lifecycle service's entry at
+  `8d598aaa`), after removing every SDK player, passes the active project to
+  the service: entries loaded for it become pending, all others are dropped.
+- **Build.** The lifecycle service's build entry, after any kept copy, passes
+  each build to the service: a pending entry for that track goes to the first
+  build on it, to the player's `load` on its zeroed `State` when the player's
+  type is the one the ID named (else it is dropped); a stock player's build
+  drops it too. A `load` answering false leaves `State` zeroed.
+- **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
+  the 1024-byte output buffer: about 11.2 KiB of the service's own data.
 
 ### Players: Shift buttons
 

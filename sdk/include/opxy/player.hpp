@@ -72,6 +72,16 @@ struct Plan {
 //   A press with no record restarts stock's clock as a stock press does.
 // - saveShift: a one-page player's shift row is its parameter words 4..7,
 //   saved with the pattern; shift_value[k] is value[4 + k].
+//
+// SDK 1.41, projectState: 1 in resources, with lifecycle (docs/api.md#a-players-project-state-sdk-141):
+// the player on each instrument track keeps its own bytes with the project. It defines
+//   u32 save(const State&, u8* out, u32 capacity);
+//   bool load(State&, const u8* in, u32 size);
+// save writes at most `capacity` (project_state_bytes) bytes and returns how many it
+// wrote, 0 for nothing; a larger answer says the state does not fit, and the track is
+// saved without it (never cut short). After the project loads, the player built on that
+// track gets them through load, on a zeroed State; false leaves State zeroed.
+const unsigned project_state_bytes = 1024;
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;

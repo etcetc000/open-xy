@@ -43,6 +43,10 @@ void* sdk_life_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("s
 opxy::u32 sdk_life_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_life_turn");
 void sdk_life_menu_parameter(opxy::u32 track, opxy::u32 k, opxy::i32 value) __asm__("sdk_life_menu_parameter");
 opxy::u32 sdk_life_project() __asm__("sdk_life_project");
+// Players' project state (player_project.cpp, SDK 1.41), through startup.cpp: nothing
+// in a build without a player declaring projectState.
+void sdk_project_players_publish(opxy::u32 project) __asm__("sdk_project_players_publish");
+void sdk_project_players_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_project_players_restore");
 }
 
 namespace opxy { namespace platform {
@@ -120,7 +124,10 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
         leaving[track] = 0;
     }
     void* object = sdk_player_build(track, type, flag);
-    if (object == reinterpret_cast<void*>(kContinue) || !object) return object;
+    if (object == reinterpret_cast<void*>(kContinue) || !object) {
+        sdk_project_players_restore(track, type, nullptr);  // a stock player: the track's saved bytes go
+        return object;
+    }
     if (track < kPlayerSlots) slot_of[track] = object;
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
@@ -130,6 +137,9 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
                          kept_area(object, type) + opxy::player::state_bytes, sizeof(PlayerInput));
     }
+    // The first build on the track since its project was published: the bytes the
+    // project saved for this player, if any (player_project.cpp).
+    sdk_project_players_restore(track, type, object);
     return object;
 }
 
@@ -166,7 +176,9 @@ u32 sdk_life_project() {
         kept[track] = kept_words[track] = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
-    return stock<u32()>(kActiveProject)();
+    const u32 project = stock<u32()>(kActiveProject)();
+    sdk_project_players_publish(project);
+    return project;
 }
 
 // players.cpp's Shift branch, for a saveShift player (one page, so row 0): the turn

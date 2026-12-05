@@ -437,10 +437,11 @@ class PlayerShiftRow(unittest.TestCase):
                       '        sdk_player_press(encoder);', press)
 
     def test_player_without_shift_generates_as_before(self):
-        # The source is the template's expansion with the SDK 1.16 and 1.39 placeholders left out.
+        # The source is the template's expansion with the SDK 1.16, 1.39 and 1.41 placeholders left out.
         m = self.machine(sdk='1.8')
         template = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
         before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
+        before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '')
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
@@ -1006,6 +1007,101 @@ class PlayerLifecycle(unittest.TestCase):
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', folder / 'service.o',
                            native.includes())
         for name in ('adapter.o', 'service.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
+
+
+SAVED_PLAYER = LIFE_PLAYER.replace('bool running(const State& s) { return s.run != 0; }', r"""bool running(const State& s) { return s.run != 0; }
+// projectState: its keep word, as four bytes.
+opxy::u32 save(const State& s, opxy::u8* out, opxy::u32 capacity) {
+    if (capacity < 4) return 4;
+    for (opxy::u32 i = 0; i < 4; ++i) out[i] = static_cast<opxy::u8>(s.keep >> (8 * i));
+    return 4;
+}
+bool load(State& s, const opxy::u8* in, opxy::u32 size) {
+    if (size != 4) return false;
+    s.keep = in[0] | in[1] << 8 | in[2] << 16 | static_cast<opxy::u32>(in[3]) << 24;
+    return true;
+}""")
+
+
+class PlayerProjectStateDeclaration(unittest.TestCase):
+    """A note player's project state (SDK 1.41): resources.projectState, with lifecycle. A
+    declaring player's Player names its save and load and its build links the player_project
+    service, which startup.cpp's sdk_project_players_* calls reach; every other player's source
+    and every build without one stay as they were."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probesaved', sdk='1.41', values=None, source=SAVED_PLAYER, shift=2):
+        return PlayerLifecycle.player(self, name=name, sdk=sdk, values=values or dict(lifecycle=1, projectState=1),
+                                      source=source, shift=shift)
+
+    def test_the_declaration_needs_lifecycle_and_sdk_1_41(self):
+        from tooling.definitions import PLAYER_PROJECT_STATE_SDK
+        from tooling.machines import SDK_VERSION
+        self.assertEqual(PLAYER_PROJECT_STATE_SDK, (1, 41))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_PROJECT_STATE_SDK)
+        self.assertTrue(adapters.player_project_state(self.player()))
+        self.assertFalse(adapters.player_project_state(self.player(name='savedzero', values=dict(lifecycle=1, projectState=0))))
+        with self.assertRaisesRegex(Exception, 'projectState needs lifecycle'):
+            self.player(name='savednolife', values=dict(projectState=1))
+        with self.assertRaisesRegex(Exception, "project state"):
+            self.player(name='savedold', sdk='1.39')
+        for i, value in enumerate((2, -1)):
+            with self.assertRaisesRegex(Exception, 'projectState must be 0 or 1'):
+                self.player(name='savedbad%d' % i, values=dict(lifecycle=1, projectState=value))
+
+    def test_only_a_declaring_player_links_the_service_and_names_its_calls(self):
+        from tooling import startup
+        saved = self.player()
+        life = self.player(name='savedlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        profile = config()
+        self.assertEqual(profile['services']['player_project'], ['projectState'])
+        services = native.active_services(profile, native.service_users([saved]))
+        self.assertIn('player_project', services)
+        self.assertIn('player_lifecycle', services)
+        self.assertNotIn('player_project', native.active_services(profile, native.service_users([life])))
+        self.assertIn('sdk/player_project.o', [n for n, _m, _s in native.plan([saved, life], profile)])
+        self.assertEqual([n for n, _m, _s in native.plan([life], profile) if 'player_project' in n], [])
+        # The declaring player's Player ends with its calls; any other player's source is as before.
+        (self.root / 'mine').mkdir()
+        (self.root / 'other').mkdir()
+        mine = adapters.generate_player_object(self.root / 'mine', replace(saved, display='stock')).read_text(encoding='utf-8')
+        self.assertIn('static const opxy::platform::PlayerSaved player_saved = {"probesaved", &saved_save, &saved_load};', mine)
+        self.assertIn(', false, 0, &player_shift, &player_saved};', mine)
+        # Without a shift row or Shift buttons, the members before it are written out.
+        bare = self.player(name='savedbare', shift=0)
+        (self.root / 'bare').mkdir()
+        bare_source = adapters.generate_player_object(self.root / 'bare', replace(bare, display='stock')).read_text(encoding='utf-8')
+        self.assertIn(', false, false, 0, nullptr, &player_saved};', bare_source)
+        other = adapters.generate_player_object(self.root / 'other', replace(life, display='stock')).read_text(encoding='utf-8')
+        self.assertNotIn('player_saved', other)
+        self.assertIn(', false, false, 0, &player_shift};', other)
+        # startup.cpp's calls reach the service only in a build that links it.
+        linked, plain = startup.render(players=True), startup.render()
+        for _result, name, _types, _empty in startup.PLAYER_CALLS:
+            self.assertIn('sdk_player_project_' + name + '(', linked)
+            self.assertIn('sdk_project_players_' + name + '(', plain)
+        self.assertNotIn('sdk_player_project_', plain)
+        fallbacks = native.service_fallbacks({'player_project'})
+        self.assertEqual(set(fallbacks['player_project']), {'sdk_player_project_' + c[1] for c in startup.PLAYER_CALLS})
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        saved = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(saved, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(saved), native.own_unit_defines(saved))
+        for unit in ('player_project', 'player_lifecycle', 'project_companion'):
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
+                               native.includes())
+        for name in ('adapter.o', 'player_project.o', 'player_lifecycle.o', 'project_companion.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 
