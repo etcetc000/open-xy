@@ -102,7 +102,10 @@ function alternatives(kit, names) {
 }
 const sameEntries = (a, b) => Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([k, v]) => own(b, k) && b[k] === v);
-const globalNames = o => readObject(decode64(o.bytes)).symbols.filter(s => s.binding === 1 && s.name).map(s => s.name);
+// A global name an object defines or imports, as tooling.runtime.symbols reads them: global or weak, named, and
+// not a file symbol.
+const isGlobal = s => (s.binding === 1 || s.binding === 2) && Boolean(s.name) && s.type !== 4;
+const globalNames = o => readObject(decode64(o.bytes)).symbols.filter(isGlobal).map(s => s.name);
 
 // The first part of the site kit a bundle requires that it lacks, holds changed or must not hold (a name), else
 // null (tooling.site_bundle.unmet): its kit format, profile and fixed numbers, each SDK object by its SHA-256 and
@@ -264,14 +267,14 @@ export function spliceBundle(kit, payload) {
   let names = null;
   const taken = () => names ??= new Set([...Object.keys(kit.definitions ?? {}),
     ...fallbackNames(kit.serviceFallbacks), ...fallbackNames(payload.serviceFallbacks),
-    ...kit.objects.flatMap(o => readObject(decode64(o.bytes)).symbols.filter(s => s.binding === 1 && s.name).map(s => s.name))]);
+    ...kit.objects.flatMap(globalNames)]);
   if (payload.shared !== undefined) {
     const traits = machines => new Set(machines.flatMap(m => [m.kind, ...(m.features ?? [])]));
     const theirs = traits(payload.machines), site = traits(kit.machines);
     const additive = o => {
       if (o.runtime === true)
         return o.service === undefined && o.name.startsWith('sdk/runtime/') && readObject(decode64(o.bytes)).symbols
-          .every(s => !(s.section && s.binding === 1 && s.name) || !taken().has(s.name));
+          .every(s => !(s.section && isGlobal(s)) || !taken().has(s.name));
       const users = kit.profile?.services?.[o.service];
       return typeof o.service === 'string' && o.runtime === undefined && Array.isArray(users) && users.length > 0 &&
         users.every(u => theirs.has(u) && !site.has(u)) && !kit.objects.some(x => x.service === o.service);

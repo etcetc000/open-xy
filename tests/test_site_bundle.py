@@ -537,6 +537,13 @@ def unrelated_sdk(kit):
     next(o for o in kit['objects'] if o['name'] == 'sdk/runtime/_divsi3.o')['sha256'] = 'c' * 64
 
 
+def another_extension(kit):
+    """A later site release with an extension: its entry and its own object."""
+    kit['extensions'] = [*kit.get('extensions', []), dict(id='probe', name='Probe')]
+    kit['objects'].insert(-1, dict(name='sdk/extension_probe.o', owner=None, extension='probe',
+                                   bytes=elf('sdk_extension_probe'), sha256='f' * 64))
+
+
 def builder_settings(kit):
     """A later site release with another version, hot-code plan, extensions, stock address and fallback."""
     kit.update(version='0.0.9', hotCode=dict(format='plan', regions=[2]), extensions=[dict(id='other')])
@@ -546,7 +553,7 @@ def builder_settings(kit):
 
 
 LATER = (('another site machine', another_machine), ('unrelated SDK objects', unrelated_sdk),
-         ('builder settings', builder_settings))
+         ('an extension', another_extension), ('builder settings', builder_settings))
 
 
 def changed_object(name):
@@ -582,6 +589,26 @@ class LaterReleaseTests(unittest.TestCase):
         another_machine(later)
         drop = lambda kit: {k: v for k, v in kit.items() if k != 'linked'}
         self.assertEqual(drop(site_bundle.splice(later, payload)), drop(combined_kit(later)))
+
+    def test_a_later_release_with_its_own_boot_label_takes_the_bundle(self):
+        # The boot label's text is the release version: a bundle never requires it.
+        site, combined = site_kit(), combined_kit()
+        for kit in (site, combined):
+            kit['objects'].insert(site_bundle.first_shared(kit['objects']), dict(
+                name='sdk/startup_label.o', owner=None, bytes=elf('kit_startup_label'), sha256='8' * 64))
+        data = sealed(site, combined)
+        self.assertNotIn('sdk/startup_label.o', json.loads(data)['requires']['objects'])
+        later = copy.deepcopy(site)
+        later['version'] = '0.0.9'
+        next(o for o in later['objects'] if o['name'] == 'sdk/startup_label.o')['sha256'] = '9' * 64
+        self.assertIsNone(site_bundle.unmet(later, json.loads(data)['requires']))
+        self.assertNotIn('error', unlock_in_browser(later, data))
+
+    def test_a_bundle_machine_needs_its_prefix(self):
+        site, combined = site_kit(), combined_kit()
+        del combined['machines'][-1]['prefix']
+        with self.assertRaisesRegex(ValueError, 'needs its prefix'):
+            sealed(site, combined)
 
     def test_a_bundle_is_refused_by_a_later_site_that_changed_what_it_relies_on(self):
         data = sealed()

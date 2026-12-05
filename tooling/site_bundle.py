@@ -39,6 +39,7 @@ import re
 import struct
 import sys
 
+from . import startup_label
 from .formats import require
 from .machines import BUNDLE_CATALOG
 
@@ -297,15 +298,21 @@ def symbol_names(objects):
     return {n for o in objects for names in object_names(base64.b64decode(o['bytes'])) for n in names}
 
 
+# SDK objects no bundle relies on: the boot label, whose text is the release version (tooling/startup_label.py), and
+# which only the stock startup hook calls.
+UNBOUND = (startup_label.OBJECT,)
+
+
 def requirements(site, payload):
     """What a bundle's payload relies on in the site kit, which its listing names and the builder checks before
     unlocking (builder/site-bundle.mjs unmet), so that a site kit meeting them takes the splice exactly as the one it
     was sealed against:
 
     - the kit format, the profile (the ABI, the stock OS and its addresses, the services) and the fixed numbers;
-    - by SHA-256, every SDK object but the arithmetic runtime members (every unit may be linked beside a bundle
-      machine, and many read every selected machine's records), the runtime members a name these or the bundle's
-      objects import resolves to, at any depth, and every object a builder setting links in place of one of them;
+    - by SHA-256, every SDK object but the arithmetic runtime members and the boot label (every unit may be linked
+      beside a bundle machine, and many read every selected machine's records), the runtime members a name these or
+      the bundle's objects import resolves to, at any depth, and every object a builder setting links in place of
+      one of them;
     - the stock addresses and service fallbacks those names resolve to, and the numbers reserved for its machines;
     - absent: what the bundle adds and the splice refuses to find in the site (its machines' IDs and prefixes, its
       objects' names, its units' services and the kinds or features that turn them on, the names its runtime
@@ -318,8 +325,10 @@ def requirements(site, payload):
     require(isinstance(profile, str), 'The site kit carries no profile')
     sdk = [o for o in site['objects'] if o.get('owner') is None]
     machines = payload['machines']
+    require(all(isinstance(m.get('prefix'), str) and m['prefix'] for m in machines),
+            'Every bundle machine needs its prefix')
     symbols = {o['name']: object_names(base64.b64decode(o['bytes'])) for o in sdk}
-    kept = {o['name'] for o in sdk if o.get('runtime') is not True}
+    kept = {o['name'] for o in sdk if o.get('runtime') is not True and o['name'] not in UNBOUND}
     shared = [e['object'] for e in payload.get('shared', [])]
     carried = [*payload['objects'], *payload.get('layoutObjects', []), *shared]
     own, pending = set(), []
@@ -340,7 +349,7 @@ def requirements(site, payload):
             continue
         seen.add(symbol)
         for name in definers.get(symbol, []):
-            if name not in kept:
+            if name not in kept and name not in UNBOUND:
                 kept.add(name)
                 pending += symbols[name][1]
         if symbol in site.get('definitions', {}):
@@ -355,7 +364,7 @@ def requirements(site, payload):
     units = [o for o in shared if o.get('runtime') is not True]
     services = site.get('profile', {}).get('services', {})
     absent = dict(
-        ids=sorted(m['id'] for m in machines), prefixes=sorted({m.get('prefix') for m in machines} - {None}),
+        ids=sorted(m['id'] for m in machines), prefixes=sorted({m['prefix'] for m in machines}),
         objects=sorted(o['name'] for o in [*payload['objects'], *units]),
         services=sorted({o['service'] for o in units}),
         traits=sorted({u for o in units for u in services.get(o['service'], [])}),

@@ -168,9 +168,9 @@ kit holds each of them unchanged:
 
 - the kit format, the profile (the ABI, stock OS, stock addresses and services)
   and the fixed numbers;
-- by SHA-256, every SDK object except arithmetic runtime members (any unit may
-  be linked beside a bundle machine, and many read every selected machine's
-  records), the runtime members any of these or the bundle's objects call, at
+- by SHA-256, every SDK object except arithmetic runtime members and the boot
+  label, whose text is the release version (any unit may be linked beside a
+  bundle machine, and many read every selected machine's records), the runtime members any of these or the bundle's objects call, at
   any depth, and every object a builder setting links in place of one of them
   (each unit capability's values and each switch's units);
 - the stock addresses and service fallbacks those names resolve to;
