@@ -2111,7 +2111,7 @@ function checkPresetDefaults(value) {
 // against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
-  'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays

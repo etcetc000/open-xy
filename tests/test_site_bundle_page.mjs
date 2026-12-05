@@ -11,13 +11,17 @@ import {createBuilder} from '../builder/app.mjs';
 
 const utf8 = new TextEncoder();
 const b64 = bytes => btoa(String.fromCharCode(...bytes));
-const SITE = 'a'.repeat(64);
+// The site kit's profile, and what a bundle requires of the site kit (tooling.site_bundle.requirements): its format,
+// that profile and its startup object.
+const PROFILE = '{}', STARTUP = 'a'.repeat(64);
+const REQUIRES = {kit: 'opxy-browser-kit/1', profile: await Core.sha256(utf8.encode(PROFILE)), objects: {'sdk/startup.o': STARTUP},
+  definitions: {}, serviceFallbacks: {}, reserved: {}};
 // The element last given focus.
 let focused = null;
 
 // A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
-async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, help, plain}) {
-  const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
+async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain}) {
+  const listing = {format: Bundles.BUNDLE_FORMAT, requires, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), ...(help === undefined ? {} : {help})}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
@@ -96,10 +100,10 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
   }
   const text = '{"engine_types":[{"type":"stock"}\n],"fx_types":[],"seq_types":[]}';
   const catalog = utf8.encode(text);
-  const site = {format: 'opxy-browser-kit/1', version: '0.0.8', site: SITE, notices: 'Site',
+  const site = {format: 'opxy-browser-kit/1', version: '0.0.8', profileSource: btoa(PROFILE), notices: 'Site',
     machines: [{id: 'probe', prefix: 'probe', kind: 'synth', name: 'Probe', description: '', origin: 'personal',
       ...(probeTitle === undefined ? {} : {title: probeTitle})}, ...others],
-    objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null}],
+    objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null, sha256: STARTUP}],
     bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
     profile: {experimental_memory: {}}};
   const machine = m => ({controls: [], identity: {}, origin: 'personal', ...m});
@@ -347,7 +351,7 @@ test('an unlock or forget still waiting when another collection loads leaves tha
     const pending = action === 'unlock' ? page.unlock('Bundle A', A().file) : page.forget('Bundle A');
     await page.tick(() => page.held.open);
     // Another collection, without bundles, loads while the splice is opened.
-    await page.builder.loadCollection({...page.site, site: undefined, bundles: [],
+    await page.builder.loadCollection({...page.site, bundles: [],
       machines: [{...page.site.machines[0], id: 'other', prefix: 'other', name: 'Other'}],
       objects: [{name: 'other/voice.o', owner: 'other'}, {name: 'sdk/startup.o', owner: null}]});
     const firmware = page.$('firmware-result').textContent;
@@ -360,11 +364,14 @@ test('an unlock or forget still waiting when another collection loads leaves tha
   }
 });
 
-test('a bundle made for another site release, or changed since it was listed, stays out', async t => {
-  const page = await bundlePage(t, {bundles: [{...A(), site: 'b'.repeat(64)}]});
-  await page.tick(() => !page.$('site-bundles').hidden);
-  assert.deepEqual(page.locked(), []);
-  assert.match(page.$('site-bundles').children[0].textContent, /made for another release of this site/);
+test('a bundle whose site parts this release changed stays out', async t => {
+  for (const requires of [{...REQUIRES, objects: {'sdk/startup.o': 'b'.repeat(64)}}, {...REQUIRES, profile: 'b'.repeat(64)},
+    {...REQUIRES, objects: {...REQUIRES.objects, 'sdk/gone.o': STARTUP}}]) {
+    const page = await bundlePage(t, {bundles: [{...A(), requires}]});
+    await page.tick(() => !page.$('site-bundles').hidden);
+    assert.deepEqual(page.locked(), []);
+    assert.match(page.$('site-bundles').children[0].textContent, /made for another release of this site/);
+  }
 });
 
 // The site's own and community machines, as a released collection lists them.

@@ -127,10 +127,9 @@ protect secrets. The listing (machine names, kinds and descriptions) is public.
 
 ### Make a bundle
 
-A bundle is made against one exact site kit, so **each site release needs its
-own bundle**. Export the site's kit as usual, then a second kit with the same
-collection, extensions and settings and the bundle's machines added after the
-site's, and seal what the second adds:
+A bundle is made against one site kit. Export the site's kit as usual, then a
+second kit with the same collection, extensions and settings and the bundle's
+machines added after the site's, and seal what the second adds:
 
 ```sh
 python -m tooling.site_bundle seal --site <site>/kit.json --combined <combined>/kit.json --unlock <unlock-file> --label "your license file" --name extra-machines --out <folder>
@@ -150,8 +149,7 @@ therefore links as a native build (`sdk.py build`) of the combined collection
 does.
 
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
-lists each bundle for the one site release it was made for (at most 16 per
-release):
+lists each bundle for the site releases that take it (at most 16 per release):
 
 ```json
 {"schema": 1, "features": [], "reserved": [], "bundles": [{"url": "bundles/extra-machines.json", "sha256": "<64 hex digits>", "release": "0.0.8"}]}
@@ -159,9 +157,34 @@ release):
 
 `sdk.py release --bundles <folder>` publishes each listed file at its `url`
 beside the site; the builder fetches it from there and checks its SHA-256. A
-missing or changed file, or one made for another release, is left out. The
+missing or changed file, or one whose required site parts this release
+changed, is left out. The
 list in this repository is empty, and a site that reserves no numbers and lists
 no bundles exports the kit it did before.
+
+**A bundle requires only what its machines rely on.** Its listing names those
+parts of the site kit, and the builder offers the bundle only while the site
+kit holds each of them unchanged:
+
+- the kit format and the profile (the ABI, stock OS, stock addresses and services);
+- every SDK object a selection with one of its machines links, by SHA-256: those
+  every selection links, the units of services its machines turn on (and the
+  on-chip loader's when it carries plans), and any object that defines a name
+  these import, at any depth;
+- the stock addresses and service fallbacks those names resolve to;
+- the numbers the site reserves for its machines.
+
+A later release that adds machines, adds or changes SDK units none of these
+links, or changes its version, settings, hot-code plan or extensions takes the
+same bundle: list it again with that release. One that changes a required part
+needs the bundle sealed again. To see which, before listing it:
+
+```sh
+python -m tooling.site_bundle check --site <later-site>/kit.json --bundle <name>.json
+```
+
+Unlocking still refuses a bundle whose additions a later site already has (its
+service unit, a stock address or fallback the bundle adds), as at any unlock.
 
 `--title` names the bundle (by default, its machines' names). `--tag` gives it
 a short tag, at most 16 characters, which the builder shows on each of its
@@ -244,25 +267,27 @@ python -m tooling.site_bundle reserve --collection local/catalog/collection.json
 ```
 
 Whether an earlier site release's layouts gave one out is the site's to check.
-The site kit lists the reservations (`kit.reserved`), and they are part of its
-identity.
+The site kit lists the reservations (`kit.reserved`); a bundle requires those of
+its own machines.
 
 ### Format
 
-A bundle is one JSON document, identified as `opxy-site-bundle/1`:
+A bundle is one JSON document, identified as `opxy-site-bundle/2` (a builder
+refuses earlier formats):
 
 | Key | Meaning |
 |---|---|
-| `site` | The site kit's identity: the SHA-256 of its `kit.json` less `site` and `bundles` (`tooling.site_bundle.site_identity`). A site kit that lists bundles carries it as `site`; a bundle made for another kit is left out |
+| `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `objects` (SDK object name to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers). A site kit lacking any of them, or holding one changed, leaves the bundle out |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links. Bundles without `help` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, stock addresses, fallbacks) |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) |
 
 The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
-the salt, and `opxy-site-bundle/1` as info. Every key except `iv` and
+the salt, and `opxy-site-bundle/1` as info (unchanged in the second format, so
+kept keys still open a bundle sealed again with the same salt). Every key except `iv` and
 `payload`, as canonical JSON (sorted keys, no spaces), is the cipher's
 additional data. The browser derives the key and decrypts with WebCrypto only.
 A wrong file, a changed payload and a changed listing all fail the tag, and the

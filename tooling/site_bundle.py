@@ -1,4 +1,4 @@
-"""Encrypted site bundles (opxy-site-bundle/1): machines a site lists but does not publish, unlocked in the
+"""Encrypted site bundles (opxy-site-bundle/2): machines a site lists but does not publish, unlocked in the
 browser by a file the person owns, then selectable like the site's own machines (docs/catalog.md#encrypted-site-bundles).
 
 A bundle is made against ONE site kit (tooling/browser_kit.py), from a second kit exported the same way from the
@@ -15,10 +15,11 @@ splice() here, so a selection with the bundle's machines links as a native build
 
 The bundle is one JSON document: a public listing (title, an optional short tag the builder shows on its machines'
 cards, the machines' ID, name, title, kind and description, the unlock file's label, optional steps saying how to get
-it and the key salt, and the site kit's identity, site_identity()) and the AES-256-GCM payload. The
-key is HKDF-SHA-256 of the unlock file's SHA-256 with the salt and the format as its info; the listing is the
-cipher's additional data, so a changed listing fails as a wrong file does. The one check on load: the bundle's site
-identity is the kit's. Each site release needs its own bundle.
+it and the key salt, and what the payload relies on in the site kit, requirements()) and the AES-256-GCM payload. The
+key is HKDF-SHA-256 of the unlock file's SHA-256 with the salt and KEY_INFO; the listing is the cipher's additional
+data, so a changed listing fails as a wrong file does. The check on load: the site kit still holds every part the
+listing requires, unchanged (unmet()). A later site release that leaves those parts alone lists the same bundle; one
+that changes any of them needs the bundle sealed again.
 
 An ownership check, not DRM: anyone with the unlock file can unlock it, and the unlocked machines are in that
 browser's memory. AES-GCM is written here against the standard library only, as the SDK needs no packages; the
@@ -41,7 +42,10 @@ import sys
 from .formats import require
 from .machines import BUNDLE_CATALOG
 
-FORMAT = 'opxy-site-bundle/1'
+FORMAT = 'opxy-site-bundle/2'
+# The key's HKDF info, unchanged since the first format: a key a browser kept still opens a bundle sealed again with
+# the same salt and file.
+KEY_INFO = b'opxy-site-bundle/1'
 CIPHER = 'AES-256-GCM'
 UNLOCK_KIND = 'file-sha256'
 # The bundle file, as the builder fetches it (builder/core.mjs BUNDLE_LIMIT), and the unlock file.
@@ -54,8 +58,8 @@ SALT_BYTES = 32
 IV_BYTES = 12
 # The most machines a listing holds (builder/core.mjs readBundle).
 LISTING_MACHINES = 64
-# Kit keys outside the site identity: the identity itself and the bundles the site lists.
-UNSIGNED_KEYS = ('site', 'bundles')
+# Kit keys a bundle never compares: the bundles the site lists.
+UNSIGNED_KEYS = ('bundles',)
 # Kit keys a splice changes: everything else is the site's own.
 SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
 # Kit keys the combined kit may differ in without the splice: the machines its own package linked
@@ -258,7 +262,7 @@ def read_unlock(path):
 def key(unlock, salt):
     """The bundle key from the unlock file's bytes: only their SHA-256 is used, and never stored."""
     require(0 < len(unlock) <= MAX_UNLOCK_BYTES, 'The unlock file must hold 1 byte to 64 MiB')
-    return hkdf(hashlib.sha256(unlock).digest(), salt, FORMAT.encode('ascii'))
+    return hkdf(hashlib.sha256(unlock).digest(), salt, KEY_INFO)
 
 
 def canonical(value):
@@ -266,10 +270,113 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
 
 
-def site_identity(kit):
-    """A site kit's identity: the SHA-256 of its JSON as browser_kit.export writes it, less UNSIGNED_KEYS."""
-    return hashlib.sha256(json.dumps({k: v for k, v in kit.items() if k not in UNSIGNED_KEYS},
-                                     separators=(',', ':')).encode('utf-8')).hexdigest()
+def traits(machines):
+    """The kinds and features of these machines, which turn profile services on (builder/core.mjs activeServices)."""
+    return {t for m in machines for t in [m.get('kind'), *m.get('features', [])]}
+
+
+# What a selection links of the SDK's objects only when a service is on, or an extension or a call needs them.
+CONDITIONAL = ('service', 'extension', 'runtime', 'requiresService', 'unlessService')
+
+
+def requirements(site, payload):
+    """What a bundle's payload relies on in the site kit, which its listing names and the builder checks before
+    unlocking (builder/site-bundle.mjs unmet): the kit format; the profile (the ABI, the stock OS and its addresses,
+    the services); each SDK object a selection with a bundle machine links, by its SHA-256: every one each selection
+    links, those of the services the bundle's machines turn on (and of the on-chip loader when it carries plans), and
+    whatever defines a name these import, at any depth; the stock addresses and service fallbacks those names resolve
+    to; and the numbers the site reserves for the bundle's machines. Anything else of the site's (its machines, other
+    SDK units, settings, hot-code plan, extensions, version) may change and the bundle still links."""
+    profile = site.get('profileSource')
+    require(isinstance(profile, str), 'The site kit carries no profile')
+    sdk = [o for o in site['objects'] if o.get('owner') is None]
+    machines = payload['machines']
+    services = {name for name, users in site.get('profile', {}).get('services', {}).items()
+                if set(users) & traits(machines)}
+    if 'l2' in payload:
+        services.add('l2_loader')
+    symbols = {o['name']: object_names(base64.b64decode(o['bytes'])) for o in sdk}
+    kept = {o['name'] for o in sdk if not any(k in o for k in CONDITIONAL) or
+            {o.get('service'), o.get('requiresService'), o.get('unlessService')} & services}
+    carried = [*payload['objects'], *payload.get('layoutObjects', []), *(e['object'] for e in payload.get('shared', []))]
+    own, pending = set(), []
+    for o in carried:
+        defined, imported = object_names(base64.b64decode(o['bytes']))
+        own |= defined
+        pending += imported
+    for name in kept:
+        pending += symbols[name][1]
+    definers = {}
+    for name, (defined, _imported) in symbols.items():
+        for symbol in defined:
+            definers.setdefault(symbol, []).append(name)
+    stock, fallbacks, seen = {}, {}, set()
+    while pending:
+        symbol = pending.pop()
+        if symbol in seen or symbol in own:
+            continue
+        seen.add(symbol)
+        for name in definers.get(symbol, []):
+            if name not in kept:
+                kept.add(name)
+                pending += symbols[name][1]
+        if symbol in site.get('definitions', {}):
+            stock[symbol] = site['definitions'][symbol]
+        for service, entries in site.get('serviceFallbacks', {}).items():
+            if symbol in entries:
+                fallbacks.setdefault(service, {})[symbol] = entries[symbol]
+                pending.append(entries[symbol])
+    from .machines import reserved_name
+    names = {reserved_name(m['id']) for m in machines}
+    reserved = {r['machine']: r['numbers'] for r in site.get('reserved', []) if r['machine'] in names}
+    require(all(type(n) is int for numbers in reserved.values() for n in numbers.values()) and
+            all(type(v) is int for v in stock.values()), 'Unsupported site kit numbers')
+    return dict(kit=site['format'], profile=hashlib.sha256(base64.b64decode(profile)).hexdigest(),
+                objects={o['name']: o['sha256'] for o in sdk if o['name'] in kept},
+                definitions=stock, serviceFallbacks=fallbacks, reserved=reserved)
+
+
+REQUIRED_KEYS = ('definitions', 'kit', 'objects', 'profile', 'reserved', 'serviceFallbacks')
+
+
+def valid_requirements(value):
+    """A listing's requirements as builder/site-bundle.mjs readBundle takes them, without raising."""
+    plain = lambda v: isinstance(v, dict)
+    return (plain(value) and sorted(value) == list(REQUIRED_KEYS) and isinstance(value['kit'], str) and
+            isinstance(value['profile'], str) and re.fullmatch(r'[0-9a-f]{64}', value['profile']) is not None and
+            plain(value['objects']) and all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
+                                            for v in value['objects'].values()) and
+            plain(value['definitions']) and all(type(v) is int for v in value['definitions'].values()) and
+            plain(value['serviceFallbacks']) and all(plain(e) and all(isinstance(v, str) for v in e.values())
+                                                     for e in value['serviceFallbacks'].values()) and
+            plain(value['reserved']) and all(plain(n) and all(type(v) is int for v in n.values())
+                                             for n in value['reserved'].values()))
+
+
+def unmet(kit, requires):
+    """The first part of the site kit a bundle requires that it lacks or holds changed (a name), else None: the
+    builder's check before unlocking (builder/site-bundle.mjs unmet)."""
+    if kit.get('format') != requires['kit']:
+        return 'format'
+    source = kit.get('profileSource')
+    if not isinstance(source, str) or hashlib.sha256(base64.b64decode(source)).hexdigest() != requires['profile']:
+        return 'profile'
+    objects = {o['name']: o.get('sha256') for o in kit.get('objects', []) if o.get('owner') is None}
+    for name, digest in requires['objects'].items():
+        if objects.get(name) != digest:
+            return name
+    for name, value in requires['definitions'].items():
+        if kit.get('definitions', {}).get(name) != value:
+            return name
+    for service, entries in requires['serviceFallbacks'].items():
+        for name, value in entries.items():
+            if kit.get('serviceFallbacks', {}).get(service, {}).get(name) != value:
+                return name
+    reserved = {r['machine']: r['numbers'] for r in kit.get('reserved', [])}
+    for machine, numbers in requires['reserved'].items():
+        if reserved.get(machine) != numbers:
+            return machine
+    return None
 
 
 def listed(m):
@@ -349,9 +456,6 @@ def splice(site, payload):
             taken.append(found)
         return taken[0]
 
-    def traits(group):
-        return {t for m in group for t in [m.get('kind'), *m.get('features', [])]}
-
     def additive(o):
         if o.get('runtime') is True:
             return ('service' not in o and o['name'].startswith('sdk/runtime/') and
@@ -363,10 +467,12 @@ def splice(site, payload):
                 all(x.get('service') != o['service'] for x in site['objects']))
 
     if 'shared' in payload:
+        # Each at its place among the SDK's objects (counted from the first), or after them all where this site has
+        # fewer.
         shared, objects = payload['shared'], kit['objects']
         first = first_shared(objects)
         require(isinstance(shared, list) and all(
-            isinstance(e, dict) and set(e) == {'at', 'object'} and type(e['at']) is int and e['at'] >= first and
+            isinstance(e, dict) and set(e) == {'at', 'object'} and type(e['at']) is int and e['at'] >= 0 and
             (i == 0 or e['at'] > shared[i - 1]['at']) and isinstance(e['object'], dict) and
             'owner' in e['object'] and e['object']['owner'] is None and isinstance(e['object'].get('name'), str) and
             e['object']['name'].startswith('sdk/') and 'extension' not in e['object'] and
@@ -375,8 +481,7 @@ def splice(site, payload):
             for i, e in enumerate(shared)), 'Unsupported site bundle objects')
         kit['objects'] = list(objects)
         for entry in shared:
-            require(entry['at'] <= len(kit['objects']), 'Unsupported site bundle objects')
-            kit['objects'].insert(entry['at'], entry['object'])
+            kit['objects'].insert(min(first + entry['at'], len(kit['objects'])), entry['object'])
     if 'definitions' in payload:
         definitions = payload['definitions']
         require(isinstance(definitions, dict) and all(
@@ -433,7 +538,8 @@ def carve(site, combined):
     other = [o['name'] for _i, o in added if not (o.get('service') or o.get('runtime'))]
     require(not other, 'The combined kit adds SDK objects a bundle cannot carry (neither a service unit nor a '
                        'runtime member): ' + ', '.join(other))
-    shared = [dict(at=i, object=o) for i, o in added]
+    first = first_shared(combined['objects'])
+    shared = [dict(at=i - first, object=o) for i, o in added]
     if shared:
         payload['shared'] = shared
     definitions = {k: v for k, v in combined.get('definitions', {}).items() if k not in site.get('definitions', {})}
@@ -453,9 +559,9 @@ def carve(site, combined):
     return payload
 
 
-def header(site, title, machines, label, salt, tag=None, help=None):
+def header(requires, title, machines, label, salt, tag=None, help=None):
     """The public listing, which the cipher authenticates. A tag and the unlock's help, when given, are part of it."""
-    return dict(format=FORMAT, site=site_identity(site), title=title, machines=machines,
+    return dict(format=FORMAT, requires=requires, title=title, machines=machines,
                 unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii'),
                             **({} if help is None else dict(help=list(help)))), cipher=CIPHER,
                 **({} if tag is None else dict(tag=tag)))
@@ -482,7 +588,7 @@ def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None
         help_steps(help)
     salt = os.urandom(SALT_BYTES) if salt is None else salt
     iv = os.urandom(IV_BYTES) if iv is None else iv
-    public = header(site, title, machines, label, salt, tag, help)
+    public = header(requirements(site, payload), title, machines, label, salt, tag, help)
     sealed = gcm_seal(key(unlock, salt), iv, canonical(payload), canonical(public))
     data = json.dumps(dict(public, iv=base64.b64encode(iv).decode('ascii'), payload=base64.b64encode(sealed).decode('ascii')),
                       separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -490,13 +596,19 @@ def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None
     return data
 
 
-def unseal(data, unlock):
-    """A bundle's listing and payload, or ValueError for a wrong unlock file or changed bytes."""
+def listing(data):
+    """A bundle's public listing, as builder/site-bundle.mjs readBundle takes it, with its IV and sealed payload."""
     document = json.loads(data)
     require(isinstance(document, dict) and
-            set(document) - {'tag'} == {'format', 'site', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'} and
-            document['format'] == FORMAT and document['cipher'] == CIPHER and
-            valid_unlock(document['unlock']), 'Unsupported site bundle')
+            set(document) - {'tag'} == {'format', 'requires', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'}
+            and document['format'] == FORMAT and document['cipher'] == CIPHER and
+            valid_unlock(document['unlock']) and valid_requirements(document['requires']), 'Unsupported site bundle')
+    return document
+
+
+def unseal(data, unlock):
+    """A bundle's listing and payload, or ValueError for a wrong unlock file or changed bytes."""
+    document = listing(data)
     public = {k: v for k, v in document.items() if k not in ('iv', 'payload')}
     salt = base64.b64decode(document['unlock']['salt'], validate=True)
     plain = gcm_open(key(unlock, salt), base64.b64decode(document['iv'], validate=True),
@@ -608,10 +720,22 @@ def main(argv=None):
     sealing.add_argument('--salt', help="an earlier bundle's unlock salt, so browsers that unlocked it open this one too")
     sealing.add_argument('--name', required=True, help='the file name it is published under: bundles/<name>.json')
     sealing.add_argument('--out', required=True, type=Path, help='the folder to write <name>.json into')
+    checking = commands.add_parser('check', help='whether a site kit still holds what a bundle requires')
+    checking.add_argument('--site', required=True, type=Path, help="the site's kit.json")
+    checking.add_argument('--bundle', required=True, type=Path, help='the bundle file')
     reserving = commands.add_parser('reserve', help="numbers to reserve for a bundle's machines")
     reserving.add_argument('--collection', required=True, type=Path, help="the site's collection file")
     reserving.add_argument('--machine', action='append', required=True, type=Path, help="a bundle machine's folder")
     args = parser.parse_args(argv)
+    if args.command == 'check':
+        try:
+            missing = unmet(load(args.site), listing(args.bundle.read_bytes())['requires'])
+        except (ValueError, OSError) as error:
+            parser.exit(1, 'ERROR: ' + str(error) + '\n')
+        if missing is not None:
+            parser.exit(1, f'This site kit changed what the bundle relies on ({missing}): seal it again.\n')
+        print('This site kit holds everything the bundle relies on: list it for this release too.')
+        return
     if args.command == 'reserve':
         from .machines import collection, machine_at, read_collection
         try:
