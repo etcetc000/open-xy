@@ -88,6 +88,19 @@ struct Input {
     Turn turns[turn_capacity];
 };
 
+// GUI frame on the selected instrument's engine (module 0), envelope (1) or
+// filter (2). Bit t of held_tracks means numbered track key t is down (0..7).
+struct InstrumentFrame {
+    u32 track, page, module, held_tracks;
+    bool shift, tempo, instrument;
+};
+struct InstrumentScreen {
+    bool (*request)(const InstrumentFrame&);
+    // Called after the compositor decides. all_tracks with false withdraws
+    // this registration. Callbacks run on the GUI side and must stay bounded.
+    void (*selected)(u32 track, bool shown);
+};
+
 // What the machine returns each tick. An overlay entry for the machine's own
 // track, or outside tracks x track_parameters, is ignored; a later entry for
 // the same parameter replaces an earlier one, and of two machines overlaying
@@ -117,6 +130,9 @@ struct Overlay {
     // encoders: while it is in effect they edit nothing and arrive in
     // Input::turns instead.
     u32 own_turns;
+    // SDK 1.42: an AUX controller may offer its own registered display for
+    // instrument frames. Supply both functions every tick to stay registered.
+    InstrumentScreen instrument_screen;
 };
 
 // GUI side, for a display: how many tracks hold the same machine as `track`,

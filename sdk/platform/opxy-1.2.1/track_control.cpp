@@ -68,6 +68,7 @@
 // Own turns: the turn hooks (synth_controls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "track_control.hpp"
+#include "instrument_screen.hpp"
 #include "stock.hpp"
 #include "synth_controls.hpp"
 #include "benchmark.hpp"
@@ -192,6 +193,46 @@ const ControlMachine* owner(u32 track) {
         if (m.engine() == engine) return m.ready() == 1 ? &m : nullptr;
     }
     return nullptr;
+}
+
+struct ScreenProvider {
+    const ControlMachine* machine;
+    u32 host;
+    control::InstrumentScreen hooks;
+};
+ScreenProvider screen;
+
+void bind_screen(const ScreenProvider& next);
+
+void offer_screen(u32 selected, InstrumentScreenOffer& offer) {
+    // AUX machines can run only on their declared hosts. A single-host
+    // declaration needs no scan of the other tracks on each display frame.
+    const u32 other_hosts = screen.machine->aux & ~(1u << screen.host);
+    if (word(kProjectLoading) || !word(0x840a0524) || owner(screen.host) != screen.machine ||
+        (other_hosts && sdk_control_copies(screen.host) != 1) || muted(screen.host)) {
+        bind_screen({});
+        return;
+    }
+    const u32 track = selected_track();
+    offer.track = track;
+    offer.selected = screen.hooks.selected;
+    if (!selected || track >= control::tracks || top_controller_vtable() != kInstrumentController) return;
+    const u32 module = word(kInstrumentPage);
+    if (module > 2 || selected == screen.machine->page_id()) return;
+    const auto key = stock<u32(u32)>(0x8d5b7d7c);
+    u32 held = 0;
+    for (u32 t = 0; t < control::tracks; ++t)
+        if (key(14 + t)) held |= 1u << t;
+    const control::InstrumentFrame frame{track, selected, module, held, shift_held(), key(1) != 0, key(2) != 0};
+    if (screen.hooks.request(frame)) offer.page = screen.machine->page_id();
+}
+
+void bind_screen(const ScreenProvider& next) {
+    if (screen.machine == next.machine && screen.host == next.host &&
+        screen.hooks.request == next.hooks.request && screen.hooks.selected == next.hooks.selected) return;
+    if (screen.hooks.selected) screen.hooks.selected(control::all_tracks, false);
+    screen = next;
+    sdk_instrument_screen = screen.machine ? offer_screen : nullptr;
 }
 Applied* find(u32 track, u32 index) {
     for (u32 i = 0; i < applied_count; ++i)
@@ -384,6 +425,7 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // Called by project load/new-project handling before another GUI tick. It
 // must not dereference stock's project while deserialization is in progress.
 extern "C" void sdk_control_forget() {
+    bind_screen({});
     sdk_synth_queue_page_key(kNoTrack, 0);
     applied_count = wanted_count = 0;
     turned_track = kNoTrack;
@@ -456,6 +498,7 @@ extern "C" void sdk_gui_tick() {
     was_playing = playing;
     wanted_count = 0;
     bool loaded = false;
+    ScreenProvider next_screen = {};
     for (u32 t = 0; t < control::all_tracks; ++t) {
         const ControlMachine* m = owner(t);
         if (m && m->unique && sdk_control_copies(t) > 1) m = nullptr;
@@ -503,8 +546,12 @@ extern "C" void sdk_gui_tick() {
         overlay.count = overlay.stored_count = 0;
         overlay.note_count = 0;
         overlay.own_turns = 0;
+        overlay.instrument_screen = {};
         for (u32 i = 0; i < control::display_words; ++i) overlay.display[i] = 0;
         m->control(copy, &input, &overlay);
+        if (!next_screen.machine && m->unique && (m->aux & (1u << t)) && m->page &&
+            !input.muted && overlay.instrument_screen.request && overlay.instrument_screen.selected)
+            next_screen = ScreenProvider{m, t, overlay.instrument_screen};
         owning[t] = overlay.own_turns != 0;
         if (input.muted) {
             overlay.note_count = 0;
@@ -519,6 +566,8 @@ extern "C" void sdk_gui_tick() {
         for (u32 i = 0; i < control::display_words; ++i) shown_words[t][i] = overlay.display[i];
         merge(t);
     }
+
+    bind_screen(next_screen);
 
     // A lock plays as written: no overlay over a parameter it holds.
     u32 kept_wanted = 0;

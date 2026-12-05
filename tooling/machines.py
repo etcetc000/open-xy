@@ -123,7 +123,8 @@ MACHINE_TITLE_SDK = (1, 32)
 # 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
 # the player_project service; PLAYER_PROJECT_STATE_SDK in definitions.py). 1.40 is left to an open
 # draft that claims it. Players that declare none build as before.
-SDK_VERSION = (1, 41)
+# 1.42 lets an active AUX controller offer its registered screen on instrument frames.
+SDK_VERSION = (1, 42)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}

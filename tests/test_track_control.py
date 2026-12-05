@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from tooling import native, records
-from tooling.adapters import control_callbacks, generate_control, generate_track_controls
+from tooling.adapters import control_callbacks, generate_control, generate_screen_order, generate_track_controls
 from tooling.definitions import hidden_pages, validate_definition
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
@@ -300,11 +300,12 @@ class TrackControl(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
             (folder / 'track_control.cpp').write_bytes((platform / 'track_control.cpp').read_bytes())
+            generate_screen_order(folder)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
+                str(ROOT / 'tests/fixtures/track_control.cpp'), str(folder / 'screen_order.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)

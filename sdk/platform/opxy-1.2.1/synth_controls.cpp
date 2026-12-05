@@ -35,10 +35,6 @@ using opxy::u8;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
-// Tracks 0..7 show the instrument track controller (GUI screen 0); its page
-// word is 0 on the engine page and 1..3 on the other three pages.
-const u32 kInstrumentController = 0x8400dff8;  // its vtable
-const u32 kInstrumentPage = 0x080238bc;
 // The auxiliary-track controller, which shows a send track's FX page: its
 // vtable, laid out as the instrument controller's (its turn handler at entry 6).
 const u32 kAuxController = 0x0803fb6c;
@@ -47,8 +43,6 @@ const u32 kPlayerController = 0x8400d320;
 const u32 kSendTracks = 14;  // send tracks 14 and 15
 const u32 kAllTracks = 16;
 u32 aux_engine(u32 track) { return sdk_aux_engine ? sdk_aux_engine(track) : 0; }
-// The controller on top of the GUI stack, which receives key events.
-u32 top_controller_vtable() { return *stock<const u32*()>(0x8c0944b0)(); }
 
 const SynthControls* owned(u32 engine, bool effect = false) {
     for (u32 i = 0; i < sdk_synth_control_count; ++i) {

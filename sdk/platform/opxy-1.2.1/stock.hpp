@@ -98,6 +98,9 @@ inline u32 set_parameter(u32 project, u32 track, u32 index, i32 value) {
     return stock<u32(u32, u32, u32, i32)>(0x8d5acf28)(project, track, index, value);
 }
 inline u32 selected_track() { return stock<u32()>(0x8d4d6f14)(); }
+const u32 kInstrumentController = 0x8400dff8;  // top controller's vtable
+const u32 kInstrumentPage = 0x080238bc;       // engine, envelope, filter, LFO
+inline u32 top_controller_vtable() { return *stock<const u32*()>(0x8c0944b0)(); }
 inline bool shift_held() { return stock<u32()>(0x8d51f184)() != 0; }
 // Stock's held-key list survives encoder turns; its separate pending-click
 // flag does not. A turn while held suppresses the release's click action.
