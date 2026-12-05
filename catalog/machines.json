@@ -344,24 +344,11 @@
       "id": "metal",
       "kind": "synth",
       "maintainer": "johnnywagner",
-      "status": "published",
+      "status": "retired",
       "repository": "https://github.com/johnnywagner/open-xy-metal",
       "tag": "v1.1.0",
       "commit": "f09f84ad237786e1cf0c39cf509f0cb26e519486",
-      "path": "machines/metal",
-      "keywords": [
-        "fm",
-        "physical",
-        "bell",
-        "percussion"
-      ],
-      "cpu": {
-        "benchmark": "opxy-synth-c8-v1",
-        "commit": "f09f84ad237786e1cf0c39cf509f0cb26e519486",
-        "firmware_sha256": "9072728f05b15079cfc0473414cc5aae9d90d61b625747960b7c800bbb8cfd66",
-        "runs": 3,
-        "block_percent": 3.804074
-      }
+      "path": "machines/metal"
     },
     {
       "id": "vibe",
