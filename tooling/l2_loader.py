@@ -348,6 +348,13 @@ class Link:
     def section(self, obj, name):
         return self.at.get((obj, name))
 
+    def identity(self, obj):
+        """The object's name and content hash, as a verdict's key names it (_site_key): one object name may stand
+        for several builds of it (a heap synth's 4 MiB layout units, native.layout_objects), and a verdict proven on
+        one must never be read for another."""
+        o = self.objects.get(obj)
+        return None if o is None else f'{obj}@{o.sha256}'
+
     def placed(self):
         return [(obj, name, at[0], at[1]) for (obj, name), at in self.at.items() if at is not None]
 
@@ -502,8 +509,11 @@ def dispatch(plan, link, code):
             code.dispatch.setdefault(f[0], set()).update(targets)
 
 
-def _site_key(obj, name, offset):
-    return f'{obj}|{name}|{offset}'
+def _site_key(link, obj, name, offset):
+    """A table pair's verdict key: the object's identity in `link` (Link.identity: its name and content hash), its
+    input section and the relocation's offset in it; None for an object the link does not know (no verdict)."""
+    identity = link.identity(obj)
+    return None if identity is None else f'{identity}|{name}|{offset}'
 
 
 def _table_refs(plan, link):
@@ -521,14 +531,15 @@ def _table_refs(plan, link):
         for off, kind, target in relocs:
             k = next((k for lo, hi, k in spans if target is not None and lo <= target < hi), None)
             if k is not None and kind in (6, 7):
-                out.append((_site_key(obj, name, off), at[0] + off, k))
+                out.append((_site_key(link, obj, name, off), at[0] + off, k))
     return out
 
 
 def verdicts(plan, link, code):
     """Whether the address each of the plan's table pairs loads may escape its function (tooling/l2_escape.py, on
     the linked module's disassembly `code`): {site key: '' (proven) or the reason}. A pair's verdict does not
-    depend on where the link put the code, so a kit carries those of its export's link."""
+    depend on where the link put the code, so a kit carries those of its export's links; it does depend on the
+    object's bytes, so its key names them (_site_key)."""
     dispatch(plan, link, code)
     return {key: (l2_escape.escapes(code, site) or '') for key, site, _k in _table_refs(plan, link)}
 
@@ -580,7 +591,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                     kept.add(k)
                 elif (obj, name) in own and kind in (6, 7) and \
                         link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
-                    refs[k].append((site, kind == 7, target, _site_key(obj, name, off)))
+                    refs[k].append((site, kind == 7, target, _site_key(link, obj, name, off)))
                 else:
                     kept.add(k)
                 continue

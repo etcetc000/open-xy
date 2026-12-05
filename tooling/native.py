@@ -1534,13 +1534,15 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
     a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
     and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
-    that machine alone. With `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on
-    compiles in their place, under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {}
-    otherwise. Returns (objects, {'plans', 'left', 'verdicts'}, wide objects)."""
+    that machine alone. `layout_dir`: where layout_objects built the units of the 4 MiB layout (its EXPANDED folder,
+    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout). With
+    `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
+    under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
+    {'plans', 'left', 'verdicts'}, wide objects)."""
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
@@ -1574,6 +1576,10 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
+    if layout_dir is not None:
+        verdicts.update(l2_loader_layout(directory, Path(layout_dir), tools, profile, definitions, machines,
+                                         [m for m in machines if m.id in report['linked']], core, runtime_members,
+                                         plans))
     wide_objects = {}
     if wide:
         # After every link above, which read the scratch folder's units: the wide unit is built where they were.
@@ -1585,6 +1591,45 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         wide_objects['sdk/l2_loader.o'] = read(obj)
         require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
     return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
+
+
+def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machines, linked, core, runtime_members, plans):
+    """The table verdicts of the 4 MiB layout's units (layout_objects, built in `layout_dir` with their assembly),
+    which the builder links in place of the standard units of the same names (builder/core.mjs memoryKit). A verdict's
+    key names the object's bytes (l2_loader._site_key), so the standard units' verdicts never stand for these: these
+    come from links of that layout, as sdk.py build --memory expanded links it, of the package's machines and of each
+    other heap synth beside the official machines. Each such machine's plan there must be its plan in `plans` (the
+    one the kit carries for both layouts). Returns {site key: verdict} for those units' sites alone."""
+    units = sorted(p.relative_to(layout_dir).as_posix() for p in layout_dir.rglob('*.o'))
+    if not units:
+        return {}
+    owners = {name.split('/')[0] for name in units}
+    expanded = directory.parent / (directory.name + '-' + EXPANDED)
+    shutil.copytree(directory, expanded, dirs_exist_ok=True)
+    for name in units:
+        for path in (Path(name), Path(name).with_suffix('.s')):
+            shutil.copyfile(layout_dir / path, child(expanded, path.as_posix()))
+    larger = memory_profile(profile, EXPANDED)
+    groups = [linked] if any(m.id in owners for m in linked) else []
+    groups += [core + [m] for m in machines if m.id in owners and m not in linked]
+    verdicts = {}
+    for n, chosen in enumerate(groups):
+        name = f'l2layout{n}'
+        overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+        require(overflow is None, 'The 4 MiB layout does not fit its machines, ' + str(overflow))
+        program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
+                                                       runtime_members, name)
+        found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
+        for owner in owners & set(found):
+            require(found[owner] == plans.get(owner),
+                    f'{owner}: its on-chip L2 plan differs between the two memory layouts')
+        for p in found.values():
+            l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
+        mine = {view.identity(n) for n in units}
+        for owner in owners & set(found):
+            verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
+                             if k.split('|')[0] in mine})
+    return verdicts
 
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the

@@ -737,7 +737,11 @@ two units, every served machine's plan and the verdicts on its table addresses
 (`kit.l2`, from the export's own link), and the builder's linker finalizes each selected
 machine's blob from them and its own link exactly as `tooling/l2_loader.py` `finalize`
 does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with the
-records last.
+records last. A verdict's key names the object it was proven on by name and content hash
+(`object@sha256|section|offset`), so it never stands for another build of that name: a
+heap synth's units for the 4 MiB layout (`kit.layoutObjects`) carry verdicts of their own,
+from the export's links of that layout. The kit links the loader's units where
+`sdk.py build` does: after every SDK unit, before the linked extensions' objects.
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
 (`8d4bc354`..`8d4cc364`), and the module must end below it. The ring is the loader's claim
