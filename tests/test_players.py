@@ -34,6 +34,16 @@ def vtable():
 
 class PlayerNativeLink(unittest.TestCase):
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_handoff_fixture_compiles_for_blackfin(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        with tempfile.TemporaryDirectory() as directory:
+            obj = Path(directory) / 'player_handoffs.o'
+            native.compile_cxx(compiler, assembler, Path('tests/fixtures/player_handoffs.cpp'),
+                               obj, native.includes())
+            native.normalize_object(obj.read_bytes())
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_two_player_keyboards_link_together(self):
         compiler = blackfin_compiler()
         linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
@@ -253,6 +263,15 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
                         str(ROOT/'tests/fixtures/player_adapter.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_player_handoffs_preserve_ownership(self):
+        binary = self.root / ('handoffs.exe' if os.name == 'nt' else 'handoffs')
+        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        str(ROOT/'tests/fixtures/player_handoffs.cpp'), '-o', str(binary)],
+                       check=True, capture_output=True, timeout=120)
+        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_live_plan_edits_preserve_queues_and_root_ownership(self):
