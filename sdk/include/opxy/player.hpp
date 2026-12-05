@@ -70,6 +70,17 @@ struct Plan {
 //   keeps stock stepping the player (update() before every step) without a
 //   chord record, except from a reset or all-notes-off until the next press.
 //   A press with no record restarts stock's clock as a stock press does.
+//   From SDK 1.42, an optional
+//     void step(State&);
+//   in the State's namespace runs once per sequencer step while stock steps the
+//   player, before update() and stock's playback, and not from a reset or
+//   all-notes-off until the next press; running() keeps those steps coming
+//   without a chord record. Presses, releases and control updates do not call
+//   it. Any function of that exact form is called: a player's own helper named
+//   step(State&) runs every step once the player targets 1.42. A 1.42 player
+//   names nothing else step at namespace scope (another form, or another
+//   namespace, would never be called), and one without lifecycle defines no
+//   step: the SDK refuses both.
 // - saveShift: a one-page player's shift row is its parameter words 4..7,
 //   saved with the pattern; shift_value[k] is value[4 + k].
 //

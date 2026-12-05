@@ -80,6 +80,18 @@ int main() {
     }
 #if OPXY_PLAYER_TIMED_STEP
     require(active(slot)==0);
+    // Quiet from a reset or an all-notes-off until the next press: a step from stock then
+    // leaves State alone, even a State whose step() would advance.
+    require(on(slot,60,0,0,97)==1 && life->quiet==0);
+    step(slot); require(s.elapsed==1);
+    reset(slot); require(life->quiet==1 && s.elapsed==0);
+    s.run=1; s.elapsed=5; step(slot); require(s.elapsed==5);
+    require(on(slot,60,0,0,97)==1 && life->quiet==0 && s.elapsed==0);
+    step(slot); require(s.elapsed==1);
+    alloff(slot); require(life->quiet==1 && s.elapsed==0);
+    s.run=1; s.elapsed=5; step(slot); require(s.elapsed==5);
+    // The next press ends the quiet.
+    require(on(slot,60,0,0,97)==1); step(slot); require(s.elapsed==1);
 #endif
     return 0;
 #endif
