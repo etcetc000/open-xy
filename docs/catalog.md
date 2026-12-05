@@ -170,7 +170,16 @@ machines' cards and on the bundle's source filter (by default, the title). A
 in place of the listing's, without sealing the bundle again. `--salt` takes an
 earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
 the same salt, label and file lets every browser that unlocked the earlier one
-open it without the file. `seal` reads the unlock file once to take its SHA-256
+open it without the file. `--help-step`, repeated in order, lists up to 8
+steps (each up to 300 printable characters) on how to get the unlock file. The
+builder shows them as plain text under a folded "How do I get this?" beside the
+bundle's drop targets, with only `https://` URLs as links:
+
+```sh
+python -m tooling.site_bundle seal ... --help-step "Sign in at https://example.com/account." --help-step "Download your license file from your account page."
+```
+
+Without it, the builder shows no help. `seal` reads the unlock file once to take its SHA-256
 and never copies the file or its digest. Sealing runs in Python without
 packages, at about half a megabyte a second.
 
@@ -247,7 +256,7 @@ A bundle is one JSON document, identified as `opxy-site-bundle/1`:
 | `site` | The site kit's identity: the SHA-256 of its `kit.json` less `site` and `bundles` (`tooling.site_bundle.site_identity`). A site kit that lists bundles carries it as `site`; a bundle made for another kit is left out |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
-| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters) and the key `salt` (base64) |
+| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links. Bundles without `help` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
 | `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, stock addresses, fallbacks) |
