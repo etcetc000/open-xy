@@ -62,9 +62,10 @@ struct Plan {
 //   the player is built, while stock does not step it (no chord record, not
 //   running): no step is added and no tone moves. A stepped player drains
 //   before its steps, as without the option.
-// - lifecycle: all-notes-off also clears every chord record; choosing the
-//   player again from the player menu restores State (and the shift row and
-//   clicks beside it) as its reset left them; and an optional
+// - lifecycle: all-notes-off also clears every chord record; building the
+//   player on its track again this boot (from the player menu, or for a pattern)
+//   restores State (and the shift row and clicks beside it) as its reset left
+//   them; and an optional
 //     bool running(const State&);
 //   keeps stock stepping the player (update() before every step) without a
 //   chord record, except from a reset or all-notes-off until the next press.
