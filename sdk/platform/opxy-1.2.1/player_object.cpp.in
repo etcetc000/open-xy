@@ -88,6 +88,10 @@ void note_read(void* object, const opxy::player::Controls& c) {
     life->seen = 1;
 }
 #endif
+#if OPXY_PLAYER_TIMED_STEP
+template<class S> auto timed_step(S& s, int) -> decltype(step(s), void()) { step(s); }
+template<class S> void timed_step(S&, long) {}
+#endif
 #if OPXY_PLAYER_PROJECT_STATE
 // projectState: every entry that may change State runs inside an odd writing count
 // (players.hpp PlayerLife), on the sequencer; the project save copies State on the GUI
@@ -228,6 +232,9 @@ static u32 active(void* object) {
 // before sounding the next tones. The GUI never edits chord records or State.
 static void step_player(void* object) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_TIMED_STEP
+    if (!opxy::platform::player_life(object)->quiet) timed_step(state(object), 0);
+#endif
     apply_updates(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
 }

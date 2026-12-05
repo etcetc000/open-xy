@@ -937,6 +937,29 @@ class PlayerLifecycle(unittest.TestCase):
         self.player(name='lifecomment', options=('controlUpdates',), source=quiet)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_timed_short_tap_runs_after_release_until_both_deadlines(self):
+        source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')
+        for version, saves in (('1.38', False), ('1.41', True), ('1.42', False), ('1.42', True)):
+            options = ('controlUpdates', 'lifecycle', 'saveShift') + (('projectState',) if saves else ())
+            machine = self.player(sdk=version, options=options, source=source)
+            defines = native.own_unit_defines(machine)
+            self.assertEqual('-DOPXY_PLAYER_TIMED_STEP=1' in defines, version == '1.42')
+            self.assertEqual('-DOPXY_PLAYER_PROJECT_STATE=1' in defines, saves)
+            folder = self.root / (version + ('-saved' if saves else ''))
+            folder.mkdir()
+            adapters.generate_player_object(folder, replace(machine, display='stock'))
+            (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+            (folder / 'player.cpp').write_text(source, encoding='utf-8')
+            binary = folder / ('timed.exe' if os.name == 'nt' else 'timed')
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
+                       *defines, '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
+                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
+            built = subprocess.run(command, capture_output=True, timeout=120)
+            self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+            subprocess.run([str(binary)], check=True, timeout=30)
+            (self.root / 'probelife').rename(folder / 'machine')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_the_adapter_runs_each_option_and_none_without_them(self):
         life = self.player()
         folder = self.root / 'adapter'
@@ -994,6 +1017,25 @@ class PlayerLifecycle(unittest.TestCase):
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_timed_player_links_with_lifecycle_for_blackfin(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
+        source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')
+        player = self.player(sdk='1.42', source=source)
+        folder = self.root / 'native-tap'
+        folder.mkdir()
+        unit = adapters.generate_player_object(folder, replace(player, display='stock'))
+        adapter, service = folder / 'adapter.o', folder / 'service.o'
+        native.compile_cxx(compiler, assembler, unit, adapter, native.includes(player), native.own_unit_defines(player))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', service, native.includes())
+        for obj in (adapter, service):
+            obj.write_bytes(native.normalize_object(obj.read_bytes()))
+        result = subprocess.run([str(linker), '-r', str(adapter), str(service), '-o', str(folder / 'tap.o')],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):

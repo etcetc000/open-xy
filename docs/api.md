@@ -2052,7 +2052,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.41 and builds 1.0 to 1.41 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.42 and builds 1.0 to 1.42 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2551,6 +2551,10 @@ does not move (a turn at the end of its range) is not a change.
   player.
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
+  From SDK 1.42, a lifecycle player can define `void step(State&)`. It runs
+  once per sequencer step, before control updates and stock playback. Use
+  `running` to keep that clock active until the last delayed event has finished.
+  A key press, release or control-only update does not advance this callback.
 
 **`saveShift`.** A player's shift row starts at its defaults whenever the player
 is built (chosen, or a project loads) and is not saved. With `saveShift`, a

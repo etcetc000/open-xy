@@ -29,7 +29,13 @@ const void* stock_address(u32 address) {
     require(address==kMaestroRelease); return reinterpret_cast<const void*>(&release_stock);
 }
 namespace opxy { namespace platform {
-void* player_state(void* object) { return static_cast<char*>(object)+0x800; }
+void* player_state(void* object) {
+#if defined(TEST_TIMED_TAP) && OPXY_PLAYER_PROJECT_STATE
+    // Project saves may only copy a settled State, including during a timed step.
+    require(player_life(object)->writing & 1);
+#endif
+    return static_cast<char*>(object)+0x800;
+}
 player::Controls player_controls(void*) { return controls; }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
@@ -54,6 +60,28 @@ int main() {
     require(vt[11]!=reinterpret_cast<const void*>(0x8d57d464));
 #else
     require(vt[11]==reinterpret_cast<const void*>(0x8d57d464));
+#endif
+#ifdef TEST_TIMED_TAP
+    auto release=reinterpret_cast<void(*)(void*,u32)>(const_cast<void*>(vt[6]));
+    require(on(slot,60,0,0,97)==1 && holds==0 && s.elapsed==0);
+    for (u32 t=1;t<=67;++t) {
+        require(active(slot)==1);
+        controls.value[0]=t;
+        if(t==8) release(slot,60);
+        step(slot);
+#if OPXY_PLAYER_PROJECT_STATE
+        require(!(life->writing & 1));
+#endif
+#if OPXY_PLAYER_TIMED_STEP
+        require(s.elapsed==t && s.attack==(t>=60) && s.off==(t>=67));
+#else
+        require(s.elapsed==0 && !s.attack && !s.off);
+#endif
+    }
+#if OPXY_PLAYER_TIMED_STEP
+    require(active(slot)==0);
+#endif
+    return 0;
 #endif
 #if OPXY_PLAYER_CONTROL_UPDATES
     // Stock asks +0x2c once a tick: the first ask after the build drains update() once,
