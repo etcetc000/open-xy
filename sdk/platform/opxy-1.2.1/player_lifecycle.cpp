@@ -132,6 +132,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
+    life->writing = 0;
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),

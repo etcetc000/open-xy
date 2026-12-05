@@ -421,7 +421,9 @@ def own_unit_defines(m):
     (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
-    return controls_defines(m) + lifecycle
+    # projectState (SDK 1.41): its adapter marks each change of State for the project save.
+    saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
+    return controls_defines(m) + lifecycle + saved
 
 
 def compile_machine_cxx(gcc, tools, m, source, obj, offered):

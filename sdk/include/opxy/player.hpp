@@ -80,7 +80,9 @@ struct Plan {
 // save writes at most `capacity` (project_state_bytes) bytes and returns how many it
 // wrote, 0 for nothing; a larger answer says the state does not fit, and the track is
 // saved without it (never cut short). After the project loads, the player built on that
-// track gets them through load, on a zeroed State; false leaves State zeroed.
+// track gets them through load, on a zeroed State; false leaves State zeroed. save
+// runs on a copy of State that no change of it overlapped; a track whose player
+// stays inside a change throughout the save is saved without state, never half-changed.
 const unsigned project_state_bytes = 1024;
 enum UpdateMode { Replace, Add };
 struct Update {

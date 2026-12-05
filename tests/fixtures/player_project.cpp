@@ -6,12 +6,17 @@
 // player_project save <song.xy>: saves the project with alpha on tracks 0 (300 bytes), 1 (an
 //   answer of 2000: too large) and 3 (an answer of 0: nothing), beta on track 2, gamma on
 //   track 5 (exactly 1024 bytes).
+// player_project save <song.xy> busy: the same, with track 0's player inside a change of its
+//   State (its writing count odd) throughout: track 0 is saved without state.
+// player_project torn: a thread changes track 0's State as the sequencer does while the
+//   save's copy runs again and again; every copy it keeps is one whole State.
 // player_project load <song.xy> [other]: loads it, publishes it (or, with `other`, another
 //   project) and builds each track's player again as the track update does, printing what
 //   each build's load got: "<track>:<player>:<bytes>:<sum>" or "<track>:none".
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <project_companion.cpp>
 #include "project_master.hpp"
 #include <player_project.cpp>
@@ -61,7 +66,9 @@ u32 stock_deserialize(void*, const char*) { return 1; }
 // count its save answers and whose bytes from 4 on are what it saves.
 const void* tables[3][16];
 const void* const* live[opxy::platform::kTracks];
-alignas(8) u8 states[opxy::platform::kTracks][opxy::player::state_bytes];
+// Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as players.cpp lays it out.
+alignas(16) u8 slots[opxy::platform::kTracks][0x10000];
+u8* state_of(u32 track) { return slots[track] + 0x800; }
 const char* loaded_by = nullptr;
 u32 loaded_count = 0, loaded_sum = 0;
 
@@ -96,9 +103,9 @@ const opxy::platform::PlayerEntry rows[3] = {{first}, {second}, {third}};
 
 void place(u32 track, const opxy::platform::Player& p, u32 want, u8 seed) {
     live[track] = p.vtable;
-    std::memset(states[track], 0, sizeof states[track]);
-    std::memcpy(states[track], &want, 4);
-    for (u32 i = 4; i < sizeof states[track]; ++i) states[track][i] = static_cast<u8>(seed + i * 7);
+    std::memset(slots[track], 0, sizeof slots[track]);
+    std::memcpy(state_of(track), &want, 4);
+    for (u32 i = 4; i < opxy::player::state_bytes; ++i) state_of(track)[i] = static_cast<u8>(seed + i * 7);
 }
 }
 
@@ -111,9 +118,9 @@ extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 
 namespace opxy { namespace platform {
-void* player_state(void* object) { return object; }
+void* player_state(void* object) { return static_cast<u8*>(object) + 0x800; }
 void* player_object(u32 track, const void* const* vtable) {
-    return track < kTracks && live[track] == vtable ? states[track] : nullptr;
+    return track < kTracks && live[track] == vtable ? slots[track] : nullptr;
 }
 const Player* player_owned(u32 type) {
     for (u32 i = 0; i < sdk_player_count; ++i)
@@ -134,19 +141,52 @@ Address opxy::platform::host_stock_address(Address address) {
     std::abort();
 }
 
+// The sequencer's side: each change of State inside an odd writing count (the adapter's
+// Writing), every byte of the change the same value. A copy the save keeps must be uniform.
+int torn() {
+    std::memset(slots[0], 0, sizeof slots[0]);
+    volatile u32* writing = &opxy::platform::player_life(slots[0])->writing;
+    volatile bool stop = false;
+    std::thread sequencer([&] {
+        for (u32 value = 1; !stop; ++value) {
+            *writing = *writing + 1;
+            __asm__ volatile("" ::: "memory");
+            for (u32 i = 0; i < opxy::player::state_bytes; ++i)
+                static_cast<volatile u8*>(state_of(0))[i] = static_cast<u8>(value);
+            __asm__ volatile("" ::: "memory");
+            *writing = *writing + 1;
+        }
+    });
+    u32 kept = 0, refused = 0;
+    for (u32 n = 0; n < 200000; ++n) {
+        if (!opxy::platform::player_project::copy_state(slots[0])) { ++refused; continue; }
+        ++kept;
+        const u8* copy = opxy::platform::player_project::snapshot;
+        for (u32 i = 1; i < opxy::player::state_bytes; ++i)
+            if (copy[i] != copy[0]) { stop = true; sequencer.join(); std::printf("torn\n"); return 1; }
+    }
+    stop = true;
+    sequencer.join();
+    std::printf("kept:%u refused:%u\n", kept ? 1u : 0u, refused ? 1u : 0u);
+    return 0;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 3) return 2;
+    if (argc < 2) return 2;
     // A buffer of stock's project size: the reader maps machine numbers in its patterns.
     u8* project = static_cast<u8*>(std::calloc(0x54076c, 1));
     if (!project) return 2;
-    if (!std::strcmp(argv[1], "save")) {
+    if (!std::strcmp(argv[1], "save") && argc > 2) {
         place(0, alpha, 300, 1);
         place(1, alpha, 2000, 2);
         place(2, beta, 50, 3);
         place(3, alpha, 0, 4);
         place(5, gamma_player, opxy::player::project_state_bytes, 5);
+        if (argc > 3 && !std::strcmp(argv[3], "busy")) opxy::platform::player_life(slots[0])->writing = 1;
         return sdk_project_save(project, argv[2]) ? 0 : 1;
     }
+    if (!std::strcmp(argv[1], "torn")) return torn();
+    if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
     if (!sdk_project_load(project, argv[2])) return 1;
     static u8 other[16];  // another project's address
@@ -156,15 +196,15 @@ int main(int argc, char** argv) {
     const opxy::platform::Player* built[opxy::platform::kTracks] = {&alpha, &alpha, &beta, &alpha, nullptr, &gamma_player, nullptr, nullptr};
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
         if (!built[track]) continue;
-        std::memset(states[track], 0, sizeof states[track]);
+        std::memset(state_of(track), 0, opxy::player::state_bytes);
         loaded_by = nullptr;
-        sdk_player_project_restore(track, built[track]->type(), states[track]);
+        sdk_player_project_restore(track, built[track]->type(), slots[track]);
         if (loaded_by) std::printf("%u:%s:%u:%u\n", track, loaded_by, loaded_count, loaded_sum);
         else std::printf("%u:none\n", track);
     }
     // A second build on a track gets nothing: the bytes went to the first.
     loaded_by = nullptr;
-    sdk_player_project_restore(0, alpha.type(), states[0]);
+    sdk_player_project_restore(0, alpha.type(), slots[0]);
     std::printf("again:%s\n", loaded_by ? loaded_by : "none");
     return 0;
 }

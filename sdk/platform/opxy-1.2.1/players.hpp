@@ -136,6 +136,10 @@ struct PlayerLife {
     i32 shift_turns[8];
     u8 clicks[4];
     u8 shift_presses[4];     // SDK 1.39, with shiftButtons
+    // SDK 1.41, projectState: odd while the player's own unit changes State (a press, a
+    // release, a step, a drain, a reset or all-notes-off), so the project save's copy on the
+    // GUI can tell it saw no change in the middle (player_project.cpp).
+    u32 writing;
 };
 const u32 kPlayerLifeOffset = 0x1080;
 inline volatile PlayerLife* player_life(void* object) {

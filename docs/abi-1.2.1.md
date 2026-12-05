@@ -2660,8 +2660,9 @@ everything they add to `player_object.cpp.in` is inside those conditions, so a
 player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
-The service keeps 112 bytes of words at `+0x1080` of the track's 64 KiB slot
-(108 before SDK 1.39 appended the Shift button counts a drain read), after the
+The service keeps 116 bytes of words at `+0x1080` of the track's 64 KiB slot
+(112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
 `shift_presses`), and from `+0x1100` one copy of `State`, the input and the
 eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
@@ -2773,7 +2774,13 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   `open-xy.control` leaves room for both. After `open-xy.master-filter` the
   service writes the section itself: for each such track it copies `State`
   (2048 bytes) into its own buffer, calls the player's `save` with a 1024-byte
-  buffer, and lists the track only for an answer of 1 to 1024.
+  buffer, and lists the track only for an answer of 1 to 1024. The copy is kept
+  only when the lifecycle words' writing count (`+0x10f0`) was even before it and
+  unchanged after: the declaring adapter (compiled with
+  `OPXY_PLAYER_PROJECT_STATE`) adds one on entering and one on leaving each
+  method that may change `State` (press, release, reset, all-notes-off, `+0x2c`
+  and the step), all on the sequencer, and the build sets it to 0. After eight
+  tries without such a copy the track is saved without state.
 - **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
   entry of a version 1 section to the service, which stages it whole (track,
   ID, bytes) or not at all. Only when the companion's binding matches the

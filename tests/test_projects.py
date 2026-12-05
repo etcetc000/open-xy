@@ -178,6 +178,20 @@ class PlayerProjectState(unittest.TestCase):
         # The canonical form: sorted keys, two-space indentation, a final newline.
         self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
 
+    def test_a_player_inside_a_change_of_its_state_is_saved_without_it(self):
+        # Track 0's writing count stays odd (the sequencer inside a change the GUI waits on in
+        # vain): its state is left out, never copied half-changed; gamma's is kept.
+        self.assertEqual(subprocess.run([str(self.binary), 'save', str(self.song), 'busy'], timeout=30).returncode, 0)
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {5: ('gamma', player_bytes(5, 1024))})
+
+    def test_a_copy_kept_while_the_sequencer_changes_the_state_is_never_torn(self):
+        # A thread changes State as the adapter does (inside an odd count, every byte one
+        # value) while the save's copy runs 200000 times: every copy kept is uniform.
+        result = subprocess.run([str(self.binary), 'torn'], capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.split()[0], 'kept:1')
+
     def test_a_load_gives_the_saved_bytes_to_each_tracks_next_build_once(self):
         self.save()
         self.assertEqual(self.load(), ['0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',

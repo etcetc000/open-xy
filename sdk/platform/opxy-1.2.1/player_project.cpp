@@ -66,6 +66,25 @@ u32 staged_project;        // the project the staged entries were loaded for, or
 alignas(opxy::player::state_alignment) u8 snapshot[opxy::player::state_bytes];
 u8 out[kBytes];
 
+// A copy of the player's State that no change overlapped: its unit's writing count
+// (players.hpp PlayerLife) even before and unchanged after. The sequencer changes State
+// and may run between any two instructions here; a count that stays odd (it was inside a
+// change when the save began, and cannot finish while the GUI holds on) or keeps moving
+// gives up after a few tries, and the track is then saved without state.
+const u32 kCopyTries = 8;
+bool copy_state(void* object) {
+    const volatile u32* count = &player_life(object)->writing;
+    for (u32 attempt = 0; attempt < kCopyTries; ++attempt) {
+        const u32 before = *count;
+        __asm__ volatile("" ::: "memory");
+        if (before & 1) continue;
+        __builtin_memcpy(snapshot, player_state(object), sizeof snapshot);
+        __asm__ volatile("" ::: "memory");
+        if (*count == before) return true;
+    }
+    return false;
+}
+
 const Player* saved_player(u32 track, void** object) {
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
@@ -144,7 +163,7 @@ void sdk_player_project_write(void* file) {
         void* object;
         const Player* p = pp::saved_player(track, &object);
         if (!p) continue;
-        __builtin_memcpy(pp::snapshot, player_state(object), sizeof pp::snapshot);
+        if (!pp::copy_state(object)) continue;  // changing throughout: saved without state
         const u32 count = p->saved->save(pp::snapshot, pp::out, pp::kBytes);
         if (!count || count > pp::kBytes) continue;  // nothing, or more than fits: none of it
         w.put(written++ ? ",\n        \"" : ",\n    \"open-xy.players\": {\n      \"tracks\": {\n        \"");
