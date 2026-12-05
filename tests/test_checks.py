@@ -116,7 +116,7 @@ class FreshPackageTests(unittest.TestCase):
         status, commands, _written = self.check(saved=self.RECORD, reuse=False)
         self.assertEqual(status, 0)
         self.assertFalse(any('verify' in command for command in commands))
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
 
     def test_without_a_matching_pass_the_whole_suite_runs_without_a_second_rebuild(self):
         for saved in (None, dict(self.RECORD, tree='d' * 40)):
@@ -124,20 +124,20 @@ class FreshPackageTests(unittest.TestCase):
                 status, commands, written = self.check(saved=saved)
                 self.assertEqual(status, 0)
                 self.assertFalse(any('verify' in command for command in commands))
-                self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+                self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
                 self.assertEqual(written, self.RECORD)
 
     def test_a_maintainers_check_still_rebuilds_and_never_reuses(self):
         status, commands, written = self.check(False, saved=self.RECORD, reuse=False)
         self.assertEqual(status, 0)
         self.assertTrue(any('verify' in command for command in commands))
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertEqual(written, self.RECORD)
 
     def test_local_changes_are_neither_reused_nor_recorded(self):
         status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertIsNone(written)  # only a passing run on a clean checkout records
         self.assertFalse(passed_before(None))
 
@@ -412,7 +412,9 @@ class PackageTests(unittest.TestCase):
     """A reused pass reruns PACKAGE_TESTS on the package in hand and skips the rest, so no other test may read the
     package: otherwise a record would vouch for a package that part of the suite never saw."""
     READS = re.compile(r'OPXY_TEST_NATIVE_|\bnative_package\b|checks\b.*\bFIXTURES\b')
-    OWNERS = {'tests/' + PACKAGE_TESTS, 'tests/test_checks.py', 'tooling/checks.py'}
+    # check_cache names the variables only to leave them out of a module record's inputs (it never records
+    # PACKAGE_TESTS).
+    OWNERS = {'tests/' + PACKAGE_TESTS, 'tests/test_checks.py', 'tooling/checks.py', 'tooling/check_cache.py'}
 
     def readers(self, root):
         """Every tracked script of the checkout at root, but the package tests and the checks that set them up,
