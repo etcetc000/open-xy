@@ -1411,6 +1411,25 @@ supplies only wet audio. The generated adapter exposes the machine's declared
 absent-object fallback. This is a source-mixer control, not a wet/dry crossfade
 inside the effect. See the [effect API](api.md#effects).
 
+The change of a send's effect, as the audio loop (`8d510760`) and the send
+call (`8d50f594`) do it: at the start of a block, before any mixing, the loop
+builds the requested effect (`84042700 + 4 × track`) once the send's fade gain
+(`8404caf8 + 4 × track`) is within `0x346dc` of zero, calls its init and makes
+it current (`8404cb38 + 4 × track`). The track mix then asks the object for its
+dry level and ramps each track's dry factor sample by sample from the last
+block's value to this block's: one block of smoothing, no more. After the mix
+the send call moves the gain towards full while the requested effect is the
+current one and towards zero otherwise, by at most 2^29 a block (a saturating
+shift left by two and back limits the step): a linear fade over 4 blocks down
+and 5 up, which the return's coefficients follow sample by sample. Stock's
+answer does not move with the gain, so an object answering below unity holds
+the tracks' dry down while its return fades out, and the dry steps when the
+next object answers. The generated adapter of an effect declaring a Dry answers
+`1 - g'*(1-d)` instead (`sdk/platform/opxy-1.2.1/send_fade.hpp`), `g'` the gain
+this block's send call reaches from the stored one, so the dry ramps opposite
+to the return on the same blocks. A query for an object in neither send gets
+`d` unchanged. Stock's own delay and reverb keep stock's answer.
+
 ### Send idling
 
 The audio loop clears both send buses (`84caa140`, `84caa340`: 64
