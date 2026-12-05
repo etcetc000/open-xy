@@ -142,12 +142,13 @@ def end_tree(process, job=None):
     process.wait()
 
 
-def module_process(start, name, out):
+def module_process(start, name, out, trace=None):
     """Runs one test module in a process of its own, as the parallel suite starts it, and writes its result to out.
     It first imports every test module, as the serial run does (one module's import-time settings hold for all:
     machine_fixtures resolves tempfile's directory, which machine_at needs). Its stdin is the suite's lifeline: the
     tests read an empty one, and if the suite goes away (however it ended), this process ends itself and what it
-    started."""
+    started. trace ('trace'): records what the process reads, lists and starts (check_cache.Trace), from before it
+    imports the tests, for the suite's module reuse."""
     lifeline = os.fdopen(os.dup(0), 'rb')
     with open(os.devnull, 'rb') as empty:
         os.dup2(empty.fileno(), 0)
@@ -162,6 +163,9 @@ def module_process(start, name, out):
         os._exit(1)
 
     threading.Thread(target=watch, daemon=True).start()
+    if trace:
+        from .check_cache import Trace
+        trace = Trace().start()
     began = time.monotonic()
     # Each test's name and outcome as it runs, flushed per line: if the process dies, the suite shows how far it got.
     stream = open(out + '.log', 'w', encoding='utf-8', buffering=1)
@@ -174,9 +178,10 @@ def module_process(start, name, out):
         ok, run, skipped = False, 0, []
         stream.write(f'{name}: {type(error).__name__}: {error}\n')
     stream.close()
-    Path(out).write_text(json.dumps(dict(name=name, ok=ok, run=run, skipped=skipped,
-                                         seconds=time.monotonic() - began,
-                                         report=Path(out + '.log').read_text(encoding='utf-8'))),
+    seconds = time.monotonic() - began
+    Path(out).write_text(json.dumps(dict(name=name, ok=ok, run=run, skipped=skipped, seconds=seconds,
+                                         report=Path(out + '.log').read_text(encoding='utf-8'),
+                                         trace=trace.report() if trace else None)),
                          encoding='utf-8')
     return 0
 
@@ -227,21 +232,31 @@ def save_order(order, start, finished):
 
 
 def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False, fail_fast=False,
-                   order=None):
+                   order=None, cache=None, report=None):
     """Every module matching pattern under start, each in a process of its own, jobs at a time. A module fails when
     its tests fail or its process does not end cleanly (a crash, an exit code, a hang past the timeout). At the
     timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report as
     it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
     fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
     with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
-    (run_order) and records this run's (save_order)."""
+    (run_order) and records this run's (save_order). cache (check_cache.Cache): a module that passed earlier with
+    the same inputs is not run again, and each module that passes is recorded (never PACKAGE_TESTS). report: a file
+    to write which modules ran, passed, failed or were reused."""
     names = sorted(path.name for path in Path(start).glob(pattern))
     # Discovery would also run packages below start; the parallel run starts only the top level.
     packages = sorted(str(p.parent) for p in Path(start).glob('*/__init__.py'))
     require(not packages, f'The parallel suite runs only top-level test modules; run --jobs 1 or move {packages}')
-    jobs = max(1, min(jobs, len(names) or 1))
-    began, done, live = time.monotonic(), {}, set()
-    queue = list(reversed(run_order(names, read_order(order)) if order else names))
+    began, done, live, reused, unrecorded = time.monotonic(), {}, set(), {}, {}
+    if cache:
+        for name in names:
+            entry = None if name == PACKAGE_TESTS else cache.lookup(name)
+            if entry:
+                reused[name] = dict(name=name, ok=True, run=entry['run'], skipped=entry['skipped'], seconds=0.0,
+                                    report='', reused=True, earlier=entry['seconds'])
+        done.update(reused)
+    waiting = [name for name in names if name not in reused]
+    jobs = max(1, min(jobs, len(waiting) or 1))
+    queue = list(reversed(run_order(waiting, read_order(order)) if order else waiting))
     lock, stop, ended, halted, jobs_of = threading.Lock(), threading.Event(), set(), [], {}
     options = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else dict(start_new_session=True)
     results = tempfile.TemporaryDirectory(prefix='opxy-checks-')
@@ -263,7 +278,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         started = time.monotonic()
         try:
             process = subprocess.Popen([sys.executable, '-m', 'tooling.checks', '_module', str(start), name,
-                                        str(out)], cwd=ROOT, stdin=subprocess.PIPE, **options)
+                                        str(out), *(['trace'] if cache else [])], cwd=ROOT, stdin=subprocess.PIPE,
+                                       **options)
         except OSError as error:
             return failed(name, f'its process could not be started ({type(error).__name__}: {error})')
         job = windows_job(process) if os.name == 'nt' else None
@@ -311,6 +327,12 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
                 result = run(name)
             except Exception as error:  # the suite's own error: the module fails with it, the others go on
                 result = failed(name, f'the suite could not run it ({type(error).__name__}: {error})')
+            trace = result.pop('trace', None)
+            if cache and name != PACKAGE_TESTS and result['ok']:
+                why = cache.store(name, result, trace)
+                if why:
+                    with lock:
+                        unrecorded[name] = why
             with lock:
                 done[name] = result
             print('.' if result['ok'] else 'F', end='', flush=True)
@@ -357,7 +379,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     print()
     finished = [done[name] for name in names]
     if order:
-        save_order(order, start, finished)
+        save_order(order, start, [m for m in finished if not m.get('reused')])
     # Under --fail-fast, a module ended or never started is not a failure of its own: it is listed below instead.
     failures = [m for m in finished if not m['ok'] and not (halted and m.get('cut'))]
     for module in failures:
@@ -367,9 +389,20 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         for skip in sorted(skip for m in finished for skip in m['skipped']):
             print(f'SKIPPED {skip}', file=sys.stderr)
     run_count, skipped = sum(m['run'] for m in finished), sum(len(m['skipped']) for m in finished)
-    slowest = ', '.join(f'{m["name"]} {m["seconds"]:.0f}s' for m in sorted(finished, key=lambda m: -m['seconds'])[:5])
-    print(f'Ran {run_count} tests in {len(names)} modules in {time.monotonic() - began:.1f}s with {jobs} processes '
-          f'(skipped={skipped}). Slowest: {slowest}')
+    ran = [m for m in finished if not m.get('reused')]
+    slowest = ', '.join(f'{m["name"]} {m["seconds"]:.0f}s' for m in sorted(ran, key=lambda m: -m['seconds'])[:5])
+    print(f'Ran {sum(m["run"] for m in ran)} tests in {len(ran)} modules in {time.monotonic() - began:.1f}s with '
+          f'{jobs} processes (skipped={skipped}). Slowest: {slowest or "none"}')
+    if cache:
+        print(f'Reused {len(reused)} modules ({run_count - sum(m["run"] for m in ran)} tests, '
+              f'{sum(m["earlier"] for m in reused.values()):.0f}s when they last ran) that passed earlier '
+              f'with the same inputs ({cache.place}; inputs read in {cache.seconds:.1f}s); ran: '
+              + (', '.join(m['name'] for m in ran) or 'none'))
+        for name, why in sorted(unrecorded.items()):
+            print(f'Not recorded, so it runs again next time: {name}: {why}')
+        cache.prune()
+    if report:
+        write_report(report, finished, unrecorded, cache)
     if halted:
         def listed(modules):
             return ', '.join(m['name'] for m in modules) or 'none'
@@ -380,6 +413,23 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         print('Not run: ' + listed(m for m in finished if m.get('cut') and not m['seconds']))
     print('FAILED: ' + ', '.join(m['name'] for m in failures) if failures else 'OK')
     return not failures, run_count, skipped
+
+
+def write_report(path, finished, unrecorded, cache):
+    """Which modules ran (passed or failed) and which were reused, for a release's records."""
+    reused = [m['name'] for m in finished if m.get('reused')]
+    data = dict(reuse=bool(cache), cache=str(cache.place) if cache else None,
+                reused=reused, ran=[m['name'] for m in finished if not m.get('reused') and not m.get('cut')],
+                failed=[m['name'] for m in finished if not m['ok'] and not m.get('cut')],
+                not_run=[m['name'] for m in finished if m.get('cut')],
+                seconds={m['name']: round(m['seconds'], 1) for m in finished if not m.get('reused')},
+                reused_seconds={m['name']: m['earlier'] for m in finished if m.get('reused')},
+                not_recorded=unrecorded)
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
+    except OSError as error:
+        print(f'Warning: the check report was not written ({error})', file=sys.stderr)
 
 
 def file_digest(path):
@@ -506,10 +556,30 @@ def passed_before(record):
     return saved['base'] == record['base'] or record['base'] == record['tree']
 
 
-def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False):
+def suite_cache(kind, reuse, jobs):
+    """The module records this suite reuses and adds to (check_cache), or None: with --full, in CI (every module
+    runs there), with --jobs 1, or when its inputs cannot be read."""
+    if not reuse:
+        return None
+    if os.environ.get('CI'):
+        print('CI: every module runs (no module reuse).')
+        return None
+    if jobs < 2:
+        print('One process (--jobs 1): every module runs (no module reuse).')
+        return None
+    try:
+        from .check_cache import Cache
+        return Cache(kind, TESTS, os.environ)
+    except Exception as error:  # reuse is only a saving: without it, every module runs
+        print(f'Every module runs: the inputs for module reuse could not be read ({type(error).__name__}: {error}).')
+        return None
+
+
+def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False, reuse=False, report=None):
     if jobs > 1:
+        kind = 'native' if require_all else 'public'
         ok, _run, skipped = parallel_suite(TESTS, jobs, pattern, name_skips=require_all, fail_fast=fail_fast,
-                                           order=(ORDER, 'native' if require_all else 'public'))
+                                           order=(ORDER, kind), cache=suite_cache(kind, reuse, jobs), report=report)
     else:  # one process: unittest's own failfast stops at the first failing test
         suite = unittest.TestLoader().discover(str(TESTS), pattern=pattern)
         result = unittest.TextTestRunner(verbosity=1, failfast=fail_fast).run(suite)
@@ -536,6 +606,10 @@ def main(argv=None, fresh_package=False, reuse=False):
     parser.add_argument('--fail-fast', action='store_true',
                         help='stop the Python checks at the first failing module: end the running ones, start no '
                              'more, and list what finished, failed and did not run')
+    parser.add_argument('--full', action='store_true',
+                        help='run every test module, reusing no earlier pass (docs/build.md#module-reuse); the '
+                             'passes still refresh the records')
+    parser.add_argument('--report', type=Path, help='write which test modules ran and which were reused (JSON)')
     args = parser.parse_args(argv)
     args.fresh_package = fresh_package
     try:
@@ -587,7 +661,9 @@ def main(argv=None, fresh_package=False, reuse=False):
         # python -O would run the same checks again.
         # A failing suite raises here, so only a complete passing run is recorded below.
         run('Python checks', [sys.executable, '-m', 'tooling.checks', '_suite', '--jobs', str(args.jobs),
-                              *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else [])])
+                              *(['--require-all'] if native else []), *(['--fail-fast'] if args.fail_fast else []),
+                              *([] if args.full else ['--reuse']),
+                              *(['--report', args.report.resolve()] if args.report else [])])
         if record and suite_record(args) != record:
             print('The checkout, stock files or tools changed during the run: the pass is not recorded.')
         elif record:  # a later kit export of this tree reuses it
@@ -604,16 +680,19 @@ def main(argv=None, fresh_package=False, reuse=False):
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['_module']:
-        raise SystemExit(module_process(*sys.argv[2:5]))
+        raise SystemExit(module_process(*sys.argv[2:6]))
     if sys.argv[1:2] == ['_suite']:
         suite = argparse.ArgumentParser(prog='tooling.checks _suite')
         suite.add_argument('--require-all', action='store_true')
         suite.add_argument('--jobs', type=jobs_value, default=1)
         suite.add_argument('--pattern', default=PATTERN)
         suite.add_argument('--fail-fast', action='store_true')
+        suite.add_argument('--reuse', action='store_true')
+        suite.add_argument('--report', type=Path)
         options = suite.parse_args(sys.argv[2:])
         try:
-            raise SystemExit(run_suite(options.require_all, options.jobs, options.pattern, options.fail_fast))
+            raise SystemExit(run_suite(options.require_all, options.jobs, options.pattern, options.fail_fast,
+                                       options.reuse, options.report))
         except ValueError as error:
             print(f'FAIL: {error}', file=sys.stderr)
             raise SystemExit(1)

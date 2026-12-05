@@ -1,0 +1,250 @@
+"""Module reuse (tooling/check_cache.py): a module that passed is skipped only while every input it was seen to use is
+unchanged; a failure, a module reaching the network and the package tests are never recorded."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from tooling import check_cache, checks
+from tooling.checks import PACKAGE_TESTS, parallel_suite
+
+ROOT = Path(__file__).resolve().parents[1]
+
+READS = ('import unittest\nfrom pathlib import Path\n'
+         'class T(unittest.TestCase):\n'
+         '    def test_a(self): self.assertTrue((Path(__file__).parent / "data/input.txt").read_text())\n')
+STARTS = ('import subprocess, sys, unittest\n'
+          'class T(unittest.TestCase):\n'
+          '    def test_a(self): subprocess.run([sys.executable, "-c", "pass"], check=True)\n')
+LISTS = ('import os, unittest\nfrom pathlib import Path\n'
+         'class T(unittest.TestCase):\n'
+         '    def test_a(self): self.assertTrue(os.listdir(Path(__file__).parent / "data"))\n')
+FAILS = 'import unittest\nclass T(unittest.TestCase):\n    def test_a(self): self.fail("the failing check")\n'
+NETWORK = ('import socket, unittest\n'
+           'class T(unittest.TestCase):\n'
+           '    def test_a(self):\n'
+           '        try: socket.getaddrinfo("example.invalid", 80)\n'
+           '        except OSError: pass\n')
+
+
+class ReuseTests(unittest.TestCase):
+    """Each test's folder stands for a checkout (outside the temporary folder, which a trace leaves out) and holds
+    the test modules, so the context, the paths and the contents are its own."""
+
+    def setUp(self):
+        (ROOT / 'local').mkdir(exist_ok=True)
+        self.temp = tempfile.TemporaryDirectory(dir=ROOT / 'local', prefix='check-cache-test-')
+        self.root = Path(self.temp.name)
+        self.records = tempfile.TemporaryDirectory()
+        (self.root / 'data').mkdir()
+        (self.root / 'data/input.txt').write_text('first', encoding='utf-8')
+        (self.root / 'data/other.txt').write_text('other', encoding='utf-8')
+        (self.root / 'docs').mkdir()
+        (self.root / 'docs/guide.md').write_text('a guide', encoding='utf-8')
+
+    def tearDown(self):
+        self.temp.cleanup()
+        self.records.cleanup()
+
+    def write(self, **modules):
+        for name, text in modules.items():
+            (self.root / f'{name}.py').write_text(text, encoding='utf-8')
+
+    def suite(self, report=None):
+        """Runs the folder's modules with reuse; returns (ok, the modules that ran, the modules reused)."""
+        with patch.object(check_cache, 'CCES', str(self.root / 'no-simulator')):
+            cache = check_cache.Cache('public', self.root, {'PATH': os.environ.get('PATH', '')},
+                                      folder=self.records.name, root=self.root)
+        report = report or Path(self.records.name) / 'report.json'
+        with patch('builtins.print'):
+            ok, _run, _skipped = parallel_suite(self.root, 2, cache=cache, report=report)
+        data = json.loads(report.read_text(encoding='utf-8'))
+        return ok, sorted(data['ran']), sorted(data['reused'])
+
+    def test_an_unchanged_module_is_reused_and_a_changed_input_reruns_it(self):
+        self.write(test_reads=READS)
+        self.assertEqual(self.suite(), (True, ['test_reads.py'], []))
+        self.assertEqual(self.suite(), (True, [], ['test_reads.py']))
+        (self.root / 'data/other.txt').write_text('changed', encoding='utf-8')  # not read: still reused
+        self.assertEqual(self.suite(), (True, [], ['test_reads.py']))
+        (self.root / 'data/input.txt').write_text('second', encoding='utf-8')
+        self.assertEqual(self.suite(), (True, ['test_reads.py'], []))
+
+    def test_a_changed_test_folder_reruns_every_module(self):
+        # Each module's process imports every test module first: their sources are every module's input.
+        self.write(test_reads=READS, test_lists=LISTS)
+        self.suite()
+        self.write(test_other='import unittest\n')
+        self.assertEqual(self.suite(), (True, ['test_lists.py', 'test_other.py', 'test_reads.py'], []))
+
+    def test_a_new_or_removed_file_anywhere_reruns_it(self):
+        # A test may only ask whether a file exists, which no trace sees.
+        self.write(test_reads=READS)
+        self.suite()
+        (self.root / 'data/new.txt').write_text('', encoding='utf-8')
+        self.assertEqual(self.suite()[1], ['test_reads.py'])
+
+    def test_a_listed_folder_is_an_input(self):
+        self.write(test_lists=LISTS)
+        self.suite()
+        self.assertEqual(self.suite()[2], ['test_lists.py'])
+        (self.root / 'data/other.txt').write_text('changed', encoding='utf-8')
+        self.assertEqual(self.suite()[2], ['test_lists.py'])  # only the names were listed
+
+    def test_a_module_starting_a_program_depends_on_every_file_but_the_docs_text(self):
+        self.write(test_starts=STARTS, test_reads=READS)
+        self.suite()
+        (self.root / 'data/other.txt').write_text('changed', encoding='utf-8')
+        self.assertEqual(self.suite(), (True, ['test_starts.py'], ['test_reads.py']))
+        (self.root / 'docs/guide.md').write_text('a changed guide', encoding='utf-8')
+        self.assertEqual(self.suite(), (True, [], ['test_reads.py', 'test_starts.py']))
+        (self.root / 'docs/guide.md').rename(self.root / 'docs/renamed.md')  # its name still counts
+        self.assertEqual(self.suite()[1], ['test_reads.py', 'test_starts.py'])
+
+    def test_a_docs_file_python_reads_is_an_input(self):
+        self.write(test_docs='import unittest\nfrom pathlib import Path\nclass T(unittest.TestCase):\n'
+                             '    def test_a(self): (Path(__file__).parent / "docs/guide.md").read_text()\n')
+        self.suite()
+        (self.root / 'docs/guide.md').write_text('a changed guide', encoding='utf-8')
+        self.assertEqual(self.suite()[1], ['test_docs.py'])
+
+    def test_a_failure_is_never_recorded(self):
+        self.write(test_fails=FAILS, test_reads=READS)
+        self.assertEqual(self.suite(), (False, ['test_fails.py', 'test_reads.py'], []))
+        self.assertEqual(self.suite(), (False, ['test_fails.py'], ['test_reads.py']))
+
+    def test_a_module_reaching_the_network_is_never_recorded(self):
+        self.write(test_network=NETWORK)
+        self.suite()
+        self.assertEqual(self.suite()[1], ['test_network.py'])
+
+    def test_the_package_tests_always_run(self):
+        self.write(**{PACKAGE_TESTS[:-3]: READS})
+        self.suite()
+        self.assertEqual(self.suite()[1], [PACKAGE_TESTS])
+
+    def test_another_environment_or_kind_of_run_reuses_nothing(self):
+        self.write(test_reads=READS)
+        self.suite()
+        with patch.object(check_cache, 'CCES', str(self.root / 'no-simulator')):
+            for kind, env in (('native', {'PATH': os.environ.get('PATH', '')}),
+                              ('public', {'PATH': os.environ.get('PATH', ''), 'OPXY_TEST_HOST_CXX': 'other'})):
+                with self.subTest(kind=kind, env=env):
+                    cache = check_cache.Cache(kind, self.root, env, folder=self.records.name, root=self.root)
+                    self.assertIsNone(cache.lookup('test_reads.py'))
+
+    def test_a_fixture_counts_by_its_contents_not_its_path(self):
+        first, second = self.root / 'data/input.txt', self.root / 'data/copy.txt'
+        second.write_text(first.read_text(encoding='utf-8'), encoding='utf-8')
+        facts = [check_cache.environment_facts({'OPXY_TEST_STOCK_OS': str(path)}) for path in (first, second)]
+        self.assertEqual(facts[0], facts[1])
+        second.write_text('other', encoding='utf-8')
+        self.assertNotEqual(facts[0], check_cache.environment_facts({'OPXY_TEST_STOCK_OS': str(second)}))
+
+
+class TraceTests(unittest.TestCase):
+    def test_a_trace_names_reads_writes_and_programs(self):
+        trace = check_cache.Trace()
+        trace.hook('open', (str(ROOT / 'VERSION'), 'r', 0))
+        trace.hook('open', (str(ROOT / 'local/written.txt'), 'w', 0))
+        trace.hook('open', (str(ROOT / 'local/written.txt'), 'r', 0))  # an output it read back
+        trace.hook('open', (os.path.join(tempfile.gettempdir(), 'x'), 'r', 0))
+        trace.hook('subprocess.Popen', ('g++', ['g++'], None, None))
+        trace.hook('socket.connect', (None, ('127.0.0.1', 80)))
+        report = trace.report()
+        self.assertIn(trace.place(ROOT / 'VERSION'), report['files'])
+        self.assertNotIn(trace.place(ROOT / 'local/written.txt'), report['files'])
+        self.assertIsNone(trace.place(os.path.join(tempfile.gettempdir(), 'x')))
+        self.assertEqual(report['spawns'], ['subprocess.Popen'])
+        self.assertEqual(report['refusals'], [])
+        trace = check_cache.Trace()  # a report ends a trace
+        trace.hook('socket.connect', (None, ('203.0.113.1', 80)))
+        self.assertTrue(trace.report()['refusals'])
+
+    def test_compiled_python_counts_as_its_source(self):
+        trace = check_cache.Trace()
+        compiled = ROOT / 'tooling/__pycache__/formats.cpython-314.pyc'
+        self.assertEqual(trace.place(compiled), trace.place(ROOT / 'tooling/formats.py'))
+
+
+class PruneTests(unittest.TestCase):
+    def test_old_and_surplus_records_go(self):
+        with tempfile.TemporaryDirectory() as folder:
+            module = Path(folder) / 'context' / 'test_a.py'
+            module.mkdir(parents=True)
+            now = time.time()
+            for index in range(check_cache.PER_MODULE + 2):
+                path = module / f'{index}.json'
+                path.write_text('{}', encoding='utf-8')
+                os.utime(path, (now - index, now - index))
+            old = Path(folder) / 'old' / 'test_b.py'
+            old.mkdir(parents=True)
+            (old / 'x.json').write_text('{}', encoding='utf-8')
+            os.utime(old / 'x.json', (now - check_cache.MAX_AGE - 1,) * 2)
+            check_cache.prune(folder)
+            self.assertEqual(sorted(p.name for p in module.iterdir()),
+                             sorted(f'{i}.json' for i in range(check_cache.PER_MODULE)))
+            self.assertFalse((Path(folder) / 'old').exists())
+
+
+class SwitchTests(unittest.TestCase):
+    def test_ci_full_and_one_process_reuse_nothing(self):
+        with patch('builtins.print'):
+            self.assertIsNone(checks.suite_cache('public', False, 4))
+            self.assertIsNone(checks.suite_cache('public', True, 1))
+            with patch.dict(os.environ, CI='true'):
+                self.assertIsNone(checks.suite_cache('public', True, 4))
+
+    def test_full_passes_no_reuse_to_the_suite(self):
+        with patch('tooling.checks.subprocess.run') as run, patch('builtins.print'), \
+             patch.dict(os.environ, {}, clear=False):
+            checks.main(['--full'])
+            checks.main([])
+        suites = [[str(a) for a in call.args[0]] for call in run.call_args_list if '_suite' in map(str, call.args[0])]
+        self.assertNotIn('--reuse', suites[0])
+        self.assertIn('--reuse', suites[1])
+
+
+class LeftOutTests(unittest.TestCase):
+    """Only the contents of docs/ and of the root's Markdown files are left out of a module that starts programs:
+    no code but the tests names them as files to read, except where listed here, in-process only."""
+    READERS = {
+        'tooling/cpu.py': 'a link printed in advice',
+        'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
+        'tooling/check_cache.py': 'names them to leave them out',
+    }
+
+    def test_no_program_the_tests_start_reads_the_contents_left_out(self):
+        listed = subprocess.run(['git', 'ls-files', '-z'], cwd=ROOT, capture_output=True, check=True).stdout
+        names = [n for n in listed.decode('utf-8').split('\0') if n and not n.startswith(('tests/', 'docs/'))
+                 and n.endswith(('.py', '.mjs', '.js', '.cjs', '.json', '.yml', '.sh', '.in', '.s', '.cpp', '.hpp'))]
+        root_markdown = '|'.join(re.escape(p.name) for p in ROOT.glob('*.md'))
+        pattern = re.compile(r'''['"`](\./)?docs(['"/`])|['"`/](%s)['"`]''' % root_markdown)
+        found = set()
+        for name in names:
+            try:
+                text = (ROOT / name).read_text(encoding='utf-8')
+            except (OSError, UnicodeDecodeError):
+                continue
+            if any(pattern.search(line) for line in text.splitlines() if not line.lstrip().startswith('#')):
+                found.add(name)
+        found -= {n for n in found if n.startswith('sdk/templates/')}  # a new repository's own files
+        found -= {'tooling/extensions.py'}  # an extension's README.md, in its own folder
+        self.assertEqual(found, set(self.READERS))
+        started = [p.name for p in (ROOT / 'tests').glob('*.py')
+                   if p.name != Path(__file__).name and 'os_port.py' in p.read_text(encoding='utf-8')]
+        self.assertEqual(started, [], 'a test starts os_port.py: docs/ is then an input of a program')
+
+    def test_the_simulator_default_is_the_tests(self):
+        source = (ROOT / 'tests/test_floor_hooks.py').read_text(encoding='utf-8')
+        self.assertIn(f"r'{check_cache.CCES}'", source)
+
+
+if __name__ == '__main__':
+    unittest.main()
