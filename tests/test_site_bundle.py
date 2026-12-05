@@ -1,6 +1,8 @@
 """Encrypted site bundles: sealing against a site kit, the splice, and reserved machine numbers."""
 import base64
+import contextlib
 import copy
+import io
 import hashlib
 import json
 from pathlib import Path
@@ -159,9 +161,14 @@ def unlock_in_browser(site, data, unlock=UNLOCK):
         return node(UNLOCK_SCRIPT, *paths)
 
 
-def sealed(site=None, combined=None, unlock=UNLOCK, tag=None):
+def sealed(site=None, combined=None, unlock=UNLOCK, tag=None, help=None):
     site = site or site_kit()
-    return site_bundle.seal(site, combined or combined_kit(site), unlock, 'your license file', salt=SALT, iv=IV, tag=tag)
+    return site_bundle.seal(site, combined or combined_kit(site), unlock, 'your license file', salt=SALT, iv=IV, tag=tag,
+                            help=help)
+
+
+HELP = ['Sign in at https://example.com/account.', 'Download your license file from your account page.']
+HELP_CASES = json.loads((ROOT / 'tests/fixtures/site_bundle_help.json').read_text(encoding='utf-8'))['cases']
 
 
 class CipherTests(unittest.TestCase):
@@ -288,6 +295,51 @@ class SealTests(unittest.TestCase):
         self.assertEqual(site_bundle.bundle_tag({}, public), 'Wisps')
         self.assertEqual(site_bundle.bundle_tag({}, json.loads(sealed())), 'Wisp é, Glint')
 
+    def test_an_unlock_may_carry_help_which_the_cipher_covers(self):
+        self.assertNotIn('help', json.loads(sealed())['unlock'])
+        document = json.loads(sealed(help=HELP))
+        self.assertEqual(document['unlock']['help'], HELP)
+        public, payload = site_bundle.unseal(sealed(help=HELP), UNLOCK)
+        self.assertEqual(public['unlock']['help'], HELP)
+        self.assertEqual(payload, site_bundle.unseal(sealed(), UNLOCK)[1])
+        changed = json.loads(json.dumps(document))
+        changed['unlock']['help'] = HELP[:1]
+        with self.assertRaisesRegex(ValueError, 'does not unlock'):
+            site_bundle.unseal(json.dumps(changed).encode(), UNLOCK)
+        # Help the tooling would not seal is refused before the key is tried.
+        changed['unlock']['help'] = ['line\nbreak']
+        with self.assertRaisesRegex(ValueError, 'Unsupported site bundle'):
+            site_bundle.unseal(json.dumps(changed).encode(), UNLOCK)
+
+    def test_unlock_help_is_bounded_plain_text(self):
+        # (seal's help=None is no help: the table's null is a listing that names help as null, checked below.)
+        for case in (c for c in HELP_CASES if c['help'] is not None):
+            with self.subTest(help=case['help']):
+                if case['ok']:
+                    self.assertEqual(json.loads(sealed(help=case['help']))['unlock']['help'], case['help'])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'unlock help'):
+                        sealed(help=case['help'])
+
+    def test_seal_takes_help_steps_in_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            site, combined = site_kit(), combined_kit()
+            for name, value in (('site.json', site), ('combined.json', combined)):
+                (folder / name).write_text(json.dumps(value), encoding='utf-8')
+            (folder / 'unlock').write_bytes(UNLOCK)
+            common = ['seal', '--site', str(folder / 'site.json'), '--combined', str(folder / 'combined.json'),
+                      '--unlock', str(folder / 'unlock'), '--label', 'your license file', '--out', str(folder / 'out')]
+            with contextlib.redirect_stdout(io.StringIO()):
+                site_bundle.main([*common, '--name', 'helped', *(a for step in HELP for a in ('--help-step', step))])
+                site_bundle.main([*common, '--name', 'plain'])
+            public, _payload = site_bundle.unseal((folder / 'out/helped.json').read_bytes(), UNLOCK)
+            self.assertEqual(public['unlock']['help'], HELP)
+            self.assertNotIn('help', site_bundle.unseal((folder / 'out/plain.json').read_bytes(), UNLOCK)[0]['unlock'])
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+                site_bundle.main([*common, '--name', 'long', '--help-step', 'x' * 301])
+            self.assertIn('unlock help step', error.getvalue())
+
 
 class BrowserTests(unittest.TestCase):
     def test_the_builder_opens_a_seal_with_webcrypto_and_splices_it_as_python_does(self):
@@ -385,6 +437,46 @@ console.log(JSON.stringify(JSON.parse(readFileSync(listed, 'utf8')).map(listing 
                 with self.subTest(part=part, text=case['text']):
                     self.assertEqual(sealed_by_tooling(part, case['text']), case['ok'][part])
                     self.assertEqual(builder, case['ok'][part])
+
+    def test_the_builder_unlocks_a_bundle_with_help_and_reads_one_without(self):
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        helped = unlock_in_browser(site, sealed(site, help=HELP))
+        self.assertNotIn('error', helped)
+        self.assertEqual(helped['listing']['unlock']['help'], HELP)
+        plain = unlock_in_browser(site, sealed(site))
+        self.assertNotIn('error', plain)
+        self.assertNotIn('help', plain['listing']['unlock'])
+        # Another key beside help is still refused.
+        document = json.loads(sealed(site))
+        document['unlock']['hint'] = 'x'
+        self.assertEqual(unlock_in_browser(site, json.dumps(document).encode()), dict(error='Unsupported site bundle'))
+        self.assertFalse(site_bundle.valid_unlock(document['unlock']))
+
+    def test_the_builder_and_the_tooling_take_the_same_unlock_help(self):
+        site = site_kit()
+        site['site'] = site_bundle.site_identity(site)
+        document = json.loads(sealed(site))
+        listings = []
+        for case in HELP_CASES:
+            changed = json.loads(json.dumps(document))
+            changed['unlock']['help'] = case['help']
+            listings.append(changed)
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listings.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps(listings), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+console.log(JSON.stringify(JSON.parse(readFileSync(listed, 'utf8')).map(listing => {
+  try { b.readBundle(site, new TextEncoder().encode(JSON.stringify(listing))); return true; }
+  catch (error) { if (error.message !== 'Unsupported site bundle') throw error; return false; }
+})));''', kit, listed)
+        self.assertEqual(len(read), len(HELP_CASES))
+        for case, builder in zip(HELP_CASES, read):
+            with self.subTest(help=case['help']):
+                self.assertEqual(site_bundle.valid_unlock(dict(document['unlock'], help=case['help'])), case['ok'])
+                self.assertEqual(builder, case['ok'])
 
     def test_kept_keys_are_by_salt_bounded_and_forgotten(self):
         result = node("""

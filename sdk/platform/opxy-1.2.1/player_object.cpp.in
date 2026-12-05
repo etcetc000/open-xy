@@ -9,6 +9,10 @@
 // (tooling/native.py own_unit_defines) and its build links the player_lifecycle
 // service. Everything they add is inside those conditions, so any other player's
 // unit preprocesses to what it was without them.
+//
+// SDK 1.39: a player declaring shiftButtons compiles this unit with OPXY_PLAYER_BUTTONS
+// (its Controls carry shift_presses, players.hpp controls_with_presses) and its build
+// links the player_buttons service, which counts the presses; likewise conditional.
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
@@ -18,6 +22,11 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
+#if OPXY_PLAYER_BUTTONS
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
+#else
+#define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
+#endif
 using State = @NAMESPACE@::State;
 static_assert(sizeof(State) <= opxy::player::state_bytes, "Player state exceeds the SDK state area");
 static_assert(alignof(State) <= opxy::player::state_alignment, "Player state alignment exceeds the SDK state area");
@@ -28,13 +37,13 @@ State& state(void* object) { return *static_cast<State*>(opxy::platform::player_
 // saveShift: the shift row (OPXY_PLAYER_SAVE_SHIFT entries) is parameter words 4..7,
 // which stock saves with the pattern and the service's turn entry edits.
 opxy::player::Controls saved_shift_controls(void* object) {
-    opxy::player::Controls controls = opxy::platform::player_controls(object);
+    opxy::player::Controls controls = OPXY_PLAYER_BASE_CONTROLS(object);
     for (u32 k = 0; k < OPXY_PLAYER_SAVE_SHIFT; ++k) controls.shift_value[k] = controls.value[4 + k];
     return controls;
 }
 #define OPXY_PLAYER_CONTROLS(object) saved_shift_controls(object)
 #else
-#define OPXY_PLAYER_CONTROLS(object) opxy::platform::player_controls(object)
+#define OPXY_PLAYER_CONTROLS(object) OPXY_PLAYER_BASE_CONTROLS(object)
 #endif
 template<class S> auto next_update(S& s, const opxy::player::Controls& c,
                                   opxy::player::Update& u, int) -> decltype(update(s, c, u)) {
@@ -59,6 +68,10 @@ bool unread(void* object, const opxy::player::Controls& c) {
             life->shift_turns[i] != c.shift_turns[i]) return true;
     for (u32 i = 0; i < 4; ++i)
         if (life->clicks[i] != c.clicks[i]) return true;
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i)
+        if (life->shift_presses[i] != c.shift_presses[i]) return true;
+#endif
     return false;
 }
 void note_read(void* object, const opxy::player::Controls& c) {
@@ -69,8 +82,30 @@ void note_read(void* object, const opxy::player::Controls& c) {
         life->shift_turns[i] = c.shift_turns[i];
     }
     for (u32 i = 0; i < 4; ++i) life->clicks[i] = c.clicks[i];
+#if OPXY_PLAYER_BUTTONS
+    for (u32 i = 0; i < 4; ++i) life->shift_presses[i] = c.shift_presses[i];
+#endif
     life->seen = 1;
 }
+#endif
+#if OPXY_PLAYER_PROJECT_STATE
+// projectState: every entry that may change State runs inside an odd writing count
+// (players.hpp PlayerLife), on the sequencer; the project save copies State on the GUI
+// and keeps the copy only when the count was even and unchanged across it.
+struct Writing {
+    volatile u32* count;
+    explicit Writing(void* object) : count(&opxy::platform::player_life(object)->writing) {
+        *count = *count + 1;
+        __asm__ volatile("" ::: "memory");
+    }
+    ~Writing() {
+        __asm__ volatile("" ::: "memory");
+        *count = *count + 1;
+    }
+};
+#define OPXY_PLAYER_WRITING(object) const Writing writing(object)
+#else
+#define OPXY_PLAYER_WRITING(object) (void)0
 #endif
 void apply_updates(void* object) {
     const auto controls = OPXY_PLAYER_CONTROLS(object);
@@ -95,6 +130,7 @@ static u32 routing_mode(void*) { return 0; }
 // +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
 // or played back. Returning 1 takes the note; 0 lets the instrument play it.
 static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+    OPXY_PLAYER_WRITING(object);
     opxy::player::Plan plan;
 #if OPXY_PLAYER_LIFECYCLE
     opxy::platform::player_life(object)->quiet = 0;
@@ -114,11 +150,13 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 }
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
 static void release(void* object, u32 note) {
+    OPXY_PLAYER_WRITING(object);
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     apply_updates(object);
 }
 static void reset_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 #if OPXY_PLAYER_LIFECYCLE
@@ -128,6 +166,7 @@ static void reset_player(void* object) {
 #endif
 }
 static void all_off(void* object) {
+    OPXY_PLAYER_WRITING(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
 #if OPXY_PLAYER_LIFECYCLE
     // Stock all-notes-off silences the track but keeps the chord records; State
@@ -160,6 +199,7 @@ static bool runs(void* object) {
 #endif
 }
 static u32 active(void* object) {
+    OPXY_PLAYER_WRITING(object);
     if (opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object)) return 1;
     if (runs(object)) return 1;
 #if OPXY_PLAYER_CONTROL_UPDATES
@@ -187,6 +227,7 @@ static u32 active(void* object) {
 // Run control-driven edits on the same role as note input and stock stepping,
 // before sounding the next tones. The GUI never edits chord records or State.
 static void step_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
     apply_updates(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
 }
@@ -202,6 +243,6 @@ const void* const @PREFIX@_player_vtable[16] = {
     reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
 };
 }
-@SHIFT_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@SHIFT@};
+@SHIFT_TABLE@@SAVED_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@};
 const opxy::platform::Player* @PREFIX@_player() { return &player; }
 @PAGE_UNIT@

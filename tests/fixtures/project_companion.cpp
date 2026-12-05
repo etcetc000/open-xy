@@ -18,6 +18,16 @@ extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+// What startup.cpp gives a build without players' project state.
+extern "C" opxy::u32 sdk_project_players_size() { return 0; }
+extern "C" void sdk_project_players_write(void*) {}
+extern "C" void sdk_project_players_begin() {}
+extern "C" void sdk_project_players_entry(opxy::u32) {}
+extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
+extern "C" void sdk_project_players_state() {}
+extern "C" void sdk_project_players_byte(opxy::u32) {}
+extern "C" void sdk_project_players_end(opxy::u32) {}
+extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
 
 using opxy::platform::Address;
 

@@ -9,6 +9,7 @@ import argparse
 import base64
 import json
 import re
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -181,18 +182,18 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     return entry
 
 
-def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
+def layout_objects(output, tools, compiler, profile, machines, objects, sweep, work):
     """kit.layoutObjects: {'expanded': objects} the builder's experimental 4 MiB layout links in place
     of the native build's, by name (builder/core.mjs memoryKit): each synth's units whose voices that
     layout keeps in module memory rather than the stock heap (native.layout_objects, voice_heap.py).
     None for a kit without any. The objects are also written under objects/layouts/expanded/ for the
-    GNU ld reference links (tools/check_browser_kit.mjs)."""
+    GNU ld reference links (tools/check_browser_kit.mjs). They are built in `work`, a folder the caller
+    keeps: the on-chip loader's export reads their assembly there (native.l2_loader_layout)."""
     if 'experimental_memory' not in profile or not any(voice_heap.moves(m) for m in machines):
         return None
     require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the 4 MiB layout')
     owners = native.object_owners(machines, profile)
-    with tempfile.TemporaryDirectory(prefix='opxy-layout-objects-') as work:
-        built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
     entries = []
     for name, data in built.items():
         destination = child(output / 'objects/layouts', 'expanded/' + name)
@@ -200,6 +201,49 @@ def layout_objects(output, tools, compiler, profile, machines, objects, sweep):
         destination.write_bytes(data)
         entries.append(dict(name=name, owner=owners[name], bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
     return dict(expanded=entries)
+
+
+def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir):
+    """The on-chip loader (a switch, l2_loader) in a kit: carried off; its units and every machine's plan let the
+    builder turn it on (builder/core.mjs linkKit). Inserts its units into `objects` (the kit's, in link order) where a
+    native build with it on links them (native.sdk_plan, loader_position) and returns (kit.l2 or None,
+    kit.switchUnits). `layout_dir`: the 4 MiB layout's units with their assembly (layout_objects), or None."""
+    declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
+    if 'l2_loader' not in declared:
+        return None, {}
+    switch_units = {}
+    with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
+        units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
+                                               machines, native.package_version(package),
+                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir)
+    # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
+    # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
+    # linkKit). Also written under objects/switch-units/l2_wide/.
+    for name, data in wide.items():
+        destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
+            dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
+    # the kit carries the ones built as above instead, where a package with it off would put them.
+    objects[:] = [o for o in objects if o['name'] not in units]
+    at = loader_position(objects)
+    for name, data in units.items():
+        destination = child(object_dir, name)
+        destination.write_bytes(data)
+        objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
+                                service='l2_loader'))
+        at += 1
+    return l2, switch_units
+
+
+def loader_position(objects):
+    """Where the on-chip loader's units go among a kit's objects (each a dict in link order), as native.sdk_plan
+    links them with it on: before the first linked extension's object (marked `extension`) or arithmetic runtime
+    member (marked `runtime`), else last. By mark, never by name: the SDK's own extension units
+    (sdk/extension_runtime.o and the like) are SDK units the loader follows."""
+    return next((i for i, o in enumerate(objects) if o.get('extension') is not None or o.get('runtime')), len(objects))
 
 
 def refuse_adapter_capabilities(extensions_):
@@ -293,36 +337,18 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             child(object_dir, absent_name).write_bytes(absent)
             objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
                                 bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
-    # The on-chip loader (a switch, l2_loader): carried off; its units and every machine's plan let the builder
-    # turn it on (builder/core.mjs linkKit). Its units go where a native build with it on links them: after
-    # the SDK's other units, before the extensions' and the arithmetic runtime's objects.
+    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory (before the on-chip
+    # loader's, whose verdicts cover these units too).
+    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    layout_work = Path(tempfile.mkdtemp(prefix='opxy-layout-objects-'))
+    try:
+        moved = layout_objects(output, tools, compiler, profile, machines,
+                               {o['name']: base64.b64decode(o['bytes']) for o in objects}, sweep, layout_work)
+        l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
+                                          layout_work / native.EXPANDED if moved else None)
+    finally:
+        shutil.rmtree(layout_work, ignore_errors=True)
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
-    l2, switch_units = None, {}
-    if 'l2_loader' in declared:
-        with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
-            units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
-                                                   machines, native.package_version(package),
-                                                   wide=l2_loader.WIDE_SERVICE in declared)
-        # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
-        # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
-        # linkKit). Also written under objects/switch-units/l2_wide/.
-        for name, data in wide.items():
-            destination = child(object_dir / 'switch-units', l2_loader.WIDE_SERVICE + '/' + name)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
-            switch_units.setdefault(l2_loader.WIDE_SERVICE, []).append(
-                dict(name=name, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
-        # A package built with the loader on lists its units already, built at its own settings (l2_wide's too):
-        # the kit carries the ones built as above instead, where a package with it off would put them.
-        objects = [o for o in objects if o['name'] not in units]
-        at = next((i for i, o in enumerate(objects) if o['name'].startswith('sdk/extension_') or o.get('runtime')),
-                  len(objects))
-        for name, data in units.items():
-            destination = child(object_dir, name)
-            destination.write_bytes(data)
-            objects.insert(at, dict(name=name, owner=None, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data),
-                                    service='l2_loader'))
-            at += 1
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit
     # carries the same stock calls (native.DEFINITIONS, the audio transport's included), whatever
     # its collection links; a collection with a romFloat machine also carries the boot ROM's
@@ -373,9 +399,6 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
-    sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
-    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory.
-    moved = layout_objects(output, tools, compiler, profile, machines, built, sweep)
     if moved:
         kit['layoutObjects'] = moved
     list_bundles(kit, personal)
