@@ -38,7 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player lifecycle | none; two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
+| Player lifecycle | `8c0af380` (the menu's default words), `8d598aaa` (project publication); two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, the menu's words kept per player, every SDK player rebuilt for a newly active project, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
@@ -2662,9 +2662,9 @@ every other unit compile as in a build without the service.
 The service keeps 112 bytes of words at `+0x1080` of the track's 64 KiB slot
 (108 before SDK 1.39 appended the Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
-`shift_presses`), and from `+0x1100` one copy of `State` and the input (2120
-bytes, at a 2128-byte stride) per owned type 6..31, the last of which ends at
-`+0xe918` (`+0xe920` by stride). Stock objects end below `+0x480`, and the factory
+`shift_presses`), and from `+0x1100` one copy of `State`, the input and the
+eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
+owned type 6..31, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
 
 - **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
@@ -2722,6 +2722,25 @@ constructs only that object in the slot.
   kept for that type on that track this boot (a bit per type in 16 words of the
   service, zero at boot). The copies are the player's own: the adapter keeps
   them only for a player declaring `lifecycle`.
+- **Menu defaults.** The menu's eight stores of `default_params` (the call to the
+  setter at `8c0af380`, `00de588d74640000`, `R0` the track, `R1` the word's
+  index, `R2` the word) enter `sdk_life_menu_parameter`, which calls the setter
+  itself. The build before them notes the lifecycle type whose reset kept a copy
+  since the previous build on the track (the player the menu removed) and the
+  owned type built. For the first, each store keeps the word the getter
+  `8d5863d8` still returns for that index with its copy before the setter
+  overwrites it (a bit per type once the eighth is kept); for the second, if its
+  copy holds such words, the kept word is stored instead of the default. Only a
+  build with the flag sets either, and the eighth store clears them.
+- **Project publication.** Stock makes a loaded or new project active in
+  `8d5989c0` (from `8d4df9d4` and `8d5730a8`), which runs every track's update
+  (`8d57f230`) and later asks the active project (`8d584210`) at `8d598aaa`
+  (`ffe3b35b`; `8d598a3c` is the master filter's). That call enters
+  `sdk_life_project`: for each track holding an SDK player (its method table is a
+  linked player's) it calls `8d57ed9a`, as stock removes a player, then forgets
+  every kept copy and word, and returns the active project. The track update's
+  next call builds each removed track's player through the factory without the
+  flag, from a zeroed `State`.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held

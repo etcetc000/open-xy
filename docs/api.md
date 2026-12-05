@@ -2469,12 +2469,20 @@ does not move (a turn at the end of its range) is not a change.
   track's player menu after another player, or switching to a pattern whose
   track has it after one with another player. A pattern switch that keeps the
   same player on the track builds nothing, and `State` stays as reset left it.
-  So a track's copy is shared by its patterns, and by any project loaded
-  since, as a project with the same player on the track already shares
-  `State`. The copies last until the device restarts and are not saved with
-  the project; before the first copy a player starts from a zeroed `State`.
-  Stock still sets the four parameters (and with `saveShift` the shift row) to
-  their defaults when a player is chosen from the menu.
+  So a track's copy is shared by its patterns. The copies are not saved with
+  the project and last until another project becomes active or the device
+  restarts; before the first copy a player starts from a zeroed `State`.
+- Choosing the player again from the menu also brings back its four
+  parameters (and with `saveShift` the shift row) as they were when the menu
+  switched it away, in place of the defaults stock stores; the first time it is
+  chosen on a track, or after it left only through a pattern switch (whose
+  pattern keeps its words), it gets the defaults as before.
+- When another project becomes active (loaded, the workspace at startup
+  included; a new project too, as read from stock's code), every SDK player
+  is built again from a zeroed `State` for it and every copy is forgotten, so nothing carries from one project into another. Without
+  `lifecycle` in the build, a player keeps its `State` through a project load
+  when the new project has the same player on the track, as stock keeps the
+  object.
 - An optional `bool running(const State&)` keeps the player stepping without
   a chord record, for an engine that moves on its own (physics, a free-running
   clock): `update` runs before every step, as with a held chord. It is not

@@ -17,6 +17,16 @@
 //   last left the track this boot, so a player keeps what its reset keeps across a
 //   switch in either place. A pattern with the same player on the track builds
 //   nothing (8d57f004 calls all-notes-off and reset), so State stays there too;
+// - lifecycle, the menu's defaults: after the build, the player menu stores the
+//   catalog's eight default words through the parameter setter (the call at 8c0af380,
+//   hooked to sdk_life_menu_parameter). For a track leaving a lifecycle player there,
+//   each word the player had is kept with its copy before it is overwritten; for a
+//   track getting one back whose words were kept so, the kept word is stored in
+//   place of the default. Its settings come back with State;
+// - lifecycle, project loads: once stock has published a newly active project (the
+//   call at 8d598aaa, hooked to sdk_life_project), every SDK player is removed as
+//   stock removes one (8d57ed9a) and every kept copy forgotten, so the track update
+//   builds each from zero for the new project: nothing carries between projects;
 // - saveShift: Shift + a turn on such a player edits parameter word 4 + k through
 //   stock's player-parameter setter, which stores it in the pattern as it stores
 //   the four controls, instead of the input beside State; the player's own unit
@@ -31,6 +41,8 @@ void* sdk_player_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__(
 opxy::u32 sdk_player_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_player_turn");
 void* sdk_life_build(opxy::u32 track, opxy::u32 type, opxy::u32 flag) __asm__("sdk_life_build");
 opxy::u32 sdk_life_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_life_turn");
+void sdk_life_menu_parameter(opxy::u32 track, opxy::u32 k, opxy::i32 value) __asm__("sdk_life_menu_parameter");
+opxy::u32 sdk_life_project() __asm__("sdk_life_project");
 }
 
 namespace opxy { namespace platform {
@@ -46,18 +58,31 @@ const u32 kPlayerSlots = 16;           // one per track
 const u32 kStateOffset = 0x800;
 const u32 kInputEnd = kStateOffset + opxy::player::state_bytes + sizeof(PlayerInput);
 static_assert(kInputEnd <= kPlayerLifeOffset, "Player lifecycle words overlap the input");
-const u32 kKeptOffset = 0x1100, kKeptBytes = opxy::player::state_bytes + sizeof(PlayerInput);
+// Each copy ends with the eight parameter words the menu's defaults overwrote.
+const u32 kWords = 8;
+const u32 kKeptOffset = 0x1100, kKeptBytes = opxy::player::state_bytes + sizeof(PlayerInput) + kWords * 4;
 const u32 kKeptStride = (kKeptBytes + 15) & ~15u, kFirstOwned = 6, kOwnedTypes = 26;
 static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lifecycle words overlap the kept copies");
 static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
-// Which types' copies hold this boot's state, per track (zero at boot).
-u32 kept[kPlayerSlots];
+const u32 kRemove = 0x8d57ed9a;         // (track): stock's removal, all-notes-off and reset first
+const u32 kActiveProject = 0x8d584210;  // () -> the active project
+// Which types' copies hold this boot's state, per track (zero at boot), and which
+// of them hold the parameter words the player menu overwrote.
+u32 kept[kPlayerSlots], kept_words[kPlayerSlots];
+// Per track: the lifecycle type (plus one) whose copy the last reset or all-notes-off
+// kept, until the next build; the menu build's leaving and arriving types (plus one);
+// and the slot, which never moves.
+u8 leaving[kPlayerSlots], menu_from[kPlayerSlots], menu_to[kPlayerSlots];
+void* slot_of[kPlayerSlots];
 
 bool keepable(u32 track, u32 type) {
     return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;
 }
 char* kept_area(void* object, u32 type) {
     return static_cast<char*>(object) + kKeptOffset + (type - kFirstOwned) * kKeptStride;
+}
+opxy::i32* kept_word(void* object, u32 type, u32 k) {
+    return reinterpret_cast<opxy::i32*>(kept_area(object, type) + opxy::player::state_bytes + sizeof(PlayerInput)) + k;
 }
 const Player* owned(u32 type) {
     sdk_machine_tables();
@@ -76,6 +101,8 @@ void player_keep_state(void* object, u32 type) {
     __builtin_memcpy(kept_area(object, type) + opxy::player::state_bytes,
                      const_cast<const PlayerInput*>(player_input(object)), sizeof(PlayerInput));
     kept[track] |= 1u << (type - kFirstOwned);
+    leaving[track] = static_cast<opxy::u8>(type + 1);
+    slot_of[track] = object;
 }
 }}
 
@@ -85,8 +112,16 @@ using opxy::u32;
 u32 sdk_life_routing(void*) { return 0; }
 
 void* sdk_life_build(u32 track, u32 type, u32 flag) {
+    if (track < kPlayerSlots) {
+        // The player menu's defaults follow this build: note the player that left
+        // (its reset kept a copy since its own build) and the one that arrives.
+        menu_from[track] = flag ? leaving[track] : 0;
+        menu_to[track] = flag && keepable(track, type) ? static_cast<opxy::u8>(type + 1) : 0;
+        leaving[track] = 0;
+    }
     void* object = sdk_player_build(track, type, flag);
     if (object == reinterpret_cast<void*>(kContinue) || !object) return object;
+    if (track < kPlayerSlots) slot_of[track] = object;
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
@@ -96,6 +131,42 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
                          kept_area(object, type) + opxy::player::state_bytes, sizeof(PlayerInput));
     }
     return object;
+}
+
+// The player menu's store of default word k for the track it just built (8c0af380):
+// a leaving lifecycle player's word k is kept with its copy first; an arriving one
+// whose words a menu switch kept gets its own word back instead of the default.
+void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
+    void* slot = track < kTracks && k < kWords ? slot_of[track] : nullptr;
+    if (slot) {
+        const u32 from = menu_from[track], to = menu_to[track];
+        if (from && keepable(track, from - 1u) && (kept[track] >> (from - 1u - kFirstOwned) & 1)) {
+            const opxy::i32 own = stock<const opxy::i32*(u32)>(kParameters)(track)[k];
+            *kept_word(slot, from - 1u, k) = own;
+            if (k == kWords - 1) kept_words[track] |= 1u << (from - 1u - kFirstOwned);
+            if (from == to) value = own;  // the same player chosen again keeps its words
+        }
+        if (to && to != from && (kept_words[track] >> (to - 1u - kFirstOwned) & 1))
+            value = *kept_word(slot, to - 1u, k);
+        if (k == kWords - 1) menu_from[track] = menu_to[track] = 0;
+    }
+    stock<void(u32, u32, opxy::i32)>(kSetParameter)(track, k, value);
+}
+
+// Stock's publication of a newly active project (8d598aaa, after its track updates):
+// every SDK player is removed as stock removes one, and every copy forgotten, so each
+// track's player is built from zero for this project at the track update's next call.
+u32 sdk_life_project() {
+    sdk_machine_tables();
+    for (u32 track = 0; track < kPlayerSlots; ++track) {
+        for (u32 i = 0; i < sdk_player_count; ++i) {
+            const Player* p = sdk_players[i].player();
+            if (p && player_object(track, p->vtable)) { stock<void(u32)>(kRemove)(track); break; }
+        }
+        kept[track] = kept_words[track] = 0;
+        leaving[track] = menu_from[track] = menu_to[track] = 0;
+    }
+    return stock<u32()>(kActiveProject)();
 }
 
 // players.cpp's Shift branch, for a saveShift player (one page, so row 0): the turn
