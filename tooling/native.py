@@ -24,7 +24,7 @@ from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
 from .contributors import validate_source_boundary
-from .definitions import device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
+from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
 from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
@@ -421,7 +421,8 @@ def own_unit_defines(m):
     (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
-    if PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= (1, 42):
+    # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
+    if PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK:
         lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
     # projectState (SDK 1.41): its adapter marks each change of State for the project save.
     saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()

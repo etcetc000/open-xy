@@ -936,6 +936,71 @@ class PlayerLifecycle(unittest.TestCase):
         quiet = LIFE_PLAYER.replace(RUNNING_LINE, '// ' + RUNNING_LINE)
         self.player(name='lifecomment', options=('controlUpdates',), source=quiet)
 
+    def test_step_is_refused_where_the_sdk_would_never_call_it(self):
+        # From SDK 1.42 the adapter calls void step(State&) in the State's namespace, with
+        # lifecycle, and quietly nothing else: any other step at namespace scope is refused.
+        from tooling.definitions import PLAYER_TIMED_STEP_SDK
+        from tooling.machines import SDK_VERSION
+        self.assertEqual(PLAYER_TIMED_STEP_SDK, (1, 42))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_TIMED_STEP_SDK)
+        sdk = '%d.%d' % PLAYER_TIMED_STEP_SDK
+        own = 'void step(State& s) { ++s.updates; }'
+
+        def with_step(text, inside=True):
+            body = LIFE_PLAYER.rstrip()
+            assert body.endswith('}')
+            return body[:-1] + text + '\n}\n' if inside else body + '\n' + text + '\n'
+
+        for i, (text, inside) in enumerate((('void step(const State& s) { (void)s; }', True),
+                                            ('int step(State& s) { return ++s.updates; }', True),
+                                            ('void step(State& s, opxy::u32 n) { s.updates += n; }', True),
+                                            ('void step(State* s) { ++s->updates; }', True),
+                                            ('template<class S> void step(S& s) { ++s.updates; }', True),
+                                            ('const opxy::u32 step = 4;', True),
+                                            ('namespace { void step(State& s) { ++s.updates; } }', True),
+                                            ('namespace other { struct State; void step(State&); }', False),
+                                            ('void step(probelife::State& s) { ++s.updates; }', False))):
+            with self.subTest(step=text):
+                source = with_step(text, inside).replace('probelife::State', 'stepbad%d::State' % i)
+                with self.assertRaisesRegex(Exception, r'exactly void step\(State&\) in namespace stepbad%d' % i):
+                    self.player(name='stepbad%d' % i, sdk=sdk, options=('lifecycle',), source=source)
+        # Without lifecycle the SDK never steps the player: its step is refused too.
+        plain = with_step(own).replace(RUNNING_LINE, '')
+        with self.assertRaisesRegex(Exception, r'step\(State&\) declares resources.lifecycle'):
+            self.player(name='stepnolife', sdk=sdk, options=('controlUpdates',), source=plain)
+        with self.assertRaisesRegex(Exception, r'step\(State&\) declares resources.lifecycle'):
+            self.player(name='stepzero', sdk=sdk, values=dict(lifecycle=0), source=plain)
+        # The one form, written any usual way, a step in a comment, a member function or
+        # parameter named step, and calls of it: accepted.
+        for i, text in enumerate((own, 'static void step(State&);', 'inline void step(stepok2::State &s) noexcept {}',
+                                  own + '\n// int step(State&);\nstruct Lfo { opxy::u32 step; void step_on(); void step2() {} };\n'
+                                  'struct Clock { void step(); };\n'
+                                  'inline void tick(State& s, opxy::u32 step) { s.updates += step; }\n'
+                                  'void twice(State& s) { step(s); step(s); }')):
+            with self.subTest(accepted=text):
+                self.player(name='stepok%d' % i, sdk=sdk, options=('lifecycle',), source=with_step(text))
+        # Before 1.42 step was never the SDK's: a player's own step stays its business.
+        self.player(name='stepold', sdk='1.41', options=('controlUpdates',), source=plain)
+        self.player(name='stepoldlife', sdk='1.41', options=('lifecycle',),
+                    source=with_step('int step(const State& s) { return s.run; }'))
+
+    def test_valid_players_build_as_before(self):
+        # A 1.38 lifecycle player, a 1.41 one keeping project state and a 1.42 one with step:
+        # each is accepted with the defines it had.
+        source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')
+        for version, options, timed, saves in (('1.38', ('controlUpdates', 'lifecycle', 'saveShift'), False, False),
+                                               ('1.41', ('lifecycle', 'projectState'), False, True),
+                                               ('1.42', ('lifecycle',), True, False),
+                                               ('1.42', ('lifecycle', 'projectState'), True, True)):
+            with self.subTest(sdk=version, options=options):
+                name = 'valid' + version.replace('.', '') + ('saved' if saves else '')
+                machine = self.player(name=name, sdk=version, options=options,
+                                      source=source if version != '1.38' else LIFE_PLAYER)
+                defines = native.own_unit_defines(machine)
+                self.assertEqual('-DOPXY_PLAYER_TIMED_STEP=1' in defines, timed)
+                self.assertEqual('-DOPXY_PLAYER_PROJECT_STATE=1' in defines, saves)
+                self.assertIn('-DOPXY_PLAYER_LIFECYCLE=1', defines)
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_timed_short_tap_runs_after_release_until_both_deadlines(self):
         source = (ROOT / 'tests/fixtures/timed_tap_player.cpp').read_text(encoding='utf-8')

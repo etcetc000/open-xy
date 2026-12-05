@@ -2052,7 +2052,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.42 and builds 1.0 to 1.42 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.42 and builds 1.0 to 1.42 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2554,7 +2554,15 @@ does not move (a turn at the end of its range) is not a change.
   From SDK 1.42, a lifecycle player can define `void step(State&)`. It runs
   once per sequencer step, before control updates and stock playback. Use
   `running` to keep that clock active until the last delayed event has finished.
-  A key press, release or control-only update does not advance this callback.
+  A key press, release or control-only update does not advance this callback,
+  and it is not called from a reset or an all-notes-off until the next press.
+  The adapter calls any `void step(State&)` in the player's namespace, so a
+  helper of that name and form written before 1.42 runs every step once the
+  player targets 1.42. From 1.42 a player names nothing else `step` at
+  namespace scope: a `step` of another form (`const State&`, another return
+  type, more parameters, a template) or in another namespace (an unnamed one
+  inside the player's included) would never be called, and is refused, as is
+  a `step` in a player that does not declare `lifecycle`.
 
 **`saveShift`.** A player's shift row starts at its defaults whenever the player
 is built (chosen, or a project loads) and is not saved. With `saveShift`, a

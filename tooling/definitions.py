@@ -178,10 +178,17 @@ PLAYER_BUTTONS_SDK = (1, 39)
 SHIFT_BUTTONS = ('minus', 'plus')
 # SDK 1.41: projectState, 0 or 1, for a note player declaring lifecycle that keeps its own bytes
 # with the project (its save and load, opxy/player.hpp; the player_project service,
-# docs/api.md#a-players-project-state-sdk-141). 1.40 is left to an open draft that claims it. A
+# docs/api.md#a-players-project-state-sdk-141). 1.40 is unused: the numbering skips it. A
 # renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the "1.41"
 # text in the docs, the headers and tests.
 PLAYER_PROJECT_STATE_SDK = (1, 41)
+# SDK 1.42: a note player declaring lifecycle may define void step(State&) in its State's
+# namespace, run once per sequencer step (opxy/player.hpp; tooling/native.py own_unit_defines
+# compiles its adapter with OPXY_PLAYER_TIMED_STEP). From this version a player names nothing
+# else step at namespace scope, and one without lifecycle defines none (tooling/machines.py
+# player_steps). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py)
+# and the "1.42" text in the docs, the headers and tests.
+PLAYER_TIMED_STEP_SDK = (1, 42)
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
