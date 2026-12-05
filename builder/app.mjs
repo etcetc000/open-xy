@@ -90,12 +90,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const editedExtensionSettings = new Set();
   const NUMBERS_KEY = 'open-xy-machine-numbers';
   const SELECTION_KEY = 'open-xy-selection';
+  // Ticked for a browser with no saved selection (for now, the CPU extension, with all its settings on); a saved
+  // selection keeps its own extensions.
+  const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
   function rememberSelection() {
     selectionRemembered = true;
     try {
       localStorage.setItem(SELECTION_KEY, JSON.stringify({format:'opxy-selection/1', profile:kit.profile.id,
-        selected, extensions:selectedExtensions}));
+        selected, extensions:selectedExtensions, expandedMemory:expandedMemory()}));
       $('selection-memory').textContent = 'Selections are saved automatically in this browser.';
     } catch {
       $('selection-memory').textContent = 'Browser storage is unavailable. Selections will not survive a refresh.';
@@ -1324,7 +1327,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   memoryInput.onchange = () => {
     setExpandedMemory(memoryInput.checked);
-    invalidate(); recalculate();
+    rememberSelection(); invalidate(); recalculate();
   };
   $('firmware').onchange = e => acceptFirmware(e.target.files[0]);
   const drop = $('firmware-drop');
@@ -1622,8 +1625,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (saved) {
         const restored = core.readSelection(kit, saved);
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
-      }
+        // The memory choice is saved with the selection, so machines that need it come back with it.
+        if (saved.expandedMemory === true) setExpandedMemory(true);
+      } else selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
+    // The default extensions start with every setting at its highest (for the CPU extension: each speed-up on).
+    for (const extension of (kit.extensions ?? []).filter(e => DEFAULT_EXTENSIONS.includes(e.id)))
+      for (const [capability, setting] of Object.entries(extension.settings ?? {})) extensionSettings[capability] = setting.maximum;
     catalog = core.decode64(kit.stockCatalog);
     $('notices').textContent = kit.notices;
     $('notices').closest('details').hidden = false;
