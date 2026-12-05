@@ -103,6 +103,43 @@ class SiteBundleParity(unittest.TestCase):
                 self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())
                 self.assertEqual(out.with_suffix('.ldr').read_bytes(), (built / 'candidate/os.ldr').read_bytes())
 
+    def test_a_project_state_player_seals_against_a_site_without_one(self):
+        # A sealed bundle may only add SDK objects: a site with a lifecycle player and a bundle adding one that
+        # declares projectState leave every shared SDK object, startup's included, as the site built it.
+        from test_players import LIFE_PLAYER, RUNNING_LINE, SAVED_PLAYER, PlayerLifecycle
+        # Its page, as a kit needs one: nothing lit, empty text and values.
+        page = RUNNING_LINE + (' void display(const State&, const opxy::player::Controls&, opxy::player::Display& d) {'
+                               ' d.lit = 0; d.text[0] = 0; for (auto& v : d.values) v[0] = 0; }')
+
+        class Folder:
+            root = self.work()
+        PlayerLifecycle.player(Folder, name='sitelife', values=dict(lifecycle=1),
+                               source=LIFE_PLAYER.replace(RUNNING_LINE, page))
+        PlayerLifecycle.player(Folder, name='bundlesaved', sdk='1.41', values=dict(lifecycle=1, projectState=1),
+                               source=SAVED_PLAYER.replace(RUNNING_LINE, page))
+        from tooling.native import player_page_ids
+        for name in ('sitelife', 'bundlesaved'):  # a player page's artwork: its 24 dots and its line
+            ids = player_page_ids(name)
+            dots = ''.join(f'  <circle id="{i}" transform="matrix(1 0 0 1 {10 * k} 0)" cx="0" cy="0" r="2" fill="#ffffff" '
+                           f'stroke="#ffffff" stroke-width="1"/>\n' for k, i in enumerate(ids[:24]))
+            line = (f'  <text id="{ids[24]}" transform="matrix(1 0 0 1 0 40)" fill="#CBCBCB" '
+                    f'font-family="UniversNextPro-Light" font-size="10px">0</text>\n')
+            (Folder.root / name / 'panel.svg.fragment').write_text(f'<g id="{name}_panel">\n{dots}{line}</g>\n',
+                                                                    encoding='utf-8')
+        site_machines = [FIXTURES / 'probesynth', Folder.root / 'sitelife']
+        host = ('--host-cxx', os.environ.get('OPXY_TEST_HOST_CXX', 'g++'), '--personal')
+        site = json.loads((self.sdk('kit', *site_machines, options=host) / 'kit.json').read_text(encoding='utf-8'))
+        combined = json.loads((self.sdk('kit', *site_machines, Folder.root / 'bundlesaved', options=host) / 'kit.json')
+                              .read_text(encoding='utf-8'))
+        shared = {o['name']: o['bytes'] for o in site['objects'] if o.get('owner') is None}
+        added = {o['name']: o['bytes'] for o in combined['objects'] if o.get('owner') is None}
+        self.assertEqual(added['sdk/startup.o'], shared['sdk/startup.o'])
+        self.assertEqual({n for n in shared if added.get(n) != shared[n]}, set())
+        self.assertIn('sdk/player_project.o', set(added) - set(shared))
+        public, payload = site_bundle.unseal(site_bundle.seal(site, combined, UNLOCK, 'the test file'), UNLOCK)
+        self.assertEqual([m['id'] for m in public['machines']], ['bundlesaved'])
+        self.assertIn('sdk/player_project.o', [e['object']['name'] for e in payload['shared']])
+
 
 if __name__ == '__main__':
     unittest.main()

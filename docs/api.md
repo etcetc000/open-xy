@@ -1860,10 +1860,12 @@ bool load(State& state, const u8* in, u32 size);
 
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and
-every build without one, keeps its code as without the option. The companion
-takes at most about 11.4 KiB for eight such tracks; the service keeps about
-11 KiB of RAM (the loaded bytes of eight tracks, one `State` copy and one
-output buffer).
+every build without one, keeps its code as without the option: the shared
+startup object is the same either way, its calls into the service resolving to
+a no-op at link time, so a build without a declaring player pays no RAM and no
+companion bytes. The companion takes at most about 11.4 KiB for eight such
+tracks; the service keeps about 11 KiB of RAM (the loaded bytes of eight
+tracks, one `State` copy and one output buffer).
 
 ## Effect pages and shift rows
 

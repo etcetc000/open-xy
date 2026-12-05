@@ -2,7 +2,8 @@
 // player_project service, linked only with a player declaring resources.projectState
 // (which needs lifecycle). The project companion (project_companion.cpp) and the
 // player_lifecycle service reach it through startup.cpp's sdk_project_players_* calls,
-// which do nothing in a build without it.
+// which call these entry points in every build; a build without the service resolves
+// them to kit_absent (tooling/native.py service_fallbacks), which answers 0.
 //
 // Save (the companion writer, where stock saves): for each instrument track whose player
 // declares projectState, the player's save runs on a copy of its State that no change
