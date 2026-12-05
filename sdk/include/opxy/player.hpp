@@ -58,19 +58,33 @@ struct Plan {
 //
 // SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
 // - controlUpdates: update() also drains at the sequencer tick after a control
-//   it reads changes (value, shift_value, shift_turns, clicks), and once after
+//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses), and once after
 //   the player is built, while stock does not step it (no chord record, not
 //   running): no step is added and no tone moves. A stepped player drains
 //   before its steps, as without the option.
-// - lifecycle: all-notes-off also clears every chord record; choosing the
-//   player again from the player menu restores State (and the shift row and
-//   clicks beside it) as its reset left them; and an optional
+// - lifecycle: all-notes-off also clears every chord record; building the
+//   player on its track again this boot (from the player menu, or for a pattern)
+//   restores State (and the shift row and clicks beside it) as its reset left
+//   them; and an optional
 //     bool running(const State&);
 //   keeps stock stepping the player (update() before every step) without a
 //   chord record, except from a reset or all-notes-off until the next press.
 //   A press with no record restarts stock's clock as a stock press does.
 // - saveShift: a one-page player's shift row is its parameter words 4..7,
 //   saved with the pattern; shift_value[k] is value[4 + k].
+//
+// SDK 1.41, projectState: 1 in resources, with lifecycle (docs/api.md#a-players-project-state-sdk-141):
+// the player on each instrument track keeps its own bytes with the project. It defines
+//   u32 save(const State&, u8* out, u32 capacity);
+//   bool load(State&, const u8* in, u32 size);
+// save writes at most `capacity` (project_state_bytes) bytes and returns how many it
+// wrote, 0 for nothing; a larger answer says the state does not fit, and the track is
+// saved without it (never cut short). After the project loads, the player built on that
+// track gets them through load, on a zeroed State; false leaves State zeroed. save
+// runs on a copy of State that no change of it overlapped; a track whose player
+// stays inside a change throughout the save keeps the bytes it last saved or loaded
+// (or none), never half-changed ones.
+const unsigned project_state_bytes = 1024;
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;
@@ -127,7 +141,19 @@ struct Update {
 // player's own units with OPXY_PLAYER_INSTRUMENT and links the track
 // instrument's unit. Every other player keeps the 112-byte Controls, and its
 // code, as it was, whichever players share its build.
+//
+// SDK 1.39, appended last (after instrument where a player has it):
+// shift_presses[b] counts (wrapping) presses of button b made while Shift is
+// held, which the player claims with resources.shiftButtons, a list of
+// "minus" and "plus" (docs/api.md#a-players-shift-buttons-sdk-139). Such a
+// press goes to the player whose page is shown, on the selected track, and
+// stock never sees it (nor its release); every other press stays stock's.
+// Compare with a copy kept in State, as for clicks. Counted beside State, from
+// zero when the player is built, not saved. The member exists only for a
+// player declaring shiftButtons: the SDK compiles that player's own units with
+// OPXY_PLAYER_BUTTONS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
+const u32 minus_button = 0, plus_button = 1;
 struct Controls {
     i32 value[8];
     u32 lowest_key;
@@ -138,6 +164,9 @@ struct Controls {
     u8 clicks[4];
 #if OPXY_PLAYER_INSTRUMENT
     u32 instrument;
+#endif
+#if OPXY_PLAYER_BUTTONS
+    u8 shift_presses[4];
 #endif
 };
 

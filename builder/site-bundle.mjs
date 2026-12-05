@@ -9,7 +9,9 @@ export const BUNDLE_FORMAT = 'opxy-site-bundle/1';
 export const BUNDLE_LIMIT = 64 * 1024 * 1024;
 export const UNLOCK_LIMIT = 64 * 1024 * 1024;
 const LISTING_MACHINES = 64;
-const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40, tag: 16};
+const TEXT_LIMITS = {title: 80, label: 160, name: 80, description: 160, machineTitle: 40, tag: 16, helpStep: 300};
+// The most steps an unlock's optional help lists (tooling.site_bundle.HELP_STEPS).
+const HELP_STEPS = 8;
 const KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
 const MACHINE_ID = /^[a-z][a-z0-9_]{0,14}$/;
 const NOT_UNLOCKED = 'This file does not unlock these machines.';
@@ -31,6 +33,29 @@ export function canonicalJson(value) {
     return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
   check(typeof value === 'string' || Number.isInteger(value), 'Unsupported site bundle');
   return JSON.stringify(value);
+}
+
+// An unlock's optional help: 1 to 8 steps of plain listing text, which the builder shows as text, never as markup
+// (tooling.site_bundle.help_steps, tests/fixtures/site_bundle_help.json).
+export const validHelp = help => Array.isArray(help) && help.length > 0 && help.length <= HELP_STEPS &&
+  help.every(step => printable(step, TEXT_LIMITS.helpStep));
+
+// One help step as text and links: each https:// URL in it, less the punctuation that ends a sentence, is a link;
+// everything else is text. [{text}] or [{text, url}] in order.
+export function helpParts(step) {
+  const parts = [];
+  let at = 0;
+  for (const found of step.matchAll(/https:\/\/[^\s<>"'`]+/g)) {
+    const url = found[0].replace(/[.,;:!?)\]}]+$/, '');
+    let ok = false;
+    try { ok = new URL(url).protocol === 'https:' && url.length > 'https://'.length; } catch {}
+    if (!ok) continue;
+    if (found.index > at) parts.push({text: step.slice(at, found.index)});
+    parts.push({text: url, url});
+    at = found.index + url.length;
+  }
+  if (at < step.length) parts.push({text: step.slice(at)});
+  return parts;
 }
 
 function validListedMachine(m) {
@@ -58,8 +83,10 @@ export function readBundle(kit, bytes) {
     document.machines.every(validListedMachine) && new Set(document.machines.map(m => m.id)).size === document.machines.length,
     'Unsupported site bundle');
   const unlock = document.unlock;
-  check(plainObject(unlock) && Object.keys(unlock).sort().join() === 'kind,label,salt' && unlock.kind === 'file-sha256' &&
-    printable(unlock.label, TEXT_LIMITS.label) && typeof unlock.salt === 'string', 'Unsupported site bundle');
+  // Its unlock may carry help: the steps to get the unlock file (tooling.site_bundle.header).
+  check(plainObject(unlock) && Object.keys(unlock).filter(k => k !== 'help').sort().join() === 'kind,label,salt' &&
+    unlock.kind === 'file-sha256' && printable(unlock.label, TEXT_LIMITS.label) && typeof unlock.salt === 'string' &&
+    (unlock.help === undefined || validHelp(unlock.help)), 'Unsupported site bundle');
   let salt, iv, sealed;
   try { salt = decode64(unlock.salt); iv = decode64(document.iv); sealed = decode64(document.payload); }
   catch { throw new Error('Unsupported site bundle'); }

@@ -14,7 +14,8 @@ the record of which machines the package linked aside. The builder's splice (bui
 splice() here, so a selection with the bundle's machines links as a native build of the combined collection does.
 
 The bundle is one JSON document: a public listing (title, an optional short tag the builder shows on its machines'
-cards, the machines' ID, name, title, kind and description, the unlock file's label and the key salt, and the site kit's identity, site_identity()) and the AES-256-GCM payload. The
+cards, the machines' ID, name, title, kind and description, the unlock file's label, optional steps saying how to get
+it and the key salt, and the site kit's identity, site_identity()) and the AES-256-GCM payload. The
 key is HKDF-SHA-256 of the unlock file's SHA-256 with the salt and the format as its info; the listing is the
 cipher's additional data, so a changed listing fails as a wrong file does. The one check on load: the bundle's site
 identity is the kit's. Each site release needs its own bundle.
@@ -46,7 +47,9 @@ UNLOCK_KIND = 'file-sha256'
 # The bundle file, as the builder fetches it (builder/core.mjs BUNDLE_LIMIT), and the unlock file.
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024
 MAX_UNLOCK_BYTES = 64 * 1024 * 1024
-TEXT_LIMITS = dict(title=80, label=160, name=80, description=160, machine_title=40, tag=16)
+TEXT_LIMITS = dict(title=80, label=160, name=80, description=160, machine_title=40, tag=16, help_step=300)
+# The most steps an unlock's optional help lists (builder/site-bundle.mjs HELP_STEPS).
+HELP_STEPS = 8
 SALT_BYTES = 32
 IV_BYTES = 12
 # The most machines a listing holds (builder/core.mjs readBundle).
@@ -69,6 +72,26 @@ def text(value, limit, what, empty=False):
             f'The bundle {what} must be 1 to {limit} printable characters' if not empty else
             f'The bundle {what} must be at most {limit} printable characters')
     return value
+
+
+def help_steps(value):
+    """An unlock's optional help, as builder/site-bundle.mjs validHelp() takes it (tests/fixtures/site_bundle_help.json):
+    1 to 8 steps saying how to get the unlock file, each plain listing text the builder shows as text, never markup."""
+    require(isinstance(value, list) and 0 < len(value) <= HELP_STEPS,
+            f'The unlock help must be 1 to {HELP_STEPS} steps')
+    for step in value:
+        text(step, TEXT_LIMITS['help_step'], 'unlock help step')
+    return value
+
+
+def valid_unlock(unlock):
+    """A listing's unlock as builder/site-bundle.mjs readBundle takes it, without raising."""
+    try:
+        return (isinstance(unlock, dict) and set(unlock) - {'help'} == {'kind', 'label', 'salt'} and
+                unlock['kind'] == UNLOCK_KIND and bool(text(unlock['label'], TEXT_LIMITS['label'], 'label')) and
+                isinstance(unlock['salt'], str) and ('help' not in unlock or bool(help_steps(unlock['help']))))
+    except ValueError:
+        return False
 
 
 # AES-256 (FIPS 197), encryption only: GCM uses the block cipher forwards both ways.
@@ -430,10 +453,11 @@ def carve(site, combined):
     return payload
 
 
-def header(site, title, machines, label, salt, tag=None):
-    """The public listing, which the cipher authenticates. A tag, when given, is part of it."""
+def header(site, title, machines, label, salt, tag=None, help=None):
+    """The public listing, which the cipher authenticates. A tag and the unlock's help, when given, are part of it."""
     return dict(format=FORMAT, site=site_identity(site), title=title, machines=machines,
-                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii')), cipher=CIPHER,
+                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii'),
+                            **({} if help is None else dict(help=list(help)))), cipher=CIPHER,
                 **({} if tag is None else dict(tag=tag)))
 
 
@@ -443,9 +467,10 @@ def bundle_tag(entry, listing):
     return entry.get('tag') or listing.get('tag') or listing['title']
 
 
-def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None):
+def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None, help=None):
     """A bundle (its JSON bytes) of what `combined` adds to the site kit `site`, sealed to the unlock file's bytes.
-    `tag` is the optional short tag its listing gives its machines. `salt` and `iv` are random unless given (tests)."""
+    `tag` is the optional short tag its listing gives its machines, `help` the optional steps the builder shows for
+    getting the unlock file. `salt` and `iv` are random unless given (tests)."""
     payload = carve(site, combined)
     machines = [listed(m) for m in payload['machines']]
     title = ', '.join(m['name'] for m in machines)[:TEXT_LIMITS['title']] if title is None else title
@@ -453,9 +478,11 @@ def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None
     text(label, TEXT_LIMITS['label'], 'label')
     if tag is not None:
         text(tag, TEXT_LIMITS['tag'], 'tag')
+    if help is not None:
+        help_steps(help)
     salt = os.urandom(SALT_BYTES) if salt is None else salt
     iv = os.urandom(IV_BYTES) if iv is None else iv
-    public = header(site, title, machines, label, salt, tag)
+    public = header(site, title, machines, label, salt, tag, help)
     sealed = gcm_seal(key(unlock, salt), iv, canonical(payload), canonical(public))
     data = json.dumps(dict(public, iv=base64.b64encode(iv).decode('ascii'), payload=base64.b64encode(sealed).decode('ascii')),
                       separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -469,7 +496,7 @@ def unseal(data, unlock):
     require(isinstance(document, dict) and
             set(document) - {'tag'} == {'format', 'site', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'} and
             document['format'] == FORMAT and document['cipher'] == CIPHER and
-            isinstance(document['unlock'], dict) and document['unlock'].get('kind') == UNLOCK_KIND, 'Unsupported site bundle')
+            valid_unlock(document['unlock']), 'Unsupported site bundle')
     public = {k: v for k, v in document.items() if k not in ('iv', 'payload')}
     salt = base64.b64decode(document['unlock']['salt'], validate=True)
     plain = gcm_open(key(unlock, salt), base64.b64decode(document['iv'], validate=True),
@@ -574,6 +601,10 @@ def main(argv=None):
     sealing.add_argument('--title', help="the bundle's title (default: its machines' names)")
     sealing.add_argument('--tag', help=f"a short tag (at most {TEXT_LIMITS['tag']} characters) the builder shows on its "
                                        "machines' cards (default: the title)")
+    sealing.add_argument('--help-step', action='append', dest='help_steps', metavar='STEP',
+                         help=f"one step of how to get the unlock file, which the builder shows beside it (repeat, in "
+                              f"order: at most {HELP_STEPS} of {TEXT_LIMITS['help_step']} characters; https:// URLs become "
+                              f"links)")
     sealing.add_argument('--salt', help="an earlier bundle's unlock salt, so browsers that unlocked it open this one too")
     sealing.add_argument('--name', required=True, help='the file name it is published under: bundles/<name>.json')
     sealing.add_argument('--out', required=True, type=Path, help='the folder to write <name>.json into')
@@ -595,7 +626,7 @@ def main(argv=None):
         require(args.name.replace('-', '').replace('_', '').isalnum() and len(args.name) <= 64, 'Invalid bundle name')
         site, combined = load(args.site), load(args.combined)
         data = seal(site, combined, read_unlock(args.unlock), args.label, args.title,
-                    None if args.salt is None else read_salt(args.salt), tag=args.tag)
+                    None if args.salt is None else read_salt(args.salt), tag=args.tag, help=args.help_steps)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / (args.name + '.json')).write_bytes(data)
         entry = catalog_entry(data, f'bundles/{args.name}.json', site['version'])

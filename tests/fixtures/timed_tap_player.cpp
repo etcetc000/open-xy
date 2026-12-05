@@ -21,4 +21,15 @@ void step(State& s) {
     if (s.elapsed == s.release_at) { ++s.off; s.run = 0; }
 }
 void reset(State& s) { s = {}; }
+#if OPXY_PLAYER_PROJECT_STATE
+u32 save(const State& s, opxy::u8* out, u32 capacity) {
+    if (capacity) out[0] = static_cast<opxy::u8>(s.elapsed);
+    return 1;
+}
+bool load(State& s, const opxy::u8* in, u32 size) {
+    if (size != 1) return false;
+    s.elapsed = in[0];
+    return true;
+}
+#endif
 }

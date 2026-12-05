@@ -1572,8 +1572,10 @@ means 0. Callbacks are functions in the machine's namespace.
 | `modelEdit` | 0 or 1; drum kits, SDK 1.25; not with `parameterEdit` | The same turns ask the kit for the key's next model and value, so one encoder can run through every model ([drum kits](#synthesis-drum-kits)) | `edit_model_parameter` |
 | `trackInstrument` | 0 or 1; note players, SDK 1.31 | `Controls.instrument`: the kind of instrument the player's track holds ([track instrument](#a-players-track-instrument-sdk-131)) | |
 | `controlUpdates` | 0 or 1; note players, SDK 1.38 | `update` reads a control change at the next sequencer tick, and the controls once after the player is built, with nothing held ([lifecycle](#a-players-lifecycle-sdk-138)) | `update` |
-| `lifecycle` | 0 or 1; note players, SDK 1.38 | All-notes-off also clears the chord records; switching back to the player from the player menu restores what its reset keeps; an optional `running` keeps it stepping ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
+| `lifecycle` | 0 or 1; note players, SDK 1.38 | All-notes-off also clears the chord records; building the player on its track again (from the player menu, or for a pattern) restores what its reset keeps; an optional `running` keeps it stepping ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
+| `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
+| `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -1812,7 +1814,58 @@ written at a reduced rate, or a looper or freeze, must declare `tailFrames`
 stops may declare `0` to idle sooner. Stock's delay, reverb and chorus get the hold
 of a 512 KiB request read the same way: 4,160 blocks (6.0 s).
 
-### Effect pages and shift rows
+#### A player's project state (SDK 1.41)
+
+A player declaring `"resources": {"lifecycle": 1, "projectState": 1}` (`"sdk":
+"1.41"` or later; `projectState` needs `lifecycle`) keeps its own bytes with the
+project. It defines two more functions beside `press` and `release`:
+
+```cpp
+// Writes at most `capacity` bytes and answers how many; 0 saves nothing.
+// An answer above `capacity` says the state does not fit: write nothing then.
+u32 save(const State& state, u8* out, u32 capacity);
+// The bytes save gave, on a zeroed State; false leaves State zeroed.
+bool load(State& state, const u8* in, u32 size);
+```
+
+- **Saving.** Whenever stock saves the project, the SDK calls `save` for the
+  player on each instrument track (0..7) that declares the option, on a copy
+  of its `State` taken just before. `capacity` is
+  `opxy::player::project_state_bytes`, 1024. The bytes go into the project's
+  [companion](projects.md#open-xyplayers). A track whose `save` answers 0, or
+  more than the capacity, is saved without state: its bytes are never cut
+  short. Only the player on the track is saved, not the copies `lifecycle` keeps
+  for other players.
+- **Loading.** When a project whose companion matches it becomes active, the
+  first build of each track's player (the SDK rebuilds every SDK player for the
+  new project, [lifecycle](#a-players-lifecycle-sdk-138)) calls `load` with the
+  bytes that track saved, if the player there has the saved player's ID. A
+  project saved without them (before the player declared the option, by stock,
+  or with a companion that no longer matches) opens with a zeroed `State`, as
+  every player did before.
+- **Format.** The bytes are the player's own: put a version byte first if the
+  layout may change, and have `load` refuse what it cannot read. Keep only what
+  must survive (a sequence, a drawing, settings), packed, within 1024 bytes;
+  `State` itself may be larger.
+- **Threads.** `save` runs where stock saves, on the GUI, while the player keeps
+  running on the sequencer, on a copy of `State` that no change overlapped:
+  every SDK entry that may change a declaring player's `State` (press, release,
+  a step, a drain, reset, all-notes-off), and every build on the track, runs
+  inside an odd count, and the copy is kept only when the count was even before
+  it and the same after, with the same player still on the track. When no such
+  copy comes in eight tries (the save began inside a change the GUI then holds
+  up) or another player took the track, the track keeps the bytes last saved or
+  loaded for that player there, or is left out when there are none; never a
+  half-changed copy. `load` runs on the sequencer, in the build.
+
+The SDK links the `player_project` service only with a declaring player
+([firmware](abi-1.2.1.md#players-project-state)); every other player, and
+every build without one, keeps its code as without the option. The companion
+takes at most about 11.4 KiB for eight such tracks; the service keeps about
+11 KiB of RAM (the loaded bytes of eight tracks, one `State` copy and one
+output buffer).
+
+## Effect pages and shift rows
 
 An effect with five to eight controls may declare `"press": "page"` (SDK 1.7),
 as a synth does: a press of any encoder on its send page switches all four
@@ -1917,6 +1970,14 @@ Instead, an effect may fix its Dry with `dryLevel` in `machine.json` (SDK 1.7),
 a number from 0 to 1. An effect that mixes its own dry, as a box of effects
 inline does, declares 0: at full send a track then goes wholly through it.
 
+When a send's effect changes, stock fades the old effect's return out over 4
+blocks, builds the new one and fades it in over 5. A declared Dry, control or
+fixed, follows that fade: the adapter answers `1 - g*(1-d)` with `g` the send's
+fade gain for the block, so the source dry rises as the return falls and falls
+as it rises, and a change to or from any other effect leaves no gap or step in
+the track's sound. At full gain the answer is `d` itself. An effect without a
+declared Dry answers unity throughout, as before.
+
 ### Bus shift
 
 An effect written for audio near Q31 full scale, while the send bus it runs on
@@ -1989,7 +2050,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.39 and builds 1.0 to 1.39 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.42 and builds 1.0 to 1.42 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2165,7 +2226,7 @@ SDK 1.8 adds `"kind": "player"`. A player transforms live and sequenced notes
 before the track's instrument receives them. Its `machine.json` declares no
 identity or base; the layout assigns an unused player type and its own page.
 Use four parameters (or five to eight, below), `"resources": {}` (or the
-[track instrument](#a-players-track-instrument-sdk-131) and the [lifecycle options](#a-players-lifecycle-sdk-138)), `player.cpp`
+[track instrument](#a-players-track-instrument-sdk-131), the [lifecycle options](#a-players-lifecycle-sdk-138) and the [Shift buttons](#a-players-shift-buttons-sdk-139)), `player.cpp`
 and `panel.svg.fragment` (or, drawing its [own page](#a-players-own-drawn-page-sdk-126),
 a display in `resources`, `display.h` and `display.cpp`).
 A parameter an encoder doesn't need may be left empty, declared `"absent": true`
@@ -2366,8 +2427,12 @@ frame. That takes 93 instructions more than before 1.16 on the usual path
 two loops of exactly eight words and four bytes, and the tempo a fixed
 decoding, so the cost does not vary with the player. At roughly one cycle per
 instruction that is about 100 cycles a call, 0.02 % of the 580,352-cycle
-audio block, plus up to three cache-line fills when the 68-byte input area is
-not in cache. Counted from the compiler's listing, not timed on a device.
+audio block, plus up to three cache-line fills when the 72-byte input area (68 bytes before SDK 1.39) is
+not in cache. A player declaring [`shiftButtons`](#a-players-shift-buttons-sdk-139)
+(SDK 1.39) pays about 50 instructions more a call: one more call, the 112 bytes
+copied once more (28 words) into its 116- or 120-byte `Controls`, and four bytes
+appended; the same for every such player, and nothing for any other. Counted from the
+compiler's listing, not timed on a device.
 
 Shift values and counters live beside `State` in the player object: they
 start at the row's defaults and zero when the player is built (chosen, or a
@@ -2375,9 +2440,11 @@ project loads) and are **not saved with the project**, unlike the controls
 (a one-page player can keep its row with the pattern: [`saveShift`](#a-players-lifecycle-sdk-138)).
 Not verified on a device: that stock's Maestro controller reaches the SDK's
 turn hook while Shift is held (if it does not, Shift turns do nothing), and
-that stock delivers keyboard notes to the player while Shift is held. Key
-events other than notes (the -/+ keys, Shift + key) and Shift + encoder clicks
-are not available to players; they need a new hook.
+that stock delivers keyboard notes to the player while Shift is held. Shift +
+encoder clicks and key events other than notes are not available to players,
+except Shift + minus and Shift + plus, which a player can take
+([Shift buttons](#a-players-shift-buttons-sdk-139)); the -/+ keys alone stay
+stock's octave change, which `lowest_key` follows.
 
 ### A player's track instrument (SDK 1.31)
 
@@ -2429,13 +2496,15 @@ with nothing sounding only at the next key. Stock asks every track's player
 once per sequencer tick whether it holds one, playing or stopped. With
 `controlUpdates`, while stock will not step the player (no chord record held,
 and with `lifecycle` not running), the SDK drains `update` before answering
-whenever the controls it reads (`value`, `shift_value`, `shift_turns` and
-`clicks`) differ from those the last drain read, and once after the player is
+whenever the controls it reads (`value`, `shift_value`, `shift_turns`,
+`clicks` and, with [Shift buttons](#a-players-shift-buttons-sdk-139),
+`shift_presses`) differ from those the last drain read, and once after the player is
 built, before any turn. With no record held an update can release nothing, so
 such a drain only reads; a player stock steps keeps draining right before each
 step, as without the option. No step is added and no tone moves: stock's clock,
 and when every tone sounds and ends, are as without the option. Drains run on
-the sequencer role, as every other drain does, never on the GUI. `update` may be called with no root held;
+stock's sequencer thread, as every other drain does; on the OP-XY that thread
+runs on the GUI processor. `update` may be called with no root held;
 an update naming a root that is not held changes nothing, as before. A control
 that changes and changes back before the next tick is not seen, and one that
 does not move (a turn at the end of its range) is not a change.
@@ -2446,13 +2515,27 @@ does not move (a turn at the end of its range) is not a change.
   forgotten every root then, so a record whose key is already up could never
   be updated or released: its tones would hold, and its record slot be lost.
 - Reset and all-notes-off keep a copy of `State`, and of the shift row and click
-  counts beside it, as they left them. Choosing the player again from the
-  track's player menu, after switching to another player, restores that copy,
-  so it keeps what its `reset` keeps (its settings, a sequence, a drawing).
-  The copy lasts until the device restarts; a project or pattern load starts
-  from a zeroed `State` as before and forgets the track's copies. Stock still
-  sets the four parameters (and with `saveShift` the shift row) to their
-  defaults when a player is chosen.
+  counts beside it, as they left them, one per track and player. Whenever the
+  player is built on that track again, the SDK restores that copy, so it keeps what its
+  `reset` keeps (its settings, a sequence, a drawing): choosing it from the
+  track's player menu after another player, or switching to a pattern whose
+  track has it after one with another player. A pattern switch that keeps the
+  same player on the track builds nothing, and `State` stays as reset left it.
+  So a track's copy is shared by its patterns. The copies are not saved with
+  the project (a player declaring [`projectState`](#a-players-project-state-sdk-141)
+  saves its own bytes) and last until another project becomes active or the device
+  restarts; before the first copy a player starts from a zeroed `State`.
+- Choosing the player again from the menu also brings back its four
+  parameters (and with `saveShift` the shift row) as they were when the menu
+  switched it away, in place of the defaults stock stores; the first time it is
+  chosen on a track, or after it left only through a pattern switch (whose
+  pattern keeps its words), it gets the defaults as before.
+- When another project becomes active (loaded, the workspace at startup
+  included; a new project too, as read from stock's code), every SDK player
+  is built again from a zeroed `State` for it and every copy is forgotten, so nothing carries from one project into another. Without
+  `lifecycle` in the build, a player keeps its `State` through a project load
+  when the new project has the same player on the track, as stock keeps the
+  object.
 - An optional `bool running(const State&)` keeps the player stepping without
   a chord record, for an engine that moves on its own (physics, a free-running
   clock): `update` runs before every step, as with a held chord. It is not
@@ -2466,7 +2549,7 @@ does not move (a turn at the end of its range) is not a change.
   player.
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
-  From SDK 1.39, a lifecycle player can define `void step(State&)`. It runs
+  From SDK 1.42, a lifecycle player can define `void step(State&)`. It runs
   once per sequencer step, before control updates and stock playback. Use
   `running` to keep that clock active until the last delayed event has finished.
   A key press, release or control-only update does not advance this callback.
@@ -2490,3 +2573,54 @@ stock asks every player once per tick while the transport is stopped is read
 from stock's code (the per-track player clock `8d57e9fc`, called for all
 sixteen tracks from the sequencer's tick); with stock's flag at `86bd0094`
 set it skips the steps, but not the question, while the transport is stopped.
+
+### A player's Shift buttons (SDK 1.39)
+
+A player declaring `"resources": {"shiftButtons": ["minus", "plus"]}` (either
+or both, each once; `"sdk": "1.39"` or later) takes those buttons pressed while
+Shift is held on its own page: each such press adds one to
+`Controls.shift_presses[b]` (a wrapping byte count; `b` is
+`opxy::player::minus_button` or `plus_button`), and stock receives neither the
+press nor its repeats nor its release, so it does nothing of its own with them.
+Keep the last counts in `State` to see new ones, as for `clicks`:
+
+```cpp
+const u8 minus = controls.shift_presses[opxy::player::minus_button];
+if (minus != state.last_minus) { /* act once per press */ state.last_minus = minus; }
+```
+
+A press counts only while all of these hold when it arrives: Shift is held,
+stock takes key input, no menu or overlay is open over the player page, the last
+GUI frame showed the player page (the page a
+player's own page replaces), and the selected track's player is this one and
+declares that button. Any other press is stock's, as is a press of a button
+the player does not declare: the -/+ keys alone keep changing the track's
+octave (`lowest_key` follows it), and Shift + a button stays stock's on every
+other page and track. A press stock received keeps its repeats and release with
+stock even if Shift is pressed meanwhile; a taken press keeps its release from
+stock even if Shift or the page changes before it is let go. Other players see
+nothing of another track's presses.
+
+The counts live beside `State`, start at zero when the player is built (chosen,
+or a project loads), are not saved, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
+are kept and restored with it. They arrive like the other controls: at the
+next `press`, `release` or step, or, with
+[`controlUpdates`](#a-players-lifecycle-sdk-138), at the next sequencer tick
+with nothing held; a player that should act at once on a press with nothing
+sounding declares both.
+
+`shift_presses` follows `clicks`, or `instrument` where the player declares
+[`trackInstrument`](#a-players-track-instrument-sdk-131) (offset 112 or 116;
+`Controls` is then 116 or 120 bytes). It exists only for a player declaring
+`shiftButtons`: the SDK compiles that player's own code (and its preview and
+page check) with it, and links the `player_buttons` service
+([firmware](abi-1.2.1.md#players-shift-buttons)). Every other player keeps its
+`Controls` and its code exactly as without the declaration; a build without a
+declaring player links nothing of it. The service enters at stock's queued key
+dispatch, before the extensions' key router, which then sees every event the
+service does not take, as before.
+
+Not verified on a device: none of it has run on an OP-XY. What stock itself does
+with Shift + minus or plus on the player page is not known from its code (its
+top controller's shifted key handler, then a global one); a declaring player
+gives that up on its own page.

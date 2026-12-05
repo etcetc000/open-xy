@@ -29,7 +29,13 @@ const void* stock_address(u32 address) {
     require(address==kMaestroRelease); return reinterpret_cast<const void*>(&release_stock);
 }
 namespace opxy { namespace platform {
-void* player_state(void* object) { return static_cast<char*>(object)+0x800; }
+void* player_state(void* object) {
+#if defined(TEST_TIMED_TAP) && OPXY_PLAYER_PROJECT_STATE
+    // Project saves may only copy a settled State, including during a timed step.
+    require(player_life(object)->writing & 1);
+#endif
+    return static_cast<char*>(object)+0x800;
+}
 player::Controls player_controls(void*) { return controls; }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
@@ -63,6 +69,9 @@ int main() {
         controls.value[0]=t;
         if(t==8) release(slot,60);
         step(slot);
+#if OPXY_PLAYER_PROJECT_STATE
+        require(!(life->writing & 1));
+#endif
 #if OPXY_PLAYER_TIMED_STEP
         require(s.elapsed==t && s.attack==(t>=60) && s.off==(t>=67));
 #else
@@ -86,8 +95,9 @@ int main() {
     controls.shift_turns[3]=-2; require(active(slot)==0 && s.updates==4);
     controls.shift_value[3]=7; require(active(slot)==0 && s.updates==5);
     require(active(slot)==0 && s.updates==5 && steps==0);
-    // Never from the GUI: the next sequencer ask reads it.
-    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==5);
+    // The device's clock asks on the GUI processor (its sequencer thread runs there): the
+    // ask drains whatever the role flag says.
+    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==6);
     fake_gui=false; require(active(slot)==0 && s.updates==6);
     // While stock steps the player (a record held) the ask never drains: an update then could
     // release tones off the step. step_player drains right before the step, as without the option.
