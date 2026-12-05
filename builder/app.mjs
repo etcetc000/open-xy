@@ -900,6 +900,26 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     acceptUnlockDrop(zone, bundle);
     return zone;
   }
+  // How to get a bundle's unlock file, when its listing says (unlock.help): folded steps beside its drop target, as
+  // text, with only its https:// URLs as links.
+  function unlockHelp(bundle) {
+    const help = bundle.listing.unlock.help;
+    if (!help) return [];
+    const details = node('details', undefined, 'unlock-help');
+    const steps = node('ol');
+    steps.append(...help.map(step => {
+      const item = node('li');
+      item.append(...Bundles.helpParts(step).map(({text, url}) => {
+        if (!url) return text;
+        const link = node('a', text);
+        link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        return link;
+      }));
+      return item;
+    }));
+    details.append(node('summary', 'How do I get this?'), steps);
+    return [details];
+  }
   // What the last unlock of a bundle said, beside each of its drop targets as well as above the gallery.
   function sayUnlock(bundle, text) {
     $('bundle-result').textContent = text;
@@ -929,7 +949,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (inspectorUnlocks && inspectorUnlocks.length === shown.length && shown.every((b, i) => inspectorUnlocks[i] === b)) return;
     inspectorUnlocks = shown;
     panelStatus = [];
-    $('inspector-unlock').replaceChildren(...shown.map(b => unlockZone(b, 'panel', panelStatus)));
+    $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
     $('inspector-unlock').hidden = !shown.length;
   }
   // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
@@ -968,7 +988,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     // A folded locked bundle still takes its file, dropped on its heading.
     if (closed.length) acceptUnlockDrop(section, bundle);
     if (!open) return section;
-    if (closed.length) section.append(unlockZone(bundle, 'banner'));
+    if (closed.length) section.append(unlockZone(bundle, 'banner'), ...unlockHelp(bundle));
     const grid = node('div', undefined, 'machine-grid');
     grid.append(...rows.map(({m, index}) => machineCard(m, index)), ...closed.map(lockedCard));
     section.append(grid);

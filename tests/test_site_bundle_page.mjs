@@ -16,10 +16,10 @@ const SITE = 'a'.repeat(64);
 let focused = null;
 
 // A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
-async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, plain}) {
+async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), site = SITE, tag, help, plain}) {
   const listing = {format: Bundles.BUNDLE_FORMAT, site, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
-    unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt)}};
+    unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), ...(help === undefined ? {} : {help})}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
   const read = {salt};
@@ -68,7 +68,8 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
     if (!b.missing) files.set(b.url, b);
   }
   const globals = {
-    document: {getElementById: $, addEventListener() {}, createElement: () => new Element(), baseURI: 'https://site.test/',
+    document: {getElementById: $, addEventListener() {}, createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()}),
+      baseURI: 'https://site.test/',
       querySelectorAll: selector => ({'[data-page]': pages, '.steps button': steps, '[data-step]': steps}[selector] ?? []),
       querySelector: selector => {
         const step = /data-step="(\d)"/.exec(selector);
@@ -469,4 +470,63 @@ test('a locked card and the side panel take the unlock file too, chosen or dropp
   assert.deepEqual(page.locked(), []);
   assert.equal(page.$('inspector-unlock').hidden, true);
   assert.deepEqual(panel(), []);
+});
+
+test('a locked bundle with help shows its steps, folded, beside its banner and the side panel target', async t => {
+  const help = ['Sign in at https://example.com/account. Then https://example.com/files).',
+    'Download your license file from your account page.', '<b>Not</b> markup: <a href="http://x.test">x</a> & http://example.com'];
+  const page = await bundlePage(t, {bundles: [{...A(), help}, B()]});
+  await page.tick(() => page.locked().length === 3);
+  const helpOf = element => page.ofClass(element, 'unlock-help');
+  // Beside A's banner, once; none for B, whose listing has no help.
+  const [banner] = helpOf(page.section('Bundle A'));
+  assert.equal(helpOf(page.section('Bundle A')).length, 1);
+  assert.deepEqual(helpOf(page.section('Bundle B')), []);
+  const shown = details => {
+    assert.equal(details.tagName, 'DETAILS');
+    assert.equal(details.open, undefined);
+    const [summary, list] = details.children;
+    assert.equal(summary.tagName, 'SUMMARY');
+    assert.equal(summary.textContent, 'How do I get this?');
+    assert.equal(list.tagName, 'OL');
+    return list.children.map(item => {
+      assert.equal(item.tagName, 'LI');
+      return item.children.map(part => {
+        if (typeof part === 'string') return part;
+        assert.equal(part.innerHTML, undefined);
+        assert.equal(part.tagName, 'A');
+        assert.deepEqual([part.target, part.rel], ['_blank', 'noopener noreferrer']);
+        assert.equal(part.href, part.textContent);
+        return {link: part.href};
+      });
+    });
+  };
+  const steps = [
+    ['Sign in at ', {link: 'https://example.com/account'}, '. Then ', {link: 'https://example.com/files'}, ').'],
+    ['Download your license file from your account page.'],
+    // Markup and anything but https:// stay text.
+    ['<b>Not</b> markup: <a href="http://x.test">x</a> & http://example.com']];
+  assert.deepEqual(shown(banner), steps);
+  // In the side panel, under its unlock target, for A's machine; not for B's.
+  page.ofClass(page.card('wisp'), 'card-open')[0].onclick();
+  const panel = page.$('inspector-unlock').children;
+  assert.deepEqual(panel.map(e => e.className), ['unlock-zone unlock-panel', 'unlock-help']);
+  assert.deepEqual(shown(panel[1]), steps);
+  page.ofClass(page.card('moss'), 'card-open')[0].onclick();
+  assert.deepEqual(helpOf(page.$('inspector-unlock')), []);
+  // Unlocked, its help goes with its banner.
+  await page.unlock('Bundle A', A().file);
+  assert.deepEqual(helpOf(page.section('Bundle A')), []);
+});
+
+test('help steps split into text and https links only', () => {
+  assert.deepEqual(Bundles.helpParts('No links here.'), [{text: 'No links here.'}]);
+  assert.deepEqual(Bundles.helpParts('https://example.com/a?b=c#d'), [{text: 'https://example.com/a?b=c#d', url: 'https://example.com/a?b=c#d'}]);
+  assert.deepEqual(Bundles.helpParts('See (https://example.com/x/).'),
+    [{text: 'See ('}, {text: 'https://example.com/x/', url: 'https://example.com/x/'}, {text: ').'}]);
+  for (const step of ['javascript:alert(1)', 'http://example.com', 'https:// spaced', 'HTTPS://EXAMPLE.COM', 'ftp://example.com'])
+    assert.deepEqual(Bundles.helpParts(step), [{text: step}], step);
+  assert.equal(Bundles.validHelp(['ok']), true);
+  for (const help of [[], [''], ['x'.repeat(301)], Array(9).fill('x'), [7], 'text', null, ['a' + String.fromCharCode(10) + 'b']])
+    assert.equal(Bundles.validHelp(help), false, JSON.stringify(help));
 });
