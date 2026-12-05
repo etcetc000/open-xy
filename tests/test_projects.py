@@ -178,19 +178,52 @@ class PlayerProjectState(unittest.TestCase):
         # The canonical form: sorted keys, two-space indentation, a final newline.
         self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
 
-    def test_a_player_inside_a_change_of_its_state_is_saved_without_it(self):
-        # Track 0's writing count stays odd (the sequencer inside a change the GUI waits on in
-        # vain): its state is left out, never copied half-changed; gamma's is kept.
-        self.assertEqual(subprocess.run([str(self.binary), 'save', str(self.song), 'busy'], timeout=30).returncode, 0)
+    def run_fixture(self, *args):
+        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def test_a_player_inside_a_change_of_its_state_keeps_the_bytes_last_saved(self):
+        # Track 0's writing count stays odd through the second save (the sequencer inside a
+        # change the GUI waits on in vain) after its State changed: the first save's bytes
+        # stay, never a half-changed copy; gamma's are saved again.
+        self.run_fixture('save', str(self.song), 'busy')
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
+                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        # With nothing saved before, the track is left out.
+        self.run_fixture('save', str(self.song), 'busy-first')
         parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
         self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {5: ('gamma', player_bytes(5, 1024))})
 
-    def test_a_copy_kept_while_the_sequencer_changes_the_state_is_never_torn(self):
-        # A thread changes State as the adapter does (inside an odd count, every byte one
-        # value) while the save's copy runs 200000 times: every copy kept is uniform.
-        result = subprocess.run([str(self.binary), 'torn'], capture_output=True, text=True, timeout=120)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout.split()[0], 'kept:1')
+    def test_the_copy_is_whole_whatever_the_sequencer_does_in_its_middle(self):
+        # One core, as on the device: the sequencer runs whole at a chosen point of the copy.
+        # A copy kept is one whole State, the latest; a rebuild (even one whose factory writes
+        # the count back) is seen, and another player on the track refuses the copy.
+        self.assertEqual(self.run_fixture('copies'), [
+            'still:kept:7',
+            'change0:kept:8', 'change1:kept:8', 'change2:kept:8', 'change3:kept:8',
+            'changing:refused',
+            'odd:refused',
+            'rebuild:kept:8', 'rebuild0:kept:8', 'rebuilt:kept:8',
+            'swap:refused', 'swapped:refused',
+        ])
+
+    def test_size_covers_the_longest_section(self):
+        # Eight tracks, the longest ID, the full size: size() is exactly what is written.
+        out = Path(self.temp.name) / 'section.txt'
+        line, = self.run_fixture('full', str(out))
+        written, size = (int(part.split(':')[1]) for part in line.split())
+        self.assertEqual(written, out.stat().st_size)
+        self.assertLessEqual(written, size)
+        self.assertEqual(size, 77 + 8 * 1455)
+        self.assertEqual(written, size)
+
+    def test_a_refused_load_does_not_reach_the_next_project_in_its_buffer(self):
+        # Stock refused the load after reading it, and the buffer holds another project when
+        # it is published: nothing is restored.
+        self.save()
+        self.assertEqual(self.load('moved'), self.NONE)
 
     def test_a_load_gives_the_saved_bytes_to_each_tracks_next_build_once(self):
         self.save()
@@ -229,6 +262,25 @@ class PlayerProjectState(unittest.TestCase):
         document['sections']['open-xy.players']['version'] = 2  # a newer version: nothing
         self.rewrite(document)
         self.assertEqual(self.load(), self.NONE)
+
+    def test_the_reader_takes_what_the_firmware_takes(self):
+        # Data after '=' padding is refused by both; a section without a version gives nothing.
+        document = self.save()
+        tracks = document['sections']['open-xy.players']['tracks']
+        tracks['0'] = {'player': 'alpha', 'state': 'AA==AAAA'}
+        tracks['1'] = {'player': 'alpha', 'state': 'AAA='}
+        self.rewrite(document)
+        self.assertEqual(self.load()[:2], ['0:none', '1:alpha:2:0'])
+        states = projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()), self.song.read_bytes())
+        self.assertNotIn(0, states)
+        self.assertEqual(states[1], ('alpha', bytes(2)))
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        del document['sections']['open-xy.players']['version']
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
+        # parse() refuses such a section; given one anyway, the reader keeps nothing.
+        del parsed['sections']['open-xy.players']['version']
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {})
 
 
 class FirmwareWriter(unittest.TestCase):

@@ -1850,11 +1850,13 @@ bool load(State& state, const u8* in, u32 size);
 - **Threads.** `save` runs where stock saves, on the GUI, while the player keeps
   running on the sequencer, on a copy of `State` that no change overlapped:
   every SDK entry that may change a declaring player's `State` (press, release,
-  a step, a drain, reset, all-notes-off) runs inside an odd count, and the copy
-  is kept only when the count was even before it and the same after. A count
-  still odd or moving after eight tries (the save began inside a change the GUI
-  then holds up) saves that track without state for this save, never a
-  half-changed one. `load` runs on the sequencer, in the build.
+  a step, a drain, reset, all-notes-off), and every build on the track, runs
+  inside an odd count, and the copy is kept only when the count was even before
+  it and the same after, with the same player still on the track. When no such
+  copy comes in eight tries (the save began inside a change the GUI then holds
+  up) or another player took the track, the track keeps the bytes last saved or
+  loaded for that player there, or is left out when there are none; never a
+  half-changed copy. `load` runs on the sequencer, in the build.
 
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and

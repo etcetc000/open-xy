@@ -136,14 +136,36 @@ struct PlayerLife {
     i32 shift_turns[8];
     u8 clicks[4];
     u8 shift_presses[4];     // SDK 1.39, with shiftButtons
-    // SDK 1.41, projectState: odd while the player's own unit changes State (a press, a
-    // release, a step, a drain, a reset or all-notes-off), so the project save's copy on the
-    // GUI can tell it saw no change in the middle (player_project.cpp).
+    // SDK 1.41, projectState: odd while State changes, so the project save's copy on the
+    // GUI can tell it saw no change in the middle (player_project.cpp). The player's own
+    // unit adds 1 entering and 1 leaving a press, a release, a step, a drain, a reset or
+    // all-notes-off; a build (player_lifecycle.cpp) holds it odd from before stock's factory
+    // until both restores are done, and leaves it 2 past where it found it.
     u32 writing;
 };
 const u32 kPlayerLifeOffset = 0x1080;
 inline volatile PlayerLife* player_life(void* object) {
     return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
+}
+// A build on a track's slot (the slot an SDK player last had there, or null): makes the
+// count odd and answers the even value it continues from.
+inline u32 player_rebuild_begin(void* slot) {
+    if (!slot) return 0;
+    volatile u32* count = &player_life(slot)->writing;
+    const u32 base = (*count + 1) & ~1u;
+    *count = base + 1;
+    __asm__ volatile("" ::: "memory");
+    return base;
+}
+// After the build and its restores: 2 past the base on the slot begun, even if stock's
+// factory wrote over the word; an object at another address only turns even.
+inline void player_rebuild_end(void* slot, u32 base, void* object) {
+    __asm__ volatile("" ::: "memory");
+    if (slot) player_life(slot)->writing = base + 2;
+    if (object && object != slot) {
+        volatile u32* count = &player_life(object)->writing;
+        *count = (*count + 2) & ~1u;
+    }
 }
 // lifecycle: keeps a copy of State and input, as reset or all-notes-off left them,
 // for the track and the player's type. Building that type on the track again this boot,

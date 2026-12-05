@@ -165,6 +165,10 @@ def aux_kept(document, data):
     return result
 
 
+# Whole groups of four, '=' only to pad the last (project_companion.cpp Parser::base64).
+PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
+
+
 def player_states(document, data):
     """What each instrument track's note player kept with these project bytes, by track
     index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
@@ -172,7 +176,7 @@ def player_states(document, data):
     valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64; anything else is skipped,
     never cut short. A newer section version gives nothing."""
     section = document['sections'].get(PLAYERS)
-    if not describes(document, data) or not section or section['version'] != PLAYERS_VERSION:
+    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
         return {}
     tracks = section.get('tracks')
     result = {}
@@ -181,6 +185,8 @@ def player_states(document, data):
             continue
         player, state = entry.get('player'), entry.get('state')
         if not isinstance(player, str) or not MACHINE_ID.fullmatch(player) or not isinstance(state, str):
+            continue
+        if not PLAYER_STATE_BASE64.fullmatch(state):  # padding only at the very end
             continue
         try:
             kept = base64.b64decode(state, validate=True)

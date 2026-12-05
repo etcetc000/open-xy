@@ -82,7 +82,8 @@ struct Plan {
 // saved without it (never cut short). After the project loads, the player built on that
 // track gets them through load, on a zeroed State; false leaves State zeroed. save
 // runs on a copy of State that no change of it overlapped; a track whose player
-// stays inside a change throughout the save is saved without state, never half-changed.
+// stays inside a change throughout the save keeps the bytes it last saved or loaded
+// (or none), never half-changed ones.
 const unsigned project_state_bytes = 1024;
 enum UpdateMode { Replace, Add };
 struct Update {

@@ -123,16 +123,20 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
         menu_to[track] = flag && keepable(track, type) ? static_cast<opxy::u8>(type + 1) : 0;
         leaving[track] = 0;
     }
+    // State changes from here until both restores are done: the project save's copy
+    // (player_project.cpp) must see the count move (players.hpp player_rebuild_begin).
+    void* slot = track < kPlayerSlots ? slot_of[track] : nullptr;
+    const u32 base = player_rebuild_begin(slot);
     void* object = sdk_player_build(track, type, flag);
     if (object == reinterpret_cast<void*>(kContinue) || !object) {
         sdk_project_players_restore(track, type, nullptr);  // a stock player: the track's saved bytes go
+        player_rebuild_end(slot, base, nullptr);
         return object;
     }
     if (track < kPlayerSlots) slot_of[track] = object;
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
-    life->writing = 0;
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
@@ -141,6 +145,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     // The first build on the track since its project was published: the bytes the
     // project saved for this player, if any (player_project.cpp).
     sdk_project_players_restore(track, type, object);
+    player_rebuild_end(slot, base, object);
     return object;
 }
 
@@ -169,6 +174,10 @@ void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
 // track's player is built from zero for this project at the track update's next call.
 u32 sdk_life_project() {
     sdk_machine_tables();
+    // What was loaded for this project waits for each track's next build before any
+    // player is removed, so no build the removal leads to can miss it.
+    const u32 project = stock<u32()>(kActiveProject)();
+    sdk_project_players_publish(project);
     for (u32 track = 0; track < kPlayerSlots; ++track) {
         for (u32 i = 0; i < sdk_player_count; ++i) {
             const Player* p = sdk_players[i].player();
@@ -177,8 +186,6 @@ u32 sdk_life_project() {
         kept[track] = kept_words[track] = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
-    const u32 project = stock<u32()>(kActiveProject)();
-    sdk_project_players_publish(project);
     return project;
 }
 

@@ -2767,32 +2767,47 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 `State`; every other player's `Player` leaves it null.
 
 - **Save.** The companion writer (`project_companion.cpp`, after stock's save
-  `8d599074`) asks the service's size first: 96 bytes plus 1447 per instrument
+  `8d599074`) asks the service's size first: 77 bytes plus 1455 per instrument
   track whose live player (its method table is a declaring player's, as
-  `players.cpp` finds it) declares the option,
-  the most each entry may take. `open-xy.locks` is sized in the room left, and
+  `players.cpp` finds it) declares the option, exactly what the section takes
+  when every entry has a 15-character ID and 1024 bytes (11,717 bytes for eight
+  tracks). `open-xy.locks` is sized in the room left, and
   `open-xy.control` leaves room for both. After `open-xy.master-filter` the
   service writes the section itself: for each such track it copies `State`
   (2048 bytes) into its own buffer, calls the player's `save` with a 1024-byte
   buffer, and lists the track only for an answer of 1 to 1024. The copy is kept
   only when the lifecycle words' writing count (`+0x10f0`) was even before it and
-  unchanged after: the declaring adapter (compiled with
+  unchanged after, and the same player is still on the track (its method table
+  in the track's object) after it. The declaring adapter (compiled with
   `OPXY_PLAYER_PROJECT_STATE`) adds one on entering and one on leaving each
   method that may change `State` (press, release, reset, all-notes-off, `+0x2c`
-  and the step), all on the sequencer, and the build sets it to 0. After eight
-  tries without such a copy the track is saved without state.
+  and the step), all on the sequencer. The lifecycle build entry makes the count
+  of the slot an SDK player last had on the track odd before stock's factory and
+  sets it 2 past its even value after the kept copy and the project's bytes are
+  restored, even if the factory wrote over it; it never goes back. After eight
+  tries without such a copy, or at once when another player is on the track,
+  the track keeps the bytes last saved or loaded for that player type there
+  this project (an answer of 0 or one too large forgets them), or is left out
+  when there are none.
 - **Load.** The reader (inside stock's deserialize `8d599b10`) hands each
   entry of a version 1 section to the service, which stages it whole (track,
   ID, bytes) or not at all. Only when the companion's binding matches the
-  project does the service note the project buffer they were loaded for.
+  project does the service note the project buffer they were loaded for, with a
+  hash of its instrument tracks' pattern counts and machine numbers as loaded.
 - **Publication.** `sdk_life_project` (the lifecycle service's entry at
-  `8d598aaa`), after removing every SDK player, passes the active project to
-  the service: entries loaded for it become pending, all others are dropped.
+  `8d598aaa`), before removing every SDK player, passes the active project to
+  the service: entries loaded for it (the same buffer, the same hash) become
+  pending, all others are dropped, the last saved bytes too. A load stock
+  refuses after deserialize (its validation `8d589024`) leaves the entries
+  staged; the next project stock places in that buffer without a load does not
+  match the hash. A later load starts by dropping them.
 - **Build.** The lifecycle service's build entry, after any kept copy, passes
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build
-  drops it too. A `load` answering false leaves `State` zeroed.
+  drops it too, as it does the last saved bytes of another type. A `load`
+  answering false leaves `State` zeroed; one answering true makes the bytes the
+  track's last saved ones.
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
   the 1024-byte output buffer: about 11.2 KiB of the service's own data.
 

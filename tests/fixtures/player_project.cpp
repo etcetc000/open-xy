@@ -6,19 +6,26 @@
 // player_project save <song.xy>: saves the project with alpha on tracks 0 (300 bytes), 1 (an
 //   answer of 2000: too large) and 3 (an answer of 0: nothing), beta on track 2, gamma on
 //   track 5 (exactly 1024 bytes).
-// player_project save <song.xy> busy: the same, with track 0's player inside a change of its
-//   State (its writing count odd) throughout: track 0 is saved without state.
-// player_project torn: a thread changes track 0's State as the sequencer does while the
-//   save's copy runs again and again; every copy it keeps is one whole State.
-// player_project load <song.xy> [other]: loads it, publishes it (or, with `other`, another
-//   project) and builds each track's player again as the track update does, printing what
-//   each build's load got: "<track>:<player>:<bytes>:<sum>" or "<track>:none".
+// player_project save <song.xy> busy: saves once, then again with track 0's State changed
+//   and its player inside a change (its writing count odd) throughout: track 0 keeps the
+//   bytes the first save wrote. With busy-first, only the second save: track 0 is left out.
+// player_project copies: the save's copy, one core as on the device: the sequencer runs a
+//   whole change, a rebuild or a player swap at a chosen point of the copy; prints
+//   "<case>:kept:<byte>" (a uniform copy of that byte) or "<case>:refused".
+// player_project full <file>: eight tracks of a player with the longest ID saving the full
+//   size; writes the section to <file> and prints "written:<n> size:<size()>".
+// player_project load <song.xy> [other|moved]: loads it, publishes it (or, with `other`,
+//   another project; with `moved`, the same buffer holding other patterns) and builds each
+//   track's player again as the track update does, printing what each build's load got:
+//   "<track>:<player>:<bytes>:<sum>" or "<track>:none".
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <thread>
 #include <project_companion.cpp>
 #include "project_master.hpp"
+// The sequencer's turn in the middle of the save's copy (player_project.cpp copy_state).
+void preempt(unsigned point);
+#define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
 #include <player_project.cpp>
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
@@ -64,7 +71,7 @@ u32 stock_deserialize(void*, const char*) { return 1; }
 
 // Each track's player: its method table, and its State, whose first word is the byte
 // count its save answers and whose bytes from 4 on are what it saves.
-const void* tables[3][16];
+const void* tables[4][16];
 const void* const* live[opxy::platform::kTracks];
 // Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as players.cpp lays it out.
 alignas(16) u8 slots[opxy::platform::kTracks][0x10000];
@@ -92,14 +99,17 @@ bool load_alpha(void* state, const u8* in, u32 size) { return load_named("alpha"
 bool load_gamma(void* state, const u8* in, u32 size) { return load_named("gamma", state, in, size); }
 const opxy::platform::PlayerSaved alpha_saved = {"alpha", save, load_alpha};
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save, load_gamma};
+const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
 const opxy::platform::Player alpha = {type_id(6), "Alpha", tables[0], nullptr, nullptr, {}, false, false, 0, nullptr, &alpha_saved};
 const opxy::platform::Player beta = {type_id(7), "Beta", tables[1], nullptr, nullptr, {}, false, false, 0, nullptr, nullptr};
 const opxy::platform::Player gamma_player = {type_id(8), "Gamma", tables[2], nullptr, nullptr, {}, false, false, 0, nullptr, &gamma_saved};
+const opxy::platform::Player delta = {type_id(9), "Delta", tables[3], nullptr, nullptr, {}, false, false, 0, nullptr, &delta_saved};
 const opxy::platform::Player* first() { return &alpha; }
 const opxy::platform::Player* second() { return &beta; }
 const opxy::platform::Player* third() { return &gamma_player; }
-const opxy::platform::PlayerEntry rows[3] = {{first}, {second}, {third}};
+const opxy::platform::Player* fourth() { return &delta; }
+const opxy::platform::PlayerEntry rows[4] = {{first}, {second}, {third}, {fourth}};
 
 void place(u32 track, const opxy::platform::Player& p, u32 want, u8 seed) {
     live[track] = p.vtable;
@@ -113,7 +123,7 @@ static const opxy::platform::CompanionMachine companion_rows[] = {{"karplus", ty
                                                                   {nullptr, nullptr, nullptr, false}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = companion_rows;
 const opxy::platform::PlayerEntry* sdk_players = rows;
-u32 sdk_player_count = 3;
+u32 sdk_player_count = 4;
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
 
@@ -141,33 +151,90 @@ Address opxy::platform::host_stock_address(Address address) {
     std::abort();
 }
 
-// The sequencer's side: each change of State inside an odd writing count (the adapter's
-// Writing), every byte of the change the same value. A copy the save keeps must be uniform.
-int torn() {
-    std::memset(slots[0], 0, sizeof slots[0]);
-    volatile u32* writing = &opxy::platform::player_life(slots[0])->writing;
-    volatile bool stop = false;
-    std::thread sequencer([&] {
-        for (u32 value = 1; !stop; ++value) {
-            *writing = *writing + 1;
-            __asm__ volatile("" ::: "memory");
-            for (u32 i = 0; i < opxy::player::state_bytes; ++i)
-                static_cast<volatile u8*>(state_of(0))[i] = static_cast<u8>(value);
-            __asm__ volatile("" ::: "memory");
-            *writing = *writing + 1;
-        }
-    });
-    u32 kept = 0, refused = 0;
-    for (u32 n = 0; n < 200000; ++n) {
-        if (!opxy::platform::player_project::copy_state(slots[0])) { ++refused; continue; }
-        ++kept;
-        const u8* copy = opxy::platform::player_project::snapshot;
-        for (u32 i = 1; i < opxy::player::state_bytes; ++i)
-            if (copy[i] != copy[0]) { stop = true; sequencer.join(); std::printf("torn\n"); return 1; }
+// One core, as on the device: the GUI's copy stops at a point and the sequencer runs whole.
+// `at` is the copy point (0..3) the sequencer's action takes, `times` how many copies it
+// interrupts (each attempt passes every point once).
+enum Action { kNothing, kChange, kRebuild, kSwap };
+Action sequencer_action = kNothing;
+unsigned at = 0, times = 0;
+u8 sequenced = 0;
+void fill(u32 track, u8 byte) { std::memset(state_of(track), byte, opxy::player::state_bytes); }
+// The adapter's Writing around a change of State.
+void change(u32 track, u8 byte) {
+    volatile u32* count = &opxy::platform::player_life(slots[track])->writing;
+    *count = *count + 1;
+    std::memset(state_of(track), byte, opxy::player::state_bytes / 2);  // a change runs in steps:
+    std::memset(state_of(track) + opxy::player::state_bytes / 2, byte, opxy::player::state_bytes / 2);
+    *count = *count + 1;
+}
+void preempt(unsigned point) {
+    if (sequencer_action == kNothing || point != at || !times) return;
+    --times;
+    ++sequenced;
+    if (sequencer_action == kChange) {
+        change(0, sequenced);
+    } else if (sequencer_action == kRebuild) {
+        // The same player built again on the slot (player_lifecycle.cpp sdk_life_build): the
+        // bracket around stock's factory, which here writes over the whole slot, count too.
+        const u32 base = opxy::platform::player_rebuild_begin(slots[0]);
+        std::memset(slots[0], 0, sizeof slots[0]);
+        fill(0, sequenced);
+        opxy::platform::player_rebuild_end(slots[0], base, slots[0]);
+    } else {
+        // Stock removes the player (its all-notes-off and reset, each counted) and builds a
+        // stock player in the slot (not counted).
+        change(0, sequenced);
+        change(0, sequenced);
+        live[0] = tables[1];
+        fill(0, static_cast<u8>(sequenced + 100));
     }
-    stop = true;
-    sequencer.join();
-    std::printf("kept:%u refused:%u\n", kept ? 1u : 0u, refused ? 1u : 0u);
+}
+void copy_case(const char* name, Action a, unsigned point, unsigned count, u32 start = 0) {
+    live[0] = alpha.vtable;
+    std::memset(slots[0], 0, sizeof slots[0]);
+    opxy::platform::player_life(slots[0])->writing = start;
+    sequenced = 7;
+    fill(0, sequenced);
+    sequencer_action = a;
+    at = point;
+    times = count;
+    const bool kept = opxy::platform::player_project::copy_state(0, alpha.vtable, slots[0]);
+    sequencer_action = kNothing;
+    const u8* copy = opxy::platform::player_project::snapshot;
+    bool uniform = true;
+    for (u32 i = 1; i < opxy::player::state_bytes; ++i) uniform = uniform && copy[i] == copy[0];
+    if (!kept) std::printf("%s:refused\n", name);
+    else if (!uniform) std::printf("%s:torn\n", name);
+    else std::printf("%s:kept:%u\n", name, static_cast<unsigned>(copy[0]));
+}
+int copies() {
+    copy_case("still", kNothing, 0, 0);
+    for (unsigned point = 0; point < 4; ++point) {
+        char name[16];
+        std::snprintf(name, sizeof name, "change%u", point);
+        copy_case(name, kChange, point, 1);
+    }
+    copy_case("changing", kChange, 2, 8);      // a change in every attempt's middle
+    copy_case("odd", kNothing, 0, 0, 1);       // inside a change throughout
+    copy_case("rebuild", kRebuild, 2, 1);      // the same player rebuilt in the middle
+    copy_case("rebuild0", kRebuild, 2, 1, 0);  // ... its factory writing the count back to 0
+    copy_case("rebuilt", kRebuild, 0, 1);      // rebuilt before the copy: its new State
+    copy_case("swap", kSwap, 2, 1);            // another player in the middle
+    copy_case("swapped", kSwap, 0, 1);         // another player before the copy
+    return 0;
+}
+
+// The longest section: eight tracks, the longest ID, the full size.
+int full(const char* path) {
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track)
+        place(track, delta, opxy::player::project_state_bytes, static_cast<u8>(track));
+    std::FILE* file = std::fopen(path, "wb");
+    if (!file) return 2;
+    const u32 size = sdk_player_project_size();
+    sdk_player_project_write(file);
+    const long written = std::ftell(file);
+    std::fclose(file);
+    std::printf("written:%ld size:%u\n", written, size);
     return 0;
 }
 
@@ -182,15 +249,23 @@ int main(int argc, char** argv) {
         place(2, beta, 50, 3);
         place(3, alpha, 0, 4);
         place(5, gamma_player, opxy::player::project_state_bytes, 5);
-        if (argc > 3 && !std::strcmp(argv[3], "busy")) opxy::platform::player_life(slots[0])->writing = 1;
+        const bool busy = argc > 3 && !std::strcmp(argv[3], "busy");
+        if (busy && !sdk_project_save(project, argv[2])) return 1;  // the first save keeps track 0's bytes
+        if (busy || (argc > 3 && !std::strcmp(argv[3], "busy-first"))) {
+            for (u32 i = 4; i < opxy::player::state_bytes; ++i) state_of(0)[i] = static_cast<u8>(i * 3);
+            opxy::platform::player_life(slots[0])->writing = 1;
+        }
         return sdk_project_save(project, argv[2]) ? 0 : 1;
     }
-    if (!std::strcmp(argv[1], "torn")) return torn();
+    if (!std::strcmp(argv[1], "copies")) return copies();
+    if (!std::strcmp(argv[1], "full") && argc > 2) return full(argv[2]);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
     if (!sdk_project_load(project, argv[2])) return 1;
     static u8 other[16];  // another project's address
     const bool elsewhere = argc > 3 && !std::strcmp(argv[3], "other");
+    if (argc > 3 && !std::strcmp(argv[3], "moved"))  // stock refused it; another project there now
+        *reinterpret_cast<u32*>(project + 0xd7c + 0x53f40) = 3;
     sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(elsewhere ? other : project)));
     // The track update builds each track's player again, from a zeroed State.
     const opxy::platform::Player* built[opxy::platform::kTracks] = {&alpha, &alpha, &beta, &alpha, nullptr, &gamma_player, nullptr, nullptr};
