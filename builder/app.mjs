@@ -57,8 +57,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
 
   const graphicsConfiguration = createGraphicsConfiguration();
   // Experimental 4 MiB module memory (core.memoryKit), chosen on the machines page.
-  // Off for every collection until chosen; restoring a 4 MiB build or its layout
-  // turns it on. The checkbox is the state; expandedKit is derived once per
+  // On for a new collection (for now) unless the saved selection says otherwise; an
+  // OS or layout read sets it to what it used. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.
   let expandedKit = null;
   const memoryInput = $('expanded-memory');
@@ -1614,7 +1614,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     memoryInput.disabled = !expandedKit;
     $('expanded-memory-option').hidden = !expandedKit;
     if (expandedKit) $('expanded-memory-size').textContent = expandedSize();
-    setExpandedMemory(false);
+    // On by default (for now); a saved selection keeps the choice saved with it.
+    setExpandedMemory(true);
     selected = kit.machines.filter(core.chosenByDefault).map(machine => machine.id);
     try {
       const remembered = JSON.parse(localStorage.getItem(NUMBERS_KEY) ?? 'null');
@@ -1626,7 +1627,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const restored = core.readSelection(kit, saved);
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
         // The memory choice is saved with the selection, so machines that need it come back with it.
-        if (saved.expandedMemory === true) setExpandedMemory(true);
+        if (typeof saved.expandedMemory === 'boolean') setExpandedMemory(saved.expandedMemory);
       } else selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     // The default extensions start with every setting at its highest (for the CPU extension: each speed-up on).
