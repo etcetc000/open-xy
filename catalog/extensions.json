@@ -65,7 +65,11 @@
       "id": "pulsarsnap",
       "kind": "extension",
       "maintainer": "rastalukee",
-      "status": "reserved"
+      "status": "published",
+      "repository": "https://github.com/rastalukee/pulsar-xy",
+      "tag": "v1.1.1",
+      "commit": "cb63bb6b9e3da5a9cc99a51f0b643c1c1f94f467",
+      "path": "extensions/pulsarsnap"
     },
     {
       "id": "autotune",
