@@ -520,18 +520,16 @@ def write_builder(kit, output):
 
 
 def list_bundles(kit, personal, catalog=None):
-    """The site's reserved numbers (kit.reserved) and identity (kit.site), and the encrypted site bundles it lists
-    for this release (kit.bundles, tooling/site_bundle.py). The identity is of everything else, so a bundle made
-    against this kit (whose identity site_bundle.site_identity works out from the kit alone) names it; a personal
-    kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports the kit it did
-    before."""
+    """The site's reserved numbers (kit.reserved) and the encrypted site bundles it lists for this release
+    (kit.bundles, tooling/site_bundle.py), each of which the builder checks against the parts of this kit it
+    requires; a personal kit lists no bundles. A site whose catalog reserves no numbers and lists no bundles exports
+    the kit it did before."""
     from . import site_bundle
     reserved = site_reserved(*([catalog] if catalog else []))
     if reserved:
         kit['reserved'] = reserved
     listed = [] if personal else site_bundle.release_bundles(kit['version'], *([catalog] if catalog else []))
     if listed:
-        kit['site'] = site_bundle.site_identity(kit)
         kit['bundles'] = listed
     return kit
 

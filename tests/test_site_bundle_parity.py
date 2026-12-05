@@ -31,7 +31,7 @@ import {openKit, linkKit, patchFirmware, readLayout} from './builder/core.mjs';
 import * as b from './builder/site-bundle.mjs';
 const [kitFile, bundleFile, unlockFile, stockFile, layoutFile, extensions, settings, profiling, out] = process.argv.slice(1);
 const site = JSON.parse(readFileSync(kitFile, 'utf8'));
-const read = b.readBundle(site, new Uint8Array(readFileSync(bundleFile)));
+const read = await b.readBundle(site, new Uint8Array(readFileSync(bundleFile)));
 const payload = await b.openBundle(read, await b.bundleKey(read, new Uint8Array(readFileSync(unlockFile))));
 const kit = await openKit(b.spliceBundle(site, payload));
 const numbers = readLayout(kit, JSON.parse(readFileSync(layoutFile, 'utf8'))).machines;
@@ -84,8 +84,6 @@ class SiteBundleParity(unittest.TestCase):
         bundle = work / 'bundle.json'
         bundle.write_bytes(site_bundle.seal(site_kit, json.loads((combined / 'kit.json').read_text(encoding='utf-8')),
                                             UNLOCK, 'the test file'))
-        # The site lists it: its kit names its identity (browser_kit.list_bundles).
-        site_kit['site'] = site_bundle.site_identity(site_kit)
         listed = work / 'kit.json'
         listed.write_text(json.dumps(site_kit), encoding='utf-8')
         for name, settings, profiling in (('plain', None, 'on'), ('l2', {'l2_loader': 1}, 'on'),
