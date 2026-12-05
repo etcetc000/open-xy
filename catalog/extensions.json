@@ -71,7 +71,7 @@
       "id": "autotune",
       "kind": "extension",
       "maintainer": "kristapskristaps",
-      "status": "draft",
+      "status": "published",
       "repository": "https://github.com/kristapskristaps/xy-machines",
       "tag": "autotune-v0.2.2",
       "commit": "bac0c7903093a1c1543c2fd8aaeedafd3e38c91b",
