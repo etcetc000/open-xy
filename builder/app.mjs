@@ -985,10 +985,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       head.append(choose, forget);
       sectionSelects.push({choose, ids});
     }
-    // A folded locked bundle still takes its file, dropped on its heading.
-    if (closed.length) acceptUnlockDrop(section, bundle);
+    // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits under the
+    // heading's divider, folded or not.
+    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle)); }
     if (!open) return section;
-    if (closed.length) section.append(unlockZone(bundle, 'banner'), ...unlockHelp(bundle));
+    if (closed.length) section.append(unlockZone(bundle, 'banner'));
     const grid = node('div', undefined, 'machine-grid');
     grid.append(...rows.map(({m, index}) => machineCard(m, index)), ...closed.map(lockedCard));
     section.append(grid);

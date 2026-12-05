@@ -706,12 +706,14 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-panel { flex-wrap:wrap; margin:8px 0; padding:14px; }
 .unlock-panel .unlock-text { flex-basis:calc(100% - 40px); }
 .unlock-panel .unlock-choose { width:100%; justify-content:center; }
-.unlock-help { margin:-6px 0 12px; font-size:12px; line-height:1.4; }
+.unlock-help { margin:0 0 12px; font-size:12px; line-height:1.4; }
 .unlock-help summary { padding:2px 0; }
 .unlock-help ol { margin:4px 0 0; padding-left:20px; color:var(--ink); }
 .unlock-help li+li { margin-top:2px; }
 .unlock-help a { overflow-wrap:anywhere; }
 .unlock-panel+.unlock-help { margin:0 0 4px; }
+.section-head+.unlock-help { margin:-4px 0 12px; }
+.machine-section[data-folded=true] .section-head+.unlock-help { margin:6px 0 0; }
 .machine-card.locked:is(:hover,[data-drag=true])::after { content:attr(data-hint); position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; font-size:11px; line-height:1.35; color:var(--ink); background:#000e; border:1px dashed var(--accent); border-radius:7px; pointer-events:none; }
 .machine-card.locked[data-drag=true] { background:var(--soft); }
 .machine-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }
