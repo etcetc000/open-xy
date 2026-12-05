@@ -134,8 +134,8 @@ inline volatile PlayerLife* player_life(void* object) {
     return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
 }
 // lifecycle: keeps a copy of State and input, as reset or all-notes-off left them,
-// for the track and the player's type. Selecting that type on the track from the
-// player menu again restores it (player_lifecycle.cpp).
+// for the track and the player's type. Building that type on the track again this boot,
+// from the player menu or for a pattern, restores it (player_lifecycle.cpp).
 void player_keep_state(void* object, u32 type);
 }}
 

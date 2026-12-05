@@ -1572,7 +1572,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `modelEdit` | 0 or 1; drum kits, SDK 1.25; not with `parameterEdit` | The same turns ask the kit for the key's next model and value, so one encoder can run through every model ([drum kits](#synthesis-drum-kits)) | `edit_model_parameter` |
 | `trackInstrument` | 0 or 1; note players, SDK 1.31 | `Controls.instrument`: the kind of instrument the player's track holds ([track instrument](#a-players-track-instrument-sdk-131)) | |
 | `controlUpdates` | 0 or 1; note players, SDK 1.38 | `update` reads a control change at the next sequencer tick, and the controls once after the player is built, with nothing held ([lifecycle](#a-players-lifecycle-sdk-138)) | `update` |
-| `lifecycle` | 0 or 1; note players, SDK 1.38 | All-notes-off also clears the chord records; switching back to the player from the player menu restores what its reset keeps; an optional `running` keeps it stepping ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
+| `lifecycle` | 0 or 1; note players, SDK 1.38 | All-notes-off also clears the chord records; building the player on its track again (from the player menu, or for a pattern) restores what its reset keeps; an optional `running` keeps it stepping ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
 | `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
@@ -2455,13 +2455,18 @@ does not move (a turn at the end of its range) is not a change.
   forgotten every root then, so a record whose key is already up could never
   be updated or released: its tones would hold, and its record slot be lost.
 - Reset and all-notes-off keep a copy of `State`, and of the shift row and click
-  counts beside it, as they left them. Choosing the player again from the
-  track's player menu, after switching to another player, restores that copy,
-  so it keeps what its `reset` keeps (its settings, a sequence, a drawing).
-  The copy lasts until the device restarts; a project or pattern load starts
-  from a zeroed `State` as before and forgets the track's copies. Stock still
-  sets the four parameters (and with `saveShift` the shift row) to their
-  defaults when a player is chosen.
+  counts beside it, as they left them, one per track and player. Whenever the
+  player is built on that track again, the SDK restores that copy, so it keeps what its
+  `reset` keeps (its settings, a sequence, a drawing): choosing it from the
+  track's player menu after another player, or switching to a pattern whose
+  track has it after one with another player. A pattern switch that keeps the
+  same player on the track builds nothing, and `State` stays as reset left it.
+  So a track's copy is shared by its patterns, and by any project loaded
+  since, as a project with the same player on the track already shares
+  `State`. The copies last until the device restarts and are not saved with
+  the project; before the first copy a player starts from a zeroed `State`.
+  Stock still sets the four parameters (and with `saveShift` the shift row) to
+  their defaults when a player is chosen from the menu.
 - An optional `bool running(const State&)` keeps the player stepping without
   a chord record, for an engine that moves on its own (physics, a free-running
   clock): `update` runs before every step, as with a held chord. It is not

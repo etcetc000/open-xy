@@ -38,7 +38,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
-| Player lifecycle | none; two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for the player menu, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
+| Player lifecycle | none; two of the note players' hooks | Enters its own handlers at the factory and turn hooks: lifecycle words and kept states for each build of a player, and a one-page player's shift row in parameter words 4..7; linked only with a player declaring [`controlUpdates`, `lifecycle` or `saveShift`](#players-lifecycle) |
 | Recorder | 6 | Recognizes owned sample engines when the stock recorder selects, releases and saves a pad, and assigns completed recordings to owned pads |
 | Relocated tables | 21 + 1 hook | Moves the effect records (63), engine records (256) and screen slots (256) into the last 16 KiB of the reservation; the engine validity check's 7-bit bound is a call (`sdk_engine_bound`) that compares against 256 |
 | Screen order | 2 | Paints a selected owned synth page before stock overlays, and a page-2 sample engine's own screen right after the sampler's page it covers |
@@ -2691,13 +2691,18 @@ constructs only that object in the slot.
   the old player through `8d57ed9a` (all-notes-off, then reset, then the
   object's pointer cleared) and builds the new one through the factory with the
   flag set, then stores the catalog's eight `default_params` through the
-  parameter setter `8d586474` (each `<< 16`). The service's build entry clears the
-  track's kept types on a build without the flag (a project or pattern load, a
-  lazy build), lets `sdk_player_build` build, sets the quiet and seen words to 0
-  for an owned type, and with the flag restores the copy reset or all-notes-off
+  parameter setter `8d586474` (each `<< 16`). The track update `8d57f004`
+  (from the sequencer's tick) compares the type stock stores for the track
+  (`8d586298`) with the object's `+0x08`: when they differ it removes the
+  object through `8d57ed9a` as well and builds the stored type through the
+  factory without the flag; when they match but the track's pattern (`8d584238`,
+  the scene's pattern byte) changed, it calls all-notes-off and reset only, and
+  the object, with `State`, stays. The service's build entry lets
+  `sdk_player_build` build, sets the quiet and seen words to 0 for an owned
+  type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the
-  service). The copies are the player's own: the adapter keeps them only for a
-  player declaring `lifecycle`.
+  service, zero at boot). The copies are the player's own: the adapter keeps
+  them only for a player declaring `lifecycle`.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held

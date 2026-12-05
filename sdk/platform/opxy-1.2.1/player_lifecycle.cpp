@@ -10,11 +10,13 @@
 //   PlayerLife) to 0: not quiet, its controls not yet read;
 // - lifecycle: reset and all-notes-off keep a copy of State and input per track and
 //   owned type (player_keep_state), past the stock object in the track's 64 KiB slot.
-//   Stock's player menu (8c0af2a4) builds the chosen type with the factory's flag
-//   set, after stock has called all-notes-off and reset on the track's old player
-//   (8d57ed9a); such a build restores the copy kept when that type last left the
-//   track this boot. Any other build (a project or pattern load, a lazy build)
-//   starts from zero as before and forgets the track's copies;
+//   Stock removes a track's player through 8d57ed9a (all-notes-off, then reset)
+//   before it builds another, whether the player menu (8c0af2a4, the factory's flag
+//   set) or the track update (8d57f004, a pattern whose player differs; no flag)
+//   builds it. Every build of an owned type restores the copy kept when that type
+//   last left the track this boot, so a player keeps what its reset keeps across a
+//   switch in either place. A pattern with the same player on the track builds
+//   nothing (8d57f004 calls all-notes-off and reset), so State stays there too;
 // - saveShift: Shift + a turn on such a player edits parameter word 4 + k through
 //   stock's player-parameter setter, which stores it in the pattern as it stores
 //   the four controls, instead of the input beside State; the player's own unit
@@ -83,13 +85,12 @@ using opxy::u32;
 u32 sdk_life_routing(void*) { return 0; }
 
 void* sdk_life_build(u32 track, u32 type, u32 flag) {
-    if (!flag && track < kPlayerSlots) kept[track] = 0;
     void* object = sdk_player_build(track, type, flag);
     if (object == reinterpret_cast<void*>(kContinue) || !object) return object;
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
-    if (flag && keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
+    if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
                          kept_area(object, type) + opxy::player::state_bytes, sizeof(PlayerInput));
