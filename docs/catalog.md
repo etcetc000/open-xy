@@ -166,25 +166,32 @@ no bundles exports the kit it did before.
 parts of the site kit, and the builder offers the bundle only while the site
 kit holds each of them unchanged:
 
-- the kit format and the profile (the ABI, stock OS, stock addresses and services);
-- every SDK object a selection with one of its machines links, by SHA-256: those
-  every selection links, the units of services its machines turn on (and the
-  on-chip loader's when it carries plans), and any object that defines a name
-  these import, at any depth;
+- the kit format, the profile (the ABI, stock OS, stock addresses and services)
+  and the fixed numbers;
+- by SHA-256, every SDK object except arithmetic runtime members (any unit may
+  be linked beside a bundle machine, and many read every selected machine's
+  records), the runtime members any of these or the bundle's objects call, at
+  any depth, and every object a builder setting links in place of one of them
+  (each unit capability's values and each switch's units);
 - the stock addresses and service fallbacks those names resolve to;
 - the numbers the site reserves for its machines.
 
-A later release that adds machines, adds or changes SDK units none of these
-links, or changes its version, settings, hot-code plan or extensions takes the
-same bundle: list it again with that release. One that changes a required part
-needs the bundle sealed again. To see which, before listing it:
+It also names what the bundle adds, which the site must not hold: its machines'
+IDs and prefixes, its objects, its units' services and the kinds or features
+that turn them on, the names its runtime members define, its stock addresses,
+fallbacks and on-chip loader keys. A runtime member the site holds byte for
+byte is the site's. A site kit meeting all of this takes the bundle's splice,
+so a bundle the builder offers never fails to splice after unlocking.
+
+A later release that adds machines or SDK objects, rebuilds a runtime member no
+bundle machine calls, or changes its version, settings, hot-code plan or
+extensions takes the same bundle: list it again with that release. One that
+changes a required part, or comes to hold what the bundle adds, needs the
+bundle sealed again. To see which, before listing it:
 
 ```sh
 python -m tooling.site_bundle check --site <later-site>/kit.json --bundle <name>.json
 ```
-
-Unlocking still refuses a bundle whose additions a later site already has (its
-service unit, a stock address or fallback the bundle adds), as at any unlock.
 
 `--title` names the bundle (by default, its machines' names). `--tag` gives it
 a short tag, at most 16 characters, which the builder shows on each of its
@@ -277,7 +284,7 @@ refuses earlier formats):
 
 | Key | Meaning |
 |---|---|
-| `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `objects` (SDK object name to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers). A site kit lacking any of them, or holding one changed, leaves the bundle out |
+| `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `fixed`, `objects` (SDK object name to SHA-256), `alternatives` (`units/<capability>/<value>/<object>` or `switch/<capability>/<object>` to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers); `absent` (`ids`, `prefixes`, `objects`, `services`, `traits`, `names`, `fallbacks` and, with plans, `l2`: what the site must not hold) and `runtime` (each runtime member it carries: `sha256` and the `names` it defines). A site kit lacking any required part, holding one changed, or holding what is absent leaves the bundle out. Numbers are integers, written without fraction or exponent |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links. Bundles without `help` load as before |

@@ -14,8 +14,9 @@ const b64 = bytes => btoa(String.fromCharCode(...bytes));
 // The site kit's profile, and what a bundle requires of the site kit (tooling.site_bundle.requirements): its format,
 // that profile and its startup object.
 const PROFILE = '{}', STARTUP = 'a'.repeat(64);
-const REQUIRES = {kit: 'opxy-browser-kit/1', profile: await Core.sha256(utf8.encode(PROFILE)), objects: {'sdk/startup.o': STARTUP},
-  definitions: {}, serviceFallbacks: {}, reserved: {}};
+const REQUIRES = {kit: 'opxy-browser-kit/1', profile: await Core.sha256(utf8.encode(PROFILE)), fixed: {},
+  objects: {'sdk/startup.o': STARTUP}, alternatives: {}, definitions: {}, serviceFallbacks: {}, reserved: {},
+  absent: {ids: [], prefixes: [], objects: [], services: [], traits: [], names: [], fallbacks: {}}, runtime: {}};
 // The element last given focus.
 let focused = null;
 
@@ -366,7 +367,8 @@ test('an unlock or forget still waiting when another collection loads leaves tha
 
 test('a bundle whose site parts this release changed stays out', async t => {
   for (const requires of [{...REQUIRES, objects: {'sdk/startup.o': 'b'.repeat(64)}}, {...REQUIRES, profile: 'b'.repeat(64)},
-    {...REQUIRES, objects: {...REQUIRES.objects, 'sdk/gone.o': STARTUP}}]) {
+    {...REQUIRES, objects: {...REQUIRES.objects, 'sdk/gone.o': STARTUP}},
+    {...REQUIRES, absent: {...REQUIRES.absent, objects: ['sdk/startup.o']}}]) {
     const page = await bundlePage(t, {bundles: [{...A(), requires}]});
     await page.tick(() => !page.$('site-bundles').hidden);
     assert.deepEqual(page.locked(), []);

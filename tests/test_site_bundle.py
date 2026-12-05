@@ -203,13 +203,18 @@ class SealTests(unittest.TestCase):
     def test_a_bundle_lists_its_machines_and_unseals_to_what_the_combined_kit_adds(self):
         site, combined = site_kit(), combined_kit()
         document = json.loads(sealed(site, combined))
-        # What it relies on of the site: the profile, every SDK object each selection links and the site service's
-        # unit a bundle synth turns on, and the stock address and fallback those name; not the runtime member nothing
-        # of it calls.
+        # What it relies on of the site: the profile and fixed numbers, every SDK object but the runtime member nothing
+        # of it calls, and the stock address and fallback those name; and what it adds, which the site must not hold.
         self.assertEqual(document['requires'], dict(
             kit='opxy-browser-kit/1', profile=hashlib.sha256(base64.b64decode(site['profileSource'])).hexdigest(),
-            objects={'sdk/control.o': '6' * 64, 'sdk/startup.o': '1' * 64}, definitions=dict(stock_startup=0x8d000000),
-            serviceFallbacks=dict(control={'sdk_control_kept_write': 'kit_absent'}), reserved={}))
+            fixed=FIXED_NUMBERS, objects={'sdk/control.o': '6' * 64, 'sdk/startup.o': '1' * 64}, alternatives={},
+            definitions=dict(stock_startup=0x8d000000),
+            serviceFallbacks=dict(control={'sdk_control_kept_write': 'kit_absent'}), reserved={},
+            absent=dict(ids=['glint', 'wisp'], prefixes=['glint', 'wisp'],
+                        objects=['glint/fx.o', 'sdk/wisp_service.o', 'wisp/voice.o'], services=['wisp_service'],
+                        traits=['wispFeature'], names=['stock_wisp_call'], fallbacks=dict(wisp_service=['sdk_wisp_begin']),
+                        l2=dict(plans=['wisp'], left=['glint'], verdicts=['wisp/voice.o .text.b 4'])),
+            runtime={'sdk/runtime/_mul_df.o': dict(sha256='5' * 64, names=['__muldf3'])}))
         self.assertEqual(document['machines'], [
             dict(id='wisp', name='Wisp é', kind='synth', description='', title='Wisp pad'),
             dict(id='glint', name='Glint', kind='effect', description='An effect')])
@@ -522,8 +527,8 @@ def another_machine(kit):
 
 
 def unrelated_sdk(kit):
-    """A later site release with SDK objects nothing of the bundle links: a unit of another service, before the
-    others, and a runtime member nothing of it calls."""
+    """A later site release with new SDK objects (a unit of another service, before the others, and a runtime
+    member), and another build of the runtime member nothing of the bundle calls."""
     at = site_bundle.first_shared(kit['objects'])
     kit['objects'].insert(at, dict(name='sdk/other_service.o', owner=None, service='other_service',
                                    bytes=elf('sdk_other'), sha256='a' * 64))
@@ -556,6 +561,7 @@ CHANGED = (('its SDK startup object', changed_object('sdk/startup.o'), 'sdk/star
            ('a fallback', lambda kit: kit['serviceFallbacks']['control'].update(sdk_control_kept_write='other'),
             'sdk_control_kept_write'),
            ('the profile', lambda kit: kit.update(profileSource=base64.b64encode(b'{}').decode()), 'profile'),
+           ('the fixed numbers', lambda kit: kit['fixed'].update(other=dict(engine=40, page=90)), 'fixed'),
            ('the kit format', lambda kit: kit.update(format='opxy-browser-kit/2'), 'format'))
 
 
@@ -595,21 +601,100 @@ class LaterReleaseTests(unittest.TestCase):
         self.assertEqual(site_bundle.unmet(moved, json.loads(data)['requires']), reserved_name('wisp'))
         self.assertEqual(unlock_in_browser(moved, data), dict(error='This bundle was made for another release of this site.'))
 
-    def test_a_later_site_cannot_make_a_bundle_overwrite_its_objects(self):
-        # A later site that builds the bundle's service unit itself, or names its stock address, still refuses the
-        # splice after unlocking: the bundle only adds.
-        _public, payload = site_bundle.unseal(sealed(), UNLOCK)
-        for name, change in (
-                ('its service unit', lambda kit: kit['objects'].insert(-1, dict(
-                    name='sdk/wisp_service.o', owner=None, service='wisp_service', bytes=elf('sdk_wisp'), sha256='4' * 64))),
-                ('its stock address', lambda kit: kit['definitions'].update(stock_wisp_call=1))):
+    def test_a_later_site_holding_what_the_bundle_adds_refuses_it_before_unlocking(self):
+        # Whatever the splice would refuse to find, the check before unlocking refuses first: the two agree.
+        data = sealed()
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        requires = json.loads(data)['requires']
+
+        def add_object(**o):
+            return lambda kit: kit['objects'].insert(-1, dict(dict(owner=None, sha256='e' * 64), **o))
+        cases = (
+            ('its service unit', add_object(name='sdk/wisp_service.o', service='wisp_service', bytes=elf('sdk_wisp')),
+             'sdk/wisp_service.o'),
+            ('another unit of its service', add_object(name='sdk/wisp_more.o', service='wisp_service',
+                                                       bytes=elf('sdk_wisp_more')), 'sdk/wisp_more.o'),
+            ('a site machine turning its service on', lambda kit: kit['machines'].append(dict(
+                kit['machines'][0], id='whirl', prefix='whirl', features=['wispFeature'])), 'wispFeature'),
+            ('a site machine with its ID', lambda kit: kit['machines'].append(dict(kit['machines'][0], id='wisp',
+                                                                                   prefix='other')), 'wisp'),
+            ('its stock address', lambda kit: kit['definitions'].update(stock_wisp_call=1), 'stock_wisp_call'),
+            ('a site object calling its stock address', add_object(name='sdk/caller.o',
+                                                                   bytes=elf('sdk_caller', imports=['stock_wisp_call'])),
+             'stock_wisp_call'),
+            ('its fallback', lambda kit: kit['serviceFallbacks'].update(wisp_service=dict(sdk_wisp_begin='kit_absent')),
+             'sdk_wisp_begin'),
+            ('another build of its runtime member', add_object(name='sdk/runtime/_mul_df.o', runtime=True,
+                                                               bytes=elf('__muldf3')), 'sdk/runtime/_mul_df.o'),
+            ("a site object defining its runtime member's name", add_object(name='sdk/float.o', bytes=elf('__muldf3')),
+             '__muldf3'),
+            ('its on-chip loader verdict', lambda kit: kit['l2']['verdicts'].update({'wisp/voice.o .text.b 4': ''}),
+             'wisp/voice.o .text.b 4'),
+            ('no on-chip loader', lambda kit: kit.pop('l2'), 'l2'))
+        for name, change, part in cases:
             later = site_kit()
             change(later)
             with self.subTest(name):
-                self.assertIsNone(site_bundle.unmet(later, json.loads(sealed())['requires']))
-                with self.assertRaisesRegex(ValueError, 'Unsupported site bundle'):
+                self.assertEqual(site_bundle.unmet(later, requires), part)
+                with self.assertRaises(ValueError):
                     site_bundle.splice(later, payload)
-                self.assertIn('Unsupported site bundle', unlock_in_browser(later, sealed())['error'])
+                self.assertEqual(unlock_in_browser(later, data),
+                                 dict(error='This bundle was made for another release of this site.'))
+
+    def test_a_later_site_may_hold_the_bundles_runtime_member_byte_for_byte(self):
+        data = sealed()
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        later = site_kit()
+        member = next(e['object'] for e in payload['shared'] if e['object'].get('runtime'))
+        later['objects'].append(dict(member))
+        self.assertIsNone(site_bundle.unmet(later, json.loads(data)['requires']))
+        spliced = site_bundle.splice(later, payload)
+        self.assertEqual([o['name'] for o in spliced['objects']].count(member['name']), 1)
+        result = unlock_in_browser(later, data)
+        self.assertNotIn('error', result)
+        self.assertEqual(result['kit'], spliced)
+
+    def test_every_sdk_unit_and_each_setting_alternative_is_required(self):
+        # A unit only site machines or extensions turn on may still link beside a bundle machine: it is required.
+        site, combined = site_kit(), combined_kit()
+        for kit in (site, combined):
+            kit['objects'].insert(site_bundle.first_shared(kit['objects']), dict(
+                name='sdk/aux.o', owner=None, service='aux', bytes=elf('sdk_aux'), sha256='a' * 64))
+            # Objects builder settings link in place of the kit's: a unit capability's values and a switch's.
+            kit['unitSources'] = dict(fast={str(v): [dict(name='sdk/startup.o', bytes=elf('sdk_startup'), sha256=d * 64)]
+                                            for v, d in ((0, 'b'), (1, 'c'))})
+            kit['switchUnits'] = dict(wide=[dict(name='sdk/aux.o', bytes=elf('sdk_aux'), sha256='d' * 64)])
+        data = sealed(site, combined)
+        requires = json.loads(data)['requires']
+        self.assertEqual(requires['objects']['sdk/aux.o'], 'a' * 64)
+        self.assertEqual(requires['alternatives'], {'units/fast/0/sdk/startup.o': 'b' * 64,
+                                                    'units/fast/1/sdk/startup.o': 'c' * 64,
+                                                    'switch/wide/sdk/aux.o': 'd' * 64})
+        self.assertNotIn('error', unlock_in_browser(site, data))
+        for name, change in (
+                ('a changed unit', lambda kit: kit['objects'][1].update(sha256='9' * 64)),
+                ('a changed value', lambda kit: kit['unitSources']['fast']['1'][0].update(sha256='9' * 64)),
+                ('a changed switch unit', lambda kit: kit['switchUnits']['wide'][0].update(sha256='9' * 64)),
+                ('a new alternative', lambda kit: kit['switchUnits'].update(more=[dict(
+                    name='sdk/control.o', bytes=elf('sdk_control'), sha256='9' * 64)]))):
+            later = copy.deepcopy(site)
+            change(later)
+            with self.subTest(name):
+                self.assertIsNotNone(site_bundle.unmet(later, requires))
+                self.assertEqual(unlock_in_browser(later, data),
+                                 dict(error='This bundle was made for another release of this site.'))
+
+    def test_listing_numbers_are_integers_as_both_read_them(self):
+        site = site_kit()
+        text = sealed(site).decode('utf-8')
+        value = str(0x8d000000)
+        self.assertIn(value, text)
+        for written in (value + '.0', '2.365587456e9', '2365587456E0'):
+            changed = text.replace(value, written).encode('utf-8')
+            with self.subTest(written):
+                with self.assertRaisesRegex(ValueError, 'Unsupported site bundle'):
+                    site_bundle.listing(changed)
+                self.assertEqual(unlock_in_browser(site, changed), dict(error='Unsupported site bundle'))
 
     def test_check_says_whether_a_later_site_still_takes_a_bundle(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -629,6 +714,17 @@ class LaterReleaseTests(unittest.TestCase):
                         with self.assertRaises(SystemExit):
                             site_bundle.main(args)
                         self.assertIn('sdk/startup.o', error.getvalue())
+            # A kit.json that is no kit is said, not raised.
+            broken = site_kit()
+            del broken['objects']
+            for name, value in (('a list', '[]'), ('no objects', json.dumps(broken)), ('not JSON', '{')):
+                (folder / 'kit.json').write_text(value, encoding='utf-8')
+                args = ['check', '--site', str(folder / 'kit.json'), '--bundle', str(folder / 'bundle.json')]
+                with self.subTest(name), contextlib.redirect_stderr(io.StringIO()) as error, \
+                        self.assertRaises(SystemExit):
+                    site_bundle.main(args)
+                self.assertIn('ERROR', error.getvalue())
+                self.assertNotIn('Traceback', error.getvalue())
 
 
 class CatalogTests(unittest.TestCase):

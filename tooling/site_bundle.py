@@ -275,30 +275,53 @@ def traits(machines):
     return {t for m in machines for t in [m.get('kind'), *m.get('features', [])]}
 
 
-# What a selection links of the SDK's objects only when a service is on, or an extension or a call needs them.
-CONDITIONAL = ('service', 'extension', 'runtime', 'requiresService', 'unlessService')
+def alternatives(kit, names):
+    """The objects builder settings link in place of these SDK objects (builder/core.mjs linkKit): each unit
+    capability's object for each of its values (kit.unitSources) and each switch's (kit.switchUnits), by where the kit
+    lists it, to its SHA-256."""
+    out = {}
+    for capability, values in (kit.get('unitSources') or {}).items():
+        for value, entries in values.items():
+            for o in entries:
+                if o['name'] in names:
+                    out[f'units/{capability}/{value}/{o["name"]}'] = o['sha256']
+    for capability, entries in (kit.get('switchUnits') or {}).items():
+        for o in entries:
+            if o['name'] in names:
+                out[f'switch/{capability}/{o["name"]}'] = o['sha256']
+    return out
+
+
+def symbol_names(objects):
+    """Every global name these kit objects define or import."""
+    return {n for o in objects for names in object_names(base64.b64decode(o['bytes'])) for n in names}
 
 
 def requirements(site, payload):
     """What a bundle's payload relies on in the site kit, which its listing names and the builder checks before
-    unlocking (builder/site-bundle.mjs unmet): the kit format; the profile (the ABI, the stock OS and its addresses,
-    the services); each SDK object a selection with a bundle machine links, by its SHA-256: every one each selection
-    links, those of the services the bundle's machines turn on (and of the on-chip loader when it carries plans), and
-    whatever defines a name these import, at any depth; the stock addresses and service fallbacks those names resolve
-    to; and the numbers the site reserves for the bundle's machines. Anything else of the site's (its machines, other
-    SDK units, settings, hot-code plan, extensions, version) may change and the bundle still links."""
+    unlocking (builder/site-bundle.mjs unmet), so that a site kit meeting them takes the splice exactly as the one it
+    was sealed against:
+
+    - the kit format, the profile (the ABI, the stock OS and its addresses, the services) and the fixed numbers;
+    - by SHA-256, every SDK object but the arithmetic runtime members (every unit may be linked beside a bundle
+      machine, and many read every selected machine's records), the runtime members a name these or the bundle's
+      objects import resolves to, at any depth, and every object a builder setting links in place of one of them;
+    - the stock addresses and service fallbacks those names resolve to, and the numbers reserved for its machines;
+    - absent: what the bundle adds and the splice refuses to find in the site (its machines' IDs and prefixes, its
+      objects' names, its units' services and the kinds or features that turn them on, the names its runtime
+      members define and its stock addresses, fallbacks and on-chip loader keys); its runtime members, each of which
+      the site may hold byte for byte instead.
+
+    Anything else of the site's (its machines, new SDK objects, settings, hot-code plan, extensions, version) may
+    change and the bundle still splices and links."""
     profile = site.get('profileSource')
     require(isinstance(profile, str), 'The site kit carries no profile')
     sdk = [o for o in site['objects'] if o.get('owner') is None]
     machines = payload['machines']
-    services = {name for name, users in site.get('profile', {}).get('services', {}).items()
-                if set(users) & traits(machines)}
-    if 'l2' in payload:
-        services.add('l2_loader')
     symbols = {o['name']: object_names(base64.b64decode(o['bytes'])) for o in sdk}
-    kept = {o['name'] for o in sdk if not any(k in o for k in CONDITIONAL) or
-            {o.get('service'), o.get('requiresService'), o.get('unlessService')} & services}
-    carried = [*payload['objects'], *payload.get('layoutObjects', []), *(e['object'] for e in payload.get('shared', []))]
+    kept = {o['name'] for o in sdk if o.get('runtime') is not True}
+    shared = [e['object'] for e in payload.get('shared', [])]
+    carried = [*payload['objects'], *payload.get('layoutObjects', []), *shared]
     own, pending = set(), []
     for o in carried:
         defined, imported = object_names(base64.b64decode(o['bytes']))
@@ -329,53 +352,126 @@ def requirements(site, payload):
     from .machines import reserved_name
     names = {reserved_name(m['id']) for m in machines}
     reserved = {r['machine']: r['numbers'] for r in site.get('reserved', []) if r['machine'] in names}
-    require(all(type(n) is int for numbers in reserved.values() for n in numbers.values()) and
-            all(type(v) is int for v in stock.values()), 'Unsupported site kit numbers')
-    return dict(kit=site['format'], profile=hashlib.sha256(base64.b64decode(profile)).hexdigest(),
-                objects={o['name']: o['sha256'] for o in sdk if o['name'] in kept},
-                definitions=stock, serviceFallbacks=fallbacks, reserved=reserved)
+    units = [o for o in shared if o.get('runtime') is not True]
+    services = site.get('profile', {}).get('services', {})
+    absent = dict(
+        ids=sorted(m['id'] for m in machines), prefixes=sorted({m.get('prefix') for m in machines} - {None}),
+        objects=sorted(o['name'] for o in [*payload['objects'], *units]),
+        services=sorted({o['service'] for o in units}),
+        traits=sorted({u for o in units for u in services.get(o['service'], [])}),
+        names=sorted(set(payload.get('definitions', {}))),
+        fallbacks={s: sorted(e) for s, e in payload.get('serviceFallbacks', {}).items()})
+    if 'l2' in payload:
+        absent['l2'] = {part: sorted(keys) for part, keys in payload['l2'].items()}
+    runtime = {o['name']: dict(sha256=o['sha256'], names=sorted(object_names(base64.b64decode(o['bytes']))[0]))
+               for o in shared if o.get('runtime') is True}
+    requires = dict(kit=site['format'], profile=hashlib.sha256(base64.b64decode(profile)).hexdigest(),
+                    fixed=site.get('fixed', {}), objects={o['name']: o['sha256'] for o in sdk if o['name'] in kept},
+                    alternatives=alternatives(site, kept), definitions=stock, serviceFallbacks=fallbacks,
+                    reserved=reserved, absent=absent, runtime=runtime)
+    require(valid_requirements(requires), 'Unsupported site kit numbers')
+    return requires
 
 
-REQUIRED_KEYS = ('definitions', 'kit', 'objects', 'profile', 'reserved', 'serviceFallbacks')
+REQUIRED_KEYS = ('absent', 'alternatives', 'definitions', 'fixed', 'kit', 'objects', 'profile', 'reserved', 'runtime',
+                 'serviceFallbacks')
+# Numbers a listing holds (stock addresses and machine numbers): integers the browser holds exactly.
+SAFE = 2 ** 53 - 1
 
 
 def valid_requirements(value):
     """A listing's requirements as builder/site-bundle.mjs readBundle takes them, without raising."""
     plain = lambda v: isinstance(v, dict)
-    return (plain(value) and sorted(value) == list(REQUIRED_KEYS) and isinstance(value['kit'], str) and
-            isinstance(value['profile'], str) and re.fullmatch(r'[0-9a-f]{64}', value['profile']) is not None and
-            plain(value['objects']) and all(isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v)
-                                            for v in value['objects'].values()) and
-            plain(value['definitions']) and all(type(v) is int for v in value['definitions'].values()) and
-            plain(value['serviceFallbacks']) and all(plain(e) and all(isinstance(v, str) for v in e.values())
-                                                     for e in value['serviceFallbacks'].values()) and
-            plain(value['reserved']) and all(plain(n) and all(type(v) is int for v in n.values())
-                                             for n in value['reserved'].values()))
+    digest = lambda v: isinstance(v, str) and re.fullmatch(r'[0-9a-f]{64}', v) is not None
+    number = lambda v: type(v) is int and -SAFE <= v <= SAFE
+    numbers = lambda v: plain(v) and all(number(n) for n in v.values())
+    strings = lambda v: isinstance(v, list) and all(isinstance(s, str) for s in v)
+    try:
+        absent = value['absent']
+        return (plain(value) and sorted(value) == list(REQUIRED_KEYS) and isinstance(value['kit'], str) and
+                digest(value['profile']) and plain(value['fixed']) and all(numbers(v) for v in value['fixed'].values())
+                and plain(value['objects']) and all(digest(v) for v in value['objects'].values()) and
+                plain(value['alternatives']) and all(digest(v) for v in value['alternatives'].values()) and
+                numbers(value['definitions']) and
+                plain(value['serviceFallbacks']) and all(plain(e) and all(isinstance(v, str) for v in e.values())
+                                                         for e in value['serviceFallbacks'].values()) and
+                plain(value['reserved']) and all(numbers(n) for n in value['reserved'].values()) and
+                plain(absent) and set(absent) - {'l2'} == {'ids', 'prefixes', 'objects', 'services', 'traits', 'names',
+                                                          'fallbacks'} and
+                all(strings(absent[k]) for k in ('ids', 'prefixes', 'objects', 'services', 'traits', 'names')) and
+                plain(absent['fallbacks']) and all(strings(v) for v in absent['fallbacks'].values()) and
+                ('l2' not in absent or plain(absent['l2']) and all(strings(v) for v in absent['l2'].values())) and
+                plain(value['runtime']) and all(plain(r) and sorted(r) == ['names', 'sha256'] and digest(r['sha256']) and
+                                                strings(r['names']) for r in value['runtime'].values()))
+    except (TypeError, KeyError):
+        return False
 
 
 def unmet(kit, requires):
-    """The first part of the site kit a bundle requires that it lacks or holds changed (a name), else None: the
-    builder's check before unlocking (builder/site-bundle.mjs unmet)."""
+    """The first part of the site kit a bundle requires that it lacks, holds changed or should not hold (a name),
+    else None: the builder's check before unlocking (builder/site-bundle.mjs unmet). A site kit that meets them all
+    takes the bundle's splice (tests/test_site_bundle.py)."""
     if kit.get('format') != requires['kit']:
         return 'format'
     source = kit.get('profileSource')
     if not isinstance(source, str) or hashlib.sha256(base64.b64decode(source)).hexdigest() != requires['profile']:
         return 'profile'
-    objects = {o['name']: o.get('sha256') for o in kit.get('objects', []) if o.get('owner') is None}
+    if kit.get('fixed', {}) != requires['fixed']:
+        return 'fixed'
+    objects = {o['name']: o for o in kit['objects']}
     for name, digest in requires['objects'].items():
-        if objects.get(name) != digest:
+        if objects.get(name, {}).get('owner', '') is not None or objects[name].get('sha256') != digest:
             return name
+    if alternatives(kit, set(requires['objects'])) != requires['alternatives']:
+        return 'alternatives'
     for name, value in requires['definitions'].items():
         if kit.get('definitions', {}).get(name) != value:
             return name
+    had = kit.get('serviceFallbacks', {})
     for service, entries in requires['serviceFallbacks'].items():
         for name, value in entries.items():
-            if kit.get('serviceFallbacks', {}).get(service, {}).get(name) != value:
+            if had.get(service, {}).get(name) != value:
                 return name
     reserved = {r['machine']: r['numbers'] for r in kit.get('reserved', [])}
     for machine, numbers in requires['reserved'].items():
         if reserved.get(machine) != numbers:
             return machine
+    # What the splice refuses to find (splice): the bundle's machines, objects, units and what turns them on.
+    absent = requires['absent']
+    for m in kit['machines']:
+        if m['id'] in absent['ids'] or m.get('prefix') in absent['prefixes']:
+            return m['id']
+    for name in absent['objects']:
+        if name in objects:
+            return name
+    for o in kit['objects']:
+        if o.get('service') in absent['services']:
+            return o['name']
+    for t in traits(kit['machines']) & set(absent['traits']):
+        return t
+    for service, names in absent['fallbacks'].items():
+        for name in names:
+            if name in had.get(service, {}):
+                return name
+    if 'l2' in absent:
+        if not isinstance(kit.get('l2'), dict):
+            return 'l2'
+        for part, keys in absent['l2'].items():
+            for name in keys:
+                if name in kit['l2'].get(part, {}):
+                    return name
+    # A runtime member the site holds byte for byte is the bundle's; any other must be new to it.
+    fresh = {name: r for name, r in requires['runtime'].items()
+             if not (objects.get(name, {}).get('runtime') is True and objects[name].get('sha256') == r['sha256'])}
+    for name in fresh:
+        if name in objects:
+            return name
+    taken = None
+    for name in [*absent['names'], *(n for r in fresh.values() for n in r['names'])]:
+        if taken is None:
+            taken = set(kit.get('definitions', {})) | {k for e in had.values() for k in e} | symbol_names(kit['objects'])
+        if name in taken:
+            return name
     return None
 
 
@@ -468,8 +564,13 @@ def splice(site, payload):
 
     if 'shared' in payload:
         # Each at its place among the SDK's objects (counted from the first), or after them all where this site has
-        # fewer.
+        # fewer. A runtime member the site already holds byte for byte is the site's.
         shared, objects = payload['shared'], kit['objects']
+        held = {(o['name'], o.get('sha256')) for o in site['objects'] if o.get('runtime') is True}
+        if isinstance(shared, list):
+            shared = [e for e in shared if not (isinstance(e, dict) and isinstance(e.get('object'), dict) and
+                                                e['object'].get('runtime') is True and
+                                                (e['object'].get('name'), e['object'].get('sha256')) in held)]
         first = first_shared(objects)
         require(isinstance(shared, list) and all(
             isinstance(e, dict) and set(e) == {'at', 'object'} and type(e['at']) is int and e['at'] >= 0 and
@@ -729,11 +830,18 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == 'check':
         try:
-            missing = unmet(load(args.site), listing(args.bundle.read_bytes())['requires'])
+            requires = listing(args.bundle.read_bytes())['requires']
+            site = load(args.site)
         except (ValueError, OSError) as error:
             parser.exit(1, 'ERROR: ' + str(error) + '\n')
+        try:
+            require(isinstance(site, dict), 'not a kit')
+            missing = unmet(site, requires)
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            parser.exit(1, f'ERROR: Unsupported site kit: {args.site} ({type(error).__name__}: {error})\n')
         if missing is not None:
-            parser.exit(1, f'This site kit changed what the bundle relies on ({missing}): seal it again.\n')
+            parser.exit(1, 'This site kit changed what the bundle relies on, or already holds what it adds '
+                           f'({missing}): seal it again.\n')
         print('This site kit holds everything the bundle relies on: list it for this release too.')
         return
     if args.command == 'reserve':

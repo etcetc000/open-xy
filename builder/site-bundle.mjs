@@ -68,47 +68,107 @@ function validListedMachine(m) {
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
-// A listing's requirements (tooling.site_bundle.valid_requirements): what its payload relies on in the site kit.
+const digest = v => typeof v === 'string' && HEX64.test(v);
+const numbers = v => plainObject(v) && Object.values(v).every(Number.isSafeInteger);
+const strings = v => Array.isArray(v) && v.every(s => typeof s === 'string');
+// A listing's requirements (tooling.site_bundle.valid_requirements): what its payload relies on in the site kit, and
+// what the site must not hold.
 const validRequirements = r => plainObject(r) && Object.keys(r).sort().join() ===
-  'definitions,kit,objects,profile,reserved,serviceFallbacks' && typeof r.kit === 'string' &&
-  typeof r.profile === 'string' && HEX64.test(r.profile) &&
-  plainObject(r.objects) && Object.values(r.objects).every(v => typeof v === 'string' && HEX64.test(v)) &&
-  plainObject(r.definitions) && Object.values(r.definitions).every(Number.isInteger) &&
+  'absent,alternatives,definitions,fixed,kit,objects,profile,reserved,runtime,serviceFallbacks' &&
+  typeof r.kit === 'string' && digest(r.profile) && plainObject(r.fixed) && Object.values(r.fixed).every(numbers) &&
+  plainObject(r.objects) && Object.values(r.objects).every(digest) &&
+  plainObject(r.alternatives) && Object.values(r.alternatives).every(digest) && numbers(r.definitions) &&
   plainObject(r.serviceFallbacks) && Object.values(r.serviceFallbacks).every(e => plainObject(e) &&
     Object.values(e).every(v => typeof v === 'string')) &&
-  plainObject(r.reserved) && Object.values(r.reserved).every(n => plainObject(n) && Object.values(n).every(Number.isInteger));
+  plainObject(r.reserved) && Object.values(r.reserved).every(numbers) &&
+  plainObject(r.absent) && Object.keys(r.absent).filter(k => k !== 'l2').sort().join() ===
+    'fallbacks,ids,names,objects,prefixes,services,traits' &&
+  ['ids', 'prefixes', 'objects', 'services', 'traits', 'names'].every(k => strings(r.absent[k])) &&
+  plainObject(r.absent.fallbacks) && Object.values(r.absent.fallbacks).every(strings) &&
+  (r.absent.l2 === undefined || plainObject(r.absent.l2) && Object.values(r.absent.l2).every(strings)) &&
+  plainObject(r.runtime) && Object.values(r.runtime).every(m => plainObject(m) && Object.keys(m).sort().join() ===
+    'names,sha256' && digest(m.sha256) && strings(m.names));
 
-// The first part of the site kit a bundle requires that it lacks or holds changed (a name), else null
-// (tooling.site_bundle.unmet): its kit format, its profile, each SDK object by its SHA-256, each stock address and
-// service fallback, and the numbers reserved for the bundle's machines. The site's other parts may change.
+// The objects builder settings link in place of these SDK objects (tooling.site_bundle.alternatives): each unit
+// capability's for each value and each switch's, by where the kit lists it, to its SHA-256.
+function alternatives(kit, names) {
+  const out = {};
+  for (const [c, values] of Object.entries(kit.unitSources ?? {}))
+    for (const [value, entries] of Object.entries(values))
+      for (const o of entries) if (names.has(o.name)) out[`units/${c}/${value}/${o.name}`] = o.sha256;
+  for (const [c, entries] of Object.entries(kit.switchUnits ?? {}))
+    for (const o of entries) if (names.has(o.name)) out[`switch/${c}/${o.name}`] = o.sha256;
+  return out;
+}
+const sameEntries = (a, b) => Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([k, v]) => own(b, k) && b[k] === v);
+const globalNames = o => readObject(decode64(o.bytes)).symbols.filter(s => s.binding === 1 && s.name).map(s => s.name);
+
+// The first part of the site kit a bundle requires that it lacks, holds changed or must not hold (a name), else
+// null (tooling.site_bundle.unmet): its kit format, profile and fixed numbers, each SDK object by its SHA-256 and
+// what builder settings link in its place, each stock address and service fallback, the numbers reserved for the
+// bundle's machines; and none of what the bundle adds, which the splice would refuse to find. A site kit that meets
+// them all takes the splice. Its other parts may change.
 export async function unmet(kit, requires) {
   if (kit.format !== requires.kit) return 'format';
   let profile = null;
   try { profile = await sha256(decode64(kit.profileSource)); } catch {}
   if (profile !== requires.profile) return 'profile';
-  const objects = new Map((kit.objects ?? []).filter(o => o.owner === null).map(o => [o.name, o.sha256]));
-  for (const [name, digest] of Object.entries(requires.objects)) if (objects.get(name) !== digest) return name;
+  const fixed = kit.fixed ?? {};
+  if (!plainObject(fixed) || Object.keys(fixed).length !== Object.keys(requires.fixed).length ||
+    !Object.entries(requires.fixed).every(([k, v]) => own(fixed, k) && plainObject(fixed[k]) && sameEntries(v, fixed[k])))
+    return 'fixed';
+  const objects = new Map(kit.objects.map(o => [o.name, o]));
+  for (const [name, value] of Object.entries(requires.objects))
+    if (objects.get(name)?.owner !== null || objects.get(name).sha256 !== value) return name;
+  if (!sameEntries(alternatives(kit, new Set(Object.keys(requires.objects))), requires.alternatives)) return 'alternatives';
   for (const [name, value] of Object.entries(requires.definitions))
     if (!own(kit.definitions, name) || kit.definitions[name] !== value) return name;
+  const had = kit.serviceFallbacks ?? {};
   for (const [service, entries] of Object.entries(requires.serviceFallbacks))
     for (const [name, value] of Object.entries(entries))
-      if (!own(kit.serviceFallbacks?.[service], name) || kit.serviceFallbacks[service][name] !== value) return name;
+      if (!own(had[service], name) || had[service][name] !== value) return name;
   const reserved = new Map((kit.reserved ?? []).map(r => [r.machine, r.numbers]));
-  for (const [machine, numbers] of Object.entries(requires.reserved)) {
-    const held = reserved.get(machine);
-    if (!plainObject(held) || Object.keys(held).length !== Object.keys(numbers).length ||
-        Object.entries(numbers).some(([k, v]) => !own(held, k) || held[k] !== v)) return machine;
+  for (const [machine, numbers] of Object.entries(requires.reserved))
+    if (!plainObject(reserved.get(machine)) || !sameEntries(numbers, reserved.get(machine))) return machine;
+  // What the splice refuses to find (spliceBundle): the bundle's machines, objects, units and what turns them on.
+  const absent = requires.absent;
+  for (const m of kit.machines) if (absent.ids.includes(m.id) || absent.prefixes.includes(m.prefix)) return m.id;
+  for (const name of absent.objects) if (objects.has(name)) return name;
+  for (const o of kit.objects) if (absent.services.includes(o.service)) return o.name;
+  for (const m of kit.machines) for (const t of [m.kind, ...(m.features ?? [])]) if (absent.traits.includes(t)) return t;
+  for (const [service, names] of Object.entries(absent.fallbacks))
+    for (const name of names) if (own(had[service], name)) return name;
+  if (absent.l2 !== undefined) {
+    if (!plainObject(kit.l2)) return 'l2';
+    for (const [part, keys] of Object.entries(absent.l2)) for (const name of keys) if (own(kit.l2[part], name)) return name;
+  }
+  // A runtime member the site holds byte for byte is the bundle's; any other must be new to it.
+  const fresh = Object.entries(requires.runtime).filter(([name, r]) =>
+    !(objects.get(name)?.runtime === true && objects.get(name).sha256 === r.sha256));
+  for (const [name] of fresh) if (objects.has(name)) return name;
+  const names = [...absent.names, ...fresh.flatMap(([, r]) => r.names)];
+  if (names.length) {
+    const taken = new Set([...Object.keys(kit.definitions ?? {}), ...Object.values(had).flatMap(e => Object.keys(e)),
+      ...kit.objects.flatMap(globalNames)]);
+    for (const name of names) if (taken.has(name)) return name;
   }
   return null;
 }
+
+// Every number a listing's JSON writes is an integer as Python reads it: no fraction or exponent, which
+// JSON.parse would read as an integer and the tooling would not (tooling.site_bundle.valid_requirements).
+const integralNumbers = text => [...text.matchAll(/"(?:[^"\\]|\\.)*"|[-0-9][-+0-9.eE]*/g)]
+  .every(([token]) => token[0] === '"' || /^-?(?:0|[1-9][0-9]*)$/.test(token));
 
 // A bundle file the site lists (kit.bundles): its public listing, IV and sealed payload. The site kit must still
 // hold every part its listing requires, unchanged: the one check before unlocking.
 export async function readBundle(kit, bytes) {
   check(bytes.length <= BUNDLE_LIMIT, 'This site bundle is too large.');
-  let document;
-  try { document = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); }
+  let document, text;
+  try { text = new TextDecoder('utf-8', {fatal: true}).decode(bytes); document = JSON.parse(text); }
   catch { throw new Error('Unsupported site bundle'); }
+  check(integralNumbers(text), 'Unsupported site bundle');
   // A listing may carry a short tag for its machines' cards (tooling.site_bundle.header).
   check(plainObject(document) && Object.keys(document).filter(k => k !== 'tag').sort().join() ===
     'cipher,format,iv,machines,payload,requires,title,unlock', 'Unsupported site bundle');
@@ -217,16 +277,20 @@ export function spliceBundle(kit, payload) {
         users.every(u => theirs.has(u) && !site.has(u)) && !kit.objects.some(x => x.service === o.service);
     };
     // Each at its place among the SDK's objects, counted from the first, or after them all where this site has fewer.
+    // A runtime member the site already holds byte for byte is the site's.
+    const held = new Set(kit.objects.filter(o => o.runtime === true).map(o => o.name + ' ' + o.sha256));
+    const shared = Array.isArray(payload.shared) ? payload.shared.filter(e => !(plainObject(e) && plainObject(e.object) &&
+      e.object.runtime === true && held.has(e.object.name + ' ' + e.object.sha256))) : payload.shared;
     const objects = spliced.objects, found = objects.findIndex(o => o.owner === null);
     const first = found < 0 ? objects.length : found;
-    check(Array.isArray(payload.shared) && payload.shared.every((e, i) => plainObject(e) &&
+    check(Array.isArray(shared) && shared.every((e, i) => plainObject(e) &&
       Object.keys(e).sort().join() === 'at,object' && Number.isInteger(e.at) && e.at >= 0 &&
-      (i === 0 || e.at > payload.shared[i - 1].at) && plainObject(e.object) && e.object.owner === null &&
+      (i === 0 || e.at > shared[i - 1].at) && plainObject(e.object) && e.object.owner === null &&
       typeof e.object.name === 'string' && e.object.name.startsWith('sdk/') && e.object.extension === undefined &&
       typeof e.object.bytes === 'string' && additive(e.object) &&
       !objects.some(o => o.name === e.object.name)), 'Unsupported site bundle objects');
     spliced.objects = [...objects];
-    for (const e of payload.shared) spliced.objects.splice(Math.min(first + e.at, spliced.objects.length), 0, e.object);
+    for (const e of shared) spliced.objects.splice(Math.min(first + e.at, spliced.objects.length), 0, e.object);
   }
   if (payload.definitions !== undefined) {
     check(plainObject(payload.definitions) && Object.entries(payload.definitions).every(([k, v]) =>
