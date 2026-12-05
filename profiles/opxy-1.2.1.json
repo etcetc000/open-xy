@@ -2638,6 +2638,28 @@
     },
     {
       "kind": "hook",
+      "name": "Player menu: each catalog default word stored after a player is chosen",
+      "address": "0x8c0af380",
+      "file_offset": "0xe65bc",
+      "length": 8,
+      "before": "00de588d74640000",
+      "symbol": "sdk_life_menu_parameter",
+      "call": true,
+      "service": "player_lifecycle"
+    },
+    {
+      "kind": "hook",
+      "name": "Active project publication: SDK players rebuilt for the new project",
+      "address": "0x8d598aaa",
+      "file_offset": "0x1cfd06",
+      "length": 4,
+      "before": "ffe3b35b",
+      "symbol": "sdk_life_project",
+      "call": true,
+      "service": "player_lifecycle"
+    },
+    {
+      "kind": "hook",
       "address": "0x8c084e14",
       "file_offset": "0xbc050",
       "length": 8,

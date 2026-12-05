@@ -33,7 +33,12 @@ bool fake_shift=false;
 u32 selected_type() { return selected; }
 const i32* parameters(u32 track) { require(track==fake_track); return words; }
 void set_parameter(u32 track, u32 at, i32 value) { ++sets; set_track=track; set_slot=at; set_value=value; words[at]=value; }
+u32 removed=0, removed_tracks=0;
+void remove_player(u32 track);
+u32 active_project() { return 0x1234; }
 const void* stock_address(u32 address) {
+    if(address==0x8d57ed9a) return reinterpret_cast<const void*>(&remove_player);
+    if(address==0x8d584210) return reinterpret_cast<const void*>(&active_project);
     if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);
     if(address==0x8d5863d8) return reinterpret_cast<const void*>(&parameters);
     require(address==0x8d586474); return reinterpret_cast<const void*>(&set_parameter);
@@ -65,6 +70,7 @@ void* sdk_player_build(u32 track, u32 type, u32) {
     return object;
 }
 u32 sdk_player_turn(u32, const i32*) { ++passed_turns; return 5; }
+void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
 int main() {
     slots=static_cast<char*>(std::calloc(2,0x10000));
     require(slots);
@@ -133,6 +139,54 @@ int main() {
     selected=7; sdk_life_build(1,7,1);
     require(sdk_life_turn(8,up)==5 && sdk_life_turn(1,nullptr)==5 && passed_turns==4);
     require(sdk_life_routing(object)==0);
+    // The player menu's defaults (8c0af380): the leaving lifecycle player's words are
+    // kept with its copy before they are overwritten, and come back in place of the
+    // defaults when it is chosen again; a player never switched away from gets them.
+    fake_shift=false;
+    const i32 own[8]={11,12,13,14,15,16,17,18}, defaults[8]={1,2,3,4,5,6,7,8};
+    auto menu=[&](u32 type) {
+        sdk_life_build(1,type,1);
+        for(u32 k=0;k<8;++k) sdk_life_menu_parameter(1,k,defaults[k]);
+    };
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    for(u32 k=0;k<8;++k) words[k]=own[k];
+    player_keep_state(object,7);           // stock's removal resets the leaving player
+    menu(8);
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    player_keep_state(object,8);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    player_keep_state(object,7);
+    menu(3);                               // a stock player: defaults, and 7's words kept again
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    // The same player chosen again keeps its words, even the first time.
+    sdk_life_build(1,8,1); player_keep_state(object,8);
+    for(u32 k=0;k<8;++k) words[k]=own[k]+1;
+    menu(8);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]+1);
+    player_keep_state(object,8);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    // A build without the flag (a pattern's player) leaves the words to the pattern.
+    words[0]=99; player_keep_state(object,7);
+    sdk_life_build(1,7,0);
+    sdk_life_menu_parameter(1,0,defaults[0]);
+    require(words[0]==defaults[0]);
+    // A newly active project (8d598aaa): every SDK player removed as stock removes one,
+    // every copy forgotten; stock's own answer passed on.
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    std::memset(object+0x800,0x5a,16); player_keep_state(object,7);
+    sdk_life_build(0,8,1);
+    const u32 r0=removed;
+    require(sdk_life_project()==0x1234 && removed==r0+2 && removed_tracks==3);
+    object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(object[0x800]==0);
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    require(object[0x800]==0);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
     std::free(slots);
-    std::puts("player lifecycle service: builds, kept copies and the saved shift row");
+    std::puts("player lifecycle service: builds, kept copies, menu words, project loads and the saved shift row");
 }
