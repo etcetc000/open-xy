@@ -1472,12 +1472,23 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
     values.update(effect_audio_values(m, shift))
     if resources.get('busShift') or idle:
         values['OBJECT'] = '#include "send_bus.hpp"\n' + values['OBJECT']
+    if m.dry_parameter is not None or m.dry_level is not None:
+        values['OBJECT'] = '#include "send_fade.hpp"\n' + values['OBJECT']
     path = expand('fx_object.cpp.in', dict(values, PREFIX=m.prefix, NAMESPACE=m.definition['id'],
-                                           NAME=m.native_name, LABELS=stock_labels(m),
-                                           DRY_LEVEL=f'parameters[{m.dry_parameter}]' if m.dry_parameter is not None
-                                           else f'{m.dry_level:#x}' if m.dry_level is not None else '0x7fffffff'),
+                                           NAME=m.native_name, LABELS=stock_labels(m), DRY_LEVEL=dry_level(m)),
                   Path(directory) / f'fx_object_{m.prefix}.cpp')
     return append_callback(path, m) if benchmark else path
+
+
+def dry_level(m):
+    """The effect's answer to stock's dry-level query: its declared Dry control or fixed
+    dryLevel, faded with the send's return on an effect change (send_fade.hpp), or unity
+    when it declares neither (no fade needed: the faded answer starts and ends at unity)."""
+    if m.dry_parameter is not None:
+        return f'opxy::platform::send_fade::dry(self, parameters[{m.dry_parameter}])'
+    if m.dry_level is not None:
+        return f'opxy::platform::send_fade::dry(self, {m.dry_level:#x})'
+    return '0x7fffffff'
 
 
 def effect_audio_values(m, shift=()):

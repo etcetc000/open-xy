@@ -1918,6 +1918,14 @@ Instead, an effect may fix its Dry with `dryLevel` in `machine.json` (SDK 1.7),
 a number from 0 to 1. An effect that mixes its own dry, as a box of effects
 inline does, declares 0: at full send a track then goes wholly through it.
 
+When a send's effect changes, stock fades the old effect's return out over 4
+blocks, builds the new one and fades it in over 5. A declared Dry, control or
+fixed, follows that fade: the adapter answers `1 - g*(1-d)` with `g` the send's
+fade gain for the block, so the source dry rises as the return falls and falls
+as it rises, and a change to or from any other effect leaves no gap or step in
+the track's sound. At full gain the answer is `d` itself. An effect without a
+declared Dry answers unity throughout, as before.
+
 ### Bus shift
 
 An effect written for audio near Q31 full scale, while the send bus it runs on
