@@ -47,21 +47,44 @@ DRUMLINE_CODE_BITS = 16
 
 def registry():
     """The claims and actions an extension may declare: SDK contracts. Claims are
-    data (a label and the key it governs); actions are one bit each in RUNTIME."""
+    data (a label, the key it governs and, optionally, the stock pages it applies
+    on, whether Shift and Record are held or released, and "withholds": true for a claim whose
+    owner may keep a press, and its release, from stock); actions are one bit each
+    in RUNTIME."""
     data = document(ROOT / PROFILE)
-    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 4, 'Invalid extension registry')
+    require(set(data) == {'schema', 'claims', 'actions', 'capabilities'} and data['schema'] == 5, 'Invalid extension registry')
     claims, actions = data['claims'], data['actions']
     require(isinstance(claims, dict) and isinstance(actions, dict), 'Claims and actions are registries')
     require(len(claims) <= 32 and len(actions) <= 32, 'At most 32 claims and 32 actions')
     for name, claim in claims.items():
-        require(NAME.fullmatch(name) and isinstance(claim, dict) and {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords'} and
-                isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40 and
-                type(claim['key']) is int and 0 <= claim['key'] < 256, 'Invalid claim: ' + name)
+        require(NAME.fullmatch(name) and isinstance(claim, dict) and
+                {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords', 'pages', 'shift', 'record', 'withholds'},
+                'Invalid claim: ' + name)
+        require(isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40,
+                'A claim\'s label is 1 to 40 characters: ' + name)
+        require(type(claim['key']) is int and 0 <= claim['key'] < 256, 'A claim\'s key is 0 to 255: ' + name)
         if 'chords' in claim:
             chords = claim['chords']
             require(claim['key'] < 56 and not 26 <= claim['key'] < 50 and isinstance(chords, list) and chords and
                     all(type(k) is int and 0 <= k < 56 and not 26 <= k < 50 and k != claim['key'] for k in chords) and
                     len(set(chords)) == len(chords), 'Invalid chord claim: ' + name)
+            # The router owns a chord's keys: no conditions, and nothing to withhold.
+            require(not {'pages', 'shift', 'record', 'withholds'} & set(claim),
+                    'A chord claim takes no pages, shift, record or withholds: ' + name)
+        pages = claim.get('pages', [0])
+        require(isinstance(pages, list) and 0 < len(pages) <= 4 and
+                all(type(p) is int and 0 <= p < 256 for p in pages) and len(set(pages)) == len(pages),
+                'A claim\'s pages are 1 to 4 distinct page numbers, 0 to 255: ' + name)
+        for condition in ('shift', 'record'):
+            require(claim.get(condition, 'held') in ('held', 'released'),
+                    'A claim\'s %s is "held" or "released": %s' % (condition, name))
+        require('record' not in claim or claim['key'] != 50,
+                'A claim on Record cannot ask whether Record is held: ' + name)
+        # A withholding claim keeps a press, and so its release, from stock: not
+        # an encoder (stock's pending clicks) or Shift (whose release it tracks).
+        require('withholds' not in claim or (claim['withholds'] is True and
+                                             not 10 <= claim['key'] <= 13 and claim['key'] != 55),
+                'A withholding claim is not on an encoder or Shift: ' + name)
     for name, action in actions.items():
         require(NAME.fullmatch(name) and isinstance(action, dict) and set(action) <= {'requires', 'event', 'exclusive'} and
                 ('requires' not in action or action['requires'] in claims) and
@@ -495,9 +518,19 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
+def claim_condition(claim):
+    """A claim's ClaimCondition (extension_runtime.hpp)."""
+    hold = lambda value: {'held': 'ClaimHold::held', 'released': 'ClaimHold::released'}.get(value, 'ClaimHold::any')
+    pages = claim.get('pages', [])
+    return '{{%s}, %du, %s, %s, %s}' % (', '.join('%du' % p for p in pages) or '0', len(pages),
+                                        hold(claim.get('shift')), hold(claim.get('record')),
+                                        'true' if claim.get('withholds') else 'false')
+
+
 def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
     """The collection and the registry tables the runtime reads: each claim's
-    key, and the claims that grant each action (0: any claim its holder owns)."""
+    key and conditions, and the claims that grant each action (0: any claim its
+    holder owns)."""
     claims, actions = registry()
     # Action bits are registry IDs, including in a build without motion. Removing
     # an unused action would renumber later permissions such as checkpoint.
@@ -540,13 +573,15 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
               'const __UINT64_TYPE__ claim_chords[] = {' + table([
                   '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
+              'const ClaimCondition claim_conditions[] = {' + (', '.join(
+                  claim_condition(c) for c in claims.values()) or '{}') + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
                   [mask(claim_bit, [a['requires']] if 'requires' in a else []) for a in actions.values()]) + '};',
               *(['const ActionScope action_scopes[] = {' + table(
                   ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
                    for a in actions.values()]) + '};'] if input_features else []),
-              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords%s};' % (
+              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords, claim_conditions%s};' % (
                   len(claims), len(actions), ', action_scopes' if input_features else ''),
               '}',
               'const ExtensionRegistry& extension_registry() { return registry_tables; }',

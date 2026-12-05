@@ -32,6 +32,9 @@ const u32 kInputEnabled = 0x08023c48;
 #ifndef OPXY_PLAIN_EXTENSIONS
 const u32 kMotion = 0x08037ba0;
 #endif
+// The page each controller update publishes (8c093f50): the top controller's;
+// the song page is 48.
+const u32 kSelectedPage = 0x84039230;
 using Wide = __UINT64_TYPE__;
 // Only the normal live-input call establishes this scope. Sequencer playback
 // calls the broad dispatcher directly and cannot become a history event.
@@ -135,9 +138,12 @@ u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replac
     if (written || replace) stock<void(u32)>(0x8d587668)(track);  // A cleared pattern is a change too.
     return written;
 }
-void extension_notify(const char* text) {
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, 0x3f000000u);
+// Stock's message popup: its fourth argument is the display time in seconds as
+// binary32 bits (stock's own messages pass 2.0).
+void extension_notify(const char* text, u32 seconds_bits) {
+    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
 }
+u32 extension_page() { return word(kSelectedPage); }
 }}
 
 using namespace opxy;
@@ -190,22 +196,34 @@ namespace {
 ControlRouter control_router;
 void forward_control(const u32* event) {
     extensions_sync();
-    extensions::Control control = {event[0], event[1] != 0, false, unmodified(event[0]), 0};
+    extensions::Control control(event[0], event[1] != 0, false, unmodified(event[0]));
     const bool was_held = extension_record_held();
     const bool enabled = byte(kInputEnabled) != 0;
+    // Claim conditions as the key arrives, before stock's dispatch moves a page or
+    // Record's held byte.
+    const ClaimState state = {extension_page(), shift_held(), was_held};
     // The clock writes a full 64-bit microsecond value through its argument.
     stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+    // A withholding claim's owner may keep a press from stock, and with it any
+    // repeat and the release: none reaches stock's key dispatch, so the key
+    // neither enters nor leaves its held-key list. The router forwards every
+    // event bound for stock through here, its replays included.
+    if (extensions_key_withheld(control, state, enabled)) {
+        extensions_queued_control(control, state);
+        return;
+    }
     stock<void(const u32*)>(0x8c0b5d58)(event);
     // Stock records Record's held state; other keys are accepted while input is enabled.
     control.accepted = enabled && (control.key != extensions::keys::record ||
         (control.pressed ? extension_record_held() : was_held && !extension_record_held()));
-    extensions_queued_control(control);
+    extensions_queued_control(control, state);
 }
 void claimed_control(const u32* event, u32 modifier, bool enabled) {
     extensions_sync();
     extensions::Control control(event[0], event[1] != 0, enabled, false, 0, modifier);
+    const ClaimState state = {extension_page(), shift_held(), extension_record_held()};
     stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
-    extensions_queued_control(control);
+    extensions_queued_control(control, state);
 }
 bool normal_controls() {
     switch (word(kScreen)) {

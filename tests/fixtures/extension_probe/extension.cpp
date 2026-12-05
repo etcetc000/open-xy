@@ -1,10 +1,11 @@
+#include <opxy/confirm.hpp>
 #include <opxy/extension.hpp>
 
 // The SDK's adapter test drives this extension through the 1.2.1 adapter and
 // reads what it saw. It is a test fixture, not a shipped extension.
 namespace opxy { namespace extensions { namespace probe {
 struct Seen {
-    u32 contexts, notes_on, notes_off, ticks, activity, controls, motions;
+    u32 contexts, notes_on, notes_off, ticks, activity, controls, motions, asked;
     Context context;
     LiveNote note;
     NoteOff off;
@@ -16,6 +17,12 @@ struct Seen {
 Seen seen = {};
 // What an accepted Record release does: 0 nothing, 1 replace, 2 insert, 3 replace track 3.
 u32 command, written;
+// Whether a press of a withholding claim it holds is kept from stock, with a
+// two-second popup, when the adapter test gives it one.
+bool guard;
+// With guard, ask for a second press through Confirm instead of always withholding.
+bool confirming;
+Confirm confirm;
 const Note take[2] = {{-12, 40, 60, 90}, {480, 60, 64, 100}};
 
 namespace {
@@ -28,6 +35,14 @@ void motion(const Motion& m, const InputMonitor& input, const MotionActions&) {
     ++seen.motions; seen.motion = m; seen.monitor = input;
 }
 void queued_control(const Context& c, const Control& k, const Actions& actions) {
+    if (k.before_stock) {
+        ++seen.asked;
+        if (!guard) return;
+        if (confirming && confirm.press(k.key, k.time)) return;
+        actions.notify_for("probed", 2000);
+        actions.withhold();
+        return;
+    }
     ++seen.controls;
     seen.control = k;
     if (k.key != keys::record || k.pressed || !command) return;
