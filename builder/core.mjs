@@ -847,7 +847,8 @@ export async function openKit(kit) {
       for (const o of entries) {
         const bytes = decode64(o.bytes);
         check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
-        unitSources[c][value].push({name: o.name, owner: null, path: `unit-sources/${c}/${value}/${o.name}`, ...readObject(bytes)});
+        unitSources[c][value].push({name: o.name, owner: null, sha256: o.sha256, path: `unit-sources/${c}/${value}/${o.name}`,
+          ...readObject(bytes)});
       }
     }
   }
@@ -868,7 +869,7 @@ export async function openKit(kit) {
       const bytes = decode64(o.bytes);
       check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
       const base = objects.find(x => x.name === o.name);
-      switchUnits[c].push({name: o.name, owner: null, service: base.service, path: `switch-units/${c}/${o.name}`,
+      switchUnits[c].push({name: o.name, owner: null, sha256: o.sha256, service: base.service, path: `switch-units/${c}/${o.name}`,
         ...readObject(bytes)});
     }
   }
@@ -889,7 +890,8 @@ export async function openKit(kit) {
     for (const o of entries) {
       const bytes = decode64(o.bytes);
       check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
-      layoutObjects.expanded.push({name: o.name, owner: o.owner, path: `layouts/expanded/${o.name}`, ...readObject(bytes)});
+      layoutObjects.expanded.push({name: o.name, owner: o.owner, sha256: o.sha256, path: `layouts/expanded/${o.name}`,
+        ...readObject(bytes)});
     }
   }
   for (const id of extensionIds) {
@@ -1185,9 +1187,13 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
     half: address => { check(address >= base && address + 2 <= base + module.length, 'No linked bytes'); return view(module).getUint16(address - base, true); },
     word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
     symbol: name => globals.has(name) ? globals.get(name) : null,
+    // The object's name and content hash, as a verdict's key names it (tooling/l2_loader.py Link.identity): a name may
+    // stand for several builds of it (memoryKit's 4 MiB layout units), and one's verdicts never stand for another's.
+    identity: obj => { const o = byName.get(obj); return typeof o?.sha256 === 'string' ? `${obj}@${o.sha256}` : null; },
   };
 }
-const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
+// A table pair's verdict key (tooling/l2_loader.py _site_key); null, so no verdict, for an object without an identity.
+const l2Key = (link, obj, name, offset) => { const id = link.identity(obj); return id === null ? null : `${id}|${name}|${offset}`; };
 // tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
 export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap) {
   const segments = [];
@@ -1222,7 +1228,7 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap)
       if (k !== null) {
         if (over.has(k)) kept.add(k);
         else if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
-            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(obj, name, off)]);
+            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(link, obj, name, off)]);
         else kept.add(k);
         continue;
       }
@@ -1246,7 +1252,7 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap)
   for (let k = 0; k < tables.length; k++) {
     if (kept.has(k) || !refs[k].length) continue;
     for (const [, , , key] of [...refs[k]].sort(tupleCompare)) {
-      const why = Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
+      const why = key !== null && Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
       if (why) { kept.add(k); break; }
     }
   }

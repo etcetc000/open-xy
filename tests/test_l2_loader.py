@@ -79,6 +79,10 @@ class FakeLink:
     def symbol(self, name):
         return self.f['symbols'].get(name)
 
+    def identity(self, obj):
+        # An object's verdict identity (l2_loader.Link.identity): its name here unless the fake names one.
+        return self.f.get('identities', {}).get(obj, obj)
+
 
 FAKE_JS = '''
 import {l2Finalize, l2RecordsData} from './builder/core.mjs';
@@ -88,6 +92,7 @@ const link = {
   placed: () => f.sections,
   relocations: (o, s) => f.relocations[key(o, s)] ?? [],
   half: a => f.halves[a] ?? 0, word: a => f.words[a], symbol: n => f.symbols[n] ?? null,
+  identity: o => f.identities?.[o] ?? o,
 };
 const [blob, reason] = l2Finalize(f.plan, f.verdicts, link, 0x08034c00 - 0x08025000);
 if (!blob) throw new Error(reason);
@@ -115,6 +120,52 @@ class Records(unittest.TestCase):
         # Without a verdict the table stays in DDR, in both.
         kept, _ = l2_loader.finalize(FAKE['plan'], {}, FakeLink(FAKE), 0x08034c00 - 0x08025000)
         self.assertEqual((kept['tables'], kept['addresses']), ([], []))
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_verdict_stands_only_for_the_bytes_it_was_proven_on(self):
+        # One object name may stand for two builds of it (a heap synth's units for the 4 MiB layout,
+        # native.layout_objects, which the builder links in place of the standard ones). A verdict's key names the
+        # object's bytes (Link.identity), so the standard unit's proofs never copy a table for the other build's
+        # address pairs at the same offsets: that table stays in DDR, in both builders, until its own proofs come.
+        def finalize_both(fake):
+            blob, reason = l2_loader.finalize(fake['plan'], fake['verdicts'], FakeLink(fake), 0x08034c00 - 0x08025000)
+            self.assertIsNone(reason)
+            js = json.dumps({**fake, 'halves': {str(k): v for k, v in fake['halves'].items()},
+                             'words': {str(k): v for k, v in fake['words'].items()}})
+            out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                                 text=True)
+            self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+            self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+            return blob
+        standard, variant = 'm.o@' + '1' * 64, 'm.o@' + '2' * 64
+        proven = {f'{standard}|.text.a|18': '', f'{standard}|.text.a|22': ''}
+        for identity, copied in ((standard, True), (variant, False)):
+            with self.subTest(identity=identity):
+                fake = {**FAKE, 'verdicts': proven, 'identities': {'m.o': identity}}
+                blob = finalize_both(fake)
+                self.assertEqual([t['name'] for t in blob['tables']], ['tab'] if copied else [])
+                self.assertEqual(len(blob['addresses']), 2 if copied else 0)
+
+    def test_an_objects_identity_is_its_name_and_content_hash(self):
+        # Link.identity, what a verdict key names: two builds of one object name are two identities (the builder's
+        # l2Link.identity names the kit object's sha256 the same way).
+        import hashlib
+        compiler = blackfin_compiler()
+        if compiler is None:
+            self.skipTest('needs the pinned Blackfin tools')
+        with tempfile.TemporaryDirectory() as folder:
+            identities = []
+            for n, body in enumerate(('nop;', 'nop; nop;')):
+                build = Path(folder) / str(n)
+                build.mkdir()
+                (build / 'u.s').write_text(f'.text;\n.global _f;\n_f:\n\t{body}\n\trts;\n', encoding='utf-8')
+                subprocess.run([str(compiler.parent / ('bfin-elf-as' + compiler.suffix)), '-o', str(build / 'u.o'),
+                                str(build / 'u.s')], check=True, **HIDDEN)
+                link = l2_loader.Link(l2_hot.read_objects(build, ['u.o'], ()), {}, None, {})
+                self.assertEqual(link.identity('u.o'), 'u.o@' + hashlib.sha256((build / 'u.o').read_bytes()).hexdigest())
+                self.assertIsNone(link.identity('absent.o'))
+                identities.append(link.identity('u.o'))
+            self.assertNotEqual(*identities)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_table_over_the_cap_stays_in_ddr_without_wide(self):
@@ -814,11 +865,38 @@ class Callees(unittest.TestCase):
             for j in range(0, s - 3, 2):
                 words[str(a + j)] = struct.unpack_from('<I', data, j)[0]
         fake = dict(plan=plan, sections=sections, relocations=relocations, halves=halves, words=words,
-                    symbols={plan['number']: self.link.symbol(plan['number'])}, verdicts=proven)
+                    symbols={plan['number']: self.link.symbol(plan['number'])}, verdicts=proven,
+                    identities={o: self.link.identity(o) for o, _n, _a, _s in sections})
         out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, json.dumps(fake)], cwd=ROOT,
                              capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
         self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+
+class KitOrder(unittest.TestCase):
+    def test_the_kit_links_the_loader_units_where_a_native_build_does(self):
+        # A kit carries the loader's units off (tooling/browser_kit.py loader_objects) and inserts them where a native
+        # build with the loader on links them (native.sdk_plan): after every SDK unit, the SDK's own extension units
+        # (sdk/extension_runtime.o and the like) included, and before the linked extensions' objects and the
+        # arithmetic runtime. Placed among the SDK units instead, every SDK unit after them moves.
+        from types import SimpleNamespace
+        from tooling import browser_kit, native
+        linked = [SimpleNamespace(id='probe'), SimpleNamespace(id='capture')]
+        services = {'extensions', 'players', 'drums', 'samples'}
+        runtime = [dict(name='sdk/runtime/_muldi3.o', owner=None, runtime=True)]
+        on = [name for name, _m, _step in native.sdk_plan(services | {l2_loader.SERVICE}, [], linked)]
+        self.assertIn('sdk/extension_runtime.o', on)
+        objects = [dict(name=name, owner=None, **({'extension': step.split(':')[1]} if step.startswith('extension:')
+                                                  else {}))
+                   for name, _m, step in native.sdk_plan(services, [], linked)] + runtime
+        units = [name for name in on if name.startswith('sdk/l2_loader')]
+        self.assertEqual(len(units), 2)
+        at = browser_kit.loader_position(objects)
+        kit = [o['name'] for o in objects[:at]] + units + [o['name'] for o in objects[at:]]
+        self.assertEqual(kit, on + [o['name'] for o in runtime])
+        # Without linked extensions or runtime members the units go last.
+        plain = [o for o in objects if 'extension' not in o and not o.get('runtime')]
+        self.assertEqual(browser_kit.loader_position(plain), len(plain))
 
 
 # ------------------------------------------------------------------------------------------------- the simulator

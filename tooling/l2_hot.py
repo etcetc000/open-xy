@@ -19,6 +19,7 @@ table.
 
 Nothing here changes a byte of the build: tooling/l2_loader.py reads the result to describe a machine's blob.
 """
+import hashlib
 import re
 import struct
 from pathlib import Path
@@ -78,6 +79,7 @@ class Object:
 
     def __init__(self, name, data, rewritable):
         self.name, self.rewritable = name, rewritable
+        self.sha256 = hashlib.sha256(data).hexdigest()   # its identity: one name may have variants (l2_loader.Link)
         headers = [h for _at, h in elf_sections(data)]
         names_index = struct.unpack_from('<H', data, 50)[0]
         contents = lambda h: data[h[4]:h[4] + h[5]] if h[1] != 8 else b''

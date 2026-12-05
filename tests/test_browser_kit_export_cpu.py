@@ -4,6 +4,7 @@ One of the test_browser_kit_export_*.py modules: the browser builder export (`sd
 the parallel suite runs the parts side by side. Their helpers are in browser_kit_export_support.py."""
 import base64
 import json
+import shutil
 import subprocess
 import unittest
 
@@ -170,6 +171,52 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                 self.assertEqual((recovered['settings'].get('l2_loader'), recovered['settings'].get('l2_wide', 0)),
                                  (1, wide), recovered)
 
+
+    def test_with_linked_extensions_and_a_heap_synth_at_4_mib_on_chip_l2_is_sdk_py_build(self):
+        # The builder's link and sdk.py build agree on the on-chip loader's place and on what it copies:
+        # - with a linked extension, the SDK's own extension units link before the loader's units, which go after
+        #   every SDK unit and before the extension's objects (browser_kit.loader_position, native.sdk_plan);
+        # - a heap synth's units for the 4 MiB layout share their names with the standard units (memoryKit): the
+        #   kit's verdicts name each build's bytes, and the export proves those of the 4 MiB build too, so its level
+        #   table is copied to L2 in both (l2_loader.Link.identity, native.l2_loader_layout).
+        work = self.work()
+        heap = work / 'voiceheap'
+        shutil.copytree(FIXTURES / 'voiceheap', heap)
+        engine = (heap / 'engine.cpp').read_text(encoding='utf-8')
+        table = ('// Output levels, a constant table the audio code reads (on-chip L2 copies it).\n'
+                 'const opxy::i32 kLevels[8] = {0x7fffffff, 0x6fffffff, 0x5fffffff, 0x4fffffff,\n'
+                 '                              0x3fffffff, 0x2fffffff, 0x1fffffff, 0x0fffffff};\n')
+        engine = engine.replace('namespace voiceheap {\n', 'namespace voiceheap {\n' + table, 1)
+        played = 'output[i] = opxy::q31::multiply((dry >> 1) + (wet >> 1), parameters[2]);'
+        self.assertIn(played, engine)
+        engine = engine.replace(played, 'output[i] = opxy::q31::multiply(opxy::q31::multiply((dry >> 1) + (wet >> 1), '
+                                        'parameters[2]), kLevels[(voice.write >> 9) & 7]);')
+        (heap / 'engine.cpp').write_text(engine, encoding='utf-8')
+        machines = (FIXTURES / 'probesynth', heap)
+        probe = ROOT / 'tests/fixtures/extension_probe'
+        cpu = ROOT / 'extensions/cpu'
+        kit_dir = self.export(*machines, extensions=[cpu, probe])
+        kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+        names = [o['name'] for o in kit['objects']]
+        self.assertLess(names.index('sdk/extension_runtime.o'), names.index('sdk/l2_loader.o'))
+        self.assertEqual(names.index('sdk/l2_loader_hooks.o') + 1, names.index('sdk/extension_probe.o'))
+        self.assertTrue(kit['layoutObjects']['expanded'])
+        declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
+        loader = work / 'cpu-l2'
+        loader.mkdir()
+        (loader / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
+            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
+        for memory in ('standard', 'expanded'):
+            with self.subTest(memory=memory):
+                built = self.build(*machines, extensions=[loader, probe], profiling='off', memory=memory)
+                report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+                blobs = {b['owner']: b for b in report['l2_loader']['blobs']}
+                self.assertEqual(sorted(blobs), ['probesynth', 'voiceheap'])
+                self.assertTrue(blobs['voiceheap']['tables'], blobs['voiceheap'])
+                module, firmware = self.link(kit_dir, built, ['cpu', 'probe'], {'l2_loader': 1}, 'off', memory)
+                self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
+                self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
 
 if __name__ == '__main__':
     unittest.main()
