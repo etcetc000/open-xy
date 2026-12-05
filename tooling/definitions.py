@@ -176,7 +176,13 @@ PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
 # history (tooling/machines.py) and the "1.39" text in the docs, the headers and tests.
 PLAYER_BUTTONS_SDK = (1, 39)
 SHIFT_BUTTONS = ('minus', 'plus')
-PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons')
+# SDK 1.41: projectState, 0 or 1, for a note player declaring lifecycle that keeps its own bytes
+# with the project (its save and load, opxy/player.hpp; the player_project service,
+# docs/api.md#a-players-project-state-sdk-141). 1.40 is left to an open draft that claims it. A
+# renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the "1.41"
+# text in the docs, the headers and tests.
+PLAYER_PROJECT_STATE_SDK = (1, 41)
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -286,6 +292,9 @@ def validate_definition(value, kind):
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
         for flag in PLAYER_LIFECYCLE_OPTIONS:
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
+        require(resources.get('projectState', 0) in (0, 1), 'projectState must be 0 or 1')
+        require(not resources.get('projectState') or resources.get('lifecycle') == 1,
+                'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
         if resources.get('saveShift'):
             require(value.get('shift') and not paged(value),
                     'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')

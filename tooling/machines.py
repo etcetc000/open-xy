@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -120,7 +120,10 @@ MACHINE_TITLE_SDK = (1, 32)
 # that claims it. Players that declare none build as before.
 # 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
 # Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
-SDK_VERSION = (1, 39)
+# 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
+# the player_project service; PLAYER_PROJECT_STATE_SDK in definitions.py). 1.40 is left to an open
+# draft that claims it. Players that declare none build as before.
+SDK_VERSION = (1, 41)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -693,6 +696,9 @@ def machine_at(root, identity=None):
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
+    # A player's project state (SDK 1.41): the declaration itself, even as 0.
+    if kind == 'player' and 'projectState' in definition['resources']:
+        require_sdk(version, PLAYER_PROJECT_STATE_SDK, "A note player's project state (projectState)")
     # The declaration itself, even as 0, needs 1.31.
     if 'trackInstrument' in definition['resources']:
         require_sdk(version, TRACK_INSTRUMENT_SDK, "A note player's track instrument (trackInstrument)")

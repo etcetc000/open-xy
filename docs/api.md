@@ -1575,6 +1575,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `lifecycle` | 0 or 1; note players, SDK 1.38 | All-notes-off also clears the chord records; building the player on its track again (from the player menu, or for a pattern) restores what its reset keeps; an optional `running` keeps it stepping ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
 | `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
+| `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -1813,7 +1814,58 @@ written at a reduced rate, or a looper or freeze, must declare `tailFrames`
 stops may declare `0` to idle sooner. Stock's delay, reverb and chorus get the hold
 of a 512 KiB request read the same way: 4,160 blocks (6.0 s).
 
-### Effect pages and shift rows
+#### A player's project state (SDK 1.41)
+
+A player declaring `"resources": {"lifecycle": 1, "projectState": 1}` (`"sdk":
+"1.41"` or later; `projectState` needs `lifecycle`) keeps its own bytes with the
+project. It defines two more functions beside `press` and `release`:
+
+```cpp
+// Writes at most `capacity` bytes and answers how many; 0 saves nothing.
+// An answer above `capacity` says the state does not fit: write nothing then.
+u32 save(const State& state, u8* out, u32 capacity);
+// The bytes save gave, on a zeroed State; false leaves State zeroed.
+bool load(State& state, const u8* in, u32 size);
+```
+
+- **Saving.** Whenever stock saves the project, the SDK calls `save` for the
+  player on each instrument track (0..7) that declares the option, on a copy
+  of its `State` taken just before. `capacity` is
+  `opxy::player::project_state_bytes`, 1024. The bytes go into the project's
+  [companion](projects.md#open-xyplayers). A track whose `save` answers 0, or
+  more than the capacity, is saved without state: its bytes are never cut
+  short. Only the player on the track is saved, not the copies `lifecycle` keeps
+  for other players.
+- **Loading.** When a project whose companion matches it becomes active, the
+  first build of each track's player (the SDK rebuilds every SDK player for the
+  new project, [lifecycle](#a-players-lifecycle-sdk-138)) calls `load` with the
+  bytes that track saved, if the player there has the saved player's ID. A
+  project saved without them (before the player declared the option, by stock,
+  or with a companion that no longer matches) opens with a zeroed `State`, as
+  every player did before.
+- **Format.** The bytes are the player's own: put a version byte first if the
+  layout may change, and have `load` refuse what it cannot read. Keep only what
+  must survive (a sequence, a drawing, settings), packed, within 1024 bytes;
+  `State` itself may be larger.
+- **Threads.** `save` runs where stock saves, on the GUI, while the player keeps
+  running on the sequencer, on a copy of `State` that no change overlapped:
+  every SDK entry that may change a declaring player's `State` (press, release,
+  a step, a drain, reset, all-notes-off), and every build on the track, runs
+  inside an odd count, and the copy is kept only when the count was even before
+  it and the same after, with the same player still on the track. When no such
+  copy comes in eight tries (the save began inside a change the GUI then holds
+  up) or another player took the track, the track keeps the bytes last saved or
+  loaded for that player there, or is left out when there are none; never a
+  half-changed copy. `load` runs on the sequencer, in the build.
+
+The SDK links the `player_project` service only with a declaring player
+([firmware](abi-1.2.1.md#players-project-state)); every other player, and
+every build without one, keeps its code as without the option. The companion
+takes at most about 11.4 KiB for eight such tracks; the service keeps about
+11 KiB of RAM (the loaded bytes of eight tracks, one `State` copy and one
+output buffer).
+
+## Effect pages and shift rows
 
 An effect with five to eight controls may declare `"press": "page"` (SDK 1.7),
 as a synth does: a press of any encoder on its send page switches all four
@@ -1998,7 +2050,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.39 and builds 1.0 to 1.39 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.41 and builds 1.0 to 1.41 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2470,7 +2522,8 @@ does not move (a turn at the end of its range) is not a change.
   track has it after one with another player. A pattern switch that keeps the
   same player on the track builds nothing, and `State` stays as reset left it.
   So a track's copy is shared by its patterns. The copies are not saved with
-  the project and last until another project becomes active or the device
+  the project (a player declaring [`projectState`](#a-players-project-state-sdk-141)
+  saves its own bytes) and last until another project becomes active or the device
   restarts; before the first copy a player starts from a zeroed `State`.
 - Choosing the player again from the menu also brings back its four
   parameters (and with `saveShift` the shift row) as they were when the menu

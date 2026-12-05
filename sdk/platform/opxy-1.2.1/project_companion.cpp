@@ -49,6 +49,16 @@ extern "C" void sdk_project_locks_write(void* file) __asm__("sdk_project_locks_w
 extern "C" void sdk_project_locks_begin() __asm__("sdk_project_locks_begin");
 extern "C" void sdk_project_locks_byte(u32 byte) __asm__("sdk_project_locks_byte");
 extern "C" void sdk_project_locks_loaded(void* project, u32 valid) __asm__("sdk_project_locks_loaded");
+// Players' project state (player_project.cpp, open-xy.players), or nothing: generated in startup.cpp.
+extern "C" u32 sdk_project_players_size() __asm__("sdk_project_players_size");
+extern "C" void sdk_project_players_write(void* file) __asm__("sdk_project_players_write");
+extern "C" void sdk_project_players_begin() __asm__("sdk_project_players_begin");
+extern "C" void sdk_project_players_entry(u32 track) __asm__("sdk_project_players_entry");
+extern "C" void sdk_project_players_id(const char* id, u32 length) __asm__("sdk_project_players_id");
+extern "C" void sdk_project_players_state() __asm__("sdk_project_players_state");
+extern "C" void sdk_project_players_byte(u32 byte) __asm__("sdk_project_players_byte");
+extern "C" void sdk_project_players_end(u32 ok) __asm__("sdk_project_players_end");
+extern "C" void sdk_project_players_loaded(void* project, u32 valid) __asm__("sdk_project_players_loaded");
 // What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
 
@@ -169,10 +179,12 @@ u32 locks_budget() {
 void write_companion(void* project, u32 bytes, u32 crc) {
     File* file = file_open(companion, "wb");
     if (!file) return;
-    // open-xy.locks, after its garbage collection: its size first, then the sections
-    // in order, open-xy.control leaving room for it.
-    const u32 locks = sdk_project_locks_size(project, locks_budget());
-    sdk_companion_reserved = locks;
+    // open-xy.players at the most it may take (its players' state at full size), then
+    // open-xy.locks, after its garbage collection, in the room left: their sizes first,
+    // then the sections in order, open-xy.control leaving room for both.
+    const u32 players = sdk_project_players_size(), budget = locks_budget();
+    const u32 locks = sdk_project_locks_size(project, budget > players ? budget - players : 0);
+    sdk_companion_reserved = locks + players;
     Writer w(file);
     w.put("{\n  \"format\": \"open-xy-project\",\n  \"project\": {\n    \"bytes\": ");
     w.number(bytes);
@@ -211,6 +223,9 @@ void write_companion(void* project, u32 bytes, u32 crc) {
         }
         w.put("}\n    }");
     }
+    // open-xy.players sorts last: written to the file directly.
+    w.flush();
+    if (players) sdk_project_players_write(file);
     w.put("\n  },\n  \"version\": 1\n}\n");
     w.flush();
     file_close(file);
@@ -831,6 +846,57 @@ bool locks_section(Parser& p, bool& ok) {
     return read;
 }
 
+// open-xy.players (docs/projects.md): false only for malformed JSON; `ok` says it is an
+// object with a positive integer version, as any section. Version 1's tracks go entry by
+// entry to the player_project service's staging (player_project.cpp), which keeps an entry
+// whole or not at all; players_ok says the section was read whole. Anything else (a newer
+// version, no tracks object) stages nothing.
+bool players_ok;
+bool players_section(Parser& p, bool& ok) {
+    ok = players_ok = false;
+    sdk_project_players_begin();
+    if (p.peek() != '{') return p.skip();
+    bool version_ok = false, tracks_ok = false;
+    u32 version = 0;
+    const bool read = p.object([&](const Text& key) {
+        if (key.is("version")) return p.natural(version, version_ok);
+        if (!key.is("tracks")) return p.skip();
+        sdk_project_players_begin();
+        tracks_ok = p.peek() == '{';
+        if (!tracks_ok) return p.skip();
+        return p.object([&](const Text& track) {
+            // "0".."7": an instrument track.
+            const bool known = track.length == 1 && track.bytes[0] >= '0' && track.bytes[0] <= '7';
+            if (!known || p.peek() != '{') return p.skip();
+            sdk_project_players_entry(static_cast<u32>(track.bytes[0] - '0'));
+            bool state_ok = false;
+            const bool entry = p.object([&](const Text& field) {
+                if (field.is("player")) {
+                    if (p.peek() != '"') {
+                        sdk_project_players_id("", 0);
+                        return p.skip();
+                    }
+                    Text id;
+                    if (!p.string(id)) return false;
+                    sdk_project_players_id(id.bytes, machine_name(id) ? id.length : 0);
+                    return true;
+                }
+                if (!field.is("state")) return p.skip();
+                sdk_project_players_state();
+                state_ok = false;
+                if (p.peek() != '"') return p.skip();
+                return p.base64([](u32 byte) { sdk_project_players_byte(byte); }, state_ok);
+            });
+            sdk_project_players_end(entry && state_ok);
+            return entry;
+        });
+    });
+    ok = version_ok && version >= 1;
+    players_ok = ok && version == 1 && tracks_ok;
+    if (!players_ok) sdk_project_players_begin();
+    return read;
+}
+
 // Other owners' sections whose last value so far is invalid, by name (at most
 // kKeyBytes, so held whole).
 Text invalid_sections[kInvalidSections];
@@ -859,6 +925,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     bool format = false, version = false, binding = false, sections = false, valid = false;
     applies=false;master_applies=false;master_defaults();
     locks_ok = false;
+    players_ok = false;
     clear_maps();
     const bool read = p.object([&](const Text& key) {
         if (key.is("format")) {
@@ -881,6 +948,8 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         applies = false;
         master_applies=false;master_defaults();
         locks_ok = false;
+        players_ok = false;
+        sdk_project_players_begin();
         valid = true;
         invalid_count = 0;
         clear_maps();
@@ -894,6 +963,11 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
             }
             if (name.is("open-xy.machines")) return machines_section(p, applies, machines_ok);
             bool ok;
+            if (name.is("open-xy.players")) {
+                if (!players_section(p, ok)) return false;
+                if (!note_section(name, ok)) valid = false;
+                return true;
+            }
             if (name.is("open-xy.locks")) {
                 if (!locks_section(p, ok)) return false;
                 if (!note_section(name, ok)) valid = false;
@@ -946,6 +1020,7 @@ bool apply_companion(void* project, const char* path) {
         return false;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
+    sdk_project_players_loaded(project, players_ok);
     return locks_ok;
 }
 }
@@ -966,6 +1041,7 @@ u32 sdk_project_load(void* project, const char* path) {
     sdk_machine_tables();
     master_processor::clear_pending();
     sdk_project_locks_begin();
+    sdk_project_players_begin();
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
         sdk_project_locks_loaded(project, apply_companion(project, path));

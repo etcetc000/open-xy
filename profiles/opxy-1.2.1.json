@@ -266,6 +266,9 @@
     "player_buttons": [
       "shiftButtons"
     ],
+    "player_project": [
+      "projectState"
+    ],
     "octaves": [
       "sample",
       "player",

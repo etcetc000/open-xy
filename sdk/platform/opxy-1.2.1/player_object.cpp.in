@@ -88,6 +88,25 @@ void note_read(void* object, const opxy::player::Controls& c) {
     life->seen = 1;
 }
 #endif
+#if OPXY_PLAYER_PROJECT_STATE
+// projectState: every entry that may change State runs inside an odd writing count
+// (players.hpp PlayerLife), on the sequencer; the project save copies State on the GUI
+// and keeps the copy only when the count was even and unchanged across it.
+struct Writing {
+    volatile u32* count;
+    explicit Writing(void* object) : count(&opxy::platform::player_life(object)->writing) {
+        *count = *count + 1;
+        __asm__ volatile("" ::: "memory");
+    }
+    ~Writing() {
+        __asm__ volatile("" ::: "memory");
+        *count = *count + 1;
+    }
+};
+#define OPXY_PLAYER_WRITING(object) const Writing writing(object)
+#else
+#define OPXY_PLAYER_WRITING(object) (void)0
+#endif
 void apply_updates(void* object) {
     const auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
@@ -111,6 +130,7 @@ static u32 routing_mode(void*) { return 0; }
 // +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
 // or played back. Returning 1 takes the note; 0 lets the instrument play it.
 static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+    OPXY_PLAYER_WRITING(object);
     opxy::player::Plan plan;
 #if OPXY_PLAYER_LIFECYCLE
     opxy::platform::player_life(object)->quiet = 0;
@@ -130,11 +150,13 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 }
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
 static void release(void* object, u32 note) {
+    OPXY_PLAYER_WRITING(object);
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     apply_updates(object);
 }
 static void reset_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 #if OPXY_PLAYER_LIFECYCLE
@@ -144,6 +166,7 @@ static void reset_player(void* object) {
 #endif
 }
 static void all_off(void* object) {
+    OPXY_PLAYER_WRITING(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
 #if OPXY_PLAYER_LIFECYCLE
     // Stock all-notes-off silences the track but keeps the chord records; State
@@ -176,6 +199,7 @@ static bool runs(void* object) {
 #endif
 }
 static u32 active(void* object) {
+    OPXY_PLAYER_WRITING(object);
     if (opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object)) return 1;
     if (runs(object)) return 1;
 #if OPXY_PLAYER_CONTROL_UPDATES
@@ -203,6 +227,7 @@ static u32 active(void* object) {
 // Run control-driven edits on the same role as note input and stock stepping,
 // before sounding the next tones. The GUI never edits chord records or State.
 static void step_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
     apply_updates(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
 }
@@ -218,6 +243,6 @@ const void* const @PREFIX@_player_vtable[16] = {
     reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
 };
 }
-@SHIFT_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@};
+@SHIFT_TABLE@@SAVED_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@};
 const opxy::platform::Player* @PREFIX@_player() { return &player; }
 @PAGE_UNIT@
