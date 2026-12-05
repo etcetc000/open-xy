@@ -910,6 +910,11 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
                       'sdk_drum_amp_tick')
 
 
+# Players' project state's entry points startup.cpp calls in every build (startup.PLAYER_CALLS): a
+# selection without the player_project service resolves each to kit_absent, which answers 0.
+PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
+
+
 def service_fallbacks(services, shared=False):
     """What a selection that does not use a service gets for the service's entry points
     that shared objects (startup's included) import: kit_absent, which answers 0. Track
@@ -924,7 +929,9 @@ def service_fallbacks(services, shared=False):
     device identity, the master processor's receiver, which the identity's receiver
     then replaces with stock's own setter (device_identity.cpp). In a collection with both
     Sample Studio and a master processor (`shared`, master_shared), the master bus's shared
-    handler's calls into each (master_bus.cpp), which then runs stock's own code in its place."""
+    handler's calls into each (master_bus.cpp), which then runs stock's own code in its place.
+    In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
+    startup.cpp calls whether or not a machine declares projectState, so it is one object."""
     fallbacks = {}
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
@@ -943,8 +950,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
-    if 'player_project' in services:
-        fallbacks['player_project'] = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
+    # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
+    fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:
@@ -1711,8 +1718,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services,
-                                        players='player_project' in services))
+                                        checkpoint='checkpoint' in services))
         if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
             return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():

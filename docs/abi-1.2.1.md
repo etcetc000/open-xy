@@ -2760,9 +2760,13 @@ constructs only that object in the slot.
 Players' project state (SDK 1.41, `projectState`) adds no hook site. A build
 with a declaring player links the `player_project` service
 (`player_project.cpp`); the project companion and the lifecycle service reach
-it through `startup.cpp`'s `sdk_project_players_*` calls, which answer 0 or do
-nothing in a build without it (and resolve to `kit_absent` in a browser kit's
-selection without one). A declaring player's `Player` ends with a pointer to
+it through `startup.cpp`'s `sdk_project_players_*` calls. `startup.cpp` calls
+the service's `sdk_player_project_*` entry points in every build, so it is the
+same object whether or not a machine declares the option (a sealed site bundle
+may add SDK objects, never change one); a selection without the service
+resolves each entry point to `kit_absent` (`tooling/native.py`
+`service_fallbacks`, in every collection), which answers 0, so the companion
+writes no section and builds restore nothing. A declaring player's `Player` ends with a pointer to
 its machine ID and its adapter's calls of its own `save` and `load` on a
 `State`; every other player's `Player` leaves it null.
 

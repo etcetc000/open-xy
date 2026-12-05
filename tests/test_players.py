@@ -1080,14 +1080,48 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         other = adapters.generate_player_object(self.root / 'other', replace(life, display='stock')).read_text(encoding='utf-8')
         self.assertNotIn('player_saved', other)
         self.assertIn(', false, false, 0, &player_shift};', other)
-        # startup.cpp's calls reach the service only in a build that links it.
-        linked, plain = startup.render(players=True), startup.render()
+        # startup.cpp calls the service in every build; a selection without it links kit_absent there.
+        plain = startup.render()
         for _result, name, _types, _empty in startup.PLAYER_CALLS:
-            self.assertIn('sdk_player_project_' + name + '(', linked)
+            self.assertIn('sdk_player_project_' + name + '(', plain)
             self.assertIn('sdk_project_players_' + name + '(', plain)
-        self.assertNotIn('sdk_player_project_', plain)
-        fallbacks = native.service_fallbacks({'player_project'})
-        self.assertEqual(set(fallbacks['player_project']), {'sdk_player_project_' + c[1] for c in startup.PLAYER_CALLS})
+        for services in ({'player_project'}, set()):
+            fallbacks = native.service_fallbacks(services)
+            self.assertEqual(fallbacks['player_project'], dict.fromkeys(
+                ('sdk_player_project_' + c[1] for c in startup.PLAYER_CALLS), 'kit_absent'))
+
+    def shared_units(self, machines):
+        """How every shared SDK unit of a build of `machines` is made (source, a generated one's
+        text, include paths and flags), and its fallbacks, as test_site_bundle SiteFeatureTests plans them."""
+        profile = config()
+        services = native.active_services(profile, native.service_users(machines))
+        defines, headers = native.sdk_unit_defines(profile, machines), native.shared_headers(machines)
+        folder = self.root / ('plan%d' % len(machines))
+        folder.mkdir()
+        source = native.sdk_unit_source(machines, defines, headers, services, '0.0.1')
+        units = {}
+        for _name, m, step in native.plan(machines, profile):
+            if m is None:
+                made = source(folder, step)
+                path = Path(made[1]).resolve()
+                generated = path.is_relative_to(folder.resolve())
+                units[step] = ((made[0], path.name if generated else made[1], *made[2:]),
+                               path.read_text(encoding='utf-8') if generated else None)
+        return units, native.service_fallbacks(services, native.master_shared(machines))
+
+    def test_shared_units_are_the_same_with_or_without_a_declaring_player(self):
+        # A sealed bundle may add SDK objects, never change one: every shared unit (startup's
+        # included) is made the same way whether or not a machine declares projectState; the
+        # declaring collection adds only the service's own unit.
+        life = self.player(name='savedlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        saved = self.player()
+        without, without_fallbacks = self.shared_units([life])
+        with_, with_fallbacks = self.shared_units([life, saved])
+        self.assertEqual(set(with_) - set(without), {'player_project'})
+        for step, made in without.items():
+            self.assertEqual(with_[step], made, step)
+        self.assertEqual(with_fallbacks, without_fallbacks)
+        self.assertIn('sdk_player_project_size()', without['startup'][1])
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
