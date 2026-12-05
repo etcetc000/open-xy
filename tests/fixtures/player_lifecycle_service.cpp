@@ -92,19 +92,28 @@ int main() {
     for(u32 i=0;i<opxy::player::state_bytes;++i) require(static_cast<unsigned char>(object[0x800+i])==0x5a);
     require(opxy::platform::player_input(object)->shift_turns[1]==-3 && opxy::platform::player_input(object)->clicks[2]==9);
     require(player_life(object)->quiet==0 && player_life(object)->seen==0);
-    // Another track keeps its own; a build without the flag (a project or pattern load)
-    // starts from zero and forgets the track's copies.
+    // Another track keeps its own, and a build without the flag (the track update
+    // building a pattern's other player) restores the track's copy as the menu does.
     char* other=static_cast<char*>(sdk_life_build(0,7,1));
     require(other==slot(0) && other[0x800]==0);
+    sdk_life_build(1,3,0);   // a pattern with a stock player: the copies stay
     object=static_cast<char*>(sdk_life_build(1,7,0));
-    require(object[0x800]==0);
+    for(u32 i=0;i<opxy::player::state_bytes;++i) require(static_cast<unsigned char>(object[0x800+i])==0x5a);
+    require(opxy::platform::player_input(object)->clicks[2]==9);
+    require(player_life(object)->quiet==0 && player_life(object)->seen==0);
+    // The copy is the latest reset's: a later keep replaces it for every build.
+    object[0x800]=0x11; player_keep_state(object,7);
     object=static_cast<char*>(sdk_life_build(1,7,1));
-    require(object[0x800]==0);
+    require(object[0x800]==0x11 && static_cast<unsigned char>(object[0x801])==0x5a);
+    object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(object[0x800]==0x11);
     // Types outside the owned range are never kept.
     *reinterpret_cast<u32*>(object+4)=1;
     player_keep_state(object,5); player_keep_state(object,32);
     // Shift + a turn on a saveShift player edits word 4 + k through stock's setter, one
     // choice a detent, and sums its detents as players.cpp does; nothing else passes on.
+    // (The restored input's Shift turns start from zero here.)
+    for(u32 i=0;i<8;++i) opxy::platform::player_input(object)->shift_turns[i]=0;
     selected=7; fake_shift=true;
     const i32 up[3]={0x7fffffff,1,100}, none[3]={0x7fffffff,0,100};
     require(sdk_life_turn(1,up)==1 && sets==1 && set_track==1 && set_slot==5 && passed_turns==0);
