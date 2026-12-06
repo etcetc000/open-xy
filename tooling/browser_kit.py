@@ -19,7 +19,7 @@ from .adapters import aux_preset_files, catalog_entry
 from .catalog import official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
-from .machines import FIXED_NUMBERS, check_request, site_reserved
+from .machines import FIXED_NUMBERS, STOCK_COUNT_SDK, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
 from . import checks, extensions, hot_code, l2_loader, native, preview, rom_float, screen, voice_heap
@@ -113,7 +113,10 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     requested = check_request(profile['identities'], m.kind, m.requested or m.identity)
     entry = dict(id=m.id, name=m.name, kind=m.kind, prefix=m.prefix, description=m.description,
                  identity=requested, controls=[p['label'] for p in m.definition['parameters']],
-                 positions=control_positions(m.definition), pages=paged(m.definition))
+                 positions=control_positions(m.definition), pages=paged(m.definition),
+                 # The header's numbers as the device shows them: 00..99 on a send page, and on a
+                 # synth's from SDK 1.43; an earlier synth's keep their rounded percentage.
+                 stockCount=m.kind == 'effect' or m.kind == 'synth' and m.sdk >= STOCK_COUNT_SDK)
     # The builder's name for it where machine.json gives one (SDK 1.32); `name` is the OP-XY's.
     if m.title and m.title != m.name:
         entry['title'] = m.title

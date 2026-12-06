@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, control_choices, control_name, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -126,7 +126,14 @@ MACHINE_TITLE_SDK = (1, 32)
 # 1.42 lets a lifecycle player define void step(State&), run once per sequencer step
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
-SDK_VERSION = (1, 42)
+# 1.43 captions a synth's numbers as the stock pages do, 00 to 99, turns a synth's or send
+# effect's enums through 00 to 99 as Prism's ratio does, and checks that its control names are
+# lower case and fit their column (docs/ux.md#controls). Machines declaring an earlier SDK build
+# as before.
+SDK_VERSION = (1, 43)
+# The SDK version from which generated captions count 00 to 99. Machines targeting an
+# earlier one keep the captions they were published with.
+STOCK_COUNT_SDK = (1, 43)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -793,6 +800,13 @@ def machine_at(root, identity=None):
     # Only a set flag needs 1.12: an explicit 0 is the mono, callback-free default.
     if kind == 'synth' and any(definition['resources'].get(k) for k in ('stereoOutput', 'releaseCallback')):
         require_sdk(version, (1, 12), 'Stereo synth output and voice release callbacks (stereoOutput, releaseCallback)')
+    if kind in ('synth', 'effect') and version >= STOCK_COUNT_SDK:
+        for parameter in definition['parameters'] + shift_parameters(definition) + synth_shift(definition):
+            if not parameter.get('absent'):
+                control_name(parameter['label'])
+        # A shift row's choices step one per detent, so only the turned controls are limited.
+        for parameter in definition['parameters']:
+            control_choices(parameter)
     if definition['resources'].get('sliceTiming'):
         require_sdk(version, (1, 7), 'A sample slicing clock (sliceTiming)')
     if 'bufferBytes' in definition['resources']:

@@ -627,7 +627,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           const [titles, values] = kit ? core.kitHeader(names, selected.controls, shown)
             : [shown.map(slot => m.controls[slot].toLowerCase()),
                // A player's absent slot (empty name) keeps an empty value, as on the device.
-               shown.map(slot => player && m.controls[slot] === '' ? '' : String(Math.round(parameters[slot] / 0x7fffffff * 100)))];
+               // 00..99 as the stock pages count it, or a rounded percentage for a machine targeting an earlier SDK.
+               shown.map(slot => player && m.controls[slot] === '' ? '' : m.stockCount
+                 ? String((Math.max(parameters[slot], 0) >>> 8) * 100 >>> 23).padStart(2, '0')
+                 : String(Math.round(parameters[slot] / 0x7fffffff * 100)))];
           header.innerHTML = retained.headerSvg(titles, values.map((value, i) =>
             player && m.controls[shown[i]] === '' ? '' : renderer.header[i] || value));
         }

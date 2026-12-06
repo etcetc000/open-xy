@@ -69,6 +69,14 @@ struct SendView {
 };
 // GUI-only, bounded one-decimal formatting. Caller provides 16 bytes.
 void control_tenths(char* text, u32 tenths, const char* suffix);
+// A control's place in its travel as two digits, 00..99, as stock's pages caption
+// it (SDK 1.43): floor(100 * value / 2^31). The same as opxy::draw::header_number.
+inline void control_number(char* text, i32 value) {
+    const u32 n = value < 0 ? 0 : (static_cast<u32>(value) >> 8) * 100 >> 23;
+    text[0] = static_cast<char>('0' + n / 10);
+    text[1] = static_cast<char>('0' + n % 10);
+    text[2] = 0;
+}
 u32 control_ratio(i32 value, const u32* anchors, u32 count);
 // The choice of `count` a stored enum value selects, as stock's stepped edits
 // store it; and that choice's label (at most 15 characters).

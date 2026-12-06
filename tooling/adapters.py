@@ -23,6 +23,7 @@ from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, 
 # An effect's shift-row controls follow its eight parameter words (slots 8..11).
 SHIFT_SLOT = 8
 from .formats import require
+from .machines import STOCK_COUNT_SDK
 from .stock_tables import REGISTRATION as RELOCATED
 from .voice_heap import STANDARD, on_heap, placement
 from . import track_stage
@@ -1173,6 +1174,12 @@ def control_cycles(definition):
     return following
 
 
+def stock_count(m):
+    """Whether a machine declares SDK 1.43 or later (STOCK_COUNT_SDK), whose synth captions count
+    00 to 99 and whose synth and send-effect enums turn through 00 to 99, as stock's pages do."""
+    return getattr(m, 'sdk', (1, 0)) >= STOCK_COUNT_SDK
+
+
 def enum_steps(parameter):
     """An enum's choice count, for stock's stepped encoder edits; 0 for any other control and for an
     enum too large for stock's step table (fewer than 256 steps)."""
@@ -1192,7 +1199,7 @@ def lfo_row(m):
 
 # What a format function's cases call (synth_controls.hpp).
 CONTROL_USINGS = ('opxy::platform::control_tenths', 'opxy::platform::control_ratio', 'opxy::platform::control_division',
-                  'opxy::platform::control_label')
+                  'opxy::platform::control_label', 'opxy::platform::control_number')
 
 
 def synth_control_row(m):
@@ -1212,7 +1219,11 @@ def synth_control_row(m):
         following = control_cycles(m.definition) or list(range(8))
     continuous = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p['mapping']['kind'] != 'enum' and not p.get('absent'))
     absent = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p.get('absent'))
-    steps = [enum_steps(p) for p in m.definition['parameters']]
+    # From SDK 1.43 a synth's or send effect's enum turns as stock's Prism ratio does, through
+    # 00 to 99 one number per detent, so each choice takes several. Earlier machines, drum kits
+    # and sample engines step by choice.
+    counted = stock_count(m)
+    steps = [0 if counted and m.kind in ('synth', 'effect') else enum_steps(p) for p in m.definition['parameters']]
     steps += [0] * (8 - len(steps))
     declarations.append(f'int {m.prefix}_ready() __asm__("{m.prefix}_ready");')
     # The engine or effect ID is an absolute symbol the linker supplies.
@@ -1240,9 +1251,13 @@ def synth_control_row(m):
             continue
         if effect:
             continue
+        # From SDK 1.43 a synth's number counts 00..99 as stock's pages do. Earlier machines
+        # keep the captions they were published with.
+        if counted and m.kind == 'synth':
+            body.extend([f'    case {i}:', '        control_number(text, value);', '        return true;'])
         # Compact native ratio captions; unusual/signed ranges retain the
         # stock normalized display, with an extra decimal place.
-        if p['display'] == 'ratio' and mapping['kind'] == 'anchors' and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000:
+        elif p['display'] == 'ratio' and mapping['kind'] == 'anchors' and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000:
             anchors = ', '.join(str(math.floor(v * 10 + 0.5)) for v in mapping['values'])
             body.extend([f'    case {i}: {{', f'        static const opxy::u32 anchors[] = {{{anchors}}};',
                          f'        control_tenths(text, control_ratio(value, anchors, {len(mapping["values"])}), ":1");',
