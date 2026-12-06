@@ -89,12 +89,26 @@ def help_steps(value):
     return value
 
 
+# A path inside an unlock folder (generated content): relative, '/'-separated, no empty, '.' or '..' part, at most
+# 160 characters of letters, digits, space, '.', '_' and '-' (builder/site-bundle.mjs validPath).
+FOLDER_PATH = re.compile(r'^(?!.*(?:^|/)\.{1,2}(?:/|$))[A-Za-z0-9 ._-]+(?:/[A-Za-z0-9 ._-]+)*$')
+FOLDER_FILES = 256
+
+
+def folder_path(value):
+    require(isinstance(value, str) and len(value) <= 160 and FOLDER_PATH.match(value) is not None,
+            f'Invalid unlock folder path: {value!r}')
+    return value
+
+
 def valid_unlock(unlock):
-    """A listing's unlock as builder/site-bundle.mjs readBundle takes it, without raising."""
+    """A listing's unlock as builder/site-bundle.mjs readBundle takes it, without raising. `folder`, when present, is
+    the path of the unlock file inside the folder the builder asks for (a bundle with generated content)."""
     try:
-        return (isinstance(unlock, dict) and set(unlock) - {'help'} == {'kind', 'label', 'salt'} and
+        return (isinstance(unlock, dict) and set(unlock) - {'help', 'folder'} == {'kind', 'label', 'salt'} and
                 unlock['kind'] == UNLOCK_KIND and bool(text(unlock['label'], TEXT_LIMITS['label'], 'label')) and
-                isinstance(unlock['salt'], str) and ('help' not in unlock or bool(help_steps(unlock['help']))))
+                isinstance(unlock['salt'], str) and ('help' not in unlock or bool(help_steps(unlock['help']))) and
+                ('folder' not in unlock or bool(folder_path(unlock['folder']))))
     except ValueError:
         return False
 
@@ -512,6 +526,7 @@ def splice(site, payload):
     """The site kit with a bundle's machines (its decrypted payload), as builder/site-bundle.mjs spliceBundle makes
     it, refusing what it refuses with the same messages (tests/fixtures/site_bundle_splices.json): anything that
     would replace or shadow the site's own parts, so a selection of site machines alone links as before."""
+    require('generated' not in payload, "This bundle's generated content has not been made: unlock it with its folder.")
     kit = copy.deepcopy(site)
     machines = payload['machines']
     ids = {m['id'] for m in machines}
@@ -671,11 +686,160 @@ def carve(site, combined):
     return payload
 
 
-def header(requires, title, machines, label, salt, tag=None, help=None):
-    """The public listing, which the cipher authenticates. A tag and the unlock's help, when given, are part of it."""
+# Generated content (docs/catalog.md#generated-content): parts of the payload a bundle leaves out and has made again at
+# unlock, in the browser, by a generator its payload carries, from files in a folder the person chooses. The parts are
+# data symbols of its machines' objects (their bytes zeroed; also wherever the same bytes sit in a machine's preview
+# Wasm) and whole fields of its machine entries (artwork, presets). Each part keeps its SHA-256, and each object its own,
+# so the builder links only what was sealed, byte for byte, or refuses.
+GENERATED_FIELDS = ('artwork', 'presets')
+GENERATOR_BYTES = 4 * 1024 * 1024
+# The smallest symbol whose bytes are also looked for in a preview Wasm.
+PREVIEW_MINIMUM = 8
+
+
+def field_digest(value):
+    """SHA-256 of a generated machine field as canonical JSON (builder/site-bundle.mjs fieldDigest)."""
+    def walk(v):
+        require(v is None or isinstance(v, (str, bool, dict, list)) or type(v) is int,
+                'A generated field holds only strings, integers, booleans, null, lists and objects')
+        for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()):
+            walk(x)
+    walk(value)
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def data_symbols(data):
+    """The data symbols of one object: (name, file offset, size) for each OBJECT symbol of an allocated, initialized,
+    non-executable section, and whether a relocation writes into its bytes."""
+    from .formats import elf_sections
+    headers = [h for _at, h in elf_sections(data)]
+    tables = [h for h in headers if h[1] == 2]
+    require(len(tables) == 1, 'Expected one object symbol table')
+    table = tables[0]
+    strings = headers[table[6]]
+    text_ = data[strings[4]:strings[4] + strings[5]]
+    relocated = {}
+    for h in headers:
+        if h[1] == 4:
+            for at in range(h[4], h[4] + h[5], 12):
+                offset, info = struct.unpack_from('<II', data, at)
+                size = 4 if info & 255 == 18 else 2
+                start = offset - 2 if info & 255 in (10, 13) else offset
+                relocated.setdefault(h[7], []).append((start, offset + size))
+    out = []
+    for at in range(table[4], table[4] + table[5], 16):
+        name_at, value, size, info, _other, section = struct.unpack_from('<IIIBBH', data, at)
+        if info & 15 != 1 or not size or not 0 < section < len(headers):
+            continue
+        h = headers[section]
+        if h[1] != 1 or not h[2] & 2 or h[2] & 4 or value + size > h[5]:
+            continue
+        name = text_[name_at:text_.find(b'\0', name_at)].decode('ascii')
+        moved = any(a < value + size and value < b for a, b in relocated.get(section, []))
+        out.append((name, h[4] + value, size, moved))
+    return out
+
+
+def read_folder(folder, paths):
+    """The files of a folder at these paths, matched case-insensitively as the builder matches them."""
+    folder = Path(folder)
+    out = {}
+    for path in paths:
+        at = folder
+        for part in path.split('/'):
+            found = [c for c in at.iterdir() if c.name.lower() == part.lower()] if at.is_dir() else []
+            require(len(found) == 1, f'{path} is not in {folder}' if not found else f'{path} is in {folder} twice')
+            at = found[0]
+        require(at.is_file(), f'{path} in {folder} is not a file')
+        out[path] = at.read_bytes()
+    return out
+
+
+def leave_out(payload, spec, files):
+    """The payload with the spec's parts left out and its 'generated' entry; `files` are the folder's files the
+    generator reads (path -> bytes), whose SHA-256 the payload pins."""
+    require(isinstance(spec, dict) and set(spec) <= {'generator', 'key', 'files', 'data', 'fields'} and
+            isinstance(spec.get('generator'), str) and 0 < len(spec['generator'].encode('utf-8')) <= GENERATOR_BYTES,
+            'A generated-content spec needs its generator (an ES module, at most 4 MiB) and nothing unknown')
+    ids = [m['id'] for m in payload['machines']]
+    data_rules = spec.get('data', {})
+    field_rules = spec.get('fields', {})
+    require(isinstance(data_rules, dict) and isinstance(field_rules, dict) and
+            set(data_rules) | set(field_rules) <= set(ids), 'A generated-content spec names a machine the bundle lacks')
+    require(all(isinstance(v, list) and all(f in GENERATED_FIELDS for f in v) for v in field_rules.values()),
+            'Generated fields are ' + ', '.join(GENERATED_FIELDS))
+    paths = list(files)
+    require(0 < len(paths) <= FOLDER_FILES and len({p.lower() for p in paths}) == len(paths),
+            f'A generator reads 1 to {FOLDER_FILES} files, each once')
+    for path in paths:
+        folder_path(path)
+    payload = copy.deepcopy(payload)
+    generated = dict(generator=spec['generator'], files={p: hashlib.sha256(files[p]).hexdigest() for p in sorted(paths)},
+                     data=[], previews=[], fields=[])
+    found = {}
+    for part in ('objects', 'layoutObjects'):
+        for o in payload.get(part, []):
+            rules = [re.compile(r) for r in data_rules.get(o['owner'], [])]
+            if not rules:
+                continue
+            data = bytearray(base64.b64decode(o['bytes']))
+            for name, offset, size, moved in data_symbols(bytes(data)):
+                if not any(r.fullmatch(name) for r in rules):
+                    continue
+                require(not moved, f'{o["name"]}: a relocation writes into {name}, so it cannot be generated')
+                part_bytes = bytes(data[offset:offset + size])
+                digest = hashlib.sha256(part_bytes).hexdigest()
+                require(found.setdefault((o['owner'], name), part_bytes) == part_bytes,
+                        f'{name} differs between {o["owner"]} objects')
+                generated['data'].append(dict(list=part, object=o['name'], machine=o['owner'], symbol=name,
+                                              offset=offset, size=size, sha256=digest))
+                data[offset:offset + size] = bytes(size)
+            o['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
+    for machine, patterns in data_rules.items():
+        require(any(m == machine for m, _ in found), f'No data symbol of {machine} matches {patterns}')
+    for m in payload['machines']:
+        preview = m.get('preview')
+        if isinstance(preview, dict) and isinstance(preview.get('wasm'), str):
+            wasm = bytearray(base64.b64decode(preview['wasm']))
+            for (machine, name), part_bytes in sorted(found.items()):
+                if machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
+                    continue
+                at = wasm.find(part_bytes)
+                while at >= 0:
+                    generated['previews'].append(dict(machine=machine, symbol=name, offset=at, size=len(part_bytes),
+                                                      sha256=hashlib.sha256(part_bytes).hexdigest()))
+                    wasm[at:at + len(part_bytes)] = bytes(len(part_bytes))
+                    at = wasm.find(part_bytes, at + len(part_bytes))
+            preview['wasm'] = base64.b64encode(bytes(wasm)).decode('ascii')
+        for field in field_rules.get(m['id'], []):
+            require(field in m, f'{m["id"]} has no {field} to generate')
+            generated['fields'].append(dict(machine=m['id'], field=field, sha256=field_digest(m.pop(field))))
+    payload['generated'] = generated
+    return payload
+
+
+def generated_spec(path, folder, unlock):
+    """A generated-content spec file (JSON: generator, key, files, data, fields; the generator's path relative to it)
+    with its generator's source, the folder's files it names and the unlock file's path in the folder."""
+    path = Path(path)
+    spec = load(path)
+    require(isinstance(spec, dict) and isinstance(spec.get('generator'), str) and isinstance(spec.get('key'), str) and
+            isinstance(spec.get('files'), list), 'A generated-content spec names its generator, key and files')
+    key_path = folder_path(spec['key'])
+    files = read_folder(folder, [key_path, *spec['files']])
+    require(files[key_path] == unlock, f'{key_path} in {folder} is not the unlock file')
+    if key_path not in spec['files']:   # the generator reads the unlock file only when the spec lists it
+        del files[key_path]
+    return dict(spec, generator=(path.parent / spec['generator']).read_text(encoding='utf-8')), key_path, files
+
+
+def header(requires, title, machines, label, salt, tag=None, help=None, folder=None):
+    """The public listing, which the cipher authenticates. A tag, the unlock's help and, for generated content, the
+    unlock file's path in the folder, when given, are part of it."""
     return dict(format=FORMAT, requires=requires, title=title, machines=machines,
                 unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii'),
-                            **({} if help is None else dict(help=list(help)))), cipher=CIPHER,
+                            **({} if help is None else dict(help=list(help))),
+                            **({} if folder is None else dict(folder=folder_path(folder)))), cipher=CIPHER,
                 **({} if tag is None else dict(tag=tag)))
 
 
@@ -685,11 +849,17 @@ def bundle_tag(entry, listing):
     return entry.get('tag') or listing.get('tag') or listing['title']
 
 
-def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None, help=None):
+def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None, help=None, generated=None):
     """A bundle (its JSON bytes) of what `combined` adds to the site kit `site`, sealed to the unlock file's bytes.
     `tag` is the optional short tag its listing gives its machines, `help` the optional steps the builder shows for
-    getting the unlock file. `salt` and `iv` are random unless given (tests)."""
+    getting the unlock file. `generated`, when given, is (spec, the unlock file's path in the folder, the folder's
+    files the generator reads): the parts it names are left out of the payload (leave_out). `salt` and `iv` are random
+    unless given (tests)."""
     payload = carve(site, combined)
+    folder = None
+    if generated is not None:
+        spec, folder, files = generated
+        payload = leave_out(payload, spec, files)
     machines = [listed(m) for m in payload['machines']]
     title = ', '.join(m['name'] for m in machines)[:TEXT_LIMITS['title']] if title is None else title
     text(title, TEXT_LIMITS['title'], 'title')
@@ -700,7 +870,7 @@ def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None
         help_steps(help)
     salt = os.urandom(SALT_BYTES) if salt is None else salt
     iv = os.urandom(IV_BYTES) if iv is None else iv
-    public = header(requirements(site, payload), title, machines, label, salt, tag, help)
+    public = header(requirements(site, payload), title, machines, label, salt, tag, help, folder)
     sealed = gcm_seal(key(unlock, salt), iv, canonical(payload), canonical(public))
     data = json.dumps(dict(public, iv=base64.b64encode(iv).decode('ascii'), payload=base64.b64encode(sealed).decode('ascii')),
                       separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -829,6 +999,11 @@ def main(argv=None):
                          help=f"one step of how to get the unlock file, which the builder shows beside it (repeat, in "
                               f"order: at most {HELP_STEPS} of {TEXT_LIMITS['help_step']} characters; https:// URLs become "
                               f"links)")
+    sealing.add_argument('--generated', type=Path, metavar='SPEC',
+                         help='a generated-content spec (JSON): parts of the machines the builder makes again at unlock '
+                              'from files in a folder, with the generator it runs (docs/catalog.md#generated-content)')
+    sealing.add_argument('--folder', type=Path,
+                         help='with --generated: a folder holding the unlock file and every file the generator reads')
     sealing.add_argument('--salt', help="an earlier bundle's unlock salt, so browsers that unlocked it open this one too")
     sealing.add_argument('--name', required=True, help='the file name it is published under: bundles/<name>.json')
     sealing.add_argument('--out', required=True, type=Path, help='the folder to write <name>.json into')
@@ -868,8 +1043,12 @@ def main(argv=None):
     try:
         require(args.name.replace('-', '').replace('_', '').isalnum() and len(args.name) <= 64, 'Invalid bundle name')
         site, combined = load(args.site), load(args.combined)
-        data = seal(site, combined, read_unlock(args.unlock), args.label, args.title,
-                    None if args.salt is None else read_salt(args.salt), tag=args.tag, help=args.help_steps)
+        require((args.generated is None) == (args.folder is None), '--generated and --folder go together')
+        unlock = read_unlock(args.unlock)
+        generated = None if args.generated is None else generated_spec(args.generated, args.folder, unlock)
+        data = seal(site, combined, unlock, args.label, args.title,
+                    None if args.salt is None else read_salt(args.salt), tag=args.tag, help=args.help_steps,
+                    generated=generated)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / (args.name + '.json')).write_bytes(data)
         entry = catalog_entry(data, f'bundles/{args.name}.json', site['version'])

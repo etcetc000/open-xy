@@ -1,0 +1,228 @@
+"""Generated content in encrypted site bundles: parts sealed out of the payload and made again at unlock, in the
+builder, by the bundle's generator from files in a folder (docs/catalog.md#generated-content)."""
+import base64
+import copy
+import hashlib
+import json
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from tooling import site_bundle
+from test_site_bundle import ROOT, SALT, IV, combined_kit, site_kit
+
+SECRET = bytes(range(40, 56))           # a data symbol the bundle leaves out
+KEPT = b'kept-tbl'                      # one it carries
+UNLOCK = b'the device file that unlocks it' * 4
+ARTWORK = '<g id="wisp_panel"><path d="M0,0 L1,1" fill="#FFFFFF" /></g>\n'
+KEY = 'Upgrade/Key.bin'
+FILES = {'content/display/wisp.svg': b'<svg>wisp</svg>', 'content/table.bin': SECRET}
+
+# The bundle's generator: the secret table from content/table.bin, the artwork from wisp.svg.
+GENERATOR = """
+export default async function generate({files, wanted}) {
+  const svg = new TextDecoder().decode(files.get('content/display/wisp.svg'));
+  const data = {}, fields = {};
+  for (const {machine, symbol} of wanted.data) (data[machine] ??= {})[symbol] = files.get('content/table.bin');
+  for (const {machine, field} of wanted.fields)
+    (fields[machine] ??= {})[field] = svg === '<svg>wisp</svg>' ? %s : 'other';
+  return {data, fields};
+}
+""" % json.dumps(ARTWORK)
+
+
+def data_elf():
+    """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64."""
+    rodata = SECRET + KEPT
+    names = [b'wisp_secret', b'wisp_table']
+    strtab = b'\0' + b'\0'.join(names) + b'\0'
+    shstr = b'\0.rodata\0.symtab\0.strtab\0.shstrtab\0'
+    syms = struct.pack('<IIIBBH', 0, 0, 0, 0, 0, 0)
+    syms += struct.pack('<IIIBBH', 1, 0, 16, 0x01, 0, 1)                    # LOCAL OBJECT
+    syms += struct.pack('<IIIBBH', 1 + len(names[0]) + 1, 16, 8, 0x11, 0, 1)  # GLOBAL OBJECT
+    layout = []
+    body = bytearray(52)
+    for blob in (rodata, syms, strtab, shstr):
+        layout.append((len(body), len(blob)))
+        body += blob
+        body += bytes(-len(body) % 4)
+    table = len(body)
+    body += bytes(5 * 40)
+    body[0:7] = bytes([127, 69, 76, 70, 1, 1, 1])
+    struct.pack_into('<HHI', body, 16, 1, 106, 1)
+    struct.pack_into('<I', body, 32, table)
+    struct.pack_into('<H', body, 40, 52)
+    struct.pack_into('<HHH', body, 46, 40, 5, 4)
+    for i, (name, kind, flags, link, info, align, stride) in enumerate(
+            ((1, 1, 2, 0, 0, 4, 0), (9, 2, 0, 3, 2, 4, 16), (17, 3, 0, 0, 0, 1, 0), (25, 3, 0, 0, 0, 1, 0)), 1):
+        offset, size = layout[i - 1]
+        struct.pack_into('<10I', body, table + i * 40, name, kind, flags, 0, offset, size, link, info, align, stride)
+    return base64.b64encode(bytes(body)).decode()
+
+
+def kits():
+    site, combined = site_kit(), combined_kit()
+    obj = next(o for o in combined['objects'] if o['name'] == 'wisp/voice.o')
+    obj['bytes'] = data_elf()
+    obj['sha256'] = hashlib.sha256(base64.b64decode(obj['bytes'])).hexdigest()
+    wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+    wisp['artwork'] = ARTWORK
+    wisp['preview'] = dict(wasm=base64.b64encode(b'\0asm' + SECRET + b'tail' + SECRET).decode(), sha256='9' * 64)
+    return site, combined
+
+
+SPEC = dict(generator=GENERATOR, key=KEY, files=list(FILES), data=dict(wisp=['wisp_secret']), fields=dict(wisp=['artwork']))
+
+
+def sealed(spec=SPEC, files=FILES):
+    site, combined = kits()
+    return site, combined, site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                            generated=(spec, KEY, dict(files)))
+
+
+def node(script, *arguments):
+    source = "import * as b from './builder/site-bundle.mjs'; import {readFileSync} from 'node:fs';\n" + script
+    result = subprocess.run(['node', '--input-type=module', '-e', source, *map(str, arguments)], cwd=ROOT,
+                            capture_output=True, text=True, encoding='utf-8')
+    if result.returncode:
+        raise AssertionError(result.stderr)
+    return json.loads(result.stdout)
+
+
+# The builder's folder unlock: a folder of files (each a fake File that counts its reads; a webkitdirectory list,
+# whose root is the chosen folder's name), the key from its unlock file, the payload opened, made and filled, then
+# spliced. Prints the spliced kit and which files were read, or the error.
+UNLOCK_SCRIPT = """
+const [kitPath, bundlePath, folderPath] = process.argv.slice(1);
+const site = JSON.parse(readFileSync(kitPath, 'utf8'));
+const listed = JSON.parse(readFileSync(folderPath, 'utf8'));
+const read = [];
+const files = listed.map(([path, text]) => ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length,
+  async arrayBuffer() { read.push(path); return new TextEncoder().encode(text).buffer; }}));
+try {
+  const bundle = await b.readBundle(site, new Uint8Array(readFileSync(bundlePath)));
+  const folder = b.folderFromFiles(files);
+  await folder.find(bundle.listing.unlock.folder);
+  const opened = await b.readFolder(folder, [bundle.listing.unlock.folder]);
+  const payload = await b.openBundle(bundle, await b.bundleKey(bundle, opened.get(bundle.listing.unlock.folder)));
+  let unfilled = null;
+  try { b.spliceBundle(site, payload); } catch (error) { unfilled = error.message; }
+  const got = await b.readFolder(folder, Object.keys(payload.generated.files));
+  const content = await b.makeGenerated(payload, got);
+  const filled = await b.fillGenerated(payload, content);
+  let missing = null;
+  try { await b.fillGenerated(payload, new Map()); } catch (error) { missing = error.missing === true; }
+  console.log(JSON.stringify({kit: b.spliceBundle(site, filled), read: read.sort(), unfilled, missing,
+    digests: b.generatedDigests(payload).length}));
+} catch (error) { console.log(JSON.stringify({error: error.message, read: read.sort()})); }
+"""
+
+
+def latin(data):
+    return data.decode('latin-1')
+
+
+def unlock_folder(site, data, folder):
+    """`folder`: [(relative path, bytes)]; bytes go through as Latin-1 text (each byte one character)."""
+    with tempfile.TemporaryDirectory() as directory:
+        paths = [Path(directory) / n for n in ('kit.json', 'bundle.json', 'folder.json')]
+        paths[0].write_text(json.dumps(site), encoding='utf-8')
+        paths[1].write_bytes(data)
+        paths[2].write_text(json.dumps([[p, latin(b)] for p, b in folder]), encoding='utf-8')
+        script = UNLOCK_SCRIPT.replace("new TextEncoder().encode(text).buffer",
+                                       "Uint8Array.from(text, c => c.charCodeAt(0)).buffer")
+        return node(script, *paths)
+
+
+def device_folder(root='Copy', changes=None, extra=()):
+    files = {KEY: UNLOCK, **FILES, **(changes or {})}
+    out = [(f'{root}/{p.upper() if p.startswith("content/table") else p}', b) for p, b in files.items()]
+    return out + [(f'{root}/{p}', b) for p, b in extra]
+
+
+class SealTests(unittest.TestCase):
+    def test_the_parts_named_are_left_out_and_pinned(self):
+        site, combined, data = sealed()
+        public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertEqual(public['unlock']['folder'], KEY)
+        g = payload['generated']
+        self.assertEqual(g['generator'], GENERATOR)
+        self.assertEqual(g['files'], {p: hashlib.sha256(b).hexdigest() for p, b in FILES.items()})
+        digest = hashlib.sha256(SECRET).hexdigest()
+        obj = next(o for o in payload['objects'] if o['name'] == 'wisp/voice.o')
+        original = base64.b64decode(next(o for o in combined['objects'] if o['name'] == 'wisp/voice.o')['bytes'])
+        at = original.find(SECRET)
+        self.assertEqual(g['data'], [dict(list='objects', object='wisp/voice.o', machine='wisp', symbol='wisp_secret',
+                                          offset=at, size=16, sha256=digest)])
+        stored = base64.b64decode(obj['bytes'])
+        self.assertEqual(stored[at:at + 16], bytes(16))
+        self.assertIn(KEPT, stored)                       # a symbol no pattern names stays
+        self.assertNotIn(SECRET, stored)
+        # Both copies in the preview, and the artwork field, are left out too.
+        self.assertEqual([(e['offset'], e['size']) for e in g['previews']], [(4, 16), (24, 16)])
+        wisp = next(m for m in payload['machines'] if m['id'] == 'wisp')
+        self.assertNotIn(SECRET, base64.b64decode(wisp['preview']['wasm']))
+        self.assertNotIn('artwork', wisp)
+        self.assertEqual(g['fields'], [dict(machine='wisp', field='artwork', sha256=site_bundle.field_digest(ARTWORK))])
+        # Unfilled, the splice refuses it.
+        with self.assertRaisesRegex(ValueError, 'generated content'):
+            site_bundle.splice(site, payload)
+
+    def test_a_spec_must_name_what_the_bundle_holds(self):
+        with self.assertRaisesRegex(ValueError, 'No data symbol of wisp'):
+            sealed(dict(SPEC, data=dict(wisp=['nothing_here'])))
+        with self.assertRaisesRegex(ValueError, 'names a machine'):
+            sealed(dict(SPEC, fields=dict(other=['artwork'])))
+        with self.assertRaisesRegex(ValueError, 'Generated fields'):
+            sealed(dict(SPEC, fields=dict(wisp=['name'])))
+        with self.assertRaisesRegex(ValueError, 'glint has no artwork'):
+            sealed(dict(SPEC, fields=dict(glint=['artwork'])))
+        with self.assertRaisesRegex(ValueError, 'Invalid unlock folder path'):
+            sealed(files={'../x': b'1'})
+
+    def test_the_folder_files_are_read_case_insensitively_and_the_key_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, data in [(KEY.upper(), UNLOCK), *FILES.items()]:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(data)
+            spec_file = root / 'spec.json'
+            (root / 'gen.mjs').write_text(GENERATOR, encoding='utf-8')
+            spec_file.write_text(json.dumps(dict(SPEC, generator='gen.mjs')), encoding='utf-8')
+            spec, key, files = site_bundle.generated_spec(spec_file, root, UNLOCK)
+            self.assertEqual((spec['generator'], key, files), (GENERATOR, KEY, FILES))
+            with self.assertRaisesRegex(ValueError, 'not the unlock file'):
+                site_bundle.generated_spec(spec_file, root, UNLOCK + b'.')
+
+
+class BuilderTests(unittest.TestCase):
+    def test_a_folder_unlocks_makes_and_fills_what_was_sealed(self):
+        site, combined, data = sealed()
+        # The chosen folder holds the copy one level down, with other files the builder never reads.
+        result = unlock_folder(site, data, device_folder('Parent/Copy', extra=[('user/song.wav', b'never read')]))
+        self.assertNotIn('error', result)
+        self.assertEqual(result['read'], sorted(f'Parent/Copy/{p}' for p in (KEY, 'content/display/wisp.svg', 'CONTENT/TABLE.BIN')))
+        self.assertIn('generated content', result['unfilled'])
+        self.assertTrue(result['missing'])
+        self.assertEqual(result['digests'], 2)
+        expected = {k: v for k, v in combined.items() if k != 'linked'}
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'}, expected)
+
+    def test_a_changed_or_missing_file_or_a_wrong_result_is_refused(self):
+        site, _combined, data = sealed()
+        result = unlock_folder(site, data, device_folder(changes={'content/display/wisp.svg': b'<svg>other</svg>'}))
+        self.assertIn('content/display/wisp.svg in this folder is not the file', result['error'])
+        folder = [e for e in device_folder() if not e[0].endswith('wisp.svg')]
+        self.assertIn('lacks content/display/wisp.svg', unlock_folder(site, data, folder)['error'])
+        self.assertIn('is not in this folder', unlock_folder(site, data, [e for e in device_folder() if 'Key' not in e[0]])['error'])
+        twice = device_folder('A') + device_folder('B')
+        self.assertIn('more than once', unlock_folder(site, data, twice)['error'])
+        # A generator whose output differs from what was sealed unlocks nothing.
+        _site, _combined, wrong = sealed(dict(SPEC, generator=GENERATOR.replace('svg ===', 'svg !==')))
+        self.assertIn('did not make what these machines were sealed with (wisp)', unlock_folder(site, wrong, device_folder())['error'])
+
+
+if __name__ == '__main__':
+    unittest.main()
