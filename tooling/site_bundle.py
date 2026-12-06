@@ -817,12 +817,17 @@ def leave_out(payload, spec, files):
             original = base64.b64decode(preview['wasm'])
             wasm = bytearray(original)
             taken = []
-            for (machine, name), part_bytes in sorted(found.items()):
+            # Longest first: a symbol whose bytes begin or continue a longer one's (one table extending another)
+            # is found again inside that one's place, which brings those bytes back with it.
+            for (machine, name), part_bytes in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
                 if machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
                     continue
                 at = original.find(part_bytes)
                 while at >= 0:
                     end = at + len(part_bytes)
+                    if any(a <= at and end <= b and (a, b) != (at, end) for _n, a, b in taken):
+                        at = original.find(part_bytes, at + 1)
+                        continue
                     # Symbols with the same bytes may share one place (the compiler merged them): both are recorded
                     # and the builder fills it once. A place that only partly overlaps another cannot be filled.
                     clash = next((n for n, a, b in taken if a < end and at < b and
