@@ -4,6 +4,23 @@ Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
 single `opxy-builder.html` file, including offline from `file://`. Firmware never
 leaves the browser.
 
+## Expert mode
+
+After acknowledging the notice, choose **Expert mode** for a compact build panel.
+The mode and your machine/extension choices are remembered in this browser.
+Load a `layout.json` config, or edit the selection, and choose a verified
+`os.ldr`. **Save config** exports your selection and machine numbers before a
+build. **Build ZIP** creates the normal download.
+
+With the XY already in dev-menu MTP mode and other transfer apps closed,
+**Build & copy to XY** requests the device in that click, builds the selection,
+then sends it using the same MTP client as the guide. Each file is read back and
+hash-checked before the next; content goes first and `os.ldr` last. Failed builds,
+cancellation and readback failures cannot report a completed copy. The browser
+still requires device permission, and the notice must be acknowledged on each
+load. Writing the boot partition and rebooting remain physical device actions.
+The compact completion screen shows those remaining actions in one line.
+
 ## MTP troubleshooting on macOS
 
 Select **I’m having trouble connecting to MTP** in either the OS-copy guide or
@@ -66,10 +83,14 @@ directing you to format.
    in one click. The next page links to the official OS 1.2.1 download and explains
    how to power cycle, check that the menu is gone, and reinstall. After reinstalling,
    **Try again** goes straight to enabling the dev menu for the same computer.
-3. Select machines. Synth rows have a playable preview of their C++ sound and
-   display code. Open **Preview controls** to adjust parameters, play the
+3. Select machines. Synth and drum kit rows have a playable preview of their C++
+   sound and display code; a note player that draws its own page has a silent
+   preview of the page, whose keys run the player. Open **Preview controls** to adjust parameters, play the
    keyboard and set its volume. The controls start collapsed; reopening them
-   keeps parameter values, and closing them stops preview notes. Each row shows
+   keeps parameter values, and closing them stops preview notes. A kit's keyboard
+   is its 24 keys, each set up as the kit sets it up: pressing one selects it and
+   plays its machine, and **Machine** and the sliders edit the selected key, as
+   Shift and the encoders do on the device ([kit previews](preview.md#drum-kits)). Each row shows
    its code, data and state size against the memory meter.
    Machines from the [catalog](catalog.md) are marked
    **Community** and start unselected; their details name the maintainer and
@@ -114,7 +135,7 @@ directing you to format.
    session; only selected machines' overrides enter the installation package.
    The same dialog previews every selected machine with its setting applied.
    For machines with a browser module, it renders the default UI once and caches
-   a frozen SVG snapshot. There is no animation loop or audio; changing graphics
+   a frozen SVG snapshot; a drum kit's shows its first key as the kit sets it up. There is no animation loop or audio; changing graphics
    reuses the same frame, and reopening reuses the cached snapshots. Machines
    without a browser module show their static artwork with a fallback label.
    Machines using stock screens are identified when no visual preview is available.
@@ -156,7 +177,7 @@ The ZIP contains:
 | --- | --- |
 | `os.ldr` | Device root, replacing the existing file |
 | `content/op1_factory.json` | Replaces the menu file |
-| `content/display/*.svg` | New screens for the selected machines; keep the stock files |
+| `content/display/*.svg` | New screens for the selected machines; keep the stock files. Never replace a stock screen: stock halts at boot when one lacks an element it looks up, so the builder refuses a machine named after stock content ([Registration boundary](api.md#registration-boundary)) |
 | `content/presets/<machine>/*.json` | Each selected instrument's init preset, `default.json`, and its own [presets](api.md#presets), in the instrument's folder |
 | `layout.json`, hashes | Keep `layout.json`: it holds your machines' numbers, and loading it into the builder next time keeps them for your projects |
 
@@ -174,8 +195,8 @@ The builder accepts the stock OS 1.2.1 file or any Open-XY OS made from it,
 including one from an earlier release: it rebuilds the stock image by undoing
 the reviewed edits and accepts it only if it matches OS 1.2.1 exactly. An exact
 output of the same collection also restores its machine and extension
-selection; for any other, choose them again (the layout still keeps machine
-numbers). Saved selection files also retain extensions; older selection files
+selection when there are no saved or edited choices. Otherwise the current
+choices are kept (the layout still keeps machine numbers). Saved selection files also retain extensions; older selection files
 without that field select none.
 Encrypted `.tfw`, unknown patches and damaged files are rejected. Projects,
 presets and samples on the device are not touched.
@@ -210,14 +231,20 @@ reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
 heap edits write the smaller size, while the tables, hooks and every other edit
 are unchanged. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
-may be unstable under heavy use. The selection summary shows the choice,
+may be unstable under heavy use. A synth that keeps a large voice pool in
+the stock heap with standard memory keeps it in module memory with this
+option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
+The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. A layout from an experimental size this site doesn't offer
 keeps the current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
-`sdk.py build` uses only the standard layout and refuses a 4 MiB `layout.json`;
+`sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
+([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
+`layout.json` turns it on there too;
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers
@@ -225,9 +252,25 @@ in your firmware for good ([layouts](api.md#identity)). The builder remembers
 your layout in this browser and writes it to `layout.json` in every download;
 load that file under the machine list to build from another browser or
 computer. A layout from a build for OS 1.2.0 still loads. Numbers given to a machine you drop stay held, so its projects never
-open another machine. Adding a machine to the collection means adding it to
+open another machine. Earlier releases gave some synths, drum machines and sample engines effect numbers,
+which effects need: the first build from a layout that holds one gives that
+machine a new engine number once, keeping its screen. Projects saved on Open-XY
+firmware that writes [project companions](projects.md) reopen with the same
+machines. A project without its companion (saved on the first Open-XY release,
+or saved again on stock firmware since) may open such a track with another
+machine or none. Adding a machine to the collection means adding it to
 the native build; the builder is not a plugin loader and does not raise the
 voice limit.
+
+Changes you make to the machine or extension selection are saved in this browser,
+including an empty selection. Refreshing keeps these choices; machines removed
+from the catalog are left out, and new entries stay unselected. If saved extensions
+now conflict, the choices remain visible and Build explains which conflict to
+resolve; valid machine choices are preserved. Browser storage
+is local to this site and browser. If storage is unavailable the machine page
+says so. The OS file must be selected again after a refresh. A disabled Build
+button explains what is missing: leave audition preview using **Go to OS setup**,
+load a verified OS, and choose machines that fit the memory limit.
 
 ## Web development
 
@@ -311,7 +354,11 @@ beta only from `staging` and production only from `main`, and only when the
 checkout is exactly that branch on `origin`: no local edits, nothing unpushed or
 behind. With `--deploy`, `--dry-run` does everything except publish; without
 `--deploy` it stops after the kit. `--toolchain` and `--compiler` name the
-pinned tools when they are not in `local/toolchain`.
+pinned tools when they are not in `local/toolchain`. With `--reuse-check`, when
+the native check (`sdk.py check --native-package`, or a kit's own) last passed on this clean tree with the same
+stock files, Blackfin tools and `--host-cxx`, the kit runs only the package's own tests
+instead of the whole fixture suite; see
+[release verification](build.md#release-verification) for what you vouch for.
 `--out` must be a new folder outside every checkout; the kit and the site are
 written inside it.
 
@@ -326,6 +373,14 @@ Domains & Routes → Add → Custom Domain**; see the
 [custom-domain guide](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
 
 ## Export a kit
+
+SDK 1.35 removed machine packs (`sdk.py kit --machine-pack` and the builder's machine ZIP import):
+unused, and every capability had to carry pack agreement. A personal kit is the way to build custom
+machines in the browser.
+
+A site can also list machines it does not publish, unlocked in the browser by a file the person owns
+and then selectable like its own (SDK 1.36, [encrypted site bundles](catalog.md#encrypted-site-bundles)).
+A site whose catalog lists none exports the kit it did before.
 
 With the [pinned native tools](build.md) and Clang++ for wasm32:
 
@@ -343,21 +398,90 @@ A published kit comes from the release host, after
 [release verification](build.md#release-verification). It holds the
 [catalog](catalog.md)'s machines fetched at their pinned commits
 (`--collection local/catalog/collection.json`), each with its repository, tag,
-commit and maintainer. For your own machines,
+commit and maintainer, and the SDK's own extensions (`extensions/`, such as
+`cpu`), which ship with the SDK rather than the catalog and show as Core. For
+your own machines,
 add `--personal`: it runs on any pinned host, Windows or Apple-silicon macOS,
 and skips only that verification. Open the resulting `opxy-builder.html`, or
 serve it as in [web development](#web-development), to select machines,
 preview them and use the installation guide with your device. It accepts your
 stock OS and builds of its own collection.
 
+### Capabilities
+
+A kit carries an extension's [capabilities](extensions.md#settings-extensions)
+by what each needs:
+
+- **image edits**: fixed bytes at stock sites (`long_samples`, `release_floor`,
+  `boot_log_fix`, and the build capabilities `load_governor` and
+  `pitch_constants`). The browser writes them when the extension is selected.
+- **data moves**: `fast_memory`'s fixed-byte edits, which the browser writes with
+  the extension, its loader zero-fill records, which it adds after the module, and the
+  data symbols, which every link defines where the selection keeps the data
+  (stock's addresses without it). It has no unit of its own.
+- **SDK units**: a capability whose hooks enter SDK code its service links
+  (`block_trims`, `output_slack`): the kit holds those units' objects, compiled
+  with the rest, and links them only with the extension. A unit capability
+  (`fast_helpers`) chooses which source two units every build links compile
+  from: the kit holds both values' objects (`unitSources`) and links the chosen
+  one under the same names, in the same place.
+  A switch whose units change at 1 (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
+  works the same way: a kit whose collection declares the switch holds the units
+  a build with it on compiles (`switchUnits`) and links them at 1 in place of its
+  own of the same names. It is kept apart from `unitSources` because a switch does
+  not fit that mechanism: `unitSources` is for a capability with no image edits
+  whose units are plain SDK units every build links, it carries both values'
+  objects, and the export's GNU ld check and recovery try each value alone. A
+  switch has edits (recovery reads it from them), its units are a service's that
+  link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
+  holds its 0 objects, and its links at 1 hold the loader's records, which the GNU
+  ld check does not link as extra setting rows. The per-service alternates (`requiresService`,
+  `unlessService`) do not fit either: they choose between two objects of
+  different names by whether a service is linked, for a fixed set of input
+  overlay units. A new alternate-object need should use one of these three, not
+  add a fourth.
+- **machine code**: a capability marked `"adapters": true` in the registry
+  (`idle`, [deprecated](cpu-capabilities.md#idle)) changes the code generated
+  for every machine. A kit's objects serve every selection, so `sdk.py kit`
+  refuses an extension that names one, before it builds anything; `sdk.py
+  build` still takes it.
+- **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
+  runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
+  a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
+  audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
+  build`'s byte for byte, profiling on or off
+  (`tests/test_browser_kit_export_hot_code.py`). It needs the collection's hot-code
+  plan: a kit exported from a collection that names one carries it (`hotCode`);
+  a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
+  selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
+  of it is in the build. An OS built with it at 1 is recovered like any other:
+  the builder undoes the step with the kit's plan (`unplace`, as
+  `tooling/hot_code.py` does), finding the moved group's record after the
+  module's, copying each region back from its copy and dropping the record,
+  then reverses the edits; the stock OS comes back byte for byte, with the
+  selection and `hot_code` at 1.
+
+The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
+collection with it is byte for byte the `sdk.py build` of that collection with
+`cpu` at the same fast helpers setting and profiling (the site's downloads have
+profiling off); without it, the `sdk.py build` of the machines alone. A smaller
+selection links the same objects, as every kit's selections do. Recovery tries
+both fast helpers values for an extension choice with `cpu`, since no site in
+the OS image shows which one a build has. Their objects pass the GNU ld check at export; the native build's
+stack and one-definition checks run on the value the kit's own build chose.
+
 The browser links the normalized ELF32 Blackfin objects itself, supporting the
 LUIMM16, HUIMM16, PCREL24, PCREL24_JUMP_L and BYTE4 relocations. Unsupported
 sections, COMMON or weak symbols, unresolved imports, overlapping relocations,
-range overflow, constructors and memory overflow are errors. A deselected
-machine's startup and catalog callbacks resolve to `kit_absent`, which declines:
-startup skips it and its menu name is left to stock. Its audio code and state
-are omitted. Extensions use the same omission mechanism: a generated accessor
-returns their callback descriptor, or resolves to `kit_absent` when deselected.
+range overflow, constructors and memory overflow are errors. No shared object
+names a machine: each machine's objects define its record (its registration
+entry points and its rows in the SDK's shared tables), and the one object a
+selection adds, which the browser writes itself exactly as the pinned assembler
+does, lists the selected machines' records by kind, then ID, and reserves the
+space startup builds the shared tables in. A deselected machine's code, state
+and record are omitted, so its menu name is left to stock. Extensions omit
+themselves differently: a generated accessor returns their callback descriptor,
+or resolves to `kit_absent` when deselected.
 The registry skips absent descriptors and retains collection order. Deselected
 extensions contribute no code or state; shared controller hooks still forward
 stock behavior with an empty extension registry. Export a fresh kit after this
@@ -368,8 +492,17 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- every non-empty selection with every extension choice (including none) matches
-  GNU ld, including symbols and BSS;
+- checked machine selections fit with extensions off. The check compares links
+  against GNU ld, including symbols and BSS for choices that fit, and capacity
+  rejection for choices that exceed the selected memory layout, in both memory
+  layouts. The linked machines are linked with every extension choice. Every
+  other selection is linked with no extension, each extension alone and each
+  largest choice.
+  A unit capability's other value is checked with its extension alone and with
+  the largest extension choice that holds it. Links run one per CPU at once (by
+  default at most 16) and firmware checks in at most 8 workers, since each holds
+  the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
+  firmware workers up to 8;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

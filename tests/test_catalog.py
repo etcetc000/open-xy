@@ -249,7 +249,7 @@ class KeywordOnlyChanges(unittest.TestCase):
     changed, and still take one whose release moved with them."""
     def setUp(self):
         from test_cpu_measurement import measurement
-        self.fetched_sdk = (1, 15)
+        self.fetched_sdk = (1, 43)
         # Above the recommended CPU, so check names each entry it reviews with a warning.
         self.before = [dict(PUBLISHED, id='same', cpu=measurement()), dict(PUBLISHED, id='moved', cpu=measurement())]
         self.after = [dict(self.before[0], keywords=['pad']),
@@ -263,6 +263,7 @@ class KeywordOnlyChanges(unittest.TestCase):
                         mock.patch.object(catalog, 'base_entries',
                                           lambda base, listed, path: copy.deepcopy(self.before) if listed == 'machines' else []),
                         mock.patch.object(catalog, 'release_controls', lambda *args: []),
+                        mock.patch.object(catalog, 'stage_records', lambda *args: None),
                         mock.patch.object(catalog, 'fetch',
                                           lambda entry, cache: SimpleNamespace(id=entry['id'], root=self.cache / entry['id'], kind='synth', sdk=self.fetched_sdk))]
         for patcher in self.patches:
@@ -293,12 +294,12 @@ class KeywordOnlyChanges(unittest.TestCase):
         with mock.patch('tooling.machine_test.main', return_value=0):
             status, out = self.run_main('test', '--changed-from', 'base', '--cache', str(self.cache))
         self.assertEqual(status, 1)
-        self.assertIn('moved: a new or updated synth needs "sdk": "1.15"', out)
+        self.assertIn('moved: a new or updated synth needs "sdk": "1.43"', out)
 
     def test_new_or_updated_machines_need_the_stock_count(self):
-        catalog.require_stock_count(replace(fixture('probesynth'), sdk=(1, 15)))
+        catalog.require_stock_count(replace(fixture('probesynth'), sdk=(1, 43)))
         for sdk in ((1, 1), (1, 10)):
-            with self.assertRaisesRegex(ValueError, r'needs "sdk": "1.15"'):
+            with self.assertRaisesRegex(ValueError, r'needs "sdk": "1.43"'):
                 catalog.require_stock_count(replace(fixture('probesynth'), sdk=sdk))
         catalog.require_stock_count(replace(fixture('probesample'), sdk=(1, 8)))
 

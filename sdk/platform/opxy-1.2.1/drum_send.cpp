@@ -1,7 +1,8 @@
-// Per-key sends (drum_send.hpp): the C++ side of the stock mixer hooks in
-// drum_send_hooks.s. Audio role only; nothing here allocates or waits.
+// Per-key sends (drum_send.hpp): the C++ side of the stock mixer's sites, reached through
+// mixer.cpp (mixer_hooks.s) and drum_send_hooks.s. Audio role only; nothing here allocates or waits.
 #include "drum_send.hpp"
 #include "drumline.hpp"
+#include "stock.hpp"
 
 using opxy::i32;
 using opxy::u32;
@@ -18,7 +19,7 @@ extern DrumSendState sdk_drum_send_state __asm__("sdk_drum_send_state");
 }
 
 DrumSendState sdk_drum_send_state;
-opxy::u8 sdk_drum_send_dbox[kDboxVoices];
+opxy::u16 sdk_drum_send_dbox[kDboxVoices];
 
 namespace {
 // Per send, the followers' sum and the own-amount sum. One set is enough: the
@@ -41,7 +42,7 @@ i32* const kTrackSum = reinterpret_cast<i32*>(0x11903600);
 const i32* const kVoiceOutput = reinterpret_cast<const i32*>(0x11b01548);
 // The send buses stock's loops write, FX I's (8d511096) and FX II's (8d5110da),
 // which 8d50f594 then hands send slots 14 and 15 (8d5116a0, 8d511908).
-i32* const kSendBuses[kDrumSends] = {reinterpret_cast<i32*>(0x84caa140), reinterpret_cast<i32*>(0x84caa340)};
+i32* const kSendBuses[kDrumSends] = {stock_fx1_bus, stock_fx2_bus};  // 84caa140, 84caa340
 // The stock voice's machine object, whose method table stock calls (8d51b53e).
 const u32 kVoiceObject = 0x94;
 // The effect objects of send slots 14 and 15 (0x11b01d88 + 4 * slot), which the
@@ -50,9 +51,9 @@ const u32 kVoiceObject = 0x94;
 void* const* const kSendEffects = reinterpret_cast<void* const*>(0x11b01dc0);
 const unsigned char* const kRecords = reinterpret_cast<const unsigned char*>(0x84eab39c);
 const u32 kRecordBytes = 0xe8, kFx2Knob = 0x5c, kDryMethod = 7;
-// The engine's dry word per track (its argument 0x84c696fc + 4 + 4 * track:
+// The engine's dry word per track (its argument 84c696fc + 4 + 4 * track:
 // 8d50e6f6..8d50e71c set all sixteen to 0x7fffffff; 8d511122 reads the track's).
-const i32* const kDryWords = reinterpret_cast<const i32*>(0x84c69700);
+const i32* const kDryWords = stock_dry_words;  // 84c69700
 // In the engine's frame (8d510760: LINK 0xb4, seven registers pushed, SP += -0x14,
 // so its SP is FP - 0xe4): FX I's gain [FP-0x8] (8d510db6, stored back by its
 // loop at 8d5110c2 with a step of 0), the dry smoother [FP-0x34] (8d51111a) and
@@ -76,11 +77,12 @@ i32 dry_query(u32 s) {
     return query(object, kRecords + (14 + s) * kRecordBytes);
 }
 
-u32 codes_of(const unsigned char* voice) {
+// A voice's send pair (drum_send_pair): 0 for a stock voice, which follows the track.
+u32 pair_of(const unsigned char* voice) {
     const void* object = *reinterpret_cast<const void* const*>(voice + kVoiceObject);
     if (!object) return 0;
     const void* table = *static_cast<const void* const*>(object);
-    // A stock Drumline voice: the codes its render kept (drumline.cpp, with a
+    // A stock Drumline voice: the send pair its render kept (drumline.cpp, with a
     // drumline_page extension; 0 without one). Only stock's dbox factory makes an
     // object with this method table, so no kit's voice reads here.
     if (reinterpret_cast<__UINTPTR_TYPE__>(table) == kDboxMethods) {
@@ -94,12 +96,14 @@ u32 codes_of(const unsigned char* voice) {
 }
 
 // 8d510bea: a track's voice loop is about to run.
-void sdk_drum_send_begin() { drum_send_begin(sdk_drum_send_state); }
+void sdk_drum_send_begin() {
+    drum_send_begin(sdk_drum_send_state);
+}
 
 // 8d51c7b2: before stock adds `voice` (its rendered block at 0x11b01548) into
 // the sum of `track`.
 void sdk_drum_send_voice(const unsigned char* voice, u32 track) {
-    drum_send_voice(sdk_drum_send_state, follow, own, raw, track, kTrackSum, kVoiceOutput, codes_of(voice));
+    drum_send_voice(sdk_drum_send_state, follow, own, raw, track, kTrackSum, kVoiceOutput, pair_of(voice));
 }
 
 // 8d510ea8: stock has just scaled the sum of `track` in place by the track's

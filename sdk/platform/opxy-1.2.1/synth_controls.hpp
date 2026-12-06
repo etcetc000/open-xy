@@ -21,8 +21,8 @@ struct SynthShift {
 // and a slot no position reaches maps to itself. A paged synth's press moves
 // all four positions, switching between its two pages. steps[s] is an enum
 // slot's choice count (2..255; 0 for other slots and larger enums): each
-// detent moves one choice. In a browser kit an unselected machine's ready
-// resolves to a function returning 0.
+// detent moves one choice. The table holds the selected machines' rows, copied
+// from their records at startup (machine_tables.cpp).
 struct SynthControls {
     const char* id;  // absolute symbol: the engine or effect ID, supplied at link time
     int (*ready)();
@@ -69,6 +69,14 @@ struct SendView {
 };
 // GUI-only, bounded one-decimal formatting. Caller provides 16 bytes.
 void control_tenths(char* text, u32 tenths, const char* suffix);
+// A control's place in its travel as two digits, 00..99, as stock's pages caption
+// it (SDK 1.43): floor(100 * value / 2^31). The same as opxy::draw::header_number.
+inline void control_number(char* text, i32 value) {
+    const u32 n = value < 0 ? 0 : (static_cast<u32>(value) >> 8) * 100 >> 23;
+    text[0] = static_cast<char>('0' + n / 10);
+    text[1] = static_cast<char>('0' + n % 10);
+    text[2] = 0;
+}
 u32 control_ratio(i32 value, const u32* anchors, u32 count);
 // The choice of `count` a stored enum value selects, as stock's stepped edits
 // store it; and that choice's label (at most 15 characters).
@@ -81,8 +89,9 @@ void control_division(char* text, i32 value);
 }}
 
 extern "C" {
-extern const opxy::platform::SynthControls sdk_synth_controls[] __asm__("sdk_synth_controls");
-extern const opxy::u32 sdk_synth_control_count __asm__("sdk_synth_control_count");
+// The table startup builds from the selected machines' records (machine_tables.cpp).
+extern const opxy::platform::SynthControls* sdk_synth_controls __asm__("sdk_synth_controls");
+extern opxy::u32 sdk_synth_control_count __asm__("sdk_synth_control_count");
 // The parameter slot each of a track's four page positions edits and shows:
 // 0..3 unless an owned synth's encoder press selected an alternate. GUI only.
 void sdk_synth_shown(opxy::u32 track, opxy::u8* shown) __asm__("sdk_synth_shown");
@@ -135,6 +144,10 @@ extern bool (*sdk_aux_owns_page)(opxy::u32) __asm__("sdk_aux_owns_page");
 // to the track's control machine; true when it took it. The control service's
 // GUI tick fills it in; null without it.
 extern bool (*sdk_control_turn)(opxy::u32 track, opxy::u32 slot, const opxy::i32* event) __asm__("sdk_control_turn");
+// An encoder click on the note-player page, encoder 0..3: set when a player's
+// page registers (players.cpp), null in builds without a player. It switches a
+// paged player's page or counts another player's click.
+extern void (*sdk_player_press)(opxy::u32 encoder) __asm__("sdk_player_press");
 // The send page's title for position `index` of the effect on the selected send
 // track: the name of the slot it shows, which a press may have moved to an alternate.
 const char* sdk_fx_title(opxy::u32 effect, opxy::u32 index) __asm__("sdk_fx_title");

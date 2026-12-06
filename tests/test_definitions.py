@@ -12,7 +12,7 @@ import unittest
 
 from tooling.adapters import (catalog_defaults, catalog_entry, control_cycles, default_preset, generate_display,
                                generate_player_object, generate_screen, generate_synth_controls, preset_files, preset_path, screen_bytes)
-from tooling.definitions import ROOT, control_name, control_positions, paged, validate_definition
+from tooling.definitions import ROOT, control_name, control_positions, extended_display, paged, validate_definition
 from tooling.machines import machine_at
 from machine_fixtures import FOLDER, fixture
 from tooling.native import display_ids
@@ -107,6 +107,28 @@ class Definitions(unittest.TestCase):
             self.assertEqual(preset['engine']['params'], catalog_defaults(m.definition))
             self.assertFalse(preset['fx']['active'] or preset['lfo']['active'])
 
+    def test_preset_defaults_set_the_init_presets_track_volume(self):
+        from tooling.machines import machine_at
+        synth = fixture('probesynth')
+        self.assertEqual(default_preset(synth)['engine']['volume'], 16384)  # the template's
+        louder = dataclasses.replace(synth, preset_defaults=dict(synth.preset_defaults, volume=20000))
+        self.assertEqual(default_preset(louder)['engine']['volume'], 20000)
+        self.assertEqual(default_preset(louder)['envelope'], default_preset(synth)['envelope'])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / 'probesynth'
+            shutil.copytree(FOLDER / 'probesynth', root)
+            record = json.loads((root / 'machine.json').read_text(encoding='utf-8'))
+            for volume, valid in ((0, True), (32767, True), (32768, False), (-1, False), (True, False), (1.5, False),
+                                  ('20000', False)):
+                (root / 'machine.json').write_text(json.dumps(dict(record, presetDefaults={'volume': volume})),
+                                                   encoding='utf-8')
+                with self.subTest(volume=volume):
+                    if valid:
+                        self.assertEqual(machine_at(root).preset_defaults, {'volume': volume})
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'Invalid preset volume default'):
+                            machine_at(root)
+
     def test_a_machines_own_default_preset_replaces_the_generated_one(self):
         synth = fixture('probesynth')
         own = {'type': synth.id, 'version': 4, 'marker': 'authored'}
@@ -149,13 +171,24 @@ class Definitions(unittest.TestCase):
     def test_displays_declare_their_shape_within_limits(self):
         for key, value in (('stateBytes', 61), ('stateBytes', 0),
                            ('stateAlignment', 3), ('stateAlignment', 8),
-                           ('paths', 0), ('paths', 5), ('points', 1), ('points', 65),
+                           ('paths', 0), ('paths', 33), ('points', 1), ('points', 257),
                            ('nodes', 1), ('nodes', 513), ('texts', -1), ('texts', 33), ('texts', True),
                            ('palette', 0), ('palette', 17), ('kind', 'drawing')):
             changed = copy.deepcopy(self.engine)
             changed['resources']['display'][key] = value
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 validate_definition(changed, 'synth')
+        # More paths or points than a plain display holds make it an extended one
+        # (docs/display.md#extended-drawing): 5 paths of 64 points or 4 of 65 then share 256 coordinate pairs.
+        for key, value in (('paths', 5), ('points', 65)):
+            changed = copy.deepcopy(self.engine)
+            changed['resources']['display'][key] = value
+            self.assertFalse(extended_display(self.engine['resources']['display']))
+            self.assertTrue(extended_display(changed['resources']['display']))
+        changed = copy.deepcopy(self.engine)
+        changed['resources']['display'].update(paths=5, points=64)
+        with self.assertRaisesRegex(ValueError, '256 coordinate pairs'):
+            validate_definition(changed, 'synth')
         # A display without paths declares no points.
         without = fixture('probesources').definition
         validate_definition(without, 'synth')
@@ -254,10 +287,10 @@ class Definitions(unittest.TestCase):
             machine = SimpleNamespace(kind='player', prefix='probeplayer', native_name='probeplayer', display='stock',
                                       identity=dict(player=6, page=90), definition=player)
             text = generate_player_object(directory, machine).read_text(encoding='utf-8')
-        self.assertIn('{0, 0, 0, 1}', text)
+        self.assertIn('{0, 0, 0, 1, 1, 1, 1, 1}, false, false}', text)
         player['parameters'][3]['label'] = 'X'
         with self.assertRaises(ValueError): validate_definition(player, 'player')
-        machines = [SimpleNamespace(sdk=(1, 15), kind='synth', prefix='gap', identity=dict(engine=5), definition=value)]
+        machines = [SimpleNamespace(sdk=(1, 43), kind='synth', prefix='gap', identity=dict(engine=5), definition=value)]
         with tempfile.TemporaryDirectory() as directory:
             text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')
         # The row's last field: the absent slots' mask (slots 3 and 4), which are not continuous either;
@@ -296,7 +329,10 @@ class Definitions(unittest.TestCase):
         self.assertEqual(control_cycles(value), [5, 6, 7, 4, 3, 0, 1, 2])
         self.assertFalse(paged(self.engine))
         rejected = []
-        for bad in ('next', True, None):
+        # "click" is a note player's alone (test_players), on four controls or eight.
+        clicking = copy.deepcopy(self.engine); clicking['press'] = 'click'
+        rejected.append(clicking)
+        for bad in ('next', True, None, 'click'):
             changed = copy.deepcopy(value); changed['press'] = bad
             rejected.append(changed)
         short = copy.deepcopy(value); del short['parameters'][-1]
@@ -319,8 +355,8 @@ class Definitions(unittest.TestCase):
         sample['press'] = 'page'
         with self.assertRaisesRegex(ValueError, 'press'): validate_definition(sample, 'sample')
         # The control table marks the paged synth's row.
-        machines = [SimpleNamespace(sdk=(1, 15), kind='synth', prefix='paged', identity=dict(engine=9), definition=value),
-                    SimpleNamespace(sdk=(1, 15), kind='synth', prefix='plain', identity=dict(engine=5), definition=self.engine)]
+        machines = [SimpleNamespace(sdk=(1, 43), kind='synth', prefix='paged', identity=dict(engine=9), definition=value),
+                    SimpleNamespace(sdk=(1, 43), kind='synth', prefix='plain', identity=dict(engine=5), definition=self.engine)]
         with tempfile.TemporaryDirectory() as directory:
             text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^    \{(\w+)_engine_id, .*, (true|false), \d+, \d+\},$', text, re.M),
@@ -360,7 +396,7 @@ class Definitions(unittest.TestCase):
         effect['parameters'][7]['control'] = 0
         validate_definition(effect, 'effect')
         self.assertEqual(control_cycles(effect), [4, 5, 6, 3, 7, 1, 2, 0])
-        machines = [SimpleNamespace(sdk=(1, 15), kind='effect', prefix='alts', identity=dict(effect=23), definition=effect)]
+        machines = [SimpleNamespace(sdk=(1, 43), kind='effect', prefix='alts', identity=dict(effect=23), definition=effect)]
         with tempfile.TemporaryDirectory() as directory:
             text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^    \{alts_fx_id, alts_ready, \{([\d, ]+)\},', text, re.M), ['4, 5, 6, 3, 7, 1, 2, 0'])
@@ -368,8 +404,8 @@ class Definitions(unittest.TestCase):
     def test_control_table_owns_all_synths_and_preserves_alternates(self):
         alternates = copy.deepcopy(self.engine)
         alternates['parameters'].append(self.alternate(2))
-        machines = [SimpleNamespace(sdk=(1, 15), kind='synth', prefix='plain', identity=dict(engine=5), definition=self.engine),
-                    SimpleNamespace(sdk=(1, 15), kind='synth', prefix='alt', identity=dict(engine=9), definition=alternates),
+        machines = [SimpleNamespace(sdk=(1, 43), kind='synth', prefix='plain', identity=dict(engine=5), definition=self.engine),
+                    SimpleNamespace(sdk=(1, 43), kind='synth', prefix='alt', identity=dict(engine=9), definition=alternates),
                     fixture('probesample'), fixture('probefx')]
         with tempfile.TemporaryDirectory() as directory:
             text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')
@@ -407,6 +443,21 @@ class Definitions(unittest.TestCase):
                         cwd=directory, capture_output=True, text=True, timeout=120, **hidden)
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_kit_screen_reads_the_note_serial_its_sdk_declares(self):
+        """A drum kit declaring SDK 1.21 or later reads the track's serial and the played pad's
+        snapshot; an older kit keeps the selected-pad strike filter; other screens neither."""
+        definition = copy.deepcopy(fixture('probesynth').definition)
+        for kind, sdk, played, selected in (('drum', (1, 21), 'true', 'false'), ('drum', (1, 20), 'false', 'true'),
+                                            ('drum', (1, 17), 'false', 'true'), ('drum', (1, 8), 'false', 'true'),
+                                            ('synth', (1, 21), 'false', 'false'), ('sample', (1, 17), 'false', 'false')):
+            m = SimpleNamespace(prefix='kit', native_name='kit', definition=definition, kind=kind, sdk=sdk)
+            with self.subTest(kind=kind, sdk=sdk), tempfile.TemporaryDirectory() as directory:
+                text = generate_screen(directory, m).read_text(encoding='utf-8')
+                self.assertIn('static const bool played_pad = %s;' % played, text)
+                self.assertIn('static const bool selected_pad = %s;' % selected, text)
+
+
+
 class ControlNames(unittest.TestCase):
     def machine(self, directory, sdk, label):
         root = Path(directory).resolve() / 'probesynth'
@@ -425,7 +476,7 @@ class ControlNames(unittest.TestCase):
         for label in ('Blend', 'bLend', 'FM', 'mmmmmm', 'wwwwwwww'):
             with tempfile.TemporaryDirectory() as directory:
                 with self.assertRaisesRegex(ValueError, 'lower case|too wide'):
-                    machine_at(self.machine(directory, '1.15', label))
+                    machine_at(self.machine(directory, '1.43', label))
 
     def test_stock_names_pass(self):
         for label in ('feedback', 'position', 'lo cut', 'fm', 'mmmmm'):
@@ -443,10 +494,10 @@ class ControlNames(unittest.TestCase):
     def test_new_machines_keep_enums_to_a_hundred_choices(self):
         # A turn moves one number of 00 to 99, so a hundred choices is the most a click reaches.
         with tempfile.TemporaryDirectory() as directory:
-            self.assertEqual(len(machine_at(self.enum_machine(directory, '1.15', 100)).definition['parameters'][0]['mapping']['labels']), 100)
+            self.assertEqual(len(machine_at(self.enum_machine(directory, '1.43', 100)).definition['parameters'][0]['mapping']['labels']), 100)
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, 'at most 100'):
-                machine_at(self.enum_machine(directory, '1.15', 101))
+                machine_at(self.enum_machine(directory, '1.43', 101))
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(len(machine_at(self.enum_machine(directory, '1.10', 101)).definition['parameters'][0]['mapping']['labels']), 101)
 

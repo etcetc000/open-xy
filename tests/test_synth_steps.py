@@ -47,11 +47,11 @@ class SynthSteps(unittest.TestCase):
         self.assertIn('control_label(text, value, labels, 256);', text)
 
     def test_new_machines_turn_enums_as_stock_does(self):
-        # From SDK 1.15 an enum moves one number of 00 to 99 per detent, as Prism's ratio does.
+        # From SDK 1.43 an enum moves one number of 00 to 99 per detent, as Prism's ratio does.
         definition = self.synth(enum('mode', 3), *fixture('probesynth').definition['parameters'][1:2], enum('scene', 17))
         validate_definition(definition, 'synth')
         for kind in ('synth', 'effect'):
-            machines = [SimpleNamespace(sdk=(1, 15), kind=kind, prefix='steps', identity=dict(engine=40, effect=40),
+            machines = [SimpleNamespace(sdk=(1, 43), kind=kind, prefix='steps', identity=dict(engine=40, effect=40),
                                         definition=definition)]
             with tempfile.TemporaryDirectory() as directory:
                 text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')
@@ -62,7 +62,7 @@ class SynthSteps(unittest.TestCase):
         definition = self.synth(enum('mode', 3))
         validate_definition(definition, 'synth')
         for kind in ('drum', 'sample'):
-            machines = [SimpleNamespace(sdk=(1, 15), kind=kind, prefix='steps', identity=dict(engine=40), display='own',
+            machines = [SimpleNamespace(sdk=(1, 43), kind=kind, prefix='steps', identity=dict(engine=40), display='own',
                                         definition=definition)]
             with tempfile.TemporaryDirectory() as directory:
                 text = generate_synth_controls(directory, machines).read_text(encoding='utf-8')

@@ -62,6 +62,19 @@ class GrayscaleTests(unittest.TestCase):
         with patch.object(Path, 'resolve', redirected), self.assertRaisesRegex(ValueError, 'redirected'):
             machine_at(self.source)
 
+    def test_an_effect_needs_its_own_page_for_grayscale_artwork(self):
+        effect = self.root / 'effect'
+        with redirect_stdout(io.StringIO()):
+            custom_preview.scaffold(effect, 'grayeffect', 'Gray Effect', kind='effect', repository=True)
+        record = json.loads((effect / 'machine.json').read_bytes())
+        (effect / 'panel.grayscale.svg.fragment').write_bytes(self.gray)
+        record['graphics'] = {'grayscale': 'panel.grayscale.svg.fragment'}
+        (effect / 'machine.json').write_text(json.dumps(record))
+        definition = json.loads((effect / 'definition.json').read_bytes())
+        self.assertNotIn('display', definition['resources'])  # the starter uses the stock page
+        with self.assertRaisesRegex(ValueError, 'its own page'):
+            machine_at(effect)
+
     def test_colored_decorations_palettes_and_incompatible_bindings_are_rejected(self):
         cases = [self.gray.replace(b'</g>', b'<circle r="2" fill="#ff0000"/></g>'),
                  self.gray.replace(b'fill="#000000"', b'fill="#00ff00"', 1),
@@ -101,3 +114,27 @@ class GrayscaleTests(unittest.TestCase):
         self.variant.write_bytes(self.gray + b' ')
         with self.assertRaisesRegex(ValueError, 'stale'):
             preview.preview_bundle(out)
+
+    def test_artwork_and_its_variant_hold_up_to_128_kib_on_every_path(self):
+        # The native build, the machine's declaration and its browser preview bound a machine's artwork
+        # and its grayscale variant alike (tooling.svg_safety.ARTWORK_LIMIT; the builder's preview renderer
+        # uses the same number).
+        from tooling.native import validate_panel
+        from tooling.svg_safety import ARTWORK_LIMIT
+        self.assertEqual(ARTWORK_LIMIT, 131072)
+        original = (self.source / 'panel.svg.fragment').read_bytes()
+        pad = lambda data, size: data + b'<!--' + b'x' * (size - len(data) - 7) + b'-->'
+        for size in (100222, ARTWORK_LIMIT):
+            (self.source / 'panel.svg.fragment').write_bytes(pad(original, size))
+            self.variant.write_bytes(pad(self.gray, size))
+            m = machine_at(self.source)
+            self.assertEqual(len(validate_panel(m)), size)
+            custom_preview.metadata(custom_preview.source_files(self.source))
+        (self.source / 'panel.svg.fragment').write_bytes(pad(original, ARTWORK_LIMIT + 1))
+        self.variant.write_bytes(self.gray)
+        with self.assertRaisesRegex(ValueError, 'Artwork over 128 KiB'):
+            validate_panel(machine_at(self.source))
+        (self.source / 'panel.svg.fragment').write_bytes(original)
+        self.variant.write_bytes(pad(self.gray, ARTWORK_LIMIT + 1))
+        with self.assertRaisesRegex(ValueError, 'grayscale'):
+            machine_at(self.source)

@@ -40,6 +40,37 @@ Install its `candidate/` files using [the installation steps](build.md#5-install
 write the OS to the boot partition, and power-cycle. The bootloader is unchanged.
 Website builds disable the required per-voice counters; use the SDK build above.
 
+### An already installed resident kernel
+
+A profiling-enabled resident kernel can run a swept RAM collection without
+rewriting its boot partition. Keep its verified kernel package, exact SDK source
+snapshot and last installed collection. The profiling command runs that explicitly
+selected SDK in a child process; it never edits the snapshot or relaxes its source
+hashes. It preserves the previous ID ledger and selection by default, requires all
+machines to fit, and checks identical resident bytes, exported addresses and ABI.
+
+```sh
+python sdk.py profile collection --sdk <kernel-sdk-snapshot> --kernel <private>/kernel-build --previous <private>/installed-collection --toolchain <binutils> --compiler <compiler-root> --out <private>/swept-collection-001
+```
+
+Use the resident loader's checked collection installer through regular MTP,
+preserving presets. Reboot normally and verify the new generation and active
+payload against this exact bundle before capturing. The build command contacts
+no device. It packages no OS image and installs no factory presets.
+
+Pass the same trusted SDK snapshot explicitly to both capture and report:
+
+```sh
+python sdk.py profile benchmark --package <private>/swept-collection-001 --sdk <kernel-sdk-snapshot> --installed --greet --out <private>/cpu-run-001
+python sdk.py profile report --package <private>/swept-collection-001 --sdk <kernel-sdk-snapshot> --machine mymachine --capture <private>/cpu-run-001/capture.json --out <private>/cpu-report-001
+```
+
+The capture binds the kernel firmware, loaded collection, compile report and
+ordered workloads separately. The catalog record includes `collection_sha256`
+alongside `firmware_sha256`, which identifies the resident kernel. A firmware
+package describing an embedded collection cannot describe subsequently loaded
+code. Plain RAM collections without a swept profiling manifest are refused.
+
 Boot to the normal instrument screen, with USB connected. MTP mode does not
 provide the MIDI endpoint. Save your project and stop playback: this is an
 active diagnostic that plays its own notes and changes temporary instrument
@@ -55,13 +86,17 @@ repeated captures of the same build agree to within a few hundredths of a
 percent. A machine with randomness (noise, random modulation) may vary more:
 collect several, one after another, each to a new directory, and pass every
 capture to the report. For averages it publishes their median (two give their
-average); for peaks it keeps the largest observed block across every supplied
-capture and every measured setting/workload. Never discard a capture because
+average). For peaks it keeps the largest observed block across every supplied
+capture and every measured setting or workload. Never discard a capture because
 its spike is higher. One capture meets the submission requirement but cannot
-prove an absolute worst-case bound. Each stock-workload
-run takes about 2.2 seconds, so a sweep run takes longer: about 80 seconds for a
-synth with four controls. The collector waits for every expected report (by
-default up to 3 seconds per run plus 15) and stops early once they have arrived.
+prove an absolute worst-case bound.
+
+Each stock workload renders 1,500 blocks, representing about 2.2 seconds of
+audio. The diagnostic can render them faster than real time. Wall-clock duration
+depends on the machines and number of settings, especially list controls with
+many options. Use the live report count to assess progress. The collector allows
+a conservative timeout (by default 3 seconds per expected report plus 15) and
+stops once all expected reports and a short trailing-data check have completed.
 
 ```sh
 python sdk.py profile benchmark --package <private>/cpu-build-001 --installed --greet --out <private>/cpu-run-001
@@ -120,6 +155,7 @@ firmware-containing packages.
 | `benchmark` | Versioned workload from the table below; must match the machine kind |
 | `commit` | Full machine source SHA, equal to the catalog entry's `commit` (or an earlier release's, when a maintainer approves carrying it over) |
 | `firmware_sha256` | Exact tested candidate OS image |
+| `collection_sha256` | RAM collections only: SHA-256 of the exact loaded executable collection; `firmware_sha256` then identifies its resident kernel |
 | `runs` | 1 to 100 independent, complete captures of the same build and collector (one is enough) |
 | `block_percent` | The run's mean cost (the median across captures when there are several), as a percentage of the stock 580,352-cycle block budget. For a synth, the largest median across midpoint, swept and combined runs; for a drum kit, the largest single-voice median. This is an average, not a spike |
 | `peak_percent` | Required for new measurements: the largest single measured block across **all** settings/workloads and **all** supplied captures, in the same budget units. For drums this includes whole-kit, choke and ceiling runs. Never a median of maxima or the mean of the heaviest setting. The generated report identifies the workload and shows each run's peak |
@@ -127,7 +163,21 @@ firmware-containing packages.
 | `midpoint_percent` | Synths: the midpoint run's median, stock's own workload |
 | `combined_percent` | Synths: the median of the run with every control at its heaviest position |
 | `worst_setting` | Synths: the heaviest swept setting: `control` (0-7), its `label`, and its Q31 `value` |
+| `stage_percent`, `stage_peak_percent` | Synths with a [track stage](api.md#track-stage), written by `profile report`: the stage run's mean (the median across captures) and its worst block, in the same budget units. Together or not at all; the worst at least the mean |
 | `report` | Optional: public HTTPS evidence URL containing the generated readout |
+
+A synth's track stage runs once per block on each track that holds the synth,
+however many voices that track plays, so its cost is counted once per track,
+never per voice: a track playing the synth costs its voices plus one stage. The
+record keeps the two apart (`block_percent` and `peak_percent` stay a voice's),
+and everything that judges the record adds them for one voice and its stage:
+the recommendation below checks `block_percent + stage_percent` and
+`peak_percent + stage_peak_percent`, and the builder's CPU-high label uses the
+second (or the first, without a peak). With `--base`, `catalog check` fetches
+each new or moved synth release, and the release of each new or changed sweep
+record, and requires the stage fields exactly when that release declares a
+stage: a record carried onto a release that adds a stage, an older one included,
+is refused. Records of synths without a stage, and earlier records, have none.
 
 Keep both `block_percent` (average) and `peak_percent` (worst observed block)
 at or below the **recommended 3.5% each**. A higher result is
@@ -154,6 +204,23 @@ whole kits against the same budget. `peak_percent` covers all those workloads,
 so its warning may refer to a whole-kit run. Use the report's workload labels
 when interpreting it; a whole-kit peak is not a per-voice cost.
 
+Those runs play the kit as it starts: the track's M3 off, as a kit's init preset
+has it and as a synth's runs have it, so the adapter skips the
+[track filter](api.md#synthesis-drum-kits) as it does on the device. One more run repeats the ceiling with M3 on, stock's ladder
+(its costliest type) on every voice: `filter_percent` is its mean and
+`filter_peak_percent` its worst block, which `peak_percent` leaves out. Their
+difference from `ceiling_percent` is what switching M3 on costs the kit at full
+polyphony. Records of the earlier workload, `opxy-drum-callback-v1`, ran the
+ladder on every voice of every run and have no filter run; their figures include
+the filter, so they stay valid.
+
+Effect, sample and drum blocks are timed with interrupts masked, as stock's synth
+runner does, so no handler's time lands in a block. Records timed before that,
+with interrupts enabled (`opxy-effect-callback-v1`, `opxy-sample-callback-v1`,
+`opxy-drum-callback-v2`), stay valid: a handler could only add to their figures.
+They are not the same workload as the current IDs, so compare them only as an
+upper bound.
+
 Synth records from before the sweep (`opxy-synth-c8-v1`) stay valid while their
 release stays at the commit they measured; a new synth, or one whose release
 moves, submits a sweep (unless a maintainer approves carrying the record over).
@@ -179,17 +246,18 @@ the audio core during normal project playback. Every block is 64 samples.
 
 | Machine kind / benchmark | Scope and fixed workload |
 | --- | --- |
-| Synth / `opxy-synth-c8-sweep-v1` | Stock whole-voice timer, including oscillator and filter. Stock diagnostic plays note 60 at velocity 127 for 1,000 blocks and releases for 500, first with controls 0-3 at midpoint (stock's own run, `opxy-synth-c8-v1`), then once per swept setting: one control at a time through nine positions from 0 to full scale (each option of a list), the others at their defaults, as the SDK's host estimate sweeps them, then once with every control at the position that ran heaviest in that capture (the firmware picks them from stock's timing totals; the readout names them from the same capture's reports). The voice adapter renders with the swept controls while a sweep run is active. Other combinations of controls are not run. |
-| Effect / `opxy-effect-callback-v1` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path. |
-| Drum kit / `opxy-drum-callback-v1` | The kit's voices through the SDK's drum adapter (+20 start and +12 render), with a stored key's unpacking, offsets, amplitude and same-key choke, on 1,500 blocks each, a note's start timed with its block. One voice of every model with all its controls at 64, 0 and 127; the kit's own keys at `voiceCapacity` voices, saved at their defaults, as a project's are, struck every 100 blocks; two voices retriggering one key every 8 blocks with the heaviest of those; and `voiceCapacity` voices of the heaviest, each on a key of its own. Excludes stock's drum renderer, envelope and mixing, so it isn't a whole-voice figure as a synth's is |
-| Sample / `opxy-sample-callback-v1` | One `render_sample` callback at declared defaults for 1,500 blocks. A generated two-second, mono 44.1 kHz PCM triangle/impulse sample, full region, unity level, forward playback, C4 pitch, 120 BPM, no transpose; note restarts every 500 blocks. Declared sample analysis and assignment run before timing. Output uses the machine's mono/stereo contract. |
+| Synth / `opxy-synth-c8-sweep-v1` | Stock whole-voice timer, including oscillator and filter, with the track's M3 off ([firmware](abi-1.2.1.md#what-a-build-changes)). Stock diagnostic plays note 60 at velocity 127 for 1,000 blocks and releases for 500, first with controls 0-3 at midpoint (stock's own run, `opxy-synth-c8-v1`), then once per swept setting: one control at a time through nine positions from 0 to full scale (each option of a list), the others at their defaults, as the SDK's host estimate sweeps them, then once with every control at the position that ran heaviest in that capture (the firmware picks them from stock's timing totals; the readout names them from the same capture's reports). The voice adapter renders with the swept controls while a sweep run is active. Other combinations of controls are not run. |
+| Effect / `opxy-effect-callback-v2` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path, and not a declared `busShift`'s raise and lower ([bus shift](api.md#bus-shift)). |
+| Drum kit / `opxy-drum-callback-v3` | The kit's voices through the SDK's drum adapter (+20 start and +12 render), with a stored key's unpacking, offsets, amplitude and same-key choke, on 1,500 blocks each, a note's start timed with its block. One voice of every model with all its controls at 64, 0 and 127; the kit's own keys at `voiceCapacity` voices, saved at their defaults, as a project's are, struck every 100 blocks; two voices retriggering one key every 8 blocks with the heaviest of those; and `voiceCapacity` voices of the heaviest, each on a key of its own. Those runs have the track's M3 off. Then the last again with M3 on: stock's ladder on every voice, cutoff, resonance, envelope and key amounts at a resonant middle. Excludes stock's drum renderer, envelope and mixing, so it isn't a whole-voice figure as a synth's is. `opxy-drum-callback-v1` ran the ladder in every run; `opxy-drum-callback-v2` is this workload with interrupts enabled |
+| Synth track stage / `opxy-synth-stage-v1` | After a synth's runs, when it declares a [track stage](api.md#track-stage): its `track_process` alone, timed per block with interrupts masked, for 1,500 blocks on a state of its own (zeroed, then `track_reset`, as a track that takes the synth; never a track's). The track's words at the controls' defaults (a Shift row's at its defaults); the sum a deterministic stereo triangle/impulse, the 16-bit fixture scaled to an eighth of full scale (about one voice, as stock keeps it) with one voice for 1,000 blocks, then silent with none for 500, as a tail. `track_reset` and each `track_process` run with interrupts masked; they get the synth's live `Shared` as track 0, as its voice runs do. Excludes the voices, stock's mixing and the SDK's per-track check. A stage declaring `audio` publishes into scratch words no screen reads, with one reset pending in its first block when the display declares `audioReset`. The stage must sound, or the run is refused as failed |
+| Sample / `opxy-sample-callback-v2` | One `render_sample` callback at declared defaults for 1,500 blocks. A generated two-second, mono 44.1 kHz PCM triangle/impulse sample, full region, unity level, forward playback, C4 pitch, 120 BPM, no transpose; note restarts every 500 blocks. Declared sample analysis and assignment run before timing. Output uses the machine's mono/stereo contract. |
 
 Sample and effect tests allocate their own buffers during setup, outside audio
 callbacks, and free them afterward. They do not borrow a project's assigned sample,
 live voice or send scratch buffer. Failed allocation/preparation or an entirely
 silent fixture yields an invalid measurement. Their stopwatch includes counter-call
-overhead and may include interrupt time; the stock synth runner masks interrupts
-while rendering. Do not compare different scopes as though they include the same work.
+overhead. Interrupts are masked around each timed block, as the stock synth runner
+masks them while rendering, so a block's maximum holds no interrupt time. Do not compare different scopes as though they include the same work.
 
 100% is the stock diagnostic's normalization budget, not total device utilization.
 Neither the mean nor the worst observed block is a proven worst-case bound or

@@ -1,4 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
+import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -10,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '8451dc86e0f097297d082ce582c0420d8879ae9a6f353899b36946907ba283ff';
+export const PROFILE_SHA256 = '0e852ebb12eb3c0396389299175fc265f3c8a97a192eca784656c5910c96a517';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -21,7 +22,8 @@ const unhex = s => {
   check(typeof s === 'string' && /^(?:[a-f0-9]{2})+$/.test(s), 'Invalid hex bytes');
   return Uint8Array.from(s.match(/../g), b => parseInt(b, 16));
 };
-export const decode64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+// A loop, not Uint8Array.from with a map function: 25 times faster on a large kit's objects.
+export const decode64 = s => { const b = atob(s), out = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) out[i] = b.charCodeAt(i); return out; };
 export const sha256 = async bytes => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
 export const equal = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 function view(bytes) { return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
@@ -151,6 +153,59 @@ const ownsPage = (rules, kind, page) => kind === 'effect' ? page !== rules.effec
 // Whether numbers are what a machine asks for: the same fields, equal where it names one.
 const fits = (requested, numbers) => Object.keys(requested).length === Object.keys(numbers).length &&
   Object.keys(requested).every(k => requested[k] === null || requested[k] === numbers[k]);
+// Stock's own content (tooling/stock_content.py): the profile lists the names stock keeps in
+// each content folder. A machine named after one would overwrite stock's file or write into
+// stock's folder, and stock can then fail at boot, so the name is refused. Case is ignored,
+// as tooling/device.py assumes the device's FAT storage does.
+// tooling.screen.CANVAS: a whole-screen canvas's display file before its artwork.
+const CANVAS_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220"></svg>';
+// tooling.screen.kit_header: the template's header over a whole-screen drum kit's drawing,
+// which its screen shows only while Shift is held: the bar's eight blocks as paths bar_0..bar_7,
+// then the template's values and titles groups as they are.
+export function canvasKitHeader(template) {
+  const bar = /<g id="bar">([\s\S]*?)<\/g>/.exec(template);
+  const blocks = bar ? [...bar[1].matchAll(/<rect\b([^>]*)\/>/g)].map((block, i) => {
+    const attribute = name => new RegExp(String.raw`\s` + name + '="([^"]*)"').exec(block[1])?.[1];
+    const x = Number(attribute('x') ?? 0), width = Number(attribute('width')), height = Number(attribute('height'));
+    return `<path id="bar_${i}" d="M${x} 0L${x + width} 0L${x + width} ${height}L${x} ${height}Z" fill="${attribute('fill')}"/>`;
+  }) : [];
+  const start = template.indexOf('<g id="values">'), end = template.lastIndexOf('</svg>');
+  check(blocks.length === 8 && start > 0 && end > start, 'Unexpected screen template header');
+  return '<g id="bar">' + blocks.join('') + '</g>\n  ' + template.slice(start, end);
+}
+export const machineContentPaths = id => [`content/display/${id}.svg`, `content/presets/${id}`,
+  `content/samples/${id}`, `content/aux_presets/${id}`];
+export function stockContentFile(profile, path) {
+  const listed = profile.stock_content;
+  check(listed && typeof listed === 'object' && !Array.isArray(listed) &&
+    Object.values(listed).every(names => Array.isArray(names) && names.every(n => typeof n === 'string' && n)),
+    'The firmware profile lists no stock content names');
+  const parts = path.split('/');
+  if (parts.length < 3 || parts[0] !== 'content' || !Object.hasOwn(listed, parts[1])) return null;
+  const name = listed[parts[1]].find(n => n.toLowerCase() === parts[2].toLowerCase());
+  return name === undefined ? null : `content/${parts[1]}/${name}`;
+}
+const RENAME = 'Stock can fail at boot when its own content is replaced or mixed with another’s. ' +
+  'Rename it: names stock uses in content/ are refused, in any letter case.';
+// A machine as the builder names it to people: its title (SDK 1.32), else its name (else, unnamed, its ID).
+export const machineTitle = m => m.title ?? m.name ?? m.id;
+// A machine in a message that needs its exact ID too: its title, then the ID (once, when they are the same).
+export const machineLabel = m => machineTitle(m) === m.id ? m.id : `${machineTitle(m)} (${m.id})`;
+// A machine ID, whatever its kind: the rule is per ID (tooling.stock_content.check_identity).
+export function checkStockId(profile, id, label = id) {
+  for (const path of machineContentPaths(id)) {
+    const stock = stockContentFile(profile, path);
+    check(stock === null, `Machine ${label}: its ID names the OP-XY’s own ${stock}. ` + RENAME);
+  }
+}
+// One file a package installs.
+export function checkStockContent(profile, path, owner) {
+  const stock = stockContentFile(profile, path);
+  if (stock === null) return;
+  const replaced = path.toLowerCase() === stock.toLowerCase();
+  check(false, `${owner} would install ${path} ` +
+    (replaced ? `over the OP-XY’s own ${stock}. ` : `into the OP-XY’s own folder ${stock}. `) + RENAME);
+}
 // A kit's numbers: each machine asks for valid ones, and fixed numbers (kit.fixed,
 // tooling.machines.FIXED_NUMBERS) belong to their own machines and are never shared.
 function checkNumbers(kit) {
@@ -158,11 +213,22 @@ function checkNumbers(kit) {
   check(kit.fixed && typeof kit.fixed === 'object', 'Missing fixed machine numbers');
   check(new Set(kit.machines.map(m => m.id)).size === kit.machines.length, 'Duplicate machine');
   for (const m of kit.machines) {
-    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + m.id);
+    check(validRequest(rules, m.kind, m.identity), 'Machine numbers overlap a stock slot or exceed capacity: ' + machineLabel(m));
     check(!Object.hasOwn(kit.fixed, m.id) || fits(m.identity, kit.fixed[m.id]),
-      'Fixed machine numbers differ: ' + m.id);
+      'Fixed machine numbers differ: ' + machineLabel(m));
   }
-  numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, []);
+  // A site's reserved numbers (tooling.machines.check_reserved): valid, one list per machine, none a fixed one's.
+  const reserved = kit.reserved ?? [];
+  check(Array.isArray(reserved) && reserved.every(r => r && typeof r === 'object' &&
+    Object.keys(r).sort().join() === 'machine,numbers' && /^[0-9a-f]{16}$/.test(r.machine) &&
+    validIdentity(rules, Object.hasOwn(r.numbers ?? {}, 'player') ? 'player' : Object.hasOwn(r.numbers ?? {}, 'effect')
+      ? 'effect' : 'synth', r.numbers)) && new Set(reserved.map(r => r.machine)).size === reserved.length,
+    'Invalid reserved machine numbers');
+  for (const m of kit.machines) {
+    const own = reserved.find(r => r.machine === reservationName(m.id));
+    check(own === undefined || fits(m.identity, own.numbers), 'Reserved machine numbers differ: ' + machineLabel(m));
+  }
+  numberLayout(rules, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]), null, [], reserved);
 }
 // Machine numbers, as tooling.machines.number_layout gives them (tests/fixtures/numbers.json
 // holds both). Projects store a track's engine, effect and page numbers, so a machine
@@ -197,24 +263,73 @@ export function occupied(rules, identity) {
   return keys;
 }
 const sameNumbers = (a, b) => Object.keys(a).length === Object.keys(b).length && Object.keys(a).every(k => a[k] === b[k]);
+// How a site's reserved numbers (kit.reserved, tooling.machines.site_reserved) name their machine:
+// the first 16 hex digits of its ID's SHA-256 (tooling.machines.reserved_name).
+export const reservationName = id => sha256Sync(utf8.encode(id)).slice(0, 16);
+// The fixed list with the reserved numbers held too: by the machine among `names` they name,
+// else by a placeholder ('#' and the digest) left out of the layout (tooling.machines.with_reserved).
+function withReserved(fixed, reserved, names) {
+  const owners = new Map(names.map(name => [reservationName(name), name]));
+  return [...fixed, ...reserved.map(r => [owners.get(r.machine) ?? '#' + r.machine, null, {...r.numbers}])];
+}
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
-// none, for machines); returns the layout after.
-export function numberLayout(rules, fixed, layout, machines) {
+// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
+// labels names machines to people in its errors (by ID where it has none); returns the layout after.
+export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
+  const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
+  fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
     for (const key of occupied(rules, identity)) {
       if (!holders.has(key)) holders.set(key, name);
-      check(holders.get(key) === name, `${name} and ${holders.get(key)} both hold ${key} in this layout`);
+      const holder = holders.get(key);
+      check(holder === name, holder.startsWith('#') || name.startsWith('#')
+        ? `${named(name)} holds ${key}, which this site reserves for another machine`
+        : `${named(name)} and ${named(holder)} both hold ${key} in this layout`);
     }
     numbers[name] = {...identity};
   };
+  // An effect number is also held as an engine number (occupied).
+  const keys = (slot, n) => [slot + ' ' + n, ...(slot === 'effect' ? ['engine ' + n] : [])];
+  // The last page is reserved for an SDK overlay screen: in the pool, so every other
+  // machine keeps its own place, never given out, and still valid in a layout that
+  // already gave it (validIdentity), as earlier SDKs did (tooling.machines.number_layout).
+  // Likewise an engine is never given an effect number: stock reads a send's effect number
+  // as an engine number (occupied), so only the fixed machines hold engine numbers there.
+  const reserved = (slot, n) => slot === 'page' && n === rules.pages - 1 || slot === 'engine' && rules.effects.includes(n);
+  const free = (slot, n) => !reserved(slot, n) && !keys(slot, n).some(key => holders.has(key));
+  const take = (name, identity, slot, n) => {
+    identity[slot] = n;
+    for (const key of keys(slot, n)) holders.set(key, name);
+  };
   for (const [name, , identity] of fixed) hold(name, identity);
+  const fixedEngines = new Set(fixed.filter(([, , identity]) => Object.hasOwn(identity, 'engine')).map(([, , identity]) => identity.engine));
+  const moved = [], released = new Map();
   for (const [name, identity] of Object.entries(layout ?? {})) {
     if (Object.hasOwn(numbers, name))
-      check(sameNumbers(numbers[name], identity), `${name} has fixed numbers; the layout gives it others`);
+      check(sameNumbers(numbers[name], identity), `${named(name)} has fixed numbers; the layout gives it others`);
     // An effect number later found unusable on stock is let go and numbered again.
     else if (Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
+    // An engine number among the effect numbers, which earlier SDKs gave out (from the engine
+    // pool alone), is let go too; a fixed machine's is never another's, and a stock engine's is
+    // refused as before.
+    else if (Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
+      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) {
+      if (!released.has(identity.engine)) released.set(identity.engine, name);
+      check(released.get(identity.engine) === name, `${named(name)} and ${named(released.get(identity.engine))} both hold engine ${identity.engine} in this layout`);
+      moved.push(name);
+    }
     else hold(name, identity);
+  }
+  // Such a machine, in this build or not, keeps its page and is given an engine number from
+  // its own place, in ID order, before any machine new to the layout; a project saved with
+  // its old number reopens through the project's companion.
+  for (const [n, name] of released)
+    check(!holders.has('engine ' + n), `${named(name)} and ${named(holders.get('engine ' + n))} both hold engine ${n} in this layout`);
+  for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+    const n = preferred(pools.engine, name).find(n => free('engine', n));
+    check(n !== undefined, `No free engine number for ${named(name)}: every one is held in this layout`);
+    hold(name, {...layout[name], engine: n});
   }
   const fresh = [];
   for (const [name, kind, requested] of [...machines].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) {
@@ -224,29 +339,19 @@ export function numberLayout(rules, fixed, layout, machines) {
       // stopped: it keeps its number and is given a page, or gives its page up. Only a
       // sample engine forking the sampler draws.
       check(kind !== 'sample' || (ownPage ? numbers[name].page : requested.page) === 2,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
       for (const [key, holder] of [...holders]) if (holder === name && key.startsWith('page ')) holders.delete(key);
       if (ownPage) fresh.push([name, kind, {...numbers[name], page: null}, ['page']]);
       else numbers[name] = {...numbers[name], page: requested.page};
     } else if (Object.hasOwn(numbers, name)) {
-      check(validIdentity(rules, kind, numbers[name]), `${name}: the layout gives it numbers it cannot use`);
+      check(validIdentity(rules, kind, numbers[name]), `${named(name)}: the layout gives it numbers it cannot use`);
       check(kind !== 'sample' || ownPage || numbers[name].page === requested.page,
-        `${name} now forks another stock sampler; the layout holds its numbers for the old one`);
+        `${named(name)} now forks another stock sampler; the layout holds its numbers for the old one`);
     } else {
       const slot = kind === 'player' ? 'player' : kind === 'effect' ? 'effect' : 'engine';
       fresh.push([name, kind, {...requested}, ['synth', 'drum', 'player'].includes(kind) || ownPage ? [slot, 'page'] : [slot]]);
     }
   }
-  // An effect number is also held as an engine number (occupied).
-  const keys = (slot, n) => [slot + ' ' + n, ...(slot === 'effect' ? ['engine ' + n] : [])];
-  // The last page is reserved for an SDK overlay screen: in the pool, so every other
-  // machine keeps its own place, never given out, and still valid in a layout that
-  // already gave it (validIdentity), as earlier SDKs did (tooling.machines.number_layout).
-  const free = (slot, n) => !(slot === 'page' && n === rules.pages - 1) && !keys(slot, n).some(key => holders.has(key));
-  const take = (name, identity, slot, n) => {
-    identity[slot] = n;
-    for (const key of keys(slot, n)) holders.set(key, name);
-  };
   // Requested numbers first, so no machine's preferred place takes one another asks for.
   for (const [name, , identity, slots] of fresh) {
     for (const slot of slots) {
@@ -259,13 +364,13 @@ export function numberLayout(rules, fixed, layout, machines) {
     for (const slot of slots) {
       if (identity[slot] !== null) continue;
       const n = preferred(pools[slot], name).find(n => free(slot, n));
-      check(n !== undefined, `No free ${slot} number for ${name}: every one is held in this layout`);
+      check(n !== undefined, `No free ${slot} number for ${named(name)}: every one is held in this layout`);
       take(name, identity, slot, n);
     }
-    check(validIdentity(rules, kind, identity), `${name}: no valid numbers`);
+    check(validIdentity(rules, kind, identity), `${named(name)}: no valid numbers`);
     hold(name, identity);
   }
-  return numbers;
+  return Object.fromEntries(Object.entries(numbers).filter(([name]) => !name.startsWith('#')));
 }
 // A saved layout (layout.json from a build, or a saved selection): its numbers and selection.
 // Saved selections from before layouts listed the selected machines' numbers as identities.
@@ -294,10 +399,24 @@ export function readLayout(kit, saved) {
   const memory = saved.memory === undefined ? {} : offered ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes};
   return {machines: numbers, selected, ...memory};
 }
+// Browser convenience state is separate from a build's durable machine layout.
+// A refreshed catalog can remove entries; never silently select newly added ones.
+export function readSelection(kit, saved) {
+  check(saved?.format === 'opxy-selection/1' && saved.profile === kit.profile.id &&
+    Array.isArray(saved.selected) && Array.isArray(saved.extensions) &&
+    [...saved.selected, ...saved.extensions].every(id => typeof id === 'string'),
+    'Invalid saved selection.');
+  return {
+    selected: kit.machines.filter(m => saved.selected.includes(m.id)).map(m => m.id),
+    // Keep conflicting choices visible so they can be corrected without losing machines.
+    extensions: (kit.extensions ?? []).filter(e => saved.extensions.includes(e.id)).map(e => e.id),
+  };
+}
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),
-    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]));
+    layout, kit.machines.filter(m => selection.includes(m.id)).map(m => [m.id, m.kind, m.identity]), kit.reserved ?? [],
+    Object.fromEntries(kit.machines.map(m => [m.id, machineLabel(m)])));
 }
 // Each machine's link-time numbers: its own when selected, else 0, which no
 // startup, catalog or control lookup matches.
@@ -357,12 +476,18 @@ export const CPU_HIGH_PERCENT = 4.5;
 // average per block when its record reports no peak; null without a cpu record.
 // A drum kit is judged by its worst single sound, never its whole-kit runs: its
 // single-voice peak (voice_peak_percent), else its heaviest single voice's average.
+// A synth with a track stage adds its stage run's worst block (or mean) once, as a
+// track playing it runs one stage beside its voices (tooling.cpu_measurement.track_cost).
 export function cpuWorstCase(m) {
   const usable = n => typeof n === 'number' && Number.isFinite(n) && n > 0;
   const cpu = m.cpu && typeof m.cpu === 'object' ? m.cpu : {};
-  const peak = m.kind === 'drum' ? cpu.voice_peak_percent : cpu.peak_percent;
-  if (usable(peak)) return {percent: peak, metric: 'peak'};
-  if (usable(cpu.block_percent)) return {percent: cpu.block_percent, metric: 'average'};
+  const drum = m.kind === 'drum';
+  const staged = !drum && usable(cpu.stage_percent) && usable(cpu.stage_peak_percent);
+  const add = (n, stage) => staged ? Math.round((n + stage) * 1e6) / 1e6 : n;
+  const peak = drum ? cpu.voice_peak_percent : cpu.peak_percent;
+  const stage = staged ? {stage: true} : {};
+  if (usable(peak)) return {percent: add(peak, cpu.stage_peak_percent), metric: 'peak', ...stage};
+  if (usable(cpu.block_percent)) return {percent: add(cpu.block_percent, cpu.stage_percent), metric: 'average', ...stage};
   return null;
 }
 // The CPU-high label, derived from the cpu record so it follows the catalog: the worst
@@ -378,7 +503,8 @@ export function cpuHigh(m) {
     : worst.metric === 'peak'
     ? 'worst observed block peak ' + figure + ', above ' + CPU_HIGH_PERCENT + '%'
     : 'average ' + figure + ', above ' + CPU_HIGH_PERCENT + '% (no peak reported)';
-  return {...worst, detail, text: 'CPU-high: ' + detail};
+  const stage = worst.stage ? ' (a voice with its track stage)' : '';
+  return {...worst, detail: detail + stage, text: 'CPU-high: ' + detail + stage};
 }
 // The keywords the machines use, with how many use each, most used first, then by name: the
 // order in which the builder keeps keyword filters when only some fit (builder/app.mjs).
@@ -389,7 +515,8 @@ export function keywordsByUse(machines) {
     .sort((a, b) => b.count - a.count || a.keyword.localeCompare(b.keyword));
 }
 const KIND_ORDER = ['synth', 'drum', 'sample', 'effect', 'player'];
-const byName = (a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: 'base', numeric: true});
+// By the name the builder shows: a machine's title (SDK 1.32) or else its name.
+const byName = (a, b) => (a.title ?? a.name).localeCompare(b.title ?? b.name, undefined, {sensitivity: 'base', numeric: true});
 const SORTS = {
   // Open-XY's own machines first, then the rest, each group by name.
   featured: (a, b) => (b.m.origin === 'official') - (a.m.origin === 'official') || byName(a.m, b.m) || a.index - b.index,
@@ -414,7 +541,7 @@ export function browseMachines(machines, {query = '', kind = 'all', keywords = [
     .filter(({m}) => keywords.every(keyword => m.keywords?.includes(keyword)))
     .filter(({m}) => {
       if (!words.length) return true;
-      const text = [m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
+      const text = [m.title ?? '', m.name, m.id, m.description, machineAuthor(m), m.source ? sourceName(m.source) : '',
         KIND_WORDS[m.kind] ?? m.kind, ...(m.keywords ?? [])].join('\n').toLocaleLowerCase();
       return words.every(word => text.includes(word));
     })
@@ -478,11 +605,15 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
   return selected.map(e => e.id); // Collection order, never checkbox order.
 }
 
-// What an extension holds exclusively: its claims, and stock Drumline's second
-// page when it supplies it (tooling.extensions.check_collection allows one).
-const exclusiveUses = e => [...(e.claims ?? []), ...(e.drumline_page ? ['drumline_page'] : [])];
+// What an extension holds exclusively: its claims, stock Drumline's second page when
+// it supplies it, and each capability setting it chooses (both would write one site;
+// tooling.extensions.check_collection allows one of each).
+const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
+  ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
+// Sample Studio and a master processor share the master bus's calls through one handler
+// (master_bus.cpp), so they are no claim of each other's.
 export function sharedClaim(extensions) {
   const seen = new Set();
   for (const e of extensions) for (const claim of exclusiveUses(e)) {
@@ -494,8 +625,9 @@ export function sharedClaim(extensions) {
 
 // The registry's label for a claim, as the kit carries it with each extension.
 export const claimLabel = (extensions, claim) =>
-  extensions.map(e => e.claim_labels?.[claim]).find(Boolean) ??
-  (claim === 'drumline_page' ? 'Drumline page 2' : claim.replaceAll('_', ' '));
+  extensions.map(e => claim.startsWith('setting:') ? e.settings?.[claim.slice(8)]?.label : e.claim_labels?.[claim])
+    .find(Boolean) ?? ({drumline_page: 'Drumline page 2', sample_studio: 'Sample Studio'}[claim] ??
+      claim.replace(/^setting:/, '').replaceAll('_', ' '));
 
 // Every extension choice a build can make, in collection order: each subset
 // in which no two extensions share a claim. Recovery and release checks try each.
@@ -562,8 +694,21 @@ export function expandedProfile(profile) {
 // The kit linked and patched for the chosen memory; the reviewed kit is unchanged.
 export const memoryKit = (kit, expanded) => {
   check(typeof expanded === 'boolean', 'Expanded memory must be a boolean');
-  return expanded ? {...kit, profile: expandedProfile(kit.profile)} : kit;
+  if (!expanded) return kit;
+  // A synth whose voices standard memory keeps in the stock heap keeps them in module memory here,
+  // where they count like any other state: the kit carries its units so built (kit.layoutObjects,
+  // tooling/voice_heap.py), linked in place of the standard ones under the same names.
+  const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
+  // experimental marks the kit (not the profile, which matches the release check's) for linkKit.
+  return {...kit, profile: expandedProfile(kit.profile), experimental: true,
+    objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
+// A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
+// the voice unit places its voices, the registration unit reserves stock heap for them or not. A
+// layout links both or neither of a synth's, or its voices would have no storage.
+const placedUnits = owner => ['voice', 'registration'].map(step => `${owner}/${step}.o`);
+const pairedUnits = entries => [...new Set(entries.map(o => o?.owner))].every(owner =>
+  sameValue(entries.filter(o => o?.owner === owner).map(o => o?.name).sort(), placedUnits(owner).sort()));
 const screenTemplateOk = async kit => typeof kit.screenTemplate === 'string' &&
   await sha256(utf8.encode(kit.screenTemplate)) === kit.profile.screen_template_sha256;
 export async function openKit(kit) {
@@ -573,10 +718,14 @@ export async function openKit(kit) {
   const profileBytes = decode64(kit.profileSource);
   check(await sha256(profileBytes) === PROFILE_SHA256 &&
     JSON.stringify(JSON.parse(decoder.decode(profileBytes))) === JSON.stringify(kit.profile),
-    'Firmware edit profile is not the reviewed profile');
+    // A kit exported by another SDK revision carries that revision's profile; an exported
+    // builder inlines its own core and kit together, so this meets only a re-served kit.
+    'Firmware edit profile is not the reviewed profile: the kit comes from another SDK version or was changed. ' +
+    'Export the kit again with this SDK.');
   // No more machines than the relocated engine table holds (tooling/stock_tables.py).
   check(kit.machines.length > 0 && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
   checkNumbers(kit);
+  for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
@@ -584,12 +733,13 @@ export async function openKit(kit) {
   check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
   check(!kit.objects.some(o => o.name === 'sdk/extension_collection.o') || Array.isArray(kit.extensions),
     'This kit predates extension selection. Export a new kit to choose extensions.');
+  check(extensions.filter(e => e?.live_input === true).length <= 1, 'Only one live input processor can be included');
   const extensionIds = new Set(), processorIds = new Set(), processorAssets = new Set();
   for (const e of extensions) {
     check(e && /^[a-z][a-z0-9_]{0,31}$/.test(e.id) && !extensionIds.has(e.id) &&
       Object.entries({name: 32, description: 140, note: 100}).every(([key, limit]) => key === 'note' && e[key] === undefined ||
         typeof e[key] === 'string' && e[key].length > 0 && e[key].length <= limit) &&
-      EXTENSION_ORIGINS.includes(e.origin) &&
+      EXTENSION_ORIGINS.includes(e.origin) && (e.motion === undefined || e.motion === true) && (e.live_input === undefined || e.live_input === true) &&
       e.claim_labels && typeof e.claim_labels === 'object' &&
       Object.keys(e.claim_labels).sort().join() === [...(e.claims ?? [])].sort().join() &&
       Object.values(e.claim_labels).every(l => typeof l === 'string' && l.length > 0 && l.length <= 40) &&
@@ -597,6 +747,26 @@ export async function openKit(kit) {
         new Set(e[key]).size === e[key].length && e[key].every(n => /^[a-z][a-z0-9_]{0,31}$/.test(n))) &&
       (e.drumline_page === undefined || e.drumline_page === true),
       'Invalid extension metadata');
+    // A settings extension (linked: false) links no code: it only turns on its
+    // capabilities, each the profile service of the same name (tooling.extensions), each one
+    // the kit carries (carriedCapability).
+    check((e.capabilities === undefined || Array.isArray(e.capabilities) && e.capabilities.length > 0 &&
+      new Set(e.capabilities).size === e.capabilities.length &&
+      e.capabilities.every(c => /^[a-z][a-z0-9_]{0,31}$/.test(c) && carriedCapability(kit, c))) &&
+      (e.linked === undefined || e.linked === false && e.capabilities && !e.claims.length && !e.actions.length &&
+        !processorOf(e) && !kit.objects.some(o => o.extension === e.id)), 'Invalid extension capabilities');
+    // A capability setting: its range and the extension's value; the profile lists every value's bytes,
+    // or, for a unit capability, the kit every value's objects.
+    check(e.settings === undefined || typeof e.settings === 'object' && Object.entries(e.settings).every(([c, v]) =>
+      e.capabilities?.includes(c) && [v.minimum, v.maximum, v.default, v.value].every(Number.isInteger) &&
+      v.minimum <= v.value && v.value <= v.maximum && typeof v.label === 'string' && typeof v.unit === 'string' &&
+      (kit.profile.patches.some(edit => edit.setting === c && Object.hasOwn(edit.choices ?? {}, String(v.value))) ||
+        // A unit capability is off (0) or on (1), each value with the kit's objects.
+        v.minimum === 0 && v.maximum === 1 && (['0', '1'].every(value => Object.hasOwn(kit.unitSources?.[c] ?? {}, value)) ||
+          STEP_CAPABILITIES.includes(c)) ||
+        // A switch (l2_loader) is off (0) or on (1); on, the kit's machine plans place it (kit.l2).
+        v.minimum === 0 && v.maximum === 1 && (kit.switches ?? []).includes(c) && Boolean(kit.l2))),
+      'Invalid extension settings');
     if(processorOf(e)) {
       check(!(e.master_processor && e.master_filter), 'Repeated master processor capability');
       const f=processorOf(e), stateId=f.state_id ?? e.id;
@@ -609,6 +779,16 @@ export async function openKit(kit) {
       const data=decode64(f.artwork);
       check(data.length>0 && data.length<=65536 && await sha256(data)===f.sha256, 'Master filter artwork differs');
     }
+    // Sample Studio (tooling.extensions): linked code and its page artwork; an extension is not
+    // both it and a master processor.
+    if (e.sample_studio !== undefined) {
+      const st = e.sample_studio;
+      check(st && typeof st === 'object' && Object.keys(st).sort().join() === 'artwork,asset,sha256' &&
+        st.asset === 'sample_studio.svg' && typeof st.artwork === 'string' && e.linked !== false && !processorOf(e),
+        'Invalid Sample Studio extension');
+      const data = decode64(st.artwork);
+      check(data.length > 0 && data.length <= 1024 ** 2 && await sha256(data) === st.sha256, 'Sample Studio artwork differs');
+    }
     extensionIds.add(e.id);
   }
   check(kit.linked === undefined || (Array.isArray(kit.linked) && kit.linked.length > 0 &&
@@ -620,9 +800,24 @@ export async function openKit(kit) {
   const ids = new Set(kit.machines.map(m => m.id)), names = new Set();
   const objects = [];
   for (const o of kit.objects) {
-    check(!names.has(o.name) && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
+    check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
+    const inputVariant = o.requiresService ?? o.unlessService;
+    if (inputVariant !== undefined) {
+      const featureObject = o.extension ? 'extension_' + o.extension :
+        /^(startup|screen_order|extension_runtime|extension_collection|extension_stock)$/.test(o.name.split('/').at(-1).slice(0, -2))
+          ? o.name.split('/').at(-1).slice(0, -2) : null;
+      const validName = o.requiresService
+        ? /^sdk\/aux_(tracks|hooks)\.o$/.test(o.name) || (featureObject && o.name === 'sdk/' + featureObject + '.o')
+        : /^sdk\/aux_(tracks|hooks)_plain\.o$/.test(o.name) || (featureObject && o.name === 'sdk/plain/' + featureObject + '.o');
+      const absentMonitor = o.name === 'sdk/input_monitor_absent.o' &&
+        o.service === 'motion_runtime' && o.unlessService === 'input_monitor';
+      check(o.owner === null && (((inputVariant === 'input_overlay' ||
+        (inputVariant === 'motion_runtime' && ['extension_runtime','extension_collection','extension_stock'].includes(featureObject))) &&
+        validName) || absentMonitor) &&
+        !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
+    }
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
       /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid arithmetic runtime object');
     check(o.extension === undefined || (o.owner === null && o.service === undefined && extensionIds.has(o.extension)),
@@ -632,17 +827,136 @@ export async function openKit(kit) {
     check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
     objects.push({...o, ...readObject(bytes)});
   }
+  // Each unit capability's objects for every value of its setting (tooling.browser_kit.unit_sources):
+  // SDK objects of the kit, by name, each value naming the same ones.
+  const unitSources = {};
+  check(kit.unitSources === undefined || typeof kit.unitSources === 'object' && kit.unitSources !== null &&
+    Object.keys(kit.unitSources).length > 0, 'Invalid unit sources');
+  for (const [c, values] of Object.entries(kit.unitSources ?? {})) {
+    const named = new Set();
+    check(kit.profile.services?.[c]?.join() === c && !kit.profile.patches.some(edit => edit.service === c) &&
+      values && typeof values === 'object' && Object.keys(values).sort().join() === '0,1', 'Invalid unit sources: ' + c);
+    unitSources[c] = {};
+    for (const [value, entries] of Object.entries(values)) {
+      check(Array.isArray(entries) && entries.length > 0 && new Set(entries.map(o => o.name)).size === entries.length &&
+        entries.every(o => objects.some(base => base.name === o.name && base.owner === null && base.service === undefined &&
+          base.extension === undefined && !base.runtime)) &&
+        (named.size === 0 || entries.length === named.size && entries.every(o => named.has(o.name))), 'Invalid unit sources: ' + c);
+      entries.forEach(o => named.add(o.name));
+      unitSources[c][value] = [];
+      for (const o of entries) {
+        const bytes = decode64(o.bytes);
+        check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+        unitSources[c][value].push({name: o.name, owner: null, sha256: o.sha256, path: `unit-sources/${c}/${value}/${o.name}`,
+          ...readObject(bytes)});
+      }
+    }
+  }
+  // A switch's units (tooling.browser_kit export, l2_wide): SDK service objects of the kit, by name, that the switch at
+  // 1 links in place of the kit's own (linkKit).
+  const switchUnits = {};
+  check(kit.switchUnits === undefined || typeof kit.switchUnits === 'object' && kit.switchUnits !== null &&
+    !Array.isArray(kit.switchUnits) && Object.keys(kit.switchUnits).length > 0, 'Invalid switch units');
+  for (const [c, entries] of Object.entries(kit.switchUnits ?? {})) {
+    check((kit.switches ?? []).includes(c) && Array.isArray(entries) && entries.length > 0 &&
+      new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,sha256' &&
+        objects.some(base => base.name === o.name && base.owner === null && base.service !== undefined &&
+          base.extension === undefined && !base.runtime && base.requiresService === undefined &&
+          base.unlessService === undefined)), 'Invalid switch units: ' + c);
+    switchUnits[c] = [];
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      const base = objects.find(x => x.name === o.name);
+      switchUnits[c].push({name: o.name, owner: null, sha256: o.sha256, service: base.service, path: `switch-units/${c}/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
+  // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
+  // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
+  // registration units together (pairedUnits).
+  let layoutObjects;
+  if (kit.layoutObjects !== undefined) {
+    const entries = kit.layoutObjects?.expanded;
+    check(kit.layoutObjects && typeof kit.layoutObjects === 'object' && Object.keys(kit.layoutObjects).join() === 'expanded' &&
+      Array.isArray(entries) && entries.length > 0 && new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,owner,sha256' &&
+        objects.some(base => base.name === o.name && base.owner === o.owner && base.service === undefined &&
+          base.extension === undefined && !base.runtime) &&
+        kit.machines.some(m => m.id === o.owner && m.kind === 'synth' && m.heapVoices)) && pairedUnits(entries),
+      'Invalid layout objects');
+    layoutObjects = {expanded: []};
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      layoutObjects.expanded.push({name: o.name, owner: o.owner, sha256: o.sha256, path: `layouts/expanded/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
   for (const id of extensionIds) {
     const owned = objects.filter(o => o.extension === id);
-    check(owned.length === 1 && owned[0].symbols.some(s => s.section && s.binding === 1 &&
-      s.name === 'sdk_extension_' + id + '_hooks'), 'Missing extension accessor: ' + id);
-    if(processorOf(extensions.find(e => e.id===id))) {
-      const has = suffix => owned[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
+    if (extensions.find(e => e.id === id).linked === false) {
+      check(owned.length === 0, 'A settings extension links no code: ' + id);
+      continue;
+    }
+    const primary = owned.filter(o => o.unlessService === undefined);
+    const alternatives = owned.filter(o => o.unlessService !== undefined);
+    const hasAccessor = o => o.symbols.some(s => s.section && s.binding === 1 &&
+      s.name === 'sdk_extension_' + id + '_hooks');
+    check(primary.length === 1 && hasAccessor(primary[0]) && alternatives.length <= 1 &&
+      (primary[0].requiresService ? alternatives.length === 1 && hasAccessor(alternatives[0]) :
+        alternatives.length === 0), 'Missing extension accessor: ' + id);
+    const extension = extensions.find(e => e.id === id);
+    if (extension.motion) {
+      check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
+    }
+    if (extension.live_input) {
+      check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
+        s.name === 'sdk_live_input_' + callback)), 'Missing live input accessors: ' + id);
+    }
+    if (processorOf(extension)) {
+      const has = suffix => primary[0].symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+id+'_'+suffix);
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
-  return {...kit, objects};
+  return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
+    ...(layoutObjects ? {layoutObjects} : {})};
 }
+
+// Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
+// whose edits are fixed bytes, at least one of them not stock's when it has no hooks (image edits,
+// load_governor's and pitch_constants' included, and fast_memory's data moves); one whose hooks enter its own service's SDK
+// objects, which the kit holds (block_trims, output_slack); or one with no edit that chooses its
+// SDK units' sources (fast_helpers: kit.unitSources). A capability that changes every machine's
+// generated code (idle) has none of its objects in a kit, whose export refuses it: never carried.
+// The capabilities whose work is a step after the link (tooling/extensions.py step_capabilities): 0 off or 1 on.
+const STEP_CAPABILITIES = ['hot_code'];
+function carriedCapability(kit, c) {
+  if (kit.profile.services?.[c]?.join() !== c) return false;
+  const edits = kit.profile.patches.filter(edit => edit.service === c);
+  // A step capability (hot_code) has no edits: the builder runs its step (builder/hot_code.mjs).
+  if (!edits.length) return Object.hasOwn(kit.unitSources ?? {}, c) || STEP_CAPABILITIES.includes(c) && kit.profile[c] !== undefined;
+  if (!edits.every(edit => ['limit', 'hook', 'move'].includes(edit.kind))) return false;
+  return edits.some(edit => edit.kind === 'hook') ? kit.objects.some(o => o.service === c)
+    : edits.some(edit => !edit.choices && edit.before !== edit.after);
+}
+
+// The value of each unit capability (fast_helpers) a build links (linkKit): the chosen one, else
+// the selected extension's own, when a selected extension carries it; 0 (off, the plain sources
+// every build without it links) otherwise.
+export function unitSettings(kit, extensionIds = [], settings = {}) {
+  const chosen = chosenSettings(kit, {extensions: extensionIds}, settings), carried = carriedUnits(kit, extensionIds), values = {};
+  for (const c of Object.keys(kit.unitSources ?? {})) {
+    values[c] = carried.includes(c) ? chosen[c] ?? 0 : 0;
+    check(Object.hasOwn(kit.unitSources[c], String(values[c])), 'Setting outside its range: ' + c);
+  }
+  return values;
+}
+// The unit capabilities the selected extensions carry.
+const carriedUnits = (kit, extensionIds) => Object.keys(kit.unitSources ?? {}).filter(c =>
+  (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes(c)));
 
 // Profile services a selection needs: each names the machine kinds that use it,
 // and 'extension' for any selected extension. tooling.firmware.active_services
@@ -687,25 +1001,536 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
-// Extensions are linked only when named: omitting them builds none.
-export function linkKit(kit, selection, layout = null, extensionIds = []) {
+// Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp, tooling/records.py). Each
+// machine's own objects define its record; a selection's one object of its own lists the
+// selected machines' records by kind, then ID, and reserves the space startup builds the
+// shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp
+// kRecordTableBytes). No other object depends on which machines a selection holds.
+export const RECORD_TABLE_BYTES = 208;
+export const RECORDS_OBJECT = 'sdk/machine_records.o';
+const RECORDS_SYMBOLS = new Set(['sdk_machine_records', 'sdk_machine_record_count', 'sdk_machine_record_space',
+  'sdk_machine_record_space_bytes']);
+const RECORD_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
+export const recordOrder = machines => [...machines].sort((a, b) =>
+  RECORD_KINDS.indexOf(a.kind) - RECORD_KINDS.indexOf(b.kind) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+// An ELF string table as the GNU assembler writes it (BFD's elf_strtab finalize): names in
+// order, except that a name ending another is not written but points into it. Sorted by
+// their reversed text, each name is merged into the next one it ends. `at` is each name's offset.
+function stringTable(names) {
+  const reversed = s => [...s].reverse().join('');
+  const sorted = [...new Set(names)].sort((x, y) => {
+    const a = reversed(x), b = reversed(y);
+    for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a.charCodeAt(i) - b.charCodeAt(i);
+    return a.length - b.length;
+  });
+  const parent = new Map();
+  let kept = sorted.at(-1);
+  for (let i = sorted.length - 2; i >= 0; i--) {
+    const name = sorted[i];
+    if (kept.endsWith(name)) parent.set(name, kept); else kept = name;
+  }
+  const offsets = new Map();
+  let size = 1;
+  for (const name of names) if (!parent.has(name) && !offsets.has(name)) { offsets.set(name, size); size += name.length + 1; }
+  for (const [name, into] of parent) offsets.set(name, offsets.get(into) + into.length - name.length);
+  const strings = new Uint8Array(size);
+  for (const name of names) if (!parent.has(name)) strings.set(utf8.encode(name), offsets.get(name));
+  return {strings, at:names.map(name => offsets.get(name))};
+}
+// The records object for these machines, byte for byte as the pinned assembler writes
+// tooling/records.py's assembly of them (tests/test_machine_records.py compares the two).
+export function recordsObject(machines) {
+  const ordered = recordOrder(machines), count = ordered.length, space = (count + 1) * RECORD_TABLE_BYTES;
+  check(count > 0 && count <= 256 && ordered.every(m => MACHINE_ID.test(m.prefix)) &&
+    new Set(ordered.map(m => m.prefix)).size === count, 'Invalid machine records');
+  const names = ['sdk_machine_record_count', 'sdk_machine_record_space_bytes', 'sdk_machine_records',
+    ...ordered.map(m => m.prefix + '_record'), 'sdk_machine_record_space'];
+  const {strings, at} = stringTable(names);
+  const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
+  const rodata = 8 + 4 * count, symbols = 5 + names.length;
+  const symtab = align(52 + rodata, 4), strtab = symtab + 16 * symbols, rela = align(strtab + strings.length, 4);
+  const shstrtab = rela + 12 * count, headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 9 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 9); w16(50, 8);
+  w32(52, count); w32(56, space);
+  const symbol = (i, name, value, info, section) => {
+    w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
+  };
+  for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);  // the section symbols
+  symbol(5, at[0], 0, 0x10, 4); symbol(6, at[1], 4, 0x10, 4); symbol(7, at[2], 8, 0x10, 4);
+  for (let i = 0; i < count; i++) {
+    symbol(8 + i, at[3 + i], 0, 0x10, 0);
+    w32(rela + 12 * i, 8 + 4 * i); w32(rela + 12 * i + 4, (8 + i) << 8 | 18);
+  }
+  symbol(symbols - 1, at[names.length - 1], 0, 0x10, 3);
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 6, 0, 52, 0, 0, 0, 4, 0]);
+  section(2, [0x21, 1, 3, 0, 52, 0, 0, 0, 4, 0]);
+  section(3, [0x27, 8, 3, 0, 52, space, 0, 0, 4, 0]);
+  section(4, [0x31, 1, 2, 0, 52, rodata, 0, 0, 4, 0]);
+  section(5, [0x2c, 4, 0x40, 0, rela, 12 * count, 6, 4, 4, 12]);
+  section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
+  section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return bytes;
+}
+
+// The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
+// defines them, at stock's address, or where the data moves (data_moves) put it with their service.
+export function dataSymbols(profile, services) {
+  const moves = (profile.data_moves ?? []).filter(m => services.has(m.service));
+  return Object.fromEntries(Object.entries(profile.data_symbols ?? {}).map(([name, hex]) => {
+    const address = Number(hex), m = moves.find(m => address >= Number(m.address) && address < Number(m.address) + m.bytes);
+    return [name, m ? address - Number(m.address) + Number(m.to) : address];
+  }));
+}
+// The loader zero-fill records a build's data moves add after its module (tooling.data_moves.build_fills).
+const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => services.has(m.service));
+
+// Extensions are linked only when named: omitting them builds none. `settings` are capability
+// settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
+// The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
+// tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
+// the export from its native link) and this link. tests/test_browser_kit_export_cpu.py builds both and compares.
+// With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
+// wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
+// l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
+export const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
+  veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08080000,
+  tableCap: 16384, tableLimit: 49152};
+const ceilTo = (n, a) => Math.ceil(n / a) * a;
+const tupleCompare = (a, b) => {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i], y = b[i];
+    if (x === y) continue;
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
+};
+function l2Layout(segments) {
+  const merged = [];
+  for (const [address, size] of segments) {
+    if (merged.length && address - merged.at(-1)[1] <= L2.mergeGap) merged.at(-1)[1] = Math.max(merged.at(-1)[1], address + size);
+    else merged.push([address, address + size]);
+  }
+  const runs = []; let offset = 0;
+  for (const [start, end] of merged) {
+    offset = ceilTo(offset, L2.align) + start % L2.align;
+    runs.push([start, end, offset]);
+    offset += end - start;
+  }
+  return [runs, offset];
+}
+const l2BlobOffset = (runs, address) => {
+  for (const [start, end, offset] of runs) if (start <= address && address < end) return offset + address - start;
+  return null;
+};
+const l2Pcrel24 = (half0, displacement) => {
+  const span = (displacement >> 1) & 0xffffff;
+  return [(half0 & 0xff00) | span >>> 16, span & 0xffff];
+};
+function l2PlaceTables(tables, candidates, offset, capacity) {
+  const lay = order => {
+    let at = offset; const out = [], left = new Set();
+    for (const k of order) {
+      const [start, size] = tables[k];
+      const here = ceilTo(at, L2.align) + start % L2.align;
+      if (capacity !== null && ceilTo(here + size, L2.align) > capacity) { left.add(k); continue; }
+      out.push([k, here]); at = here + size;
+    }
+    return [out, left];
+  };
+  const [placed, left] = lay([...candidates]);
+  if (!left.size) return [placed, left];
+  return lay([...candidates].sort((a, b) => tupleCompare([tables[a][1], a], [tables[b][1], b])));
+}
+// One link as finalize reads it (tooling/l2_loader.py Link).
+function l2Link(kit, objects, placements, module, globals, aliases) {
+  const base = kit.profile.module_base, byName = new Map(objects.map(o => [o.name, o]));
+  const sectionOf = (obj, name) => {
+    const o = byName.get(obj), found = o ? o.sections.filter(s => s.name === name) : [];
+    return found.length === 1 ? found[0] : null;
+  };
+  const value = (o, sym) => {
+    if (sym.section === 0xfff1) return sym.value;
+    const at = placements.get(o.name + ':' + sym.section);
+    return at === undefined ? null : at + sym.value;
+  };
+  return {
+    section(obj, name) {
+      const s = sectionOf(obj, name), at = s && placements.get(obj + ':' + s.index);
+      return s && s.size && at !== undefined ? [at, s.size] : null;
+    },
+    placed() {
+      const out = [];
+      for (const o of objects) for (const s of o.sections)
+        if (s.group && s.size && placements.has(o.name + ':' + s.index)) out.push([o.name, s.name, placements.get(o.name + ':' + s.index), s.size]);
+      return out;
+    },
+    relocations(obj, name) {
+      const s = sectionOf(obj, name);
+      if (!s) return null;
+      const o = byName.get(obj);
+      return o.relocations.filter(r => r.section === s.index).map(r => {
+        const sym = o.symbols[r.symbol];
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ??
+          (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+        return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
+      });
+    },
+    half: address => { check(address >= base && address + 2 <= base + module.length, 'No linked bytes'); return view(module).getUint16(address - base, true); },
+    word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
+    symbol: name => globals.has(name) ? globals.get(name) : null,
+    // The object's name and content hash, as a verdict's key names it (tooling/l2_loader.py Link.identity): a name may
+    // stand for several builds of it (memoryKit's 4 MiB layout units), and one's verdicts never stand for another's.
+    identity: obj => { const o = byName.get(obj); return typeof o?.sha256 === 'string' ? `${obj}@${o.sha256}` : null; },
+  };
+}
+// A table pair's verdict key (tooling/l2_loader.py _site_key); null, so no verdict, for an object without an identity.
+const l2Key = (link, obj, name, offset) => { const id = link.identity(obj); return id === null ? null : `${id}|${name}|${offset}`; };
+// tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
+export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap) {
+  const segments = [];
+  for (const [obj, name] of plan.code) {
+    const at = link.section(obj, name);
+    if (!at) return [null, `${obj} ${name}: not in the link`];
+    segments.push([at[0], at[1], obj, name]);
+  }
+  segments.sort(tupleCompare);
+  const [runs, codeBytes] = l2Layout(segments);
+  const covered = new Map(segments.map(s => [s.join('\u0000'), s]));
+  for (const [obj, name, address, size] of link.placed()) {
+    if (!runs.some(([start, end]) => start < address + size && address < end)) continue;
+    if (!runs.some(([start, end]) => start <= address && address + size <= end)) return [null, `${obj} ${name}: straddles a segment edge`];
+    const s = [address, size, obj, name];
+    covered.set(s.join('\u0000'), s);
+  }
+  const tables = plan.tables.map(([obj, name, value, size, label]) => {
+    const at = link.section(obj, name);
+    return at ? [at[0] + value, size, obj, label] : null;
+  });
+  const over = new Set(tables.flatMap((t, k) => t && t[1] > tableCap ? [k] : []));
+  const tableOf = target => { const k = tables.findIndex(t => t && target !== null && t[0] <= target && target < t[0] + t[1]); return k < 0 ? null : k; };
+  const own = new Set(plan.code.map(([o, n]) => o + '\u0000' + n));
+  const refs = tables.map(() => []), kept = new Set(), patches = [], veneers = new Set();
+  for (const [address, size, obj, name] of [...covered.values()].sort(tupleCompare)) {
+    const relocs = link.relocations(obj, name);
+    if (!relocs) return [null, `${obj} ${name}: copied with the blob but not one known section`];
+    for (const [off, kind, target] of relocs) {
+      if (target === null) return [null, `${obj}: a relocation in ${name} names nothing linked`];
+      const site = address + off, k = tableOf(target);
+      if (k !== null) {
+        if (over.has(k)) kept.add(k);
+        else if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
+            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(link, obj, name, off)]);
+        else kept.add(k);
+        continue;
+      }
+      if (L2.short.includes(kind)) {
+        if (!(address <= target && target < address + size)) return [null, `${obj}: a short relative branch leaves its section`];
+        continue;
+      }
+      if (!L2.calls.includes(kind)) continue;
+      const instruction = site - 2, h0 = link.half(instruction), h1 = link.half(instruction + 2);
+      check((h0 & 0xfe00) === 0xe200, `${obj}: no CALL/JUMP.L`);
+      let span = (h0 & 0xff) << 16 | h1;
+      if (span & 0x800000) span -= 0x1000000;
+      check(instruction + 2 * span === target, `${obj}: relocation and linked bytes disagree`);
+      const here = l2BlobOffset(runs, instruction), there = l2BlobOffset(runs, target);
+      if (there === null) { veneers.add(target); patches.push([here, h0, ['veneer', target]]); }
+      else if (there - here !== target - instruction) patches.push([here, h0, there - here]);
+    }
+  }
+  const veneerStart = ceilTo(codeBytes, 4);
+  const veneerAt = new Map([...veneers].sort((a, b) => a - b).map((t, n) => [t, veneerStart + L2.veneerBytes * n]));
+  for (let k = 0; k < tables.length; k++) {
+    if (kept.has(k) || !refs[k].length) continue;
+    for (const [, , , key] of [...refs[k]].sort(tupleCompare)) {
+      const why = key !== null && Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
+      if (why) { kept.add(k); break; }
+    }
+  }
+  const live = tables.map(t => t ?? [0, 0, '', '']);
+  const [placed] = l2PlaceTables(live, tables.map((t, k) => k).filter(k => tables[k] && !kept.has(k) && refs[k].length),
+    veneerStart + L2.veneerBytes * veneers.size, capacity);
+  const end = Math.max(veneerStart + L2.veneerBytes * veneers.size, ...placed.map(([k, at]) => at + tables[k][1]));
+  const copied = [], addresses = [];
+  for (const [k, offset] of placed) {
+    const [start, size] = tables[k];
+    copied.push([start, size, offset]);
+    for (const [site, high, target] of refs[k]) addresses.push([l2BlobOffset(runs, site), high ? 1 : 0, offset + target - start]);
+    // A word of the table naming the copied code (a switch's case) names the copy; any other keeps naming DDR.
+    const [tobj, tname] = plan.tables[k], at = link.section(tobj, tname);
+    for (const [off, kind, target] of link.relocations(tobj, tname) ?? []) {
+      const word = at[0] + off, there = target === null ? null : l2BlobOffset(runs, target);
+      if (kind === 18 && start <= word && word < start + size && there !== null && link.word(word) === target)
+        addresses.push([offset + word - start, 0, there], [offset + word - start + 2, 1, there]);
+    }
+  }
+  const halves = [];
+  for (const [here, h0, what] of patches) {
+    const displacement = Array.isArray(what) ? veneerAt.get(what[1]) - here : what;
+    const [a, b] = l2Pcrel24(h0, displacement);
+    halves.push([here, a], [here + 2, b]);
+  }
+  for (const [target, at] of veneerAt) L2.veneer.forEach((h, n) =>
+    halves.push([at + 2 * n, h !== null ? h : n === 1 ? Math.floor(target / 65536) : target & 0xffff]));
+  const total = ceilTo(end, L2.align);
+  check(new Set([...halves.map(h => h[0]), ...addresses.map(a => a[0])]).size === halves.length + addresses.length, 'Overlapping patches');
+  const [vobj, vname, vvalue, vtable] = plan.vtable, vat = link.section(vobj, vname);
+  if (!vat) return [null, `${vtable}: its section is not in the link`];
+  const entries = [];
+  for (const slot of plan.slots) {
+    const word = vat[0] + vvalue + slot, original = link.word(word), offset = l2BlobOffset(runs, original);
+    if (offset === null) return [null, `${vtable}+${slot} names a function outside the blob`];
+    entries.push([word, original, offset]);
+  }
+  const number = link.symbol(plan.number);
+  if (number === null) return [null, plan.number + ' is not in the linked module'];
+  if (total > capacity) return [null, `${total} bytes: larger than the arena (${capacity})`];
+  return [{owner: plan.owner, number, cls: plan.cls, bytes: total,
+    segments: [...runs.map(([s, e, off]) => [s, e - s, off]), ...copied],
+    entries, patches: halves.sort(tupleCompare), addresses: addresses.sort(tupleCompare)}, null];
+}
+// The loader's ranges (tooling/l2_loader.py arena): the moved log ring's, and with l2_wide the page above stock's L2.
+const l2Ranges = wide => [[L2.arenaStart, L2.arenaEnd], ...(wide ? [[L2.wideStart, L2.wideEnd]] : [])];
+export function l2RecordsData(blobs, at, wide = false) {
+  const ranges = l2Ranges(wide);
+  const size = 4 + 8 * ranges.length + 4 * blobs.length + blobs.reduce((n, b) => n + 44 + 12 * b.segments.length +
+    12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length, 0);
+  const out = new Uint8Array(size), d = view(out);
+  let p = 0;
+  const u32 = v => { d.setUint32(p, v >>> 0, true); p += 4; };
+  u32(blobs.length);
+  for (const [start, end] of ranges) { u32(start); u32(end - start); }
+  let offset = p + 4 * blobs.length;
+  const bodies = blobs.map(b => {
+    const here = offset;
+    offset += 44 + 12 * b.segments.length + 12 * b.entries.length + 8 * b.patches.length + 12 * b.addresses.length;
+    return here;
+  });
+  for (const o of bodies) u32(at + o);
+  blobs.forEach((b, i) => {
+    const seg = bodies[i] + 44, ent = seg + 12 * b.segments.length, pat = ent + 12 * b.entries.length,
+      adr = pat + 8 * b.patches.length;
+    for (const v of [b.number, b.cls, b.bytes, b.segments.length, at + seg, b.entries.length, at + ent,
+      b.patches.length, at + pat, b.addresses.length, at + adr]) u32(v);
+    for (const [s, n, off] of b.segments) { u32(s); u32(n); u32(off); }
+    for (const [w, o, off] of b.entries) { u32(w); u32(o); u32(off); }
+    for (const [off, v] of b.patches) { u32(off); u32(v); }
+    for (const [off, high, target] of b.addresses) { u32(off); u32(high); u32(target); }
+  });
+  check(p === size, 'Records size');
+  return out;
+}
+// A machine's entries in a kit's on-chip loader data (kit.l2), by own key only: a machine ID such as `constructor`
+// must not find an Object.prototype member. plan: its plan; listed: the export named a reason it has none.
+export function l2Lookup(l2, id) {
+  const own = table => table !== null && typeof table === 'object' && Object.hasOwn(table, id) ? table[id] : undefined;
+  return {plan: own(l2.plans), listed: own(l2.left) !== undefined, reason: own(l2.left)};
+}
+// The records object a link with the capability places last (tooling/native.py links it last too). `elf` is the same
+// object as a relocatable file, for the GNU ld reference link (tools/browser_link_reference.mjs): its one section,
+// .data.l2_loader, holds the records and the global sdk_l2_table names their start.
+function l2RecordsElf(data) {
+  const sectionNames = utf8.encode(' .symtab .strtab .shstrtab .data.l2_loader ');
+  const strings = utf8.encode(' ' + L2.table + ' ');
+  const symtab = align(52 + data.length, 4), strtab = symtab + 16 * 3, shstrtab = strtab + strings.length;
+  const headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 5 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
+  bytes.set(data, 52);
+  // Symbols: the null one, the section's, and the table (global object, its whole size).
+  w32(symtab + 16 + 0, 0); bytes[symtab + 16 + 12] = 3; w16(symtab + 16 + 14, 1);
+  w32(symtab + 32, 1); w32(symtab + 32 + 8, data.length); bytes[symtab + 32 + 12] = 0x11; w16(symtab + 32 + 14, 1);
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 3, 0, 52, data.length, 0, 0, 4, 0]);
+  section(2, [0x01, 2, 0, 0, symtab, 48, 3, 2, 4, 16]);
+  section(3, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(4, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return bytes;
+}
+function l2RecordsObject(data) {
+  return {name: L2.records, owner: null, elf: l2RecordsElf(data), sections: [{index: 0, name: '', size: 0, alignment: 1, data: new Uint8Array()},
+    {index: 1, name: '.data.l2_loader', group: 'data', type: 1, flags: 3, size: data.length, alignment: 4, data}],
+  symbols: [{name: '', value: 0, size: 0, binding: 0, type: 0, section: 0},
+    {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
+}
+
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
+// extension selects the capability with its setting at 1.
+function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
+
+// The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
+function audioSlots(m) {
+  const [table, slot] = {effect: ['_' + m.prefix + '_fx_vtable', 0x10], player: ['_' + m.prefix + '_player_vtable', 0x14],
+    drum: ['_' + m.prefix + '_vtable', 12]}[m.kind] ?? ['_' + m.prefix + '_vtable', 8];
+  return [table, m.kind === 'player' ? [0x14, 0x18, 0x1c, 0x28, 0x34] : [slot]];
+}
+
+// The .text sections holding the code each block's audio runs for `machines` (tooling/native.py audio_sections):
+// each section a machine's audio slot names, and each section a direct call or jump (a pcrel24 relocation) of a
+// reached section names, through the objects' own symbols, and each function a machine lists as hot (a
+// .text.hotlist. section, tooling/native.py hot_functions; its calls are not followed). Calls through pointers are not
+// followed.
+export function audioSections(objects, machines) {
+  const defined = new Map();
+  for (const o of objects) for (const s of o.symbols)
+    if (s.binding === 1 && s.section && s.section < 0xff00 && s.name) defined.set(s.name, [o, s.section, s.value]);
+  const target = (o, index) => {
+    const s = o.symbols[index];
+    if (s.section && s.section < 0xff00) return [o, s.section];
+    const found = defined.get(s.name);
+    return found ? [found[0], found[1]] : null;
+  };
+  const work = [];
+  for (const m of machines) {
+    const [table, slots] = audioSlots(m);
+    check(defined.has(table), 'No method table for ' + machineLabel(m));
+    const [o, section, value] = defined.get(table);
+    for (const offset of slots) {
+      const slot = o.relocations.filter(r => r.section === section && r.offset === value + offset && r.type === 18);
+      check(slot.length === 1, machineLabel(m) + ': an audio slot is not a relocated word');
+      work.push(target(o, slot[0].symbol));
+    }
+  }
+  const reached = new Set();
+  while (work.length) {
+    const at = work.pop();
+    if (!at) continue;
+    const [o, index] = at, s = o.sections[index];
+    if (reached.has(s) || s.group !== 'text') continue;
+    reached.add(s);
+    for (const r of o.relocations) if (r.section === index && (r.type === 10 || r.type === 13)) work.push(target(o, r.symbol));
+  }
+  for (const o of objects) for (const s of o.sections) if (s.group === 'text' && s.name.startsWith('.text.hotlist.')) reached.add(s);
+  for (const o of objects) for (const s of o.sections) if (reached.has(s))
+    check(o.sections.filter(x => x.name === s.name).length === 1, o.name + ': two sections named ' + s.name);
+  return new Set([...reached].filter(s => s.size));
+}
+
+export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
+  // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
+  const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
+  for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
+  // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
+  // further their headroom is unknown. That layout keeps them in module memory when the kit
+  // carries the synth's units so built (memoryKit), as kits exported with heap synths do; a
+  // synth without them is refused (tooling/voice_heap.py).
+  const heapSynths = kit.machines.filter(m => selected.has(m.id) && m.heapVoices && !kit.moduleVoices?.has(m.id));
+  if (kit.experimental === true && heapSynths.length) {
+    const error = new Error(`${heapSynths.map(machineTitle).join(', ')} keep their voices in the stock heap, which ` +
+      'the experimental memory makes smaller: build with standard memory.');
+    error.heapVoices = true;
+    throw error;
+  }
+  const checkpoint = kit.extensions?.some(e => extensions.has(e.id) && e.actions?.includes('checkpoint'));
+  const control = kit.machines.some(m => selected.has(m.id) &&
+    (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
-    ...(extensions.size ? [{kind: 'extension'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
+    ...(checkpoint ? [{kind: 'checkpoint'}] : []),
+    ...(checkpoint && control ? [{kind: 'checkpointControl'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && processorOf(e)) ? [{kind: 'master_filter'}] : []),
-    ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : [])]);
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
+    ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
+      .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
+  // Sample Studio reads keys through the samples service (tooling.native.service_users).
+  if (services.has('sample_studio') && !services.has('samples')) {
+    const error = new Error('Sample Studio needs a sample engine or Drumline page 2 in the build.');
+    error.needsSamples = true;  // a selection refused by design (tools/check_browser_kit.mjs expects it)
+    throw error;
+  }
+  Object.assign(definitions, dataSymbols(kit.profile, services));
+  // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
+  // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
+  const wide = services.has('l2_wide');
+  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: set it to 1 as well, or set On-chip L2 above 256 KB to 0.');
+  check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
+  // A unit capability's chosen value links its objects in place of the native build's, under the
+  // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
+  const units = unitSettings(kit, [...extensions], settings);
+  const unitPairs = Object.entries(units).flatMap(([c, value]) => kit.unitSources[c][String(value)].map(o => [o.name, o]));
+  const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
+  const replaced = new Map([...unitPairs, ...switchPairs]);
+  check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
   const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
-    (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner)));
+    (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
+    (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
+  // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
+  // the same place): the SDK's machine tables and startup read it, so every SDK kit links it.
+  if (objects.some(o => o.symbols.some(s => s.binding && !s.section && RECORDS_SYMBOLS.has(s.name)))) {
+    const records = recordsObject(kit.machines.filter(m => selected.has(m.id)));
+    objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
+  }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
+  // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
+  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+    ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
+  // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
+  // those objects come first in every later input order (every group's, not only .text), the rest after them in
+  // their own order (tooling/native.py placed_script; tools/browser_link_reference.mjs).
+  if (hot) {
+    const named = o => o.sections.some(s => hot.has(s));
+    objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
+  }
+  const place = all => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot);
+  const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
+    ...(Object.keys(units).length ? {units} : {}),
+    ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
+      .map(s => [o.path ?? o.name, s.name]))}} : {})});
+  if (!services.has('l2_loader')) return done(place(objects));
+  // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
+  // machine's blob from its plan and this link, then the same link with the records last.
+  check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))]);
+  const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
+  const blobs = [], left = [];
+  for (const m of kit.machines.filter(m => selected.has(m.id))) {
+    const {plan, listed, reason: why} = l2Lookup(kit.l2, m.id);
+    if (!plan) {
+      // Every machine of a kind the loader serves has a plan or a reason in the kit's export (kit.l2).
+      check(listed || !['synth', 'drum', 'sample', 'effect'].includes(m.kind), 'Invalid kit on-chip L2 plans: ' + machineLabel(m));
+      if (why) left.push({owner: m.id, reason: why});
+      continue;
+    }
+    const [record, reason] = wide ? l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.wideEnd - L2.wideStart, L2.tableLimit)
+      : l2Finalize(plan, kit.l2.verdicts ?? {}, link, L2.arenaEnd - L2.arenaStart);
+    if (record) blobs.push(record); else left.push({owner: m.id, reason});
+  }
+  check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
+  const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
+  check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
+    "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
+  return {...done(second), l2: {blobs, left, records: at}};
+}
+
+// One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
+function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
-    const all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    let all = objects.flatMap(o => o.sections.filter(s => s.group === group).map(s => ({o, s})));
+    if (group === 'text' && hot) all = [...all.filter(x => hot.has(x.s)), ...all.filter(x => !hot.has(x.s))];
     cursor = align(cursor, Math.max(group === 'text' ? 1 : 4, ...all.map(({s}) => s.alignment)));
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
@@ -716,8 +1541,15 @@ export function linkKit(kit, selection, layout = null, extensionIds = []) {
         // One pool for every machine's code, data and state: say who uses it.
         const used = new Map();
         for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${owner} ${(size / 1024).toFixed(1)} KiB`);
-        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}`);
+        // Each machine by its title; the SDK's own code as shared code.
+        const named = owner => owner === 'sdk' ? 'shared code'
+          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
+        // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
+        const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
+        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
+          `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
+        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
         error.capacity = true;  // callers can tell a selection that does not fit from other link errors
         throw error;
       }
@@ -739,21 +1571,15 @@ export function linkKit(kit, selection, layout = null, extensionIds = []) {
     check(!globals.has(s.name), 'Duplicate global symbol: ' + s.name);
     globals.set(s.name, definedValue(o, s));
   }
-  // SDK objects may import the declared callbacks of unselected machines;
-  // those resolve to the declared fallbacks. Machine objects never do.
+  // Shared objects never name a machine's symbols (the records object names the selected
+  // ones'): only an unselected extension's accessors and a service's entry points fall back.
   const aliases = new Map();
-  for (const e of kit.extensions ?? []) if (!extensions.has(e.id)) {
-    for(const suffix of ['hooks', ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
+  for (const e of kit.extensions ?? []) if (!extensions.has(e.id) && e.linked !== false) {
+    for(const suffix of ['hooks', ...(e.motion ? ['motion'] : []), ...(processorOf(e) ? ['processor','panel','filter'].filter(suffix =>
       kit.objects.some(o => o.extension===e.id && o.symbols.some(s => s.section && s.binding===1 && s.name==='sdk_extension_'+e.id+'_'+suffix))) : [])]) {
       const symbol = 'sdk_extension_' + e.id + '_' + suffix;
       check(!globals.has(symbol) && globals.has('kit_absent'), 'Invalid absent-extension accessor');
       aliases.set(symbol, globals.get('kit_absent'));
-    }
-  }
-  for (const m of kit.machines) if (!selected.has(m.id)) {
-    for (const [symbol, fallback] of Object.entries(m.absent)) {
-      check(!globals.has(symbol) && globals.has(fallback), 'Invalid absent-machine callback');
-      aliases.set(symbol, globals.get(fallback));
     }
   }
   // Shared objects may import a service's entry points, which resolve to their
@@ -764,6 +1590,9 @@ export function linkKit(kit, selection, layout = null, extensionIds = []) {
       aliases.set(symbol, globals.get(fallback));
     }
   }
+  // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
+  // gives them to tooling/hot_code.py (elf_functions): the hot_code step decodes module code from them.
+  const functions = new Set(objects.flatMap(o => o.symbols.filter(s => s.type === 2 && s.section).map(s => definedValue(o, s))));
   const module = new Uint8Array(initialized), out = view(module);
   for (const o of objects) {
     for (const s of o.sections) if (s.group && s.type !== 8 && s.size) {
@@ -789,7 +1618,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = []) {
       }
     }
   }
-  return {module, globals, aliases, objects, segments, services, extensions: [...extensions], numbers, definitions,
+  return {module, globals, aliases, functions, objects, segments, placements,
     sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
 }
 
@@ -809,7 +1638,7 @@ export function readLdr(bytes) {
   }
   throw new Error('Missing FINAL record');
 }
-function header(flags, target, count, argument) {
+export function header(flags, target, count, argument) {
   const bytes = new Uint8Array(16), d = view(bytes);
   [0xad000000 | flags, target, count, argument].forEach((v, i) => d.setUint32(i * 4, v, true));
   bytes[2] = bytes.reduce((a, b) => a ^ b, 0); return bytes;
@@ -818,6 +1647,34 @@ const words = (...values) => {
   const bytes = new Uint8Array(values.length * 2);
   values.forEach((word, i) => view(bytes).setUint16(i * 2, word, true)); return bytes;
 };
+// The module symbol a hook enters: when several services need one stock site, the
+// edit's `symbols` maps each to the handler a selection with it enters, the first
+// one the selection uses winning; otherwise its `symbol` (tooling.firmware.hook_symbol).
+// Whether an edit's `symbols` map is absent or valid (tooling.pipeline.check_patch_boundaries):
+// naming declared services with a handler each. A service hook's holds its own symbol and is
+// together used by exactly the users of the record's service; a hook every build applies (no
+// service) names handlers that replace its own symbol, which is none of them. `services` is the
+// profile's.
+export function validSharedHook(edit, services) {
+  const shared = edit.symbols;
+  if (shared === undefined) return true;
+  if (edit.kind !== 'hook' || typeof shared !== 'object' || shared === null ||
+      Array.isArray(shared) || !Object.keys(shared).length ||
+      !Object.entries(shared).every(([service, symbol]) => Object.hasOwn(services, service) &&
+        typeof symbol === 'string' && symbol)) return false;
+  if (edit.service === undefined)
+    return edit.profiling === undefined && !Object.values(shared).includes(edit.symbol);
+  if (!Object.values(shared).includes(edit.symbol) || !Object.hasOwn(services, edit.service)) return false;
+  const users = new Set(Object.keys(shared).flatMap(s => services[s]));
+  const own = new Set(services[edit.service]);
+  return users.size === own.size && [...users].every(u => own.has(u));
+}
+
+export function hookSymbol(edit, services) {
+  const shared = Object.entries(edit.symbols ?? {}).find(([service]) => services.has(service));
+  return shared ? shared[1] : edit.symbol;
+}
+
 // Replacement bytes of a profile edit whose destination is a module symbol
 // (tooling.firmware.hook_instruction and tooling.startup_label.jump).
 export function redirect(edit, destination) {
@@ -840,8 +1697,19 @@ export function redirect(edit, destination) {
   after.set(words((edit.call ? 0xe300 : 0xe200) | value >>> 16, value & 0xffff));
   return after;
 }
-export async function patchFirmware(kit, linked, stock, {profiling = true} = {}) {
+// Capability settings a build writes: chosen values, else each selected extension's own.
+function chosenSettings(kit, linked, settings) {
+  const chosen = {};
+  for (const e of (kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id)))
+    for (const [c, v] of Object.entries(e.settings ?? {})) chosen[c] ??= v.value;
+  return {...chosen, ...settings};
+}
+export async function patchFirmware(kit, linked, stock, {profiling = true, settings = {}} = {}) {
   check(typeof profiling === 'boolean', 'Profiling must be a boolean');
+  const values = chosenSettings(kit, linked, settings);
+  // The module was linked with the same unit capability values (linkKit, unitSettings).
+  check(JSON.stringify(unitSettings(kit, linked.extensions ?? [], settings)) === JSON.stringify(linked.units ?? {}),
+    'The module was linked for other capability settings');
   const p = kit.profile;
   check(stock.length === p.stock_bytes && await sha256(stock) === p.stock_sha256,
     'Only OP–XY OS 1.2.1 is supported. Choose the OS file, os.ldr, copied from your OP–XY, not a .tfw update file.');
@@ -855,7 +1723,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true} = {})
     overlaps[0].target <= low && overlaps[0].target + overlaps[0].count >= high,
     'Reservation is not covered by the unchanged stock zero-fill');
   check(linked.module.length > 0 && linked.sizes.allocated <= moduleBytes(p), 'Module exceeds its profile');
-  const patched = stock.slice(), touched = new Set();
+  const patched = stock.slice(), touched = new Set(), applied = [];
   for (const edit of p.patches) {
     const site = Number(edit.address), offset = Number(edit.file_offset), before = unhex(edit.before);
     const covering = blocks.filter(b => b.target < site + before.length && site < b.target + b.count);
@@ -864,37 +1732,56 @@ export async function patchFirmware(kit, linked, stock, {profiling = true} = {})
       covering[0].offset + 16 + site - covering[0].target === offset &&
       equal(stock.subarray(offset, offset + before.length), before), 'Patch preimage/mapping mismatch');
     let after;
-    // A service's hooks, and its text edits (the MTP allowlist), apply only with it.
-    check(edit.service === undefined || (['hook', 'text'].includes(edit.kind) && Object.hasOwn(p.services ?? {}, edit.service)),
+    // A service's hooks, text edits (the MTP allowlist), limit edits (long samples) and data moves apply only with it.
+    check(edit.service === undefined || (['hook', 'text', 'limit', 'move'].includes(edit.kind) && Object.hasOwn(p.services ?? {}, edit.service)),
       'Undeclared service: ' + edit.service);
     check(edit.profiling === undefined || (edit.profiling === false && edit.kind === 'hook'),
       'Invalid profiling hook');
+    check(validSharedHook(edit, p.services ?? {}), 'Invalid shared hook');
     if ((edit.service && !linked.services.has(edit.service)) || (edit.profiling === false && profiling)) {
       after = before;  // inactive hooks leave the corresponding stock code unchanged
     } else if (['hook', 'startup'].includes(edit.kind)) {
-      const destination = linked.globals.get(edit.symbol);
+      const destination = linked.globals.get(edit.kind === 'hook' ? hookSymbol(edit, linked.services) : edit.symbol);
       check(destination >= low && destination < low + linked.module.length, 'Hook destination outside module');
       after = redirect(edit, destination);
     } else {
-      check(['heap', 'table', 'text'].includes(edit.kind), 'Unknown edit kind');
-      after = unhex(edit.after);
+      check(['heap', 'table', 'limit', 'text', 'move'].includes(edit.kind), 'Unknown edit kind');
+      // A setting edit writes the reviewed bytes of its chosen value (tooling.extensions.capabilities).
+      check(!edit.choices || values[edit.setting] === undefined || Object.hasOwn(edit.choices, String(values[edit.setting])),
+        'Setting outside its range: ' + edit.setting);
+      after = unhex(edit.choices && values[edit.setting] !== undefined ? edit.choices[String(values[edit.setting])] : edit.after);
     }
     check(before.length === edit.length && after.length === edit.length, 'Patch length mismatch');
     for (let i = 0; i < edit.length; i++) {
       check(!touched.has(offset + i), 'Overlapping patch intervals'); touched.add(offset + i);
     }
     patched.set(after, offset);
+    applied.push({...edit, before: hex(before), after: hex(after)});
   }
   const at = final.offset;
-  const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, patched.subarray(at)]);
+  // Each data move zero-fills its new range after the module, with its service (tooling/firmware.py assemble).
+  const fills = join(dataFills(p, linked.services).map(m => header(0x104, Number(m.to), m.bytes, 0)));
+  const candidate = join([patched.subarray(0, at), header(4, low, linked.module.length, 0), linked.module, fills,
+    patched.subarray(at)]);
   candidate.set(header(0x5004, first.target, 0, candidate.length - 16));
   const result = readLdr(candidate);
-  check(result.length === blocks.length + 1 && equal(candidate.subarray(-16), stock.subarray(-16)), 'Loader entry changed');
-  const restored = join([candidate.subarray(0, at), candidate.subarray(at + 16 + linked.module.length)]);
+  check(result.length === blocks.length + 1 + fills.length / 16 && equal(candidate.subarray(-16), stock.subarray(-16)),
+    'Loader entry changed');
+  const restored = join([candidate.subarray(0, at), candidate.subarray(at + 16 + linked.module.length + fills.length)]);
   restored.set(stock.subarray(0, 16));
   for (const edit of p.patches) restored.set(unhex(edit.before), Number(edit.file_offset));
   check(equal(restored, stock), 'Unauthorized change outside reviewed OS edits');
-  return candidate;
+  if (!hotCodeOn(linked.services, values)) return candidate;
+  // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
+  // kit's collection supplied.
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
+    ['__extensions_reserved_end', low + moduleBytes(p)]]);
+  // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
+    linked.functions).image;
 }
 
 // Recover stock OS 1.2.1 from the stock file or from any open-xy OS made from
@@ -961,29 +1848,93 @@ export function presentSelections(kit, present) {
   for (let count = 1; count <= lookalikes.length; count++) drop(count, 0, []);
   return selections;
 }
-const presentExtensions = (kit, payload) => (kit.extensions ?? [])
-  .filter(e => holdsCode(kit.objects.filter(o => o.extension === e.id), payload)).map(e => e.id);
+// A settings extension looks present when its capabilities are on in the image and one of them has
+// an edit that shows it (an extension of edit-less capabilities alone is tried, never guessed).
+const presentExtensions = (kit, payload, input) => (kit.extensions ?? [])
+  // A switch (l2_loader) may be off at the extension's setting 0: its edits then hold stock's bytes.
+  .filter(e => e.linked === false ? e.capabilities.every(c => (kit.switches ?? []).includes(c) ||
+      capabilityApplied(kit.profile, c, input)) &&
+      e.capabilities.some(c => kit.profile.patches.some(edit => edit.service === c))
+    : holdsCode(kit.objects.filter(o => o.extension === e.id), payload)).map(e => e.id);
+// Whether an image has a capability on, as tooling.settings reads it. Its fixed edits (those
+// without choices) hold their reviewed bytes and each setting edit one of its choices; a setting's
+// bytes may equal stock's, so only the fixed edits say on or off. A hook's bytes depend on the
+// module, so it only has to differ from stock's (a profiling-only hook may keep them). A capability
+// with no edit (fast_helpers) cannot be read from an image: it may be on. Only a guess for hooks;
+// recoverFirmware accepts a build only by rebuilding it exactly.
+const siteBytes = (input, edit) => input.subarray(Number(edit.file_offset), Number(edit.file_offset) + edit.length);
+const capabilityApplied = (p, service, input) => {
+  const edits = p.patches.filter(edit => edit.service === service);
+  // Only an edit without choices says on or off; a capability with edits has one.
+  return (!edits.length || edits.some(edit => !edit.choices)) && edits.every(edit =>
+    edit.choices ? Object.values(edit.choices).some(b => equal(siteBytes(input, edit), unhex(b)))
+      : edit.kind === 'hook' ? edit.profiling === false || !equal(siteBytes(input, edit), unhex(edit.before))
+      : equal(siteBytes(input, edit), unhex(edit.after)));
+};
+// The setting values an image holds: each applied capability's chosen value, read from
+// its reviewed bytes, including a value whose bytes equal stock's.
+export function imageSettings(kit, input) {
+  const found = {};
+  // A switch is on exactly when its edits are (its hooks differ from stock's).
+  for (const c of kit.switches ?? []) if (capabilityApplied(kit.profile, c, input)) found[c] = 1;
+  for (const edit of kit.profile.patches.filter(e => e.choices && e.setting)) {
+    if (!capabilityApplied(kit.profile, edit.service, input)) continue;
+    const value = Object.entries(edit.choices).find(([, b]) => equal(siteBytes(input, edit), unhex(b)))?.[0];
+    if (value !== undefined) found[edit.setting] = Number(value);
+  }
+  return found;
+}
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
+// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// no image site shows; recoverFirmware reports it beside the image's settings.
+export function stepSettings(kit, extensionIds, settings = {}) {
+  const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));
+  return carries ? {hot_code: chosenSettings(kit, {extensions: extensionIds}, settings).hot_code ?? 0} : {};
+}
+
 export async function recoverFirmware(kit, input, layout = null) {
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
     return {stock: input.slice(), selected: null};
   }
-  const blocks = readLdr(input), first = blocks[0], module = blocks.at(-2), final = blocks.at(-1);
-  check(blocks.length === p.stock_records + 1 && first.count === 0 &&
+  // An OS built with hot_code at 1: the step undone with the kit's plan (builder/hot_code.mjs unplace) gives the image
+  // it started from, which holds stock and the selection as any other build; the rebuild is compared with the OS.
+  const original = input;
+  let stepped = false;
+  if (p.hot_code !== undefined) {
+    const last = readLdr(input).at(-2), slot = p.hot_code.slot.map(Number);
+    if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
+      check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
+        'OS file (os.ldr) instead.');
+      // The step's facts at the layout the image loads its module at (the experimental larger memory's base and
+      // reservation differ): unplace finds the module's loads of the moved render inside that reservation.
+      const layouts = [p, ...(offersExpandedMemory(p) ? [expandedProfile(p)] : [])];
+      const at = layouts.find(q => readLdr(input).some(b => !b.fill && b.target === q.module_base)) ?? p;
+      input = unplace(input, kit.hotCode, at, {readLdr, header});
+      stepped = true;
+    }
+  }
+  // Data-move zero fills follow the module: none, or every one of this profile's (patchFirmware).
+  const blocks = readLdr(input), moves = (p.data_moves ?? []).length && blocks.length === p.stock_records + 1 +
+    p.data_moves.length ? p.data_moves.length : 0;
+  const first = blocks[0], module = blocks.at(-2 - moves), final = blocks.at(-1);
+  check(blocks.length === p.stock_records + 1 + moves && first.count === 0 &&
+    blocks.slice(-1 - moves, -1).every((b, i) => b.fill && b.argument === 0 && b.target === Number(p.data_moves[i].to) &&
+      b.count === p.data_moves[i].bytes && b.offset === module.offset + 16 + module.count + 16 * i) &&
     (first.code & 0xffff) === 0x5004 && first.argument === input.length - 16 &&
     final.count === 0 && (final.code & 0xffff) === 0x8004 &&
     module.offset === p.stock_bytes - 16 && (module.code & 0xffff) === 4 &&
-    module.argument === 0 && module.count > 0 && input.length === p.stock_bytes + 16 + module.count, UNSUPPORTED);
+    module.argument === 0 && module.count > 0 && input.length === p.stock_bytes + 16 * (1 + moves) + module.count,
+    UNSUPPORTED);
   const stock = join([input.subarray(0, module.offset), input.subarray(final.offset)]);
   stock.set(header(0x5004, first.target, 0, stock.length - 16));
   // Every released profile's edits are among these (tests/test_profile_parity.py).
   for (const edit of p.patches) stock.set(unhex(edit.before), Number(edit.file_offset));
   check(await sha256(stock) === p.stock_sha256,
     'Only OP–XY OS 1.2.1 is supported. This open-xy OS was not made from OS 1.2.1. ' + UPDATE);
-  const payload = input.subarray(module.offset + 16, final.offset);
+  const payload = input.subarray(module.offset + 16, module.offset + 16 + module.count);  // not the fills after it
   // Each memory layout loads its module at its own base; the experimental larger
   // one is reported even when its selection cannot be rebuilt.
   // Its heap edits must write that layout's heap size, as patchFirmware does.
@@ -991,37 +1942,54 @@ export async function recoverFirmware(kit, input, layout = null) {
     .find(k => k.profile.module_base === module.target && k.profile.patches.every(e => e.kind !== 'heap' ||
       equal(input.subarray(Number(e.file_offset), Number(e.file_offset) + e.length), unhex(e.after))));
   // The memory layout this OS used, when its module base and heap edits match one.
-  const found = built ? {memory: built === kit ? 'standard' : 'expanded'} : {};
+  const memory = built ? {memory: built === kit ? 'standard' : 'expanded'} : {};
   if (built && module.count <= moduleBytes(built.profile)) {
     // Reconstruct a selection's entire image; never trust the uploaded module
     // or infer ownership from its label. SDK builds retain timing; site builds
     // omit the per-voice bookkeeping. Accept only a complete reconstruction of
     // one mode, never mixed hooks.
+    const settings = imageSettings(kit, input);
+    // No image site shows a unit capability's value (fast_helpers): each of its values is tried,
+    // and the one that rebuilds the image is reported with the image's settings.
+    let found = null;
     const rebuilds = async (selected, extensions) => {
-      // A selection that does not fit is not this build, so the exhaustive search
-      // below goes on; any other link or patch error is a real defect and reported.
-      let linked;
-      try { linked = linkKit(built, selected, layout, extensions); }
-      catch (error) { if (error.capacity === true) return false; throw error; }
-      if (!equal(linked.module, payload)) return false;
-      for (const profiling of [true, false]) {
-        if (equal(await patchFirmware(built, linked, stock, {profiling}), input)) return true;
+      // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
+      const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
+      if (stepped && steps.hot_code === undefined) return false;
+      for (const units of carriedUnits(built, extensions).reduce((all, c) => all.flatMap(chosen =>
+        Object.keys(built.unitSources[c]).map(value => ({...chosen, [c]: Number(value)}))), [{}])) {
+        // A selection that does not fit is not this build, so the exhaustive search
+        // below goes on; any other link or patch error is a real defect and reported.
+        // The link takes the image's switch settings too (l2_loader at 1 links its units and records).
+        const chosen = {...settings, ...units, ...steps};
+        let linked;
+        try { linked = linkKit(built, selected, layout, extensions, chosen); }
+        catch (error) { if (error.capacity === true) continue; throw error; }
+        if (!equal(linked.module, payload)) continue;
+        for (const profiling of [true, false]) {
+          if (equal(await patchFirmware(built, linked, stock, {profiling, settings: chosen}), original)) {
+            found = chosen;
+            return true;
+          }
+        }
       }
       return false;
     };
+    const withSettings = () => Object.keys(found).length ? {settings: found} : {};
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
-    const present = presentMachines(kit, payload), held = presentExtensions(kit, payload);
+    // The machines' code as the layout links it (memoryKit: a heap synth's units differ at 4 MiB).
+    const present = presentMachines(built, payload), held = presentExtensions(kit, payload, input);
     const guess = sharedClaim((kit.extensions ?? []).filter(e => held.includes(e.id))) ? [] : held;
     const choices = (kit.extensions ?? []).length <= RECOVERABLE_EXTENSIONS ? extensionChoices(kit)
       : guess.length ? [guess, []] : [[]];
     // The guess first, then the other extension choices, each once.
     const tries = [guess, ...choices.filter(choice => choice.join() !== guess.join())];
-    for (const selected of present.length ? presentSelections(kit, present) : []) {
+    for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...found};
+          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
         } catch {}  // a guess that cannot link is not this kit's build
       }
       // Yield between candidates, as the exhaustive search below does.
@@ -1034,7 +2002,7 @@ export async function recoverFirmware(kit, input, layout = null) {
       for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...found};
+          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -1042,7 +2010,7 @@ export async function recoverFirmware(kit, input, layout = null) {
   }
   // Another open-xy OS: an earlier release, other machines or another build.
   // Its stock OS is verified above; its machines and extensions are chosen again.
-  return {stock, selected: null, earlier: true, ...found};
+  return {stock, selected: null, earlier: true, ...memory};
 }
 
 export function presetPath(machine) {
@@ -1053,10 +2021,24 @@ export function presetPath(machine) {
   return `content/presets/${machine.id}/default.json`;
 }
 
+// A synthesis kit's 24 sample-free pad records (SDK 1.21), as tooling.machines checks them.
+function drumPresetRegions(regions) {
+  return Array.isArray(regions) && regions.length === 24 && regions.every((region,index) =>
+    region && typeof region === 'object' && !Array.isArray(region) && region.model === 'fm slap' &&
+    Object.keys(region).every(key => ['model','params','playmode','hikey'].includes(key)) &&
+    Array.isArray(region.params) && region.params.length === 4 &&
+    region.params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767) &&
+    ['gate','oneshot','mute1','loop','mute2','mute3'].includes(Object.hasOwn(region,'playmode') ? region.playmode : 'oneshot') &&
+    (!Object.hasOwn(region,'hikey') || region.hikey === 53+index));
+}
+
 // The machine's init preset, then its own presets (tooling.machines.read_presets):
 // each a version 4 preset of this machine, pointing at no samples: a kit empties the
 // regions of those loading a sample engine's own samples, which the builder doesn't
 // install (tooling.browser_kit.kit_presets). Its own default replaces the generated init preset.
+// The most presets a machine ships (tooling.machines.PRESET_COUNT): stock's preset browser
+// lists a folder of any length, so this only bounds a kit's size.
+const MACHINE_PRESETS = 64;
 export function presetFiles(machine) {
   // An aux machine's presets: the files the kit generated (tooling.adapters.aux_preset_files).
   if (machine.catalog === '') {
@@ -1074,13 +2056,15 @@ export function presetFiles(machine) {
   if (!path) return {};
   const presets = machine.presets ?? {};
   const files = Object.hasOwn(presets, 'default') ? {} : {[path]: defaultPreset(machine)};
-  check(presets && typeof presets === 'object' && !Array.isArray(presets) && Object.keys(presets).length <= 16,
+  check(presets && typeof presets === 'object' && !Array.isArray(presets) && Object.keys(presets).length <= MACHINE_PRESETS,
     'Invalid machine presets');
   for (const [name, preset] of Object.entries(presets)) {
     const params = preset?.engine?.params;
     check(/^[a-z0-9][a-z0-9_-]{0,23}$/.test(name) && preset && typeof preset === 'object' &&
       preset.version === 4 && preset.platform === 'OP-XY' && preset.type === machine.id &&
       Array.isArray(preset.regions) && (preset.regions.length === 0 ||
+        // Not on a padMix kit, whose records would carry each key's level and pad word (gain, random).
+        machine.kind === 'drum' && !(machine.features ?? []).includes('padMix') && drumPresetRegions(preset.regions) ||
         // A synth's Shift row (SDK 1.13) rides in sample-less regions, as Drumline's keys do.
         machine.shiftRow === true && preset.regions.length <= 24 &&
         preset.regions.every(r => r && typeof r === 'object' && !Array.isArray(r) && !r.sample)) &&
@@ -1096,21 +2080,90 @@ function defaultPreset(machine) {
   check(/^[a-z][a-z0-9_]{0,14}$/.test(entry.type) && Array.isArray(entry.default_params) &&
     entry.default_params.length === 8 && entry.default_params.every(n => Number.isInteger(n) && n >= 0 && n <= 32767),
     'Invalid preset engine or defaults');
-  const defaults = machine.presetDefaults ?? {};
-  check(defaults && typeof defaults === 'object' && !Array.isArray(defaults) &&
-    Object.keys(defaults).every(key => key === 'amp'), 'Invalid preset defaults');
+  const defaults = checkPresetDefaults(machine.presetDefaults);
   const amp = defaults.amp ?? {};
-  check(amp && typeof amp === 'object' && !Array.isArray(amp) &&
-    Object.entries(amp).every(([key, value]) => ['attack', 'decay', 'release', 'sustain'].includes(key) &&
-      Number.isInteger(value) && value >= 0 && value <= 32767), 'Invalid preset amp defaults');
   const template = structuredClone(DEFAULT_PRESET_TEMPLATE);
   return {
     ...template,
-    engine: {...template.engine, params: [...entry.default_params]},
+    engine: {...template.engine, params: [...entry.default_params],
+      ...(defaults.volume === undefined ? {} : {volume: defaults.volume})},
     envelope: {...template.envelope, amp: {...template.envelope.amp, ...amp}},
     type: entry.type,
   };
 }
+// A machine's init preset defaults (machine.json presetDefaults, tooling.machines): a volume and
+// amp envelope values, each 0..32767.
+function checkPresetDefaults(value) {
+  const defaults = value ?? {};
+  check(defaults && typeof defaults === 'object' && !Array.isArray(defaults) &&
+    Object.keys(defaults).every(key => key === 'amp' || key === 'volume'), 'Invalid preset defaults');
+  check(defaults.volume === undefined || (Number.isInteger(defaults.volume) && defaults.volume >= 0 && defaults.volume <= 32767),
+    'Invalid preset volume default');
+  const amp = defaults.amp ?? {};
+  check(amp && typeof amp === 'object' && !Array.isArray(amp) &&
+    Object.entries(amp).every(([key, value]) => ['attack', 'decay', 'release', 'sustain'].includes(key) &&
+      Number.isInteger(value) && value >= 0 && value <= 32767), 'Invalid preset amp defaults');
+  return defaults;
+}
+
+// Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
+// (vite.config.mjs) serves only kits made of these, and tests/browser_kit_export_support.py checks each export
+// against it.
+export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
+  'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
+  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+
+// A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
+// with its own model and eight controls, which the device stores as 0..127 and plays
+// as Q31 words, 127 as full scale (drum_voice.cpp.in). The preview module reports a
+// key's defaults and each model's name and labels, as the device's adapter reads them.
+export const KIT_KEYS = Array.from({length:24}, (_, i) => 53 + i);
+export const kitWord = value => value === 127 ? 0x7fffffff : value << 24;
+function kitText(api, address) {
+  if (!address) return '';
+  const memory = new Uint8Array(api.memory.buffer);
+  requireThat(Number.isInteger(address) && address > 0 && address < memory.length, 'Invalid kit text');
+  const end = memory.indexOf(0, address);
+  requireThat(end >= 0 && end - address <= 64, 'Unterminated kit text');
+  return new TextDecoder().decode(memory.subarray(address, end));
+}
+// A key as the kit sets it up: its model, its controls, no choke group, centred at 0 dB.
+export function kitKey(api, kit, key) {
+  requireThat(KIT_KEYS.includes(key), 'Invalid kit key');
+  const at = api.opxy_drum_defaults(key) >>> 0, memory = new Uint8Array(api.memory.buffer);
+  requireThat(at > 0 && at + 9 <= memory.length, 'Invalid kit key defaults');
+  const model = memory[at] < kit.models ? memory[at] : 0;
+  return {key, model, controls:Array.from(memory.subarray(at + 1, at + 9), value => Math.min(value, 127)), choke:0};
+}
+// A model's name and each slot's label; a slot is used when below the model's count and named.
+export function kitModel(api, kit, model) {
+  requireThat(Number.isInteger(model) && model >= 0 && model < kit.models, 'Invalid kit model');
+  const count = Math.min(8, api.opxy_drum_count(model) >>> 0);
+  const labels = Array.from({length:8}, (_, slot) => slot < count ? kitText(api, api.opxy_drum_label(model, slot) >>> 0) : '');
+  return {name:kitText(api, api.opxy_drum_model_name(model) >>> 0), labels, used:labels.map(label => label !== '')};
+}
+// The model's group and the model's place in it, or the model without groups, then the choke group.
+export function kitGroup(kit, model) {
+  let group = 0, first = 0;
+  while (group + 1 < (kit.groups?.length ?? 0) && model >= first + kit.groups[group].count) first += kit.groups[group++].count;
+  return {group, place:model - first, label:kit.groups?.[group]?.label ?? ''};
+}
+// A key the kit has not set up: with padVolume, 0 dB (dB + 30) on the third encoder, in the
+// choke group's place with groups; with padRandom, none on the fourth (SDK 1.23).
+export function kitChoices(kit, model, choke = 0) {
+  const {group, place} = kitGroup(kit, model);
+  const choices = kit.groups?.length ? [group, place, choke, 0] : [model, choke, 0, 0];
+  if (kit.padVolume) choices[2] = 30;
+  if (kit.padRandom) choices[3] = 0;
+  return choices;
+}
+// A kit's selected key as its screen is told it (SDK 1.23): 0..23, or 0 for an older kit.
+export const kitSelectedKey = (kit, key) => kit.selectedKey ? key - KIT_KEYS[0] : 0;
+// The display's pan, level and pad fields for a key the kit has not set up: centred, 0 dB, neutral.
+export const kitMix = kit => kit.padMix ? {pan:0, level:0, pad:[0, 0, 0, 0]} : {pan:0, level:0};
+// The stock header of a kit's page: each shown slot's label and its 0..127 value, blank when unused.
+export const kitHeader = (names, controls, shown) =>
+  [shown.map(slot => names.labels[slot]), shown.map(slot => names.used[slot] ? String(controls[slot]) : '')];
 
 export function graphicsForMachine(machine, {graphics = 'colorful', graphicsOverrides = {}} = {}) {
   const mode = machine.artwork && Object.hasOwn(graphicsOverrides, machine.id) ? graphicsOverrides[machine.id] : graphics;
@@ -1146,16 +2199,28 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
     expected[key] = [...base[key], ...group.map(m => JSON.parse(catalogEntry(m, numbers).trim().replace(/^,/, '')))];
   check(JSON.stringify(JSON.parse(text)) === JSON.stringify(expected), 'Unexpected catalog modification');
   const files = {'content/op1_factory.json': extended};
+  const owners = {};  // every file a machine or extension adds, by who adds it
   for(const id of extensionSelection(kit,extensionIds)) {
+    const studio=kit.extensions.find(e => e.id===id).sample_studio;
+    if(studio) {
+      const path='content/display/'+studio.asset, data=decode64(studio.artwork);
+      check(await sha256(data)===studio.sha256, 'Sample Studio artwork differs');
+      check(files[path]===undefined, 'Display asset collision: '+studio.asset);
+      files[path]=data;
+      owners[path]='Extension '+id;
+    }
     const filter=processorOf(kit.extensions.find(e => e.id===id));
     if(!filter)continue;
     const data=decode64(filter.artwork);
     check(data.length<=65536 && await sha256(data)===filter.sha256, 'Master filter artwork differs');
     files['content/display/'+filter.asset]=data;
+    owners['content/display/'+filter.asset]='Extension '+id;
   }
   for (const machine of machines)
-    for (const [path, preset] of Object.entries(presetFiles(machine)))
+    for (const [path, preset] of Object.entries(presetFiles(machine))) {
       files[path] = utf8.encode(JSON.stringify(preset, null, 2) + '\n');
+      owners[path] ??= 'Machine ' + machineLabel(machine);
+    }
   // The device lists at most 64 aux presets, every aux machine's and the roles' inits together
   // (tooling.adapters.AUX_PRESETS).
   const auxPaths = Object.keys(files).filter(path => path.startsWith('content/aux_presets/'));
@@ -1171,24 +2236,39 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
       check(files['content/display/' + m.asset] === undefined, 'Display asset collision: ' + m.asset);
       try {
         const fragment = selectArtwork(m, graphicsForMachine(m, {graphics, graphicsOverrides}));
-        const artwork = baseSvg.replace('</svg>', fragment + '</svg>');
+        // A whole-screen canvas (fullCanvas) leaves the stock header out, and a drum kit's
+        // carries it over its drawing for its Shift page (tooling.screen.compose).
+        check(m.fullCanvas === undefined || m.fullCanvas === 0 || m.fullCanvas === 1, 'Invalid full canvas flag');
+        const header = m.fullCanvas === 1 && m.kind === 'drum' ? canvasKitHeader(baseSvg) : '';
+        const artwork = (m.fullCanvas === 1 ? CANVAS_SVG : baseSvg).replace('</svg>', fragment + header + '</svg>');
         files['content/display/' + m.asset] = utf8.encode(artwork);
       } catch (error) {
-        throw new Error('Could not prepare ' + m.id + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
+        throw new Error('Could not prepare ' + machineLabel(m) + ' graphics: ' + error.message + '. Keep this machine’s original design or use corrected artwork.');
       }
+      owners['content/display/' + m.asset] = 'Machine ' + machineLabel(m);
     }
   }
+  // Stock's own content is never replaced; the menu file is stock's, extended.
+  for (const [path, owner] of Object.entries(owners)) checkStockContent(kit.profile, path, owner);
   return files;
+}
+
+const canonical = value => JSON.stringify(value, (_key, v) => v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map(key => [key, v[key]])) : v);
+const sameValue = (a, b) => canonical(a) === canonical(b);
+const CRC_TABLE = Uint32Array.from({length:256}, (_, n) => {
+  for (let i = 0; i < 8; i++) n = n >>> 1 ^ (n & 1 ? 0xedb88320 : 0);
+  return n;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ c >>> 8;
+  return (c ^ 0xffffffff) >>> 0;
 }
 
 // Stored ZIP: no dependencies or compression worker, deterministic metadata.
 export function zipFiles(files) {
   const locals = [], central = []; let offset = 0;
-  const crc32 = bytes => {
-    let c = 0xffffffff;
-    for (const b of bytes) { c ^= b; for (let i = 0; i < 8; i++) c = c >>> 1 ^ (c & 1 ? 0xedb88320 : 0); }
-    return (c ^ 0xffffffff) >>> 0;
-  };
   for (const [name, bytes] of Object.entries(files)) {
     check(/^[a-zA-Z0-9_./-]+$/.test(name) && !name.includes('..') && !name.startsWith('/'), 'Invalid bundle path');
     const path = utf8.encode(name), crc = crc32(bytes), local = new Uint8Array(30 + path.length), d = view(local);

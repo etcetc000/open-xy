@@ -1,0 +1,695 @@
+{
+ "note": "Bundles both splices refuse, each with its message: tooling/site_bundle.py splice (tests/test_site_bundle.py) and builder/site-bundle.mjs spliceBundle (tests/test_site_bundle_link.mjs). An object's \"elf\" is its tiny relocatable object (the tests' elf helpers): the globals it defines and imports.",
+ "site": {
+  "format": "opxy-browser-kit/1",
+  "version": "0.0.8",
+  "profile": {
+   "services": {
+    "control": [
+     "synth"
+    ],
+    "wisp_service": [
+     "wispFeature"
+    ]
+   }
+  },
+  "fixed": {
+   "fm2op": {
+    "engine": 34,
+    "page": 82
+   },
+   "macroosc": {
+    "engine": 26,
+    "page": 83
+   },
+   "ringmod": {
+    "effect": 1,
+    "page": 21
+   },
+   "timestretch": {
+    "engine": 35,
+    "page": 7
+   }
+  },
+  "linked": [
+   "pluck"
+  ],
+  "machines": [
+   {
+    "id": "pluck",
+    "prefix": "pluck",
+    "name": "Pluck",
+    "kind": "synth",
+    "origin": "official",
+    "description": "A plucked string",
+    "identity": {
+     "engine": null,
+     "page": null
+    }
+   }
+  ],
+  "objects": [
+   {
+    "name": "pluck/voice.o",
+    "owner": "pluck",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "elf": {
+     "defined": [
+      "pluck_voice"
+     ],
+     "imports": []
+    }
+   },
+   {
+    "name": "sdk/control.o",
+    "owner": null,
+    "service": "control",
+    "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+    "elf": {
+     "defined": [
+      "sdk_control"
+     ],
+     "imports": [
+      "sdk_control_kept_write"
+     ]
+    }
+   },
+   {
+    "name": "sdk/startup.o",
+    "owner": null,
+    "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "elf": {
+     "defined": [
+      "sdk_startup"
+     ],
+     "imports": [
+      "sdk_machine_records",
+      "stock_startup"
+     ]
+    }
+   },
+   {
+    "name": "sdk/runtime/_divsi3.o",
+    "owner": null,
+    "runtime": true,
+    "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+    "elf": {
+     "defined": [
+      "__divsi3"
+     ],
+     "imports": []
+    }
+   }
+  ],
+  "notices": "OP-XY SDK modules",
+  "definitions": {
+   "stock_startup": 2365587456
+  },
+  "serviceFallbacks": {
+   "control": {
+    "sdk_control_kept_write": "kit_absent"
+   }
+  },
+  "l2": {
+   "plans": {
+    "pluck": {
+     "code": [
+      [
+       "pluck/voice.o",
+       ".text.a"
+      ]
+     ]
+    }
+   },
+   "left": {},
+   "verdicts": {
+    "sdk/startup.o .text 0": ""
+   }
+  }
+ },
+ "payload": {
+  "machines": [
+   {
+    "id": "wisp",
+    "prefix": "wisp",
+    "name": "Wisp é",
+    "kind": "synth",
+    "origin": "personal",
+    "description": "",
+    "title": "Wisp pad",
+    "features": [
+     "wispFeature"
+    ],
+    "identity": {
+     "engine": null,
+     "page": null
+    }
+   },
+   {
+    "id": "glint",
+    "prefix": "glint",
+    "name": "Glint",
+    "kind": "effect",
+    "origin": "personal",
+    "description": "An effect",
+    "identity": {
+     "effect": null,
+     "page": 21
+    }
+   }
+  ],
+  "objects": [
+   {
+    "name": "wisp/voice.o",
+    "owner": "wisp",
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "elf": {
+     "defined": [
+      "wisp_voice"
+     ],
+     "imports": []
+    }
+   },
+   {
+    "name": "glint/fx.o",
+    "owner": "glint",
+    "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "elf": {
+     "defined": [
+      "glint_fx"
+     ],
+     "imports": []
+    }
+   }
+  ],
+  "notices": "\n\nWisp (LICENSE)\n\nMIT",
+  "l2": {
+   "plans": {
+    "wisp": {
+     "code": [
+      [
+       "wisp/voice.o",
+       ".text.b"
+      ]
+     ]
+    }
+   },
+   "left": {
+    "glint": "not served"
+   },
+   "verdicts": {
+    "wisp/voice.o .text.b 4": ""
+   }
+  },
+  "shared": [
+   {
+    "at": 1,
+    "object": {
+     "name": "sdk/wisp_service.o",
+     "owner": null,
+     "service": "wisp_service",
+     "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+     "elf": {
+      "defined": [
+       "sdk_wisp"
+      ],
+      "imports": []
+     }
+    }
+   },
+   {
+    "at": 4,
+    "object": {
+     "name": "sdk/runtime/_mul_df.o",
+     "owner": null,
+     "runtime": true,
+     "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+     "elf": {
+      "defined": [
+       "__muldf3"
+      ],
+      "imports": []
+     }
+    }
+   }
+  ],
+  "definitions": {
+   "stock_wisp_call": 2365587472
+  },
+  "serviceFallbacks": {
+   "wisp_service": {
+    "sdk_wisp_begin": "kit_absent"
+   }
+  }
+ },
+ "refused": [
+  {
+   "name": "a site machine id",
+   "message": "A bundle machine is already one of this site's machines.",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "machines",
+      0,
+      "id"
+     ],
+     "pluck"
+    ]
+   ]
+  },
+  {
+   "name": "a site machine prefix",
+   "message": "A bundle machine is already one of this site's machines.",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "machines",
+      0,
+      "prefix"
+     ],
+     "pluck"
+    ]
+   ]
+  },
+  {
+   "name": "a machine object with a service",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "objects",
+      0,
+      "service"
+     ],
+     "control"
+    ]
+   ]
+  },
+  {
+   "name": "a machine object of another owner",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "objects",
+      0,
+      "owner"
+     ],
+     "pluck"
+    ]
+   ]
+  },
+  {
+   "name": "a machine object outside its folder",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "objects",
+      0,
+      "name"
+     ],
+     "glint/voice.o"
+    ]
+   ]
+  },
+  {
+   "name": "a bundle machine without objects",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "delete",
+     [
+      "payload",
+      "objects",
+      1
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a layout object of a site machine",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "layoutObjects"
+     ],
+     [
+      {
+       "name": "pluck/x.o",
+       "owner": "pluck"
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "plans for a site without them",
+   "message": "This bundle carries on-chip loader plans, which this site does not.",
+   "edits": [
+    [
+     "delete",
+     [
+      "site",
+      "l2"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a plan for a site machine",
+   "message": "Unsupported site bundle plans",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "l2",
+      "plans",
+      "pluck"
+     ],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "a left entry for an unknown machine",
+   "message": "Unsupported site bundle plans",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "l2",
+      "left",
+      "zzz"
+     ],
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "a site verdict",
+   "message": "Unsupported site bundle plans",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "l2",
+      "verdicts",
+      "sdk/startup.o .text 0"
+     ],
+     "x"
+    ]
+   ]
+  },
+  {
+   "name": "an unknown plan part",
+   "message": "Unsupported site bundle plans",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "l2",
+      "other"
+     ],
+     {}
+    ]
+   ]
+  },
+  {
+   "name": "a unit for a site service",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      0,
+      "object",
+      "service"
+     ],
+     "control"
+    ]
+   ]
+  },
+  {
+   "name": "a unit before the SDK's objects",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      0,
+      "at"
+     ],
+     -1
+    ]
+   ]
+  },
+  {
+   "name": "a unit without a service",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "delete",
+     [
+      "payload",
+      "shared",
+      0,
+      "object",
+      "service"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a unit named as a site object",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      0,
+      "object",
+      "name"
+     ],
+     "sdk/startup.o"
+    ]
+   ]
+  },
+  {
+   "name": "a unit of an extension",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      0,
+      "object",
+      "extension"
+     ],
+     "capture"
+    ]
+   ]
+  },
+  {
+   "name": "units out of order",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      1,
+      "at"
+     ],
+     1
+    ]
+   ]
+  },
+  {
+   "name": "a runtime member redefining the site",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      1,
+      "object",
+      "elf"
+     ],
+     {
+      "defined": [
+       "__divsi3"
+      ],
+      "imports": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "a runtime member defining a site import",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      1,
+      "object",
+      "elf"
+     ],
+     {
+      "defined": [
+       "sdk_machine_records"
+      ],
+      "imports": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "a runtime member defining a fallback symbol",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      1,
+      "object",
+      "elf"
+     ],
+     {
+      "defined": [
+       "sdk_control_kept_write"
+      ],
+      "imports": []
+     }
+    ]
+   ]
+  },
+  {
+   "name": "a runtime member outside the runtime folder",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "shared",
+      1,
+      "object",
+      "name"
+     ],
+     "sdk/mul.o"
+    ]
+   ]
+  },
+  {
+   "name": "a site stock address",
+   "message": "Unsupported site bundle definitions",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "definitions",
+      "stock_startup"
+     ],
+     1
+    ]
+   ]
+  },
+  {
+   "name": "a stock address named as a fallback symbol",
+   "message": "Unsupported site bundle definitions",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "definitions",
+      "sdk_control_kept_write"
+     ],
+     1
+    ]
+   ]
+  },
+  {
+   "name": "a stock address named as a site import",
+   "message": "Unsupported site bundle definitions",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "definitions",
+      "sdk_machine_records"
+     ],
+     1
+    ]
+   ]
+  },
+  {
+   "name": "a stock address that is not a number",
+   "message": "Unsupported site bundle definitions",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "definitions",
+      "stock_wisp_call"
+     ],
+     "1"
+    ]
+   ]
+  },
+  {
+   "name": "a site fallback",
+   "message": "Unsupported site bundle fallbacks",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "serviceFallbacks",
+      "control"
+     ],
+     {
+      "sdk_control_kept_write": "x"
+     }
+    ]
+   ]
+  }
+ ]
+}

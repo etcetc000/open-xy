@@ -41,7 +41,7 @@ is the reference for each of them, apart from its captions, which predate
 - **Mirror stock's controls.** These are standards to try to follow, not fixed rules,
   and [stock breaks some of them too](#where-stock-breaks-these-standards). A control should read and move like the closest
   stock one, so a player's habits carry over. Stock's [synth engines](#stock-synth-engines) and
-  [send effects](#stock-send-effects) show what to match. They apply to synths from SDK 1.15 and to
+  [send effects](#stock-send-effects) show what to match. They apply to synths from SDK 1.43 and to
   new or updated send effects, not to sample engines; a machine already in the catalog keeps what
   it shows until its next [update](catalog.md#submit-a-machine).
 - **Look to the engine and effect pages.** Stock's envelope (M2), filter (M3) and LFO (M4) pages use
@@ -71,7 +71,7 @@ is the reference for each of them, apart from its captions, which predate
   hidden 00 to 99 by one, and its `n` choices share that travel evenly, so each takes about
   `100 / n` clicks: choice `k`, counting from 0, starts at `100 × k / n`. Prism's ten ratios take
   10 clicks each, and 25 semitones take 4, with `0st` on 48 to 51 and so centred. Two choices take
-  50 each, as an on/off would. From SDK 1.15 a synth or send effect won't build with more than 100
+  50 each, as an on/off would. From SDK 1.43 a synth or send effect won't build with more than 100
   choices, since some would then fall between two clicks. Keep to about 50 or fewer, so each has
   at least two.
 - **Cuts are fine.** A control can follow a curve or cut to a new range partway, as Axis's ratio
@@ -80,7 +80,7 @@ is the reference for each of them, apart from its captions, which predate
 - **Names are lower case and fit.** Stock's names are all lower case, such as `lo cut` and `fm`, so
   write them that way, with no capital at the start or anywhere else. Keep a name to one or two
   words, at most eight characters and about 49 px at the header's 10 px, so it stops before its value box.
-  [Measure it](#screens): `feedback` is 41 px and fits, but `mmmmmm`, at 54 px, runs into the box on a synth's page on a device, while `mmmmmr`, at 48.5 px, stops just before it. The FX page's columns are wider, but one limit covers both. From SDK 1.15 a synth or send
+  [Measure it](#screens): `feedback` is 41 px and fits, but `mmmmmm`, at 54 px, runs into the box on a synth's page on a device, while `mmmmmr`, at 48.5 px, stops just before it. The FX page's columns are wider, but one limit covers both. From SDK 1.43 a synth or send
   effect whose names break this won't build.
 - **The OP-XY already modulates.** Its envelopes, LFOs, filter and FX have
   their own pages. An engine page holds the sound's own parameters, not
@@ -146,14 +146,28 @@ This comes from the firmware, not a device, and the rest of the effects' sound c
   four, so a press means the same thing everywhere. If a position has no
   alternate, repeat its first-page control in the second row; both edit the
   same saved parameter. Do not add filler parameters to reach eight. A drum
-  kit's eight controls page the same way, always: a press switches the row
-  between the key's first four controls and its last four.
+  kit's eight controls page the same way: a press switches the row
+  between the key's first four controls and its last four when its model uses
+  any of the last four (below its count and named), and always on a `padMix`
+  kit. A
+  [note player](api.md#note-players) with five to eight parameters pages the
+  same way; the SDK draws its header, unless the player
+  [draws its own page](api.md#a-players-own-drawn-page-sdk-126) (SDK 1.26).
 - **A Shift row for more.** A synth that needs more than eight controls
   declares a [Shift row](api.md#a-synths-shift-row) (SDK 1.13): up to four
   more under each page, which Shift and that page's encoders turn. Holding
-  Shift turns the bright row of the header into the Shift controls, as on a
-  drum kit; keep what is played on the pages and what is set less often on
-  the row. Presets and step locks keep the row as they keep the pages.
+  Shift turns both rows of the header into the Shift controls, page 1's on
+  top and page 2's under them, the page the encoders are on bright, as on a
+  `padMix` kit; keep what is played on the pages and what is set less often on
+  the row. A press switches pages with Shift held too, and the row follows,
+  so the player reaches the other page's entries without letting go. Presets
+  and step locks keep the row as they keep the pages.
+- **A note player's Shift row is not a synth's.** A
+  [player's shift row](api.md#a-players-shift-layer-sdk-116) (SDK 1.16) uses
+  the same encoders, but the SDK's header shows no Shift captions for it (the
+  player's own page names the row's choices), a press with Shift held does
+  not switch a paged player's page (let go of Shift, press, hold it again),
+  and the row's values are not saved with the project.
 - **Use the shared header.** New synths with five to eight controls use
   [`opxy/page_header.hpp`](display.md#two-page-header), already wired up by
   `sdk.py new` when `--controls` is 5, 6, 7 or 8. Choose the actual parameter
