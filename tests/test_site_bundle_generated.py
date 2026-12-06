@@ -7,8 +7,12 @@ import json
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from tooling import site_bundle
 from test_site_bundle import ROOT, SALT, IV, combined_kit, site_kit
@@ -33,15 +37,18 @@ export default async function generate({files, wanted}) {
 """ % json.dumps(ARTWORK)
 
 
-def data_elf():
-    """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64."""
+def data_elf(alias=False):
+    """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64;
+    with `alias`, a second global name for the first half of SECRET."""
     rodata = SECRET + KEPT
-    names = [b'wisp_secret', b'wisp_table']
+    names = [b'wisp_secret', b'wisp_table', b'wisp_alias']
     strtab = b'\0' + b'\0'.join(names) + b'\0'
     shstr = b'\0.rodata\0.symtab\0.strtab\0.shstrtab\0'
     syms = struct.pack('<IIIBBH', 0, 0, 0, 0, 0, 0)
     syms += struct.pack('<IIIBBH', 1, 0, 16, 0x01, 0, 1)                    # LOCAL OBJECT
     syms += struct.pack('<IIIBBH', 1 + len(names[0]) + 1, 16, 8, 0x11, 0, 1)  # GLOBAL OBJECT
+    if alias:
+        syms += struct.pack('<IIIBBH', len(names[0]) + len(names[1]) + 3, 0, 8, 0x11, 0, 1)
     layout = []
     body = bytearray(52)
     for blob in (rodata, syms, strtab, shstr):
@@ -62,10 +69,10 @@ def data_elf():
     return base64.b64encode(bytes(body)).decode()
 
 
-def kits():
+def kits(alias=False):
     site, combined = site_kit(), combined_kit()
     obj = next(o for o in combined['objects'] if o['name'] == 'wisp/voice.o')
-    obj['bytes'] = data_elf()
+    obj['bytes'] = data_elf(alias)
     obj['sha256'] = hashlib.sha256(base64.b64decode(obj['bytes'])).hexdigest()
     wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
     wisp['artwork'] = ARTWORK
@@ -76,8 +83,8 @@ def kits():
 SPEC = dict(generator=GENERATOR, key=KEY, files=list(FILES), data=dict(wisp=['wisp_secret']), fields=dict(wisp=['artwork']))
 
 
-def sealed(spec=SPEC, files=FILES):
-    site, combined = kits()
+def sealed(spec=SPEC, files=FILES, alias=False):
+    site, combined = kits(alias)
     return site, combined, site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
                                             generated=(spec, KEY, dict(files)))
 
@@ -181,6 +188,28 @@ class SealTests(unittest.TestCase):
             sealed(dict(SPEC, fields=dict(glint=['artwork'])))
         with self.assertRaisesRegex(ValueError, 'Invalid unlock folder path'):
             sealed(files={'../x': b'1'})
+        with self.assertRaisesRegex(ValueError, 'Invalid unlock folder path'):
+            sealed(files={'content/table.bin\n': b'1'})
+
+    def test_overlapping_symbols_are_refused_and_parts_read_as_sealed(self):
+        # An alias of part of a generated symbol could never be filled (its place no longer holds zeros).
+        with self.assertRaisesRegex(ValueError, 'wisp_alias overlaps wisp_secret'):
+            sealed(dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_alias'])), alias=True)
+        # Without the alias, both symbols are read from the object as it was, not as zeroed so far.
+        _site, _combined, data = sealed(dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_table'])), alias=True)
+        g = site_bundle.unseal(data, UNLOCK)[1]['generated']
+        self.assertEqual({e['symbol']: e['sha256'] for e in g['data']},
+                         dict(wisp_secret=hashlib.sha256(SECRET).hexdigest(), wisp_table=hashlib.sha256(KEPT).hexdigest()))
+
+    def test_seal_refuses_what_the_builder_would(self):
+        with self.assertRaisesRegex(ValueError, 'over 64 MiB'):
+            sealed(files=dict(FILES, **{'content/big.bin': bytes(64 * 1024 * 1024 + 1)}))
+        with self.assertRaisesRegex(ValueError, 'over 256 MiB together'):
+            sealed(files=dict(FILES, **{f'content/big{i}.bin': bytes(60 * 1024 * 1024) for i in range(5)}))
+        site_bundle.field_digest([2 ** 53 - 1, -(2 ** 53 - 1)])
+        for value in (2 ** 53, [-(2 ** 53)], {'a': 1.5}):
+            with self.assertRaisesRegex(ValueError, r'within 2\^53'):
+                site_bundle.field_digest(value)
 
     def test_the_folder_files_are_read_case_insensitively_and_the_key_checked(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -222,6 +251,18 @@ class BuilderTests(unittest.TestCase):
         # A generator whose output differs from what was sealed unlocks nothing.
         _site, _combined, wrong = sealed(dict(SPEC, generator=GENERATOR.replace('svg ===', 'svg !==')))
         self.assertIn('did not make what these machines were sealed with (wisp)', unlock_folder(site, wrong, device_folder())['error'])
+        # One that fails says its own error.
+        _site, _combined, failing = sealed(dict(SPEC, generator='export default async () => { throw new Error("no table"); };'))
+        self.assertIn('generator failed: no table', unlock_folder(site, failing, device_folder())['error'])
+
+    def test_the_key_is_looked_for_two_levels_down_in_one_place(self):
+        site, _combined, data = sealed()
+        self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A/B')))
+        self.assertIn('is not in this folder', unlock_folder(site, data, device_folder('Top/A/B/C'))['error'])
+        # A second copy at another depth is refused too, not passed over.
+        self.assertIn('more than once', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/A/B'))['error'])
+        # A copy too deep to count does not get in the way.
+        self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/X/Y/Z')))
 
 
 if __name__ == '__main__':

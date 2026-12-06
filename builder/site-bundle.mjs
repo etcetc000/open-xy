@@ -425,9 +425,12 @@ export const generatedDigests = payload => payload.generated === undefined ? [] 
   [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
-// webkitRelativePath), or a dropped directory (a FileSystemDirectoryEntry). Paths match case-insensitively. The
-// folder may hold the copied tree itself or one or two levels above it: the base is where `key` is, which must be
-// one place. Only the files asked for are read; a dropped directory is listed only along the way to them.
+// webkitRelativePath, whose first part is the chosen folder), or a dropped directory (a FileSystemDirectoryEntry).
+// Paths match case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen
+// folder itself or one at most two levels below it, and exactly one such directory (FOLDER_DEPTH). Only the files
+// asked for are read; a dropped directory is listed only along the way to them.
+const FOLDER_DEPTH = 2;
+const keyAgain = key => `This folder holds ${key} more than once: choose the folder that holds one copy.`;
 export function folderFromFiles(files) {
   const entries = [...files].map(file => ({path: (file.webkitRelativePath || file.name).replace(/\\/g, '/'), file}));
   const lower = new Map();
@@ -439,10 +442,12 @@ export function folderFromFiles(files) {
   return {
     async find(key) {
       const k = key.toLowerCase();
-      const bases = [...lower.keys()].filter(p => p === k || p.endsWith('/' + k)).map(p => p.slice(0, p.length - k.length));
+      // The prefix before `key`, less the chosen folder's own name, has at most FOLDER_DEPTH parts.
+      const depth = prefix => Math.max(0, prefix.split('/').filter(Boolean).length - 1);
+      const bases = [...lower.keys()].filter(p => p === k || p.endsWith('/' + k)).map(p => p.slice(0, p.length - k.length))
+        .filter(prefix => depth(prefix) <= FOLDER_DEPTH);
       check(bases.length > 0, `${key} is not in this folder.`);
-      check(bases.length === 1 && lower.get(bases[0] + k).length === 1,
-        `This folder holds ${key} more than once: choose the folder that holds one copy.`);
+      check(bases.length === 1 && lower.get(bases[0] + k).length === 1, keyAgain(key));
       base = bases[0];
     },
     async file(path) {
@@ -483,17 +488,18 @@ export function folderFromEntry(root) {
   return {
     async find(key) {
       let level = [root];
-      for (let depth = 0; depth < 3 && level.length; depth++) {
-        const hits = [];
+      const hits = [];
+      for (let depth = 0; depth <= FOLDER_DEPTH && level.length; depth++) {
         for (const directory of level) if (await resolve(directory, key)) hits.push(directory);
-        check(hits.length < 2, `This folder holds ${key} more than once: choose the folder that holds one copy.`);
-        if (hits.length) { base = hits[0]; return; }
+        check(hits.length < 2, keyAgain(key));
+        if (depth === FOLDER_DEPTH) break;
         const next = [];
         for (const directory of level) next.push(...(await list(directory)).filter(e => e.isDirectory));
-        check(next.length <= 256, `${key} is not in this folder.`);
+        check(next.length <= 256, hits.length ? keyAgain(key) : `${key} is not in this folder.`);
         level = next;
       }
-      throw new Error(`${key} is not in this folder.`);
+      check(hits.length === 1, `${key} is not in this folder.`);
+      base = hits[0];
     },
     async file(path) {
       const entry = await resolve(base, path);
@@ -518,18 +524,54 @@ export async function readFolder(folder, paths) {
   return out;
 }
 
-// The generator, run as a module in this page: a blob: URL where the page's policy allows one (the site), else a
-// data: URL (the single-file builder).
-export async function loadGenerator(source) {
-  let last = null;
-  for (const make of [s => URL.createObjectURL(new Blob([s], {type: 'text/javascript'})),
-    s => 'data:text/javascript;base64,' + encode64(utf8.encode(s))]) {
+// The generator runs in a module Worker, from a blob: URL where the page's policy allows one (the site), else a
+// data: URL (the single-file builder): which one is probed once with an empty module, so a generator that fails says
+// its own error. It must answer within GENERATOR_SECONDS, or the worker is stopped and nothing is unlocked. Where
+// there are no workers (Node), it runs in this thread under the same deadline.
+const GENERATOR_SECONDS = 120;
+let moduleScheme = null;
+const moduleUrl = (source, kind) => kind === 'blob' ? URL.createObjectURL(new Blob([source], {type: 'text/javascript'}))
+  : 'data:text/javascript;base64,' + encode64(utf8.encode(source));
+async function schemeHere() {
+  if (moduleScheme) return moduleScheme;
+  for (const kind of ['blob', 'data']) {
     let url = null;
-    try { url = make(source); return await import(/* @vite-ignore */ url); }
-    catch (error) { last = error; }
-    finally { if (url?.startsWith('blob:')) URL.revokeObjectURL(url); }
+    try { url = moduleUrl('const ok = 1;', kind); await import(/* @vite-ignore */ url); return moduleScheme = kind; }
+    catch {}
+    finally { if (kind === 'blob' && url) URL.revokeObjectURL(url); }
   }
-  throw new Error('This browser could not run the bundle’s generator: ' + (last?.message ?? 'unknown error'));
+  throw new Error('This page cannot run the bundle\u2019s generator.');
+}
+
+async function runGenerator(source, input, {timeout = GENERATOR_SECONDS * 1000, worker = globalThis.Worker} = {}) {
+  const kind = await schemeHere();
+  const failed = message => new Error('The bundle\u2019s generator failed: ' + message + '. Nothing was unlocked.');
+  const late = () => new Error(`The bundle\u2019s generator did not finish in ${Math.ceil(timeout / 1000)} s. Nothing was unlocked.`);
+  const url = moduleUrl(source, kind);
+  try {
+    if (typeof worker === 'function') {
+      const host = moduleUrl(`import generate from ${JSON.stringify(url)};\n` +
+        'self.onmessage = async ({data}) => { try { self.postMessage({ok: true, result: await generate(data)}); }\n' +
+        '  catch (error) { self.postMessage({ok: false, message: String(error?.message ?? error)}); } };\n', kind);
+      let w = null, timer = null;
+      try {
+        return await new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(late()), timeout);
+          w = new worker(host, {type: 'module'});
+          w.onmessage = ({data}) => data?.ok ? resolve(data.result) : reject(failed(data?.message ?? 'no answer'));
+          w.onerror = event => { event?.preventDefault?.(); reject(failed(event?.message || 'it could not start')); };
+          w.postMessage(input);
+        });
+      } finally { clearTimeout(timer); w?.terminate(); if (kind === 'blob') URL.revokeObjectURL(host); }
+    }
+    let timer = null;
+    try {
+      const module = await import(/* @vite-ignore */ url);
+      check(typeof module?.default === 'function', 'Unsupported site bundle generator');
+      return await Promise.race([Promise.resolve().then(() => module.default(input)).catch(error => { throw failed(error?.message ?? String(error)); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(late()), timeout); })]);
+    } finally { clearTimeout(timer); }
+  } finally { if (kind === 'blob') URL.revokeObjectURL(url); }
 }
 
 // The payload's generated content, made from the folder's files (path -> bytes, every path the payload names): each
@@ -537,22 +579,23 @@ export async function loadGenerator(source) {
 // its own. SHA-256 -> bytes (data) or JSON text (a field): what fillGenerated takes and this browser keeps.
 // The generator's module has a default function ({files, wanted}) -> {data: {machine: {symbol: Uint8Array}},
 // fields: {machine: {field: value}}}, `wanted` listing {data: [{machine, symbol, size}], fields: [{machine, field}]}.
-export async function makeGenerated(payload, files, load = loadGenerator) {
+// `options`: {timeout (ms), worker (the Worker class)}, for tests.
+export async function makeGenerated(payload, files, options = {}) {
   const g = payload.generated, changed = [];
   for (const [path, value] of Object.entries(g.files)) if (await sha256(files.get(path)) !== value) changed.push(path);
   check(!changed.length, `${changed.join(', ')} in this folder ${changed.length === 1 ? 'is not the file' : 'are not the files'} ` +
     'these machines were made from. Update the device to the version the label names, then copy the folders again.');
-  const module = await load(g.generator);
-  check(typeof module?.default === 'function', 'Unsupported site bundle generator');
   const symbols = new Map();
   for (const e of [...g.data, ...g.previews]) symbols.set(e.machine + '\u0000' + e.symbol, {machine: e.machine, symbol: e.symbol, size: e.size});
   const wanted = {data: [...symbols.values()], fields: g.fields.map(({machine, field}) => ({machine, field}))};
-  const made = await module.default({files: new Map([...files].filter(([path]) => Object.hasOwn(g.files, path))), wanted});
+  const made = await runGenerator(g.generator,
+    {files: new Map([...files].filter(([path]) => Object.hasOwn(g.files, path))), wanted}, options);
   const content = new Map(), wrong = [];
   for (const e of [...g.data, ...g.previews]) {
     const bytes = made?.data?.[e.machine]?.[e.symbol];
     const ok = bytes instanceof Uint8Array && bytes.length === e.size && await sha256(bytes) === e.sha256;
-    if (ok) content.set(e.sha256, bytes); else wrong.push(e.machine);
+    // A copy of just these bytes: a view into a larger buffer would be kept whole.
+    if (ok) content.set(e.sha256, bytes.slice()); else wrong.push(e.machine);
   }
   for (const e of g.fields) {
     const value = made?.fields?.[e.machine]?.[e.field];
@@ -657,7 +700,11 @@ export function generatedStore(indexedDB = globalThis.indexedDB) {
       if (!indexedDB) return false;
       try {
         const now = Date.now();
-        await run('readwrite', store => { for (const [d, value] of content) store.put({value, size: sizeOf(value), time: now}, d); });
+        // Each part copied on its own: a view into a larger buffer would be stored, and counted, whole.
+        await run('readwrite', store => {
+          for (const [d, value] of content)
+            store.put({value: value instanceof Uint8Array ? value.slice() : value, size: sizeOf(value), time: now}, d);
+        });
         await run('readwrite', async store => {
           const rows = [];
           await new Promise((resolve, reject) => {

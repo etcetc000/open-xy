@@ -96,7 +96,7 @@ FOLDER_FILES = 256
 
 
 def folder_path(value):
-    require(isinstance(value, str) and len(value) <= 160 and FOLDER_PATH.match(value) is not None,
+    require(isinstance(value, str) and len(value) <= 160 and FOLDER_PATH.fullmatch(value) is not None,
             f'Invalid unlock folder path: {value!r}')
     return value
 
@@ -693,6 +693,11 @@ def carve(site, combined):
 # so the builder links only what was sealed, byte for byte, or refuses.
 GENERATED_FIELDS = ('artwork', 'presets')
 GENERATOR_BYTES = 4 * 1024 * 1024
+# What the builder reads from an unlock folder (builder/site-bundle.mjs readFolder): each file and all together.
+FOLDER_FILE_BYTES = 64 * 1024 * 1024
+FOLDER_BYTES = 256 * 1024 * 1024
+# The integers a generated field may hold: those the browser reads exactly (Number.isSafeInteger).
+SAFE_INTEGER = 2 ** 53 - 1
 # The smallest symbol whose bytes are also looked for in a preview Wasm.
 PREVIEW_MINIMUM = 8
 
@@ -700,8 +705,8 @@ PREVIEW_MINIMUM = 8
 def field_digest(value):
     """SHA-256 of a generated machine field as canonical JSON (builder/site-bundle.mjs fieldDigest)."""
     def walk(v):
-        require(v is None or isinstance(v, (str, bool, dict, list)) or type(v) is int,
-                'A generated field holds only strings, integers, booleans, null, lists and objects')
+        require(v is None or isinstance(v, (str, bool, dict, list)) or type(v) is int and abs(v) <= SAFE_INTEGER,
+                'A generated field holds only strings, integers (within 2^53 - 1), booleans, null, lists and objects')
         for x in (v.values() if isinstance(v, dict) else v if isinstance(v, list) else ()):
             walk(x)
     walk(value)
@@ -773,6 +778,8 @@ def leave_out(payload, spec, files):
             f'A generator reads 1 to {FOLDER_FILES} files, each once')
     for path in paths:
         folder_path(path)
+        require(len(files[path]) <= FOLDER_FILE_BYTES, f'{path} is over 64 MiB, more than the builder reads')
+    require(sum(len(b) for b in files.values()) <= FOLDER_BYTES, 'The files a generator reads are over 256 MiB together')
     payload = copy.deepcopy(payload)
     generated = dict(generator=spec['generator'], files={p: hashlib.sha256(files[p]).hexdigest() for p in sorted(paths)},
                      data=[], previews=[], fields=[])
@@ -782,12 +789,19 @@ def leave_out(payload, spec, files):
             rules = [re.compile(r) for r in data_rules.get(o['owner'], [])]
             if not rules:
                 continue
-            data = bytearray(base64.b64decode(o['bytes']))
-            for name, offset, size, moved in data_symbols(bytes(data)):
+            original = base64.b64decode(o['bytes'])
+            data = bytearray(original)
+            # Parts are read from the object as sealed, and may not overlap (an alias, or a struct and its member):
+            # the builder fills each place only while it still holds zeros.
+            taken = []
+            for name, offset, size, moved in data_symbols(original):
                 if not any(r.fullmatch(name) for r in rules):
                     continue
                 require(not moved, f'{o["name"]}: a relocation writes into {name}, so it cannot be generated')
-                part_bytes = bytes(data[offset:offset + size])
+                clash = next((n for n, a, b in taken if a < offset + size and offset < b), None)
+                require(clash is None, f'{o["name"]}: {name} overlaps {clash}; generate one of them only')
+                taken.append((name, offset, offset + size))
+                part_bytes = original[offset:offset + size]
                 digest = hashlib.sha256(part_bytes).hexdigest()
                 require(found.setdefault((o['owner'], name), part_bytes) == part_bytes,
                         f'{name} differs between {o["owner"]} objects')
@@ -800,16 +814,23 @@ def leave_out(payload, spec, files):
     for m in payload['machines']:
         preview = m.get('preview')
         if isinstance(preview, dict) and isinstance(preview.get('wasm'), str):
-            wasm = bytearray(base64.b64decode(preview['wasm']))
+            original = base64.b64decode(preview['wasm'])
+            wasm = bytearray(original)
+            taken = []
             for (machine, name), part_bytes in sorted(found.items()):
                 if machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
                     continue
-                at = wasm.find(part_bytes)
+                at = original.find(part_bytes)
                 while at >= 0:
+                    end = at + len(part_bytes)
+                    clash = next((n for n, a, b in taken if a < end and at < b), None)
+                    require(clash is None, f"{m['id']}'s preview: the bytes of {name} overlap those of {clash}; "
+                                           'generate one of them only')
+                    taken.append((name, at, end))
                     generated['previews'].append(dict(machine=machine, symbol=name, offset=at, size=len(part_bytes),
                                                       sha256=hashlib.sha256(part_bytes).hexdigest()))
-                    wasm[at:at + len(part_bytes)] = bytes(len(part_bytes))
-                    at = wasm.find(part_bytes, at + len(part_bytes))
+                    wasm[at:end] = bytes(len(part_bytes))
+                    at = original.find(part_bytes, end)
             preview['wasm'] = base64.b64encode(bytes(wasm)).decode('ascii')
         for field in field_rules.get(m['id'], []):
             require(field in m, f'{m["id"]} has no {field} to generate')

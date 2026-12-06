@@ -1607,7 +1607,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function forgetBundle(bundle) {
     // The key goes at once, so a reload never reopens the bundle, whatever is still queued; so does what was made.
     Bundles.forgetBundleKey(bundleStorage(), bundle);
-    if (bundle.generated) keptContent().remove(bundle.generated);
+    if (bundle.generated) {
+      // Parts another bundle this browser still unlocks also uses stay.
+      const shared = new Set(siteBundles.filter(b => b !== bundle && b.generated && Bundles.keptBundleKey(bundleStorage(), b))
+        .flatMap(b => b.generated));
+      keptContent().remove(bundle.generated.filter(d => !shared.has(d)));
+    }
     return queueBundles(async () => {
       const epoch = bundleEpoch;
       try {

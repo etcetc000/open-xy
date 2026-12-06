@@ -250,14 +250,16 @@ python -m tooling.site_bundle seal ... --unlock <folder>/upgrade/license.bin --g
 
 `seal` reads the files at `key` and in `files` from the folder (names matched
 without regard to case), refuses a key file that is not the unlock file, and
-pins each file's SHA-256 in the payload with the generator's source, each
+refuses what the builder would refuse (a file over 64 MiB, over 256 MiB
+together, two left-out symbols whose bytes overlap, a field integer beyond
+2^53 - 1), and pins each file's SHA-256 in the payload with the generator's source, each
 left-out part's place (object, symbol, file offset and size, or preview offset)
 and each part's SHA-256 (of the bytes, or of the field as canonical JSON).
 The listing names only the key file's path (`unlock.folder`), so the builder
 knows what to look for before it can decrypt.
 
 **The generator** is one self-contained ES module (no imports, at most 4 MiB)
-whose default export the builder calls in the page:
+whose default export the builder calls in a module worker:
 
 ```js
 export default async function generate({files, wanted}) {
@@ -267,16 +269,20 @@ export default async function generate({files, wanted}) {
 }
 ```
 
-It runs from a `blob:` URL (the site) or a `data:` URL (the single-file
-builder). It is pinned by the bundle: the site lists the bundle file by its
+It runs in a module worker from a `blob:` URL (the site) or a `data:` URL (the
+single-file builder), so the page stays responsive; one that has not answered
+in 120 seconds is stopped, and nothing is unlocked. Its input and result pass
+by structured clone. It is pinned by the bundle: the site lists the bundle file by its
 SHA-256, and the cipher's tag covers the payload. A field's value holds only
-strings, integers, booleans, null, lists and objects.
+strings, integers (within 2^53 - 1), booleans, null, lists and objects.
 
 **At unlock** the builder:
 
-1. finds the listed key path in the chosen folder: the folder itself, or one
-   or two levels below it (so a parent of the copied tree works), in exactly
-   one place, names matched without regard to case. A folder dropped on the
+1. finds the listed key path in the chosen folder: in the folder itself or a
+   folder one or two levels below it (so a parent of the copied tree works),
+   names matched without regard to case. Exactly one of these may hold it; a
+   copy deeper down is not looked for. A dropped folder and one chosen with
+   the file dialog follow this same rule. A folder dropped on the
    page is listed only on the way to the files it needs; a folder chosen with
    the file dialog gives the page every file name in it, but only the files the
    payload names are read;
@@ -292,7 +298,8 @@ The made parts, never the folder's files, are kept in this browser's
 IndexedDB by SHA-256 (at most 4096 parts and 64 MiB, the oldest dropped
 first), so a kept unlock opens the bundle on the next visit without the folder.
 If they are gone, the bundle stays locked and the builder asks for the folder
-again. **Forget unlock** removes them with the key. Dropping only the unlock
+again. **Forget unlock** removes them with the key, except parts another
+bundle this browser still unlocks also uses. Dropping only the unlock
 file opens such a bundle only while the made parts are kept.
 
 ### Site features

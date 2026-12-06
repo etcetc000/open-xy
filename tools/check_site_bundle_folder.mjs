@@ -35,14 +35,16 @@ function diskFolder(top) {
   let base = null;
   return {
     async find(key) {
+      // The builder's rule: the folder itself or one at most two levels below holds the key, and only one does.
       let level = [top];
-      for (let depth = 0; depth < 3 && level.length; depth++) {
-        const hits = level.filter(dir => resolve(dir, key));
-        if (hits.length > 1) throw new Error(`This folder holds ${key} more than once.`);
-        if (hits.length) { base = hits[0]; return; }
-        level = level.flatMap(dir => readdirSync(dir).map(n => join(dir, n)).filter(p => statSync(p).isDirectory()));
+      const hits = [];
+      for (let depth = 0; depth <= 2 && level.length; depth++) {
+        hits.push(...level.filter(dir => resolve(dir, key)));
+        if (depth < 2) level = level.flatMap(dir => readdirSync(dir).map(n => join(dir, n)).filter(p => statSync(p).isDirectory()));
       }
-      throw new Error(`${key} is not in this folder.`);
+      if (hits.length > 1) throw new Error(`This folder holds ${key} more than once.`);
+      if (!hits.length) throw new Error(`${key} is not in this folder.`);
+      base = hits[0];
     },
     async file(path) {
       const at = resolve(base, path);
