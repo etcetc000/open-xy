@@ -105,16 +105,19 @@ export function readObject(bytes) {
   return {sections, symbols, relocations};
 }
 
-// The selections the release checks link, as BigInt bit masks over kit.machines (a
-// kit holds more machines than a 32-bit mask): every combination of Open-XY's own
-// machines, each other machine with all of those, and the machines the native package
-// links (kit.linked; all of them when they fit).
+// The selections the release checks link, as BigInt bit masks over kit.machines (a kit holds more machines than a
+// 32-bit mask): the machines the native package links (kit.linked; all of them when they fit) and each machine
+// alone. With `every` (OPXY_ALL_SELECTIONS=1, for builder and linker changes), also every combination of Open-XY's
+// own machines and each other machine with all of those: that sweep doubles with each official machine.
 export const selectionBit = i => 1n << BigInt(i);
-export function checkedSelections(machines, linked = machines.map(m => m.id)) {
-  const core = machines.reduce((mask, m, i) => m.origin === 'official' ? mask | selectionBit(i) : mask, 0n);
+export function checkedSelections(machines, linked = machines.map(m => m.id), every = false) {
   const masks = new Set([machines.reduce((mask, m, i) => linked.includes(m.id) ? mask | selectionBit(i) : mask, 0n)]);
-  for (let mask = core; mask; mask = (mask - 1n) & core) masks.add(mask);
-  machines.forEach((m, i) => { if (!(core & selectionBit(i))) masks.add(core | selectionBit(i)); });
+  machines.forEach((_m, i) => masks.add(selectionBit(i)));
+  if (every) {
+    const core = machines.reduce((mask, m, i) => m.origin === 'official' ? mask | selectionBit(i) : mask, 0n);
+    for (let mask = core; mask; mask = (mask - 1n) & core) masks.add(mask);
+    machines.forEach((m, i) => { if (!(core & selectionBit(i))) masks.add(core | selectionBit(i)); });
+  }
   return [...masks].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 

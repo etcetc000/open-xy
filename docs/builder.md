@@ -492,7 +492,11 @@ The export checks that:
 - selecting the machines the native package links, with every extension, reproduces
   its `os.ldr` byte for byte: every machine, or Open-XY's own when the collection
   doesn't fit at once ([memory](api.md#memory-and-limits));
-- checked machine selections fit with extensions off. The check compares links
+- checked machine selections fit with extensions off. The checked selections
+  are the linked machines and each machine alone; `OPXY_ALL_SELECTIONS=1` adds
+  every combination of Open-XY's own machines and each other machine beside
+  them, for changes to the builder's linker (that sweep doubles with each
+  official machine). The check compares links
   against GNU ld, including symbols and BSS for choices that fit, and capacity
   rejection for choices that exceed the selected memory layout, in both memory
   layouts. The linked machines are linked with every extension choice. Every
