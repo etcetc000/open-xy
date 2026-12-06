@@ -224,8 +224,9 @@ selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables. The memory meter shows each machine's share; see
 [memory and limits](api.md#memory-and-limits). CPU headroom is not measured.
 
-Below the meter, **Use 4 MiB for machines** is an experimental option, off by
-default. It grows the reservation to 4 MiB (4080 KiB for machines) by
+Below the meter, **Use 4 MiB for machines** is an experimental option, on by
+default in a browser with no saved selection; a saved selection keeps its own
+choice. It grows the reservation to 4 MiB (4080 KiB for machines) by
 shortening the application heap from 18 MiB to 16 MiB, using the profile's
 reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
 heap edits write the smaller size, while the tables, hooks and every other edit
