@@ -489,10 +489,19 @@ test('Extensions graphics defaults to original designs without firmware extensio
   await $('build').onclick();
   const defaultFiles = wizardOptions.getFiles();
   assert.deepEqual(JSON.parse(new TextDecoder().decode(defaultFiles['build.json'])).settings, {graphics:'colorful'});
-  // Standard memory unless the experimental 4 MiB option is chosen on the machines page.
+  // The experimental 4 MiB option starts on in a browser with no saved selection.
   const memoryInput = $('expanded-memory'), buildJson = () => JSON.parse(new TextDecoder().decode(wizardOptions.getFiles()['build.json']));
-  assert.equal(memoryInput.checked, false);
+  assert.equal(memoryInput.checked, true);
+  assert.equal(buildJson().reserved_bytes, 4 * 1024 ** 2);
   assert.equal(memoryInput.disabled, false);  // this collection's profile offers it
+  // Turned off, the choice is saved with the selection and kept when the collection loads again.
+  memoryInput.checked = false; memoryInput.onchange();
+  await builder.loadCollection((await fixture()).kit);
+  assert.equal(memoryInput.checked, false);
+  await api.configure(await fixture());  // a fresh browser again: on, then turned off below
+  assert.equal(memoryInput.checked, true);
+  memoryInput.checked = false; memoryInput.onchange();
+  await $('build').onclick();
   assert.equal($('expanded-memory-option').hidden, false);
   assert.equal(patchedKits.at(-1).profile.reserved_bytes, undefined);
   assert.equal(buildJson().reserved_bytes, undefined);

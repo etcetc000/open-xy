@@ -57,8 +57,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
 
   const graphicsConfiguration = createGraphicsConfiguration();
   // Experimental 4 MiB module memory (core.memoryKit), chosen on the machines page.
-  // Off for every collection until chosen; restoring a 4 MiB build or its layout
-  // turns it on. The checkbox is the state; expandedKit is derived once per
+  // On for a browser with no saved selection; a saved selection keeps its own choice,
+  // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.
   let expandedKit = null;
   const memoryInput = $('expanded-memory');
@@ -1714,7 +1714,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
         // The memory choice is saved with the selection, so machines that need it come back with it.
         if (saved.expandedMemory === true) setExpandedMemory(true);
-      } else selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
+      } else {
+        selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
+        setExpandedMemory(true);
+      }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     // The default extensions start with every setting at its highest (for the CPU extension: each speed-up on).
     for (const extension of (kit.extensions ?? []).filter(e => DEFAULT_EXTENSIONS.includes(e.id)))
