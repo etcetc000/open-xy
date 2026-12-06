@@ -192,6 +192,7 @@ def fake_driver(folder):
         program.chmod(0o755)
     for name in ('as.exe', 'ld.exe', 'libgcc.a'):
         (folder / name).write_bytes(b'first')
+        (folder / name).chmod(0o755)  # a bare tool name is found as PATH finds a program: an executable
     return folder
 
 
