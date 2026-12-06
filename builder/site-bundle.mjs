@@ -185,9 +185,11 @@ export async function readBundle(kit, bytes) {
     'Unsupported site bundle');
   const unlock = document.unlock;
   // Its unlock may carry help: the steps to get the unlock file (tooling.site_bundle.header).
-  check(plainObject(unlock) && Object.keys(unlock).filter(k => k !== 'help').sort().join() === 'kind,label,salt' &&
+  // A bundle with generated content names the unlock file's path in the folder it asks for (unlock.folder).
+  check(plainObject(unlock) && Object.keys(unlock).filter(k => k !== 'help' && k !== 'folder').sort().join() === 'kind,label,salt' &&
     unlock.kind === 'file-sha256' && printable(unlock.label, TEXT_LIMITS.label) && typeof unlock.salt === 'string' &&
-    (unlock.help === undefined || validHelp(unlock.help)), 'Unsupported site bundle');
+    (unlock.help === undefined || validHelp(unlock.help)) && (unlock.folder === undefined || validPath(unlock.folder)),
+    'Unsupported site bundle');
   let salt, iv, sealed;
   try { salt = decode64(unlock.salt); iv = decode64(document.iv); sealed = decode64(document.payload); }
   catch { throw new Error('Unsupported site bundle'); }
@@ -220,7 +222,8 @@ export async function openBundle(bundle, keyBytes) {
   check(plainObject(payload) && Array.isArray(payload.machines) && Array.isArray(payload.objects) &&
     typeof payload.notices === 'string' &&
     Object.keys(payload).every(k => ['machines', 'objects', 'notices', 'layoutObjects', 'l2', 'shared', 'definitions',
-      'serviceFallbacks'].includes(k)) &&
+      'serviceFallbacks', 'generated'].includes(k)) &&
+    (payload.generated === undefined || bundle.listing.unlock.folder !== undefined && validGenerated(payload)) &&
     payload.machines.length === bundle.listing.machines.length &&
     payload.machines.every((m, i) => plainObject(m) && ['id', 'name', 'kind', 'description', 'title']
       .every(k => m[k] === bundle.listing.machines[i][k])), 'Unsupported site bundle');
@@ -231,6 +234,7 @@ export async function openBundle(bundle, keyBytes) {
 // tooling.site_bundle.splice adds them: their objects before the SDK's, their 4 MiB layout units, on-chip loader
 // plans and verdicts, and notices. Nothing of the site's is replaced; openKit then checks the whole as any kit.
 export function spliceBundle(kit, payload) {
+  check(payload.generated === undefined, 'This bundle’s generated content has not been made: unlock it with its folder.');
   const ids = new Set(payload.machines.map(m => m.id));
   check(payload.machines.every(m => !kit.machines.some(x => x.id === m.id || x.prefix === m.prefix)),
     'A bundle machine is already one of this site\'s machines.');
@@ -345,6 +349,43 @@ export function forgetBundleKey(storage, bundle) {
   storeKeys(storage, keys);
 }
 
+// The generated parts (SHA-256) each kept unlock uses, by bundle (its SHA-256, as the site lists it), beside the keys:
+// written before the parts are kept, so a part is removed only when no list refers to it. A list whose key is gone
+// is dropped once it is older than PART_GRACE (an unlock under way in another tab writes its list before its key).
+const PART_STORE = 'opxy-site-bundle-parts';
+const PART_GRACE = 10 * 60 * 1000;
+function keptParts(storage) {
+  try {
+    const value = JSON.parse(storage?.getItem(PART_STORE) ?? '{}');
+    return plainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, e]) => plainObject(e) &&
+      typeof e.salt === 'string' && Number.isFinite(e.time) && Array.isArray(e.parts) && e.parts.every(digest))) : {};
+  } catch { return {}; }
+}
+function storeParts(storage, parts) {
+  try { storage?.setItem(PART_STORE, JSON.stringify(parts)); return Boolean(storage); } catch { return false; }
+}
+// Record the parts this bundle's unlock uses; whether this browser could (if not, its unlock must not be kept).
+export function rememberBundleParts(storage, bundle, digests, now = Date.now()) {
+  const parts = keptParts(storage);
+  parts[bundle.id] = {salt: bundle.listing.unlock.salt, parts: [...digests], time: now};
+  return storeParts(storage, parts);
+}
+// Drop this bundle's list: the parts it used that no other list names, to be removed.
+export function forgetBundleParts(storage, bundle) {
+  const parts = keptParts(storage), mine = parts[bundle.id]?.parts ?? [];
+  delete parts[bundle.id];
+  storeParts(storage, parts);
+  const others = new Set(Object.values(parts).flatMap(e => e.parts));
+  return mine.filter(d => !others.has(d));
+}
+// Drop the lists whose key is gone (past the grace time): every part a remaining list names, to be kept.
+export function prunedBundleParts(storage, now = Date.now()) {
+  const keys = keptKeys(storage), parts = keptParts(storage);
+  for (const [id, e] of Object.entries(parts)) if (!own(keys, e.salt) && now - e.time > PART_GRACE) delete parts[id];
+  storeParts(storage, parts);
+  return new Set(Object.values(parts).flatMap(e => e.parts));
+}
+
 // The short tag a bundle's machines show on their cards (tooling.site_bundle.bundle_tag): the tag the site lists it
 // with (kit.bundles), else its listing's, else its listing's title.
 export function bundleTag(bundle) {
@@ -373,4 +414,378 @@ export async function fetchBundles(kit, fetchFile = url => fetch(url, {cache: 'n
     } catch (error) { out.push({id: entry?.sha256 ?? '', url: entry?.url, error: error.message}); }
   }
   return out;
+}
+
+// ---- Generated content (tooling.site_bundle.leave_out, docs/catalog.md#generated-content): parts of a bundle's
+// machines its payload leaves out (data symbols of their objects, zeroed, also where the same bytes sit in a preview
+// Wasm; whole artwork or presets fields), which a generator the payload carries makes again here from files in a
+// folder the person chooses. Each part keeps its SHA-256 and each object its own: the builder fills only what was
+// sealed, byte for byte, or refuses. The bundle file's SHA-256 (kit.bundles) and the cipher's tag pin the generator.
+
+// A path in an unlock folder (tooling.site_bundle.FOLDER_PATH).
+const FOLDER_PATH = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9 ._-]+(?:\/[A-Za-z0-9 ._-]+)*$/;
+const validPath = p => typeof p === 'string' && p.length <= 160 && FOLDER_PATH.test(p);
+const FOLDER_FILES = 256, FOLDER_BYTES = 256 * 1024 * 1024, GENERATOR_LIMIT = 4 * 1024 * 1024;
+const GENERATED_FIELDS = ['artwork', 'presets'];
+const count = v => Number.isSafeInteger(v) && v >= 0;
+const keysAre = (v, keys) => plainObject(v) && Object.keys(v).sort().join() === keys;
+
+function validGenerated(payload) {
+  const g = payload.generated, ids = new Set(payload.machines.map(m => m.id));
+  return keysAre(g, 'data,fields,files,generator,previews') && typeof g.generator === 'string' &&
+    g.generator.length > 0 && g.generator.length <= GENERATOR_LIMIT &&
+    plainObject(g.files) && Object.keys(g.files).length > 0 && Object.keys(g.files).length <= FOLDER_FILES &&
+    Object.entries(g.files).every(([path, d]) => validPath(path) && digest(d)) &&
+    new Set(Object.keys(g.files).map(p => p.toLowerCase())).size === Object.keys(g.files).length &&
+    Array.isArray(g.data) && g.data.every(e => keysAre(e, 'list,machine,object,offset,sha256,size,symbol') &&
+      ['objects', 'layoutObjects'].includes(e.list) && ids.has(e.machine) && typeof e.object === 'string' &&
+      typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
+    Array.isArray(g.previews) && g.previews.every(e => keysAre(e, 'machine,offset,sha256,size,symbol') &&
+      ids.has(e.machine) && typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
+    Array.isArray(g.fields) && g.fields.every(e => keysAre(e, 'field,machine,sha256') && ids.has(e.machine) &&
+      GENERATED_FIELDS.includes(e.field) && digest(e.sha256));
+}
+
+// Canonical JSON of a generated field (tooling.site_bundle.field_digest): sorted keys, no spaces; strings, integers,
+// booleans, null, lists and objects only.
+function canonicalValue(value) {
+  if (value === null || typeof value === 'boolean' || typeof value === 'string' || Number.isSafeInteger(value))
+    return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalValue).join(',') + ']';
+  check(plainObject(value), 'A generated field holds only strings, integers, booleans, null, lists and objects');
+  return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonicalValue(value[k])).join(',') + '}';
+}
+export const fieldDigest = value => sha256(utf8.encode(canonicalValue(value)));
+
+// Every SHA-256 a payload's generated content needs: what a kept unlock looks up in this browser's store.
+export const generatedDigests = payload => payload.generated === undefined ? [] :
+  [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
+
+// A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
+// webkitRelativePath, whose first part is the chosen folder), or a dropped directory (a FileSystemDirectoryEntry);
+// tools/check_site_bundle_folder.mjs gives a folder on disk the same way (folderFromTree). Paths match
+// case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen folder itself,
+// else one of its folders, else one of theirs (FOLDER_DEPTH), the first level holding it, which must hold it once. At
+// most FOLDER_SEARCH folders are looked in at a level, and a directory listing holds at most FOLDER_LISTING entries. Only the files asked for are read; a dropped
+// directory is listed only along the way to them.
+const FOLDER_DEPTH = 2, FOLDER_SEARCH = 4096, FOLDER_LISTING = 100000;
+const keyAgain = key => `This folder holds ${key} more than once: choose the folder that holds one copy.`;
+
+// A folder from a tree: `list(directory)` gives its entries as [{name, directory (boolean), entry}] and `open(entry)`
+// a file's {size, arrayBuffer()}; `root` is the chosen folder's directory.
+export function folderFromTree({root, list, open}) {
+  const listings = new Map();
+  const listed = directory => {
+    if (!listings.has(directory)) listings.set(directory, Promise.resolve(list(directory)).then(entries => {
+      check(entries.length <= FOLDER_LISTING, 'This folder holds a folder with too many files in it.');
+      return entries;
+    }));
+    return listings.get(directory);
+  };
+  // The entry at `path` below `directory`, or null.
+  const resolve = async (directory, path) => {
+    let at = {directory: true, entry: directory};
+    for (const part of path.toLowerCase().split('/')) {
+      if (!at.directory) return null;
+      const found = (await listed(at.entry)).filter(e => e.name.toLowerCase() === part);
+      check(found.length < 2, `This folder holds ${path} twice, in names that differ only in case.`);
+      if (!found.length) return null;
+      at = found[0];
+    }
+    return at.directory ? null : at.entry;
+  };
+  let base = null;
+  return {
+    async find(key) {
+      // The shallowest level that holds it wins, and must hold it once; deeper levels are not looked at.
+      let level = [root];
+      for (let depth = 0; ; depth++) {
+        const hits = [];
+        for (const directory of level) if (await resolve(directory, key)) hits.push(directory);
+        check(hits.length < 2, keyAgain(key));
+        if (hits.length) { base = hits[0]; return; }
+        const next = [];
+        if (depth < FOLDER_DEPTH) for (const directory of level) for (const e of await listed(directory)) {
+          if (!e.directory) continue;
+          next.push(e.entry);
+          check(next.length <= FOLDER_SEARCH, `${key} is not in this folder, and it holds too many folders to look ` +
+            'further: choose the folder that holds it, or the one just above.');
+        }
+        check(next.length, `${key} is not in this folder.`);
+        level = next;
+      }
+    },
+    async file(path) {
+      const entry = await resolve(base, path);
+      return entry === null ? null : open(entry);
+    },
+  };
+}
+
+export function folderFromFiles(files) {
+  const entries = [...files].map(file => ({parts: (file.webkitRelativePath || file.name).replace(/\\/g, '/').split('/'), file}));
+  // The chosen folder is the first part every path shares; bare names (no folder) are its files.
+  const top = entries.length && entries.every(e => e.parts.length > 1 && e.parts[0] === entries[0].parts[0]) ? 1 : 0;
+  const directories = new Map([['', new Map()]]);
+  for (const {parts, file} of entries) {
+    let at = '';
+    for (const [i, name] of parts.slice(top).entries()) {
+      // Folders are one whatever the case their files' paths spell them in.
+      const children = directories.get(at), last = i === parts.length - top - 1, path = at + '/' + name.toLowerCase();
+      if (last) { children.set(path + '\u0000' + children.size, {name, directory: false, entry: file}); break; }
+      if (!directories.has(path)) { directories.set(path, new Map()); children.set(path, {name, directory: true, entry: path}); }
+      at = path;
+    }
+  }
+  return folderFromTree({root: '', list: path => [...directories.get(path).values()], open: file => file});
+}
+
+export function folderFromEntry(root) {
+  return folderFromTree({root, async list(directory) {
+    const reader = directory.createReader(), out = [];
+    for (;;) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) return out.map(e => ({name: e.name, directory: e.isDirectory, entry: e}));
+      out.push(...batch);
+      check(out.length <= FOLDER_LISTING, 'This folder holds a folder with too many files in it.');
+    }
+  }, open: entry => new Promise((resolve, reject) => entry.file(resolve, reject))});
+}
+
+// These paths of a folder whose base was found (folder.find, with the listing's unlock path), read: path -> bytes.
+// Missing files are named together.
+export async function readFolder(folder, paths) {
+  const out = new Map(), missing = [];
+  let total = 0;
+  for (const path of paths) {
+    const file = await folder.file(path);
+    if (!file) { missing.push(path); continue; }
+    total += file.size;
+    check(file.size <= UNLOCK_LIMIT && total <= FOLDER_BYTES, 'These files are too large: ' + path);
+    out.set(path, new Uint8Array(await file.arrayBuffer()));
+  }
+  check(!missing.length, `This folder lacks ${missing.join(', ')}. Copy ${missing.length === 1 ? 'it' : 'them'} from the device again.`);
+  return out;
+}
+
+// The generator runs in a module Worker, from a blob: URL where the page's policy allows one (the site), else a
+// data: URL (the single-file builder): which one is probed once with an empty module, so a generator that fails says
+// its own error. It must answer within GENERATOR_SECONDS, or the worker is stopped and nothing is unlocked. Where
+// there are no workers (Node), it runs in this thread under the same deadline.
+const GENERATOR_SECONDS = 120;
+let moduleScheme = null;
+const moduleUrl = (source, kind) => kind === 'blob' ? URL.createObjectURL(new Blob([source], {type: 'text/javascript'}))
+  : 'data:text/javascript;base64,' + encode64(utf8.encode(source));
+async function schemeHere() {
+  if (moduleScheme) return moduleScheme;
+  for (const kind of ['blob', 'data']) {
+    let url = null;
+    try { url = moduleUrl('const ok = 1;', kind); await import(/* @vite-ignore */ url); return moduleScheme = kind; }
+    catch {}
+    finally { if (kind === 'blob' && url) URL.revokeObjectURL(url); }
+  }
+  throw new Error('This page cannot run the bundle\u2019s generator.');
+}
+
+async function runGenerator(source, input, {timeout = GENERATOR_SECONDS * 1000, worker = globalThis.Worker} = {}) {
+  const kind = await schemeHere();
+  const failed = message => new Error('The bundle\u2019s generator failed: ' + message + '. Nothing was unlocked.');
+  const late = () => new Error(`The bundle\u2019s generator did not finish in ${Math.ceil(timeout / 1000)} s. Nothing was unlocked.`);
+  const url = moduleUrl(source, kind);
+  try {
+    if (typeof worker === 'function') {
+      const host = moduleUrl(`import generate from ${JSON.stringify(url)};\n` +
+        'self.onmessage = async ({data}) => { try { self.postMessage({ok: true, result: await generate(data)}); }\n' +
+        '  catch (error) { self.postMessage({ok: false, message: String(error?.message ?? error)}); } };\n', kind);
+      let w = null, timer = null;
+      try {
+        return await new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(late()), timeout);
+          w = new worker(host, {type: 'module'});
+          w.onmessage = ({data}) => data?.ok ? resolve(data.result) : reject(failed(data?.message ?? 'no answer'));
+          w.onerror = event => { event?.preventDefault?.(); reject(failed(event?.message || 'it could not start')); };
+          w.onmessageerror = () => reject(failed('its result could not be read'));
+          w.postMessage(input);
+        });
+      } finally { clearTimeout(timer); w?.terminate(); if (kind === 'blob') URL.revokeObjectURL(host); }
+    }
+    let timer = null;
+    try {
+      const module = await import(/* @vite-ignore */ url);
+      check(typeof module?.default === 'function', 'Unsupported site bundle generator');
+      return await Promise.race([Promise.resolve().then(() => module.default(input)).catch(error => { throw failed(error?.message ?? String(error)); }),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(late()), timeout); })]);
+    } finally { clearTimeout(timer); }
+  } finally { if (kind === 'blob') URL.revokeObjectURL(url); }
+}
+
+// The payload's generated content, made from the folder's files (path -> bytes, every path the payload names): each
+// file checked against the SHA-256 the payload pins, then the generator run and each part it makes checked against
+// its own. SHA-256 -> bytes (data) or JSON text (a field): what fillGenerated takes and this browser keeps.
+// The generator's module has a default function ({files, wanted}) -> {data: {machine: {symbol: Uint8Array}},
+// fields: {machine: {field: value}}}, `wanted` listing {data: [{machine, symbol, size}], fields: [{machine, field}]}.
+// `options`: {timeout (ms), worker (the Worker class)}, for tests.
+export async function makeGenerated(payload, files, options = {}) {
+  const g = payload.generated, changed = [];
+  for (const [path, value] of Object.entries(g.files)) if (await sha256(files.get(path)) !== value) changed.push(path);
+  check(!changed.length, `${changed.join(', ')} in this folder ${changed.length === 1 ? 'is not the file' : 'are not the files'} ` +
+    'these machines were made from. Update the device to the version the label names, then copy the folders again.');
+  const symbols = new Map();
+  for (const e of [...g.data, ...g.previews]) symbols.set(e.machine + '\u0000' + e.symbol, {machine: e.machine, symbol: e.symbol, size: e.size});
+  const wanted = {data: [...symbols.values()], fields: g.fields.map(({machine, field}) => ({machine, field}))};
+  const made = await runGenerator(g.generator,
+    {files: new Map([...files].filter(([path]) => Object.hasOwn(g.files, path))), wanted}, options);
+  const content = new Map(), wrong = [];
+  for (const e of [...g.data, ...g.previews]) {
+    const bytes = made?.data?.[e.machine]?.[e.symbol];
+    const ok = bytes instanceof Uint8Array && bytes.length === e.size && await sha256(bytes) === e.sha256;
+    // A copy of just these bytes: a view into a larger buffer would be kept whole.
+    if (ok) content.set(e.sha256, bytes.slice()); else wrong.push(e.machine);
+  }
+  for (const e of g.fields) {
+    const value = made?.fields?.[e.machine]?.[e.field];
+    let ok = false;
+    try { ok = value !== undefined && await fieldDigest(value) === e.sha256; } catch {}
+    // Kept as the generator wrote it (key order and all); its canonical form is what the SHA-256 covers.
+    if (ok) content.set(e.sha256, JSON.stringify(value)); else wrong.push(e.machine);
+  }
+  check(!wrong.length, 'This folder’s files did not make what these machines were sealed with (' +
+    [...new Set(wrong)].join(', ') + '). Nothing was unlocked.');
+  return content;
+}
+
+// The payload with its generated content put back from `content` (SHA-256 -> bytes or JSON text, as
+// makeGenerated makes it or this browser kept it), every part checked again; without `generated`, ready to splice.
+// A part `content` lacks is refused with `missing` set.
+export async function fillGenerated(payload, content) {
+  const g = payload.generated;
+  if (g === undefined) return payload;
+  const lacking = generatedDigests(payload).filter(d => !content.has(d));
+  if (lacking.length) throw Object.assign(new Error('This browser does not have the content made for these machines.'), {missing: true});
+  const piece = async d => {
+    const v = content.get(d);
+    if (v instanceof Uint8Array) check(await sha256(v) === d, 'Changed generated content');
+    return v;
+  };
+  const out = {...payload, machines: payload.machines.map(m => ({...m}))};
+  delete out.generated;
+  for (const list of ['objects', 'layoutObjects']) {
+    const entries = g.data.filter(e => e.list === list);
+    if (!entries.length) continue;
+    check(Array.isArray(payload[list]), 'Unsupported site bundle');
+    out[list] = await Promise.all(payload[list].map(async o => {
+      const mine = entries.filter(e => e.object === o.name);
+      if (!mine.length) return o;
+      const bytes = decode64(o.bytes);
+      for (const e of mine) {
+        const value = await piece(e.sha256);
+        check(value instanceof Uint8Array && value.length === e.size && e.offset + e.size <= bytes.length &&
+          bytes.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
+        bytes.set(value, e.offset);
+      }
+      return {...o, bytes: encode64(bytes)};
+    }));
+  }
+  for (const m of out.machines) {
+    const mine = g.previews.filter(e => e.machine === m.id);
+    if (!mine.length) continue;
+    check(plainObject(m.preview) && typeof m.preview.wasm === 'string', 'Unsupported site bundle');
+    const wasm = decode64(m.preview.wasm), filled = new Set();
+    for (const e of mine) {
+      // Symbols with the same bytes the compiler merged share one place: it is filled once.
+      const place = `${e.offset}:${e.size}:${e.sha256}`;
+      if (filled.has(place)) continue;
+      filled.add(place);
+      const value = await piece(e.sha256);
+      check(value instanceof Uint8Array && value.length === e.size && e.offset + e.size <= wasm.length &&
+        wasm.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
+      wasm.set(value, e.offset);
+    }
+    m.preview = {...m.preview, wasm: encode64(wasm)};
+  }
+  for (const e of g.fields) {
+    const m = out.machines.find(x => x.id === e.machine), text = await piece(e.sha256);
+    let value;
+    try { value = JSON.parse(text); } catch { value = undefined; }
+    check(typeof text === 'string' && value !== undefined && await fieldDigest(value) === e.sha256 && !Object.hasOwn(m, e.field),
+      'Unsupported site bundle');
+    m[e.field] = value;
+  }
+  return out;
+}
+
+// The generated content this browser keeps for kept unlocks, by SHA-256, in IndexedDB (never the folder's files):
+// at most 4096 parts and 64 MiB, the oldest dropped first. Without IndexedDB nothing is kept.
+const STORE_DB = 'opxy-site-bundle-generated', STORE_PARTS = 4096, STORE_BYTES = 64 * 1024 * 1024;
+export function generatedStore(indexedDB = globalThis.indexedDB) {
+  let opened = null;
+  const db = () => opened ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open(STORE_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('content');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const run = async (mode, work) => {
+    const transaction = (await db()).transaction('content', mode), store = transaction.objectStore('content');
+    const result = work(store);
+    await new Promise((resolve, reject) => { transaction.oncomplete = resolve; transaction.onerror = () => reject(transaction.error); transaction.onabort = () => reject(transaction.error); });
+    return result;
+  };
+  const request = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+  const sizeOf = v => typeof v === 'string' ? v.length * 2 : v.length;
+  return {
+    async get(digests) {
+      const out = new Map();
+      if (!indexedDB) return out;
+      try {
+        await run('readonly', store => Promise.all(digests.map(async d => {
+          const row = await request(store.get(d));
+          if (row) out.set(d, row.value);
+        })));
+      } catch { out.clear(); }
+      return out;
+    },
+    async put(content) {
+      if (!indexedDB) return false;
+      try {
+        const now = Date.now();
+        // Each part copied on its own: a view into a larger buffer would be stored, and counted, whole.
+        await run('readwrite', store => {
+          for (const [d, value] of content)
+            store.put({value: value instanceof Uint8Array ? value.slice() : value, size: sizeOf(value), time: now}, d);
+        });
+        await run('readwrite', async store => {
+          const rows = [];
+          await new Promise((resolve, reject) => {
+            const cursor = store.openCursor();
+            cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); rows.push([c.key, c.value.size, c.value.time]); c.continue(); };
+            cursor.onerror = () => reject(cursor.error);
+          });
+          rows.sort((a, b) => a[2] - b[2]);
+          let total = rows.reduce((n, r) => n + r[1], 0), parts = rows.length;
+          for (const [key, size] of rows) {
+            if (total <= STORE_BYTES && parts <= STORE_PARTS) break;
+            store.delete(key); total -= size; parts--;
+          }
+        });
+        return true;
+      } catch { return false; }
+    },
+    async remove(digests) {
+      if (!indexedDB) return;
+      try { await run('readwrite', store => { for (const d of digests) store.delete(d); }); } catch {}
+    },
+    // Remove every part not in `keep()` (a Set of SHA-256), asked inside the transaction: a list another tab wrote
+    // before its parts were stored is read, and parts stored after it are not touched.
+    async retain(keep) {
+      if (!indexedDB) return;
+      try {
+        await run('readwrite', store => new Promise((resolve, reject) => {
+          const keeping = keep(), cursor = store.openKeyCursor();
+          cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); if (!keeping.has(c.key)) store.delete(c.key); c.continue(); };
+          cursor.onerror = () => reject(cursor.error);
+        }));
+      } catch {}
+    },
+  };
 }

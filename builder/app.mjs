@@ -12,7 +12,7 @@ import * as Bundles from './site-bundle.mjs';
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
-  audition, supportsBrowser = supportsDeviceApis} = {}) {
+  audition, supportsBrowser = supportsDeviceApis, generatedStore = null} = {}) {
   const $ = id => document.getElementById(id);
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
   document.querySelectorAll('[data-device-art]').forEach(el => el.append(visuals.device()));
@@ -875,28 +875,40 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     target.ondragleave = e => { if (!target.contains?.(e.relatedTarget)) target.dataset.drag = 'false'; };
     target.ondrop = e => {
       e.preventDefault(); e.stopPropagation(); target.dataset.drag = 'false';
+      // A bundle with generated content takes a dropped folder (Bundles.folderFromEntry); any bundle takes a file.
+      const entry = bundle.listing.unlock.folder !== undefined ? e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.() : null;
+      if (entry?.isDirectory) return unlockBundle(bundle, {folder: Bundles.folderFromEntry(entry), name: entry.name});
       const dropped = e.dataTransfer?.files?.[0];
       return dropped ? unlockBundle(bundle, dropped) : undefined;
     };
   }
   function unlockZone(bundle, variant, statuses = galleryStatus) {
     const label = bundle.listing.unlock.label, tag = Bundles.bundleTag(bundle);
+    // A bundle with generated content asks for a folder: the chooser picks one, and only the files it needs are read.
+    const asksFolder = bundle.listing.unlock.folder !== undefined;
     const zone = node('label', undefined, 'unlock-zone unlock-' + variant);
     const file = node('input', undefined, 'unlock-file'); file.type = 'file';
+    if (asksFolder) file.webkitdirectory = true;
     file.setAttribute('aria-label', 'Choose ' + label + ' to unlock ' + bundle.listing.title);
-    file.onchange = e => { const chosen = e.target.files[0]; e.target.value = ''; return chosen ? unlockBundle(bundle, chosen) : undefined; };
+    file.onchange = e => {
+      const chosen = [...(e.target.files ?? [])]; e.target.value = '';
+      if (!chosen.length) return undefined;
+      return asksFolder ? unlockBundle(bundle, {folder: Bundles.folderFromFiles(chosen),
+        name: (chosen[0].webkitRelativePath || chosen[0].name).split('/')[0]}) : unlockBundle(bundle, chosen[0]);
+    };
     const lock = node('span', undefined, 'unlock-icon'); lock.setAttribute('aria-hidden', 'true');
     lock.append(visuals.icon('lock', LOCK));
     const count = bundle.listing.machines.length;
     const text = node('span', undefined, 'unlock-text');
     text.append(node('strong', 'Unlock ' + (variant === 'panel' ? tag : plural(count, 'machine'))),
       node('span', 'Drop ' + label + ' here, or click to choose it.', 'unlock-what'),
-      node('span', 'It stays on this computer; this browser keeps the unlock.', 'unlock-note'));
+      node('span', asksFolder ? 'Only the files these machines need are read, and nothing leaves this computer; this browser keeps the unlock.'
+        : 'It stays on this computer; this browser keeps the unlock.', 'unlock-note'));
     const status = node('span', unlockStatus.get(bundle) ?? '', 'unlock-status');
     status.setAttribute('aria-hidden', 'true');  // #bundle-result announces it.
     statuses.push({bundle, status});
     text.append(status);
-    zone.append(lock, text, node('span', 'Choose file…', 'secondary unlock-choose'), file);
+    zone.append(lock, text, node('span', asksFolder ? 'Choose folder…' : 'Choose file…', 'secondary unlock-choose'), file);
     acceptUnlockDrop(zone, bundle);
     return zone;
   }
@@ -1503,6 +1515,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // Site bundles. Every unlock and forget runs in one queue, so the kit one makes is never replaced by another's
   // older one; a new collection (bundleEpoch) drops whatever is still queued.
   const bundleStorage = () => { try { return localStorage; } catch { return null; } };
+  // What generated-content bundles made here, kept for their kept unlocks (Bundles.generatedStore, IndexedDB).
+  let contentStore = generatedStore, partsPruned = false;
+  const keptContent = () => contentStore ??= Bundles.generatedStore((() => { try { return indexedDB; } catch { return null; } })());
   function queueBundles(operation) {
     const epoch = bundleEpoch, run = bundleQueue.then(() => epoch === bundleEpoch ? operation() : undefined);
     bundleQueue = run.catch(() => {});
@@ -1547,33 +1562,62 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // The dropped file is read here only: its digest makes the key (Bundles.bundleKey), which this browser keeps
   // for the bundle's salt; the file and its digest are never kept.
-  function unlockBundle(bundle, file) {
-    sayUnlock(bundle, 'Checking ' + file.name + '…');
+  // `source` is the dropped or chosen file, or {folder, name} for a folder (a bundle with generated content: its
+  // unlock file is the one at the listing's path in it, and its content is made from the folder's files and kept in
+  // this browser's generated store, never the files themselves).
+  function unlockBundle(bundle, source) {
+    sayUnlock(bundle, 'Checking ' + source.name + '…');
     return queueBundles(async () => {
       // A collection loaded during any wait below is left alone: this unlock was for the one before it.
       const epoch = bundleEpoch;
       try {
-        const contents = await readBounded(file, Bundles.UNLOCK_LIMIT);
+        const folder = source.folder ?? null, at = bundle.listing.unlock.folder;
+        if (folder) await folder.find(at);
+        const contents = folder ? (await Bundles.readFolder(folder, [at])).get(at) : await readBounded(source, Bundles.UNLOCK_LIMIT);
         if (epoch !== bundleEpoch) return;
         const key = await Bundles.bundleKey(bundle, contents);
         if (epoch !== bundleEpoch) return;
-        const payload = await Bundles.openBundle(bundle, key);
+        let payload = await Bundles.openBundle(bundle, key), keepable = true;
         if (epoch !== bundleEpoch) return;
+        if (payload.generated !== undefined) {
+          const digests = Bundles.generatedDigests(payload);
+          let content = await keptContent().get(digests);
+          if (digests.some(d => !content.has(d))) {
+            core.requireThat(folder, 'Choose the folder that holds ' + at + ' (' + bundle.listing.unlock.label +
+              '): these machines are made from files in it.');
+            sayUnlock(bundle, 'Making ' + bundle.listing.title + ' from ' + source.name + '…');
+            content = await Bundles.makeGenerated(payload, await Bundles.readFolder(folder, Object.keys(payload.generated.files)));
+            if (epoch !== bundleEpoch) return;
+          }
+          payload = await Bundles.fillGenerated(payload, content);
+          // Which parts this unlock uses is written before they are kept, so no forget can remove them meanwhile.
+          // Either failing (storage full or refused) means this unlock is not kept: it works until the page reloads.
+          keepable = Bundles.rememberBundleParts(bundleStorage(), bundle, digests) && await keptContent().put(content);
+          if (epoch !== bundleEpoch) return;
+        }
         bundle.payload = payload;
         const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle], value = await bundledKit(unlocked);
         if (epoch !== bundleEpoch) return;
         useBundledKit(value, unlocked);
-        const kept = Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
+        if (!keepable) Bundles.forgetBundleKey(bundleStorage(), bundle);
+        const kept = keepable && Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
+        const again = bundle.listing.unlock.folder === undefined ? 'drop the file' : 'choose the folder';
         sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them below. ` +
-          (kept ? 'This browser keeps the unlock; Forget unlock removes it.' : 'This browser cannot keep the unlock: drop the file again after reloading.'));
+          (kept ? 'This browser keeps the unlock; Forget unlock removes it.'
+            : `This browser could not keep the unlock, so it lasts until this page is reloaded: then ${again} again.`));
       } catch (error) { if (epoch === bundleEpoch) sayUnlock(bundle, error.message || String(error)); }
     });
   }
   function forgetBundle(bundle) {
-    // The key goes at once, so a reload never reopens the bundle, whatever is still queued.
+    // The key goes at once, so a reload never reopens the bundle, whatever is still queued; what was made goes in turn.
     Bundles.forgetBundleKey(bundleStorage(), bundle);
     return queueBundles(async () => {
       const epoch = bundleEpoch;
+      // Again after any unlock of it queued before, which kept its key; then its list and the parts no other list
+      // names.
+      Bundles.forgetBundleKey(bundleStorage(), bundle);
+      const unused = Bundles.forgetBundleParts(bundleStorage(), bundle);
+      if (unused.length) await keptContent().remove(unused);
       try {
         const unlocked = unlockedBundles.filter(b => b !== bundle);
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
@@ -1591,13 +1635,34 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const epoch = bundleEpoch, listed = await Bundles.fetchBundles(data);
       if (epoch !== bundleEpoch) return;
       siteBundles = listed;
+      // Once a visit: lists left by unlocks whose key is gone, and the parts no list names, are dropped.
+      if (!partsPruned) {
+        partsPruned = true;
+        await keptContent().retain?.(() => Bundles.prunedBundleParts(bundleStorage()));
+        if (epoch !== bundleEpoch) return;
+      }
       const opened = [], notes = [];
       for (const bundle of listed.filter(b => b.listing)) {
         const key = Bundles.keptBundleKey(bundleStorage(), bundle);
         if (!key) continue;
-        try { bundle.payload = await Bundles.openBundle(bundle, key); opened.push(bundle); }
-        catch (error) {
-          if (error.wrongKey === true) {
+        try {
+          let payload = await Bundles.openBundle(bundle, key);
+          if (payload.generated !== undefined) {
+            const digests = Bundles.generatedDigests(payload);
+            payload = await Bundles.fillGenerated(payload, await keptContent().get(digests));
+            if (!Bundles.rememberBundleParts(bundleStorage(), bundle, digests)) {
+              // Its parts are no longer safe from another bundle's forget: open this visit only.
+              Bundles.forgetBundleKey(bundleStorage(), bundle);
+              notes.push(`This browser could not keep the unlock of ${bundle.listing.title}, so it lasts until this ` +
+                `page is reloaded: then choose ${bundle.listing.unlock.label} again.`);
+            }
+          }
+          bundle.payload = payload; opened.push(bundle);
+        } catch (error) {
+          if (error.missing === true)
+            notes.push(`This browser no longer has what was made for ${bundle.listing.title}. Choose ` +
+              `${bundle.listing.unlock.label} again.`);
+          else if (error.wrongKey === true) {
             Bundles.forgetBundleKey(bundleStorage(), bundle);
             notes.push(`This browser's kept unlock no longer opens ${bundle.listing.title}. Drop ` +
               `${bundle.listing.unlock.label} again.`);
