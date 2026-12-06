@@ -221,6 +221,23 @@ class SealTests(unittest.TestCase):
             sealed(dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_half'])), extra=[('wisp_half', half)],
                    preview=b'\0asm' + SECRET + b'and more')
 
+    def test_a_symbol_inside_a_longer_ones_preview_place_is_filled_with_it(self):
+        # wisp_long is SECRET and more (one table extending another): the preview holds SECRET alone once and again
+        # inside wisp_long. The copy inside comes back with wisp_long's place; only the lone one is recorded for it.
+        long = SECRET + b'and more'
+        generator = GENERATOR.replace("files.get('content/table.bin')",
+                                      "files.get(symbol === 'wisp_long' ? 'content/long.bin' : 'content/table.bin')")
+        spec = dict(SPEC, generator=generator, files=[*FILES, 'content/long.bin'],
+                    data=dict(wisp=['wisp_secret', 'wisp_long']))
+        site, combined, data = sealed(spec, files=dict(FILES, **{'content/long.bin': long}),
+                                      extra=[('wisp_long', long)], preview=b'\0asm' + SECRET + b'tail' + long)
+        g = site_bundle.unseal(data, UNLOCK)[1]['generated']
+        self.assertEqual(sorted((e['symbol'], e['offset']) for e in g['previews']), [('wisp_long', 24), ('wisp_secret', 4)])
+        result = unlock_folder(site, data, device_folder(extra=[('content/long.bin', long)]))
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+
     def test_seal_refuses_what_the_builder_would(self):
         with self.assertRaisesRegex(ValueError, 'over 64 MiB'):
             sealed(files=dict(FILES, **{'content/big.bin': bytes(64 * 1024 * 1024 + 1)}))
