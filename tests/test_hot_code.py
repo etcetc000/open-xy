@@ -139,9 +139,12 @@ class OffUnlessSetToOne(unittest.TestCase):
                 self.assertFalse(native.hot_code_on(machines, profile))
                 self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
                                  (b'linked', {}))
+        # A plan without an extension selecting hot_code is unused: nothing is offered or compiled for it.
         for capabilities, settings in ((['load_governor'], None), ([], None)):
-            with self.subTest(capabilities=capabilities), self.assertRaisesRegex(ValueError, 'a plan needs'):
-                self.configure(capabilities, settings, PLAN)
+            with self.subTest(capabilities=capabilities):
+                profile, machines, _defs = self.configure(capabilities, settings, PLAN)
+                self.assertFalse(native.hot_code_offered(machines, profile))
+                self.assertFalse(native.hot_code_on(machines, profile))
 
     def test_the_cpu_extension_ships_it_off(self):
         cpu = extension_at(ROOT / 'extensions/cpu')

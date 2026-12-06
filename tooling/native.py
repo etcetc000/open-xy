@@ -272,14 +272,14 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')
-    # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
-    # collection then offers it, hot_code_offered).
+    # hot_code at 1 needs the collection's plan. A plan offers hot_code only with an extension that selects it (at 0
+    # or 1, hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
+    # without the cpu extension as before.
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
     at_one = selected and build_settings(machines).get(hot_code.SERVICE, 0) == 1
-    require((not at_one or hot_code.SERVICE in machines.inputs) and
-            (selected or hot_code.SERVICE not in machines.inputs),
-            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
-            'plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
+    require(not at_one or hot_code.SERVICE in machines.inputs,
+            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}) '
+            '(docs/cpu-capabilities.md#hot_code)')
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the

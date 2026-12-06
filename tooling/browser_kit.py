@@ -372,7 +372,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
     # and the builder refuses 1).
     plan = native.collection_inputs(machines).get(hot_code.SERVICE)
-    if plan is not None:
+    if plan is not None and native.hot_code_offered(machines, profile):
         kit['hotCode'] = hot_code.read_plan(plan, profile)
         # What each capability keeps in the free tail at run time, which the step's home avoids while it is active.
         claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
