@@ -1086,9 +1086,9 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
 
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
     """The machines the module links: all of them when they fit. Otherwise, a collection
-    holding Open-XY's own machines links those and every extension, and each other
-    machine, and each extension, must fit beside those machines alone, as the builder
-    offers each one; people choose which they install."""
+    holding Open-XY's own machines links those and every extension; each other machine
+    must fit on its own, and each extension beside those machines. People choose which
+    machines they install, and the builder refuses a selection that does not fit."""
     from .catalog import OFFICIAL
     overflow = link(directory, tools, profile, definitions, machines, machines, runtime_members=runtime_members)
     if overflow is None:
@@ -1098,9 +1098,8 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
             'Machines exceed the shared module memory, ' + overflow)
     for m in machines:
         if m not in core:
-            beside = link(directory, tools, profile, definitions, machines,
-                          [x for x in machines if x in core or x is m], 'fit', runtime_members, ())
-            require(beside is None, f'{m.id} does not fit beside the official machines, ' + str(beside))
+            alone = link(directory, tools, profile, definitions, machines, [m], 'fit', runtime_members, ())
+            require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
         beside = link(directory, tools, profile, definitions, machines, core, 'fit', runtime_members, (e,))
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
@@ -1585,10 +1584,13 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     for m in machines:
         if m.id in report['linked'] or m.kind not in l2_loader.SERVED_KINDS:
             continue
-        # The package checked that it fits beside the official machines (linked_machines).
+        # Beside the official machines when it fits there; otherwise on its own, as the package checked it fits
+        # (linked_machines).
         chosen = core + [m]
-        overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
-        require(overflow is None, f'{m.id} does not fit beside the official machines, ' + str(overflow))
+        if link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+            chosen = [m]
+            overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+            require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
         found, why, proven = l2_loader_plans(directory, tools, profile, subset(machines, chosen, ()),
                                              runtime_members, 'l2alone')
         plans.update({k: v for k, v in found.items() if k == m.id})
@@ -2660,7 +2662,7 @@ def main(argv=None, command=None):
                     f'{name} {size / 1024:.1f} KiB' for name, size in report['heap_voices'].items()))
             if len(report['linked']) < len(machines):
                 print('Not every machine fits at once: linked the official machines and the extensions; '
-                      'each other machine, and each extension, fits beside the official machines.')
+                      'each other machine fits on its own, and each extension beside the official machines.')
             print('Non-bootable development module; not an OS image.')
         elif command == 'verify':
             stock, catalog = read(args.stock_os), read(args.stock_content / 'op1_factory.json')

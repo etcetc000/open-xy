@@ -506,8 +506,8 @@ published machine and checks it as its own repository's CI does, and compiles
 the firmware module with all of them on the pinned Windows tools. People choose
 which machines they install, so the catalog doesn't need to fit the module at
 once: when it doesn't, the reference module links Open-XY's own machines and
-the catalog's extensions. Each other machine must fit beside the core machines
-with optional extensions off.
+the catalog's extensions. Each other machine must fit on its own, and each
+extension beside the core machines.
 
 Maintainers merge `main` into `staging` after each catalog merge, so both
 branches carry every entry. Merged catalog changes reach the site with the next

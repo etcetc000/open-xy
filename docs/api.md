@@ -77,7 +77,8 @@ Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a
 collection doesn't fit at once, `sdk.py compile` links Open-XY's own machines
-and requires each other machine to fit beside them, as the builder offers it.
+and requires each other machine to fit on its own; the builder refuses a
+selection that doesn't fit.
 
 | Limit | Value | Why |
 | --- | --- | --- |
