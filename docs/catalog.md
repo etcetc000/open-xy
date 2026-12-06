@@ -184,10 +184,14 @@ byte is the site's. A site kit meeting all of this takes the bundle's splice,
 so a bundle the builder offers never fails to splice after unlocking.
 
 A later release that adds machines or SDK objects, rebuilds a runtime member no
-bundle machine calls, or changes its version, settings, hot-code plan or
-extensions takes the same bundle: list it again with that release. One that
+bundle machine calls, or changes its version or a setting that rebuilds no SDK
+object takes the same bundle: list it again with that release. One that
 changes a required part, or comes to hold what the bundle adds, needs the
-bundle sealed again. To see which, before listing it:
+bundle sealed again. That includes most releases that add or update an
+extension, turn on a service no earlier machine used, or start offering hot
+code: the extension and master-filter collection units, the startup unit and
+(with hot code) every SDK unit are built from the site's roster, so their
+objects change. To see which, before listing it:
 
 ```sh
 python -m tooling.site_bundle check --site <later-site>/kit.json --bundle <name>.json

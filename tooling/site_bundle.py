@@ -319,8 +319,10 @@ def requirements(site, payload):
       members define and its stock addresses, fallbacks and on-chip loader keys); its runtime members, each of which
       the site may hold byte for byte instead.
 
-    Anything else of the site's (its machines, new SDK objects, settings, hot-code plan, extensions, version) may
-    change and the bundle still splices and links."""
+    Anything else of the site's (its machines, new SDK objects, its version, settings that rebuild no SDK object) may
+    change and the bundle still splices and links. Adding or updating an extension, turning on a new service or
+    offering hot code rebuilds required units (the collection units, the startup unit, every unit with hot code), so
+    such a release refuses the bundle until it is sealed again."""
     profile = site.get('profileSource')
     require(isinstance(profile, str), 'The site kit carries no profile')
     sdk = [o for o in site['objects'] if o.get('owner') is None]

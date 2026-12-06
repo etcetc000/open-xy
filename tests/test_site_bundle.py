@@ -538,14 +538,17 @@ def unrelated_sdk(kit):
 
 
 def another_extension(kit):
-    """A later site release with an extension: its entry and its own object."""
+    """A later site release with an extension: its entry, its own object, and the startup unit a real export
+    rebuilds with the collection's extensions and services."""
     kit['extensions'] = [*kit.get('extensions', []), dict(id='probe', name='Probe')]
     kit['objects'].insert(-1, dict(name='sdk/extension_probe.o', owner=None, extension='probe',
                                    bytes=elf('sdk_extension_probe'), sha256='f' * 64))
+    next(o for o in kit['objects'] if o['name'] == 'sdk/startup.o')['sha256'] = 'e' * 64
 
 
 def builder_settings(kit):
-    """A later site release with another version, hot-code plan, extensions, stock address and fallback."""
+    """A later site release with another version, hot-code plan, extensions list, stock address and fallback, none of
+    which rebuilds an SDK object here (in a real export, offering hot code or adding an extension does)."""
     kit.update(version='0.0.9', hotCode=dict(format='plan', regions=[2]), extensions=[dict(id='other')])
     kit['definitions']['stock_other'] = 0x8d000030
     kit['serviceFallbacks']['other_service'] = dict(sdk_other_begin='kit_absent')
@@ -553,7 +556,7 @@ def builder_settings(kit):
 
 
 LATER = (('another site machine', another_machine), ('unrelated SDK objects', unrelated_sdk),
-         ('an extension', another_extension), ('builder settings', builder_settings))
+         ('builder settings', builder_settings))
 
 
 def changed_object(name):
@@ -568,8 +571,9 @@ CHANGED = (('its SDK startup object', changed_object('sdk/startup.o'), 'sdk/star
            ('a fallback', lambda kit: kit['serviceFallbacks']['control'].update(sdk_control_kept_write='other'),
             'sdk_control_kept_write'),
            ('the profile', lambda kit: kit.update(profileSource=base64.b64encode(b'{}').decode()), 'profile'),
-           ('the fixed numbers', lambda kit: kit['fixed'].update(other=dict(engine=40, page=90)), 'fixed'),
-           ('the kit format', lambda kit: kit.update(format='opxy-browser-kit/2'), 'format'))
+           ('the fixed numbers', lambda kit: kit.update(fixed=dict(kit['fixed'], other=dict(engine=40, page=90))), 'fixed'),
+           ('the kit format', lambda kit: kit.update(format='opxy-browser-kit/2'), 'format'),
+           ('an extension, which rebuilds the startup unit', another_extension, 'sdk/startup.o'))
 
 
 class LaterReleaseTests(unittest.TestCase):
