@@ -5,6 +5,7 @@ Published kits come from the release host after release verification;
 delivered HTML needs neither Python nor a server.
 Object ownership comes from the native build; presentation from machine.json.
 """
+from concurrent.futures import ThreadPoolExecutor
 import argparse
 import base64
 import json
@@ -294,7 +295,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     runtime_members = document(package / 'analysis/compile-report.json').get('runtime', [])
     owners, services = native.object_owners(machines, profile, runtime_members), native.object_services(machines, profile)
     runtime_names = {native.runtime.object_name(member) for member in runtime_members}
-    kit_machines = [machine_entry(m, profile, sources, output, preview_cxx) for m in machines]
+    # Each machine's entry (and its preview, built in its own folder) side by side, in collection order.
+    with ThreadPoolExecutor(max_workers=native.build_jobs()) as pool:
+        kit_machines = list(pool.map(lambda m: machine_entry(m, profile, sources, output, preview_cxx), machines))
     # The native build's own objects, in its link order.
     object_dir = output / 'objects'
     object_dir.mkdir()

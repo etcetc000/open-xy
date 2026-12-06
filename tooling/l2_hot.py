@@ -19,8 +19,10 @@ table.
 
 Nothing here changes a byte of the build: tooling/l2_loader.py reads the result to describe a machine's blob.
 """
+import copy
 import hashlib
 import re
+import threading
 import struct
 from pathlib import Path
 
@@ -374,6 +376,27 @@ class Unit:
         return spans
 
 
+# Parsed units by name and assembly text: a build parses the same units for each link it plans, and the parse is
+# the same every time. Each use gets its own copy (Program fills in sizes and problems). Bounded: past the limit the
+# oldest parse goes first.
+_PARSED = {}
+_PARSED_LIMIT = 4096
+_PARSED_LOCK = threading.Lock()
+
+
+def parsed_unit(obj, text):
+    key = (obj, hashlib.sha256(text.encode('utf-8')).digest())
+    with _PARSED_LOCK:
+        unit = _PARSED.get(key)
+    if unit is None:
+        unit = Unit(obj, text)
+        with _PARSED_LOCK:
+            _PARSED[key] = unit
+            while len(_PARSED) > _PARSED_LIMIT:
+                del _PARSED[next(iter(_PARSED))]
+    return copy.deepcopy(unit)
+
+
 # ------------------------------------------------------------------------------------------------- the graph
 class Program:
     """Every unit of a link as nodes: ('F'|'T', unit, name) for a GCC unit's function or table, ('O', object) for
@@ -381,8 +404,8 @@ class Program:
 
     def __init__(self, objects, assembly_of, pinned=(), hooked=()):
         self.objects = objects
-        self.units = {name: Unit(name, Path(path).read_text(encoding='utf-8')) for name, path in assembly_of.items()
-                      if name in objects}
+        self.units = {name: parsed_unit(name, Path(path).read_text(encoding='utf-8'))
+                      for name, path in assembly_of.items() if name in objects}
         self.pinned, self.hooked = set(pinned), set(hooked)
         self.globals = {}
         for u in self.units.values():
