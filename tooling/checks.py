@@ -240,7 +240,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
     fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
     with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
     (run_order) and records this run's (save_order). cache (check_cache.Cache): a module that passed earlier with
-    the same inputs is not run again, and each module that passes is recorded (never PACKAGE_TESTS). report: a file
+    the same inputs is not run again, and each module that passes is recorded (never PACKAGE_TESTS) when the suite
+    ends, only if its inputs did not change during the run (Cache.commit). report: a file
     to write which modules ran, passed, failed or were reused."""
     names = sorted(path.name for path in Path(start).glob(pattern))
     # Discovery would also run packages below start; the parallel run starts only the top level.
@@ -376,6 +377,8 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         if name not in done:
             done[name] = dict(failed(name, f'not run: {halted[0]} failed first (--fail-fast)' if halted else
                                      f'not started when the suite stopped after {timeout}s'), cut=True)
+    if cache:  # the passes are written only now, and only if nothing changed while they ran
+        unrecorded.update(cache.commit())
     print()
     finished = [done[name] for name in names]
     if order:

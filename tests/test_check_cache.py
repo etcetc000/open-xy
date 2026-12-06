@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,10 @@ NETWORK = ('import socket, unittest\n'
            '    def test_a(self):\n'
            '        try: socket.getaddrinfo("example.invalid", 80)\n'
            '        except OSError: pass\n')
+# Changes a file of the checkout while the suite runs, as an edit in an editor would.
+EDITS = ('import time, unittest\nfrom pathlib import Path\n'
+         'class T(unittest.TestCase):\n'
+         '    def test_a(self): (Path(__file__).parent / "data/other.txt").write_text(str(time.time_ns()))\n')
 
 
 class ReuseTests(unittest.TestCase):
@@ -114,6 +119,20 @@ class ReuseTests(unittest.TestCase):
         (self.root / 'docs/guide.md').write_text('a changed guide', encoding='utf-8')
         self.assertEqual(self.suite()[1], ['test_docs.py'])
 
+    def test_an_edit_during_the_run_records_nothing(self):
+        # Every pass is checked against the state the suite began in, which an edit after it began no longer is.
+        self.write(test_reads=READS, test_starts=STARTS, test_edits=EDITS)
+        report = Path(self.records.name) / 'report.json'
+        self.assertEqual(self.suite(report), (True, ['test_edits.py', 'test_reads.py', 'test_starts.py'], []))
+        why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']
+        self.assertEqual(sorted(why), ['test_edits.py', 'test_reads.py', 'test_starts.py'])
+        self.assertTrue(all('changed during the run' in reason for reason in why.values()), why)
+        self.assertEqual(list(Path(self.records.name).rglob('*.json')), [report])
+        self.assertEqual(self.suite()[2], [])
+        (self.root / 'test_edits.py').unlink()  # without the edit, the same passes are recorded
+        self.suite()
+        self.assertEqual(self.suite()[2], ['test_reads.py', 'test_starts.py'])
+
     def test_a_failure_is_never_recorded(self):
         self.write(test_fails=FAILS, test_reads=READS)
         self.assertEqual(self.suite(), (False, ['test_fails.py', 'test_reads.py'], []))
@@ -146,6 +165,71 @@ class ReuseTests(unittest.TestCase):
         self.assertEqual(facts[0], facts[1])
         second.write_text('other', encoding='utf-8')
         self.assertNotEqual(facts[0], check_cache.environment_facts({'OPXY_TEST_STOCK_OS': str(second)}))
+
+
+class DriverTests(unittest.TestCase):
+    """A compiler driver is keyed by what it reports and resolves, not only by its own binary."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.temp.name)
+        for name in ('g++', 'node'):
+            program = self.folder / (name + '.exe' if os.name == 'nt' else name)
+            program.write_bytes(name.encode())
+            program.chmod(0o755)
+        for name in ('as.exe', 'ld.exe', 'libgcc.a'):
+            (self.folder / name).write_bytes(b'first')
+        self.version = 'gcc version 15.2.0'
+        self.calls = []
+        check_cache.IDENTITIES.clear()
+
+    def tearDown(self):
+        check_cache.IDENTITIES.clear()
+        self.temp.cleanup()
+
+    def query(self, driver, arguments, path):
+        self.calls.append(driver)
+        printed = {'-v': self.version, '-print-prog-name=as': str(self.folder / 'as.exe'),
+                   '-print-prog-name=ld': 'ld.exe', '-print-libgcc-file-name': str(self.folder / 'libgcc.a')}
+        return [[0, printed[extra[0]] + '\n'] for extra in arguments]
+
+    def facts(self, name='g++'):
+        with patch.object(check_cache, 'query', self.query):
+            return check_cache.program(name, str(self.folder))
+
+    def test_the_tools_and_runtime_behind_a_driver_count(self):
+        first = self.facts()
+        self.assertEqual(os.path.normcase(first[2]['linker'][0]),  # a bare name, found as the driver would
+                         os.path.normcase(str(self.folder / 'ld.exe')))
+        self.assertEqual(self.facts(), first)
+        self.assertEqual(len(self.calls), 1, 'a driver is asked once per run')
+        for change in ('as.exe', 'ld.exe', 'libgcc.a', 'version'):
+            with self.subTest(change=change):
+                check_cache.IDENTITIES.clear()  # the next run
+                if change == 'version':
+                    self.version = 'gcc version 15.2.1'
+                else:
+                    (self.folder / change).write_bytes(b'updated')
+                self.assertNotEqual(self.facts(), first)
+                first = self.facts()
+
+    def test_each_run_asks_again_and_other_programs_are_not_asked(self):
+        self.facts()
+        with patch.object(check_cache, 'checkout_facts', return_value=('p', 'c')), \
+                patch.object(check_cache, 'git_facts', return_value={}), \
+                patch.object(check_cache, 'context_facts', return_value={}):
+            check_cache.Cache('public', self.folder, {}, folder=self.folder / 'records', root=self.folder)
+        self.assertEqual(check_cache.IDENTITIES, {})
+        self.assertEqual(len(self.facts('node')), 2)
+        self.assertEqual(len(self.calls), 1)
+
+    @unittest.skipUnless(shutil.which('g++') or shutil.which('clang++'), 'no host compiler on PATH')
+    def test_a_real_driver_reports_its_tools(self):
+        name = 'g++' if shutil.which('g++') else 'clang++'
+        identity = check_cache.program(name, os.environ.get('PATH'))[2]
+        self.assertIn('version', identity['version'])
+        for tool in ('assembler', 'linker', 'runtime'):
+            self.assertIsInstance(identity[tool], list, identity)
 
 
 class TraceTests(unittest.TestCase):

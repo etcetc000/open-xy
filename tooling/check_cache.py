@@ -6,8 +6,9 @@ keyed on the whole checkout:
 
 - The context: this record's format, the checkout's path, the kind of run (public or native), Python (version and
   interpreter), the platform, every Python file of the test folder (each module's process imports them all), the
-  environment (fixture paths by their contents), the compilers and other programs found on PATH, and the simulator
-  install the tests use. Another context never sees this one's records.
+  environment (fixture paths by their contents), the compilers and other programs found on PATH (a compiler driver
+  also by its own report: its -v output and the assembler, linker and runtime library it resolves), and the
+  simulator install the tests use. Another context never sees this one's records.
 - The paths: the name of every file and folder in the checkout (a test may only ask whether a file exists, which
   Python does not report), outside .git, __pycache__, local/checks and node_modules (whose lock file stands for it).
 - What the module's own Python process read (each file's contents when it first read it, and each folder it listed),
@@ -19,6 +20,9 @@ keyed on the whole checkout:
   (test_check_cache guards it), and a module whose Python reads one is keyed on it.
 - A module that reaches the network, or whose trace failed, is never recorded; nor are the package tests
   (checks.PACKAGE_TESTS), which always run on the package in hand.
+
+Passes are held until the suite ends and written only if the context, the paths, the contents and git's view are
+then what they were when it began: an edit during the run records nothing.
 
 Records live outside the checkout (OPXY_CHECK_CACHE, or the user's local app data), expire after MAX_AGE, and are
 capped per module and in total.
@@ -45,6 +49,14 @@ CCES = r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1'
 # Programs the tests or the tools they start may run by name: each is keyed by the file PATH finds.
 PROGRAMS = ('g++', 'gcc', 'c++', 'cc', 'clang++', 'clang', 'wasm-ld', 'ld.lld', 'llvm-ar', 'llvm-objcopy', 'node',
             'npm', 'git', 'python', 'python3', 'make', 'cmake', 'ninja')
+# A compiler driver (gcc, g++, cc, c++, clang, clang++, optionally target-prefixed or versioned) is keyed by what it
+# reports too: an MSYS2 or LLVM binutils or runtime update changes the tools behind an unchanged driver binary.
+DRIVER = re.compile(r'(^|-)(g\+\+|gcc|c\+\+|cc|clang\+\+|clang)(-[0-9.]+)?(\.exe)?$', re.IGNORECASE)
+DRIVER_QUERIES = (('-v',), ('-print-prog-name=as',), ('-print-prog-name=ld',), ('-print-libgcc-file-name',))
+QUERY_TIMEOUT = 60
+# Each driver's report, by its path and contents, for this run (cleared as a Cache is made: once per suite).
+IDENTITIES = {}
+IDENTITIES_LOCK = threading.Lock()
 # Variables whose values change between shells and terminal or agent sessions without changing what a test sees.
 VOLATILE = ('_', 'OLDPWD', 'PWD', 'SHLVL', 'PS1', 'PS2', 'PROMPT')
 VOLATILE_PATTERN = re.compile(r'SESSION|SOCKET|TOKEN|THREAD_ID|CALL_ID|NOTES|(^|_)PID$', re.IGNORECASE)
@@ -123,9 +135,68 @@ def folder_contents(folder, stat_only=False):
     return digest.hexdigest()
 
 
-def program(name, path):
+def query(driver, arguments, path):
+    """Starts the driver with each set of arguments at once; returns each one's [code, output]."""
+    env = dict(os.environ, **({'PATH': path} if path is not None else {}))
+    started = []
+    for extra in arguments:
+        try:
+            started.append(subprocess.Popen([driver, *extra], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                            stderr=subprocess.STDOUT, env=env, errors='replace', text=True))
+        except OSError as error:
+            started.append(error)
+    results = []
+    for process in started:
+        if isinstance(process, OSError):
+            results.append([None, f'not started: {type(process).__name__}'])
+            continue
+        try:
+            output, _ = process.communicate(timeout=QUERY_TIMEOUT)
+            results.append([process.returncode, output])
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            results.append([None, 'timed out'])
+    return results
+
+
+def resolved_tool(printed, driver, path):
+    """[path, state] of a tool the driver printed: a path, or a bare name it would look up itself."""
+    printed = printed.strip().splitlines()[-1].strip() if printed.strip() else ''
+    if not printed:
+        return None
+    if os.path.isfile(printed):
+        return [printed, file_state(printed)]
+    search = os.pathsep.join(filter(None, (os.path.dirname(driver), path if path is not None else
+                                           os.environ.get('PATH'))))
+    found = shutil.which(printed, path=search)
+    return [found, file_state(found)] if found else [printed, 'absent']
+
+
+def driver_identity(driver, path):
+    """A compiler driver as its runs see it: its -v report, and the assembler, linker and runtime library it
+    resolves (each by contents). Queried once per driver per run."""
+    key = (driver, file_state(driver), path)
+    with IDENTITIES_LOCK:
+        if key in IDENTITIES:
+            return IDENTITIES[key]
+    (_vc, version), (ac, assembler), (lc, linker), (rc, runtime) = query(driver, DRIVER_QUERIES, path)
+    identity = dict(version=version, assembler=resolved_tool(assembler, driver, path) if ac == 0 else assembler,
+                    linker=resolved_tool(linker, driver, path) if lc == 0 else linker,
+                    runtime=resolved_tool(runtime, driver, path) if rc == 0 else runtime)
+    with IDENTITIES_LOCK:
+        IDENTITIES[key] = identity
+    return identity
+
+
+def program(name, path, driver=None):
+    """The file PATH finds for name, by contents; a compiler driver (by name, or driver=True) also by its report."""
     found = shutil.which(name, path=path)
-    return [found, file_state(found)] if found else None
+    if not found:
+        return None
+    if driver or (driver is None and DRIVER.search(os.path.basename(found))):
+        return [found, file_state(found), driver_identity(found, path)]
+    return [found, file_state(found)]
 
 
 def environment_facts(env):
@@ -141,19 +212,20 @@ def environment_facts(env):
         elif name.startswith('OPXY_') and value and os.path.exists(value):
             facts[name] = folder_contents(value)
         elif name.startswith('OPXY_') and value:
-            facts[name] = [value, program(value, env.get('PATH'))]
+            # A command: the host compiler (OPXY_TEST_HOST_CXX) by its report too.
+            facts[name] = [value, program(value, env.get('PATH'), driver=True if name.endswith('_CXX') else None)]
         else:
             facts[name] = value
     return facts
 
 
-def context_facts(kind, start, env):
+def context_facts(kind, start, env, cces=None):
     return dict(format=FORMAT, kind=kind, root=str(ROOT), python=sys.version, executable=sys.executable,
                 interpreter=file_state(sys.executable), platform=platform.platform(), machine=platform.machine(),
                 tests={p.name: file_state(p) for p in sorted(Path(start).glob('*.py'))},
                 environment=environment_facts(env),
                 programs={name: program(name, env.get('PATH')) for name in PROGRAMS},
-                cces=folder_contents(env.get('OPXY_TEST_CCES') or CCES, stat_only=True))
+                cces=folder_contents(env.get('OPXY_TEST_CCES') or cces or CCES, stat_only=True))
 
 
 def contents_left_out(relative):
@@ -316,13 +388,21 @@ class Cache:
 
     def __init__(self, kind, start, env, folder=None, root=ROOT):
         self.folder, self.start, self.env = Path(folder or home()), Path(start), dict(env)
+        self.kind, self.root, self.cces = kind, root, CCES
         began = time.monotonic()
-        self.context = digest_text(context_facts(kind, start, self.env))
-        self.paths, self.contents = checkout_facts(root)
-        self.git = digest_text(git_facts(self.env, root))
+        with IDENTITIES_LOCK:
+            IDENTITIES.clear()  # each driver is asked once per run
+        self.context, self.paths, self.contents, self.git = self.snapshot()
         self.place = self.folder / self.context[:24]
         self.states, self.listings = {}, {}
+        self.held, self.held_lock = {}, threading.Lock()
         self.seconds = time.monotonic() - began
+
+    def snapshot(self):
+        """(context, paths, contents, git): the run's state, as records are keyed on it."""
+        context = digest_text(context_facts(self.kind, self.start, self.env, self.cces))
+        paths, contents = checkout_facts(self.root)
+        return context, paths, contents, digest_text(git_facts(self.env, self.root))
 
     def state(self, path):
         if path not in self.states:
@@ -359,7 +439,7 @@ class Cache:
         return None
 
     def store(self, name, result, trace):
-        """Records a module's pass. Returns why it was not recorded, or None."""
+        """Holds a module's pass for commit. Returns why it will not be recorded, or None."""
         if not result.get('ok') or result.get('cut'):
             return 'it did not pass'
         if trace is None:
@@ -371,6 +451,34 @@ class Cache:
                      seconds=round(result['seconds'], 1))
         if trace['spawns']:
             entry.update(contents=self.contents, git=self.git)
+        with self.held_lock:
+            self.held[name] = entry
+        return None
+
+    def commit(self):
+        """Writes the held passes if the state is still the one the suite began in; otherwise none. Returns
+        {module: why it was not recorded}."""
+        with self.held_lock:
+            held, self.held = self.held, {}
+        if not held:
+            return {}
+        try:
+            now = self.snapshot()
+        except Exception as error:  # an unreadable state cannot vouch for the passes
+            now, changed = None, f'the inputs could not be read again ({type(error).__name__}: {error})'
+        else:
+            changed = None if now == (self.context, self.paths, self.contents, self.git) else \
+                'the checkout, environment or tools changed during the run'
+        if changed:
+            return {name: changed for name in held}
+        unwritten = {}
+        for name, entry in sorted(held.items()):
+            why = self.write(name, entry)
+            if why:
+                unwritten[name] = why
+        return unwritten
+
+    def write(self, name, entry):
         text = json.dumps(entry, sort_keys=True)
         path = self.place / name / (hashlib.sha256(text.encode('utf-8')).hexdigest()[:24] + '.json')
         partial = path.with_name(f'{path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
