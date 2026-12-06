@@ -775,13 +775,14 @@ export function generatedStore(indexedDB = globalThis.indexedDB) {
       if (!indexedDB) return;
       try { await run('readwrite', store => { for (const d of digests) store.delete(d); }); } catch {}
     },
-    // Remove every part not in `keep` (a Set of SHA-256).
+    // Remove every part not in `keep()` (a Set of SHA-256), asked inside the transaction: a list another tab wrote
+    // before its parts were stored is read, and parts stored after it are not touched.
     async retain(keep) {
       if (!indexedDB) return;
       try {
         await run('readwrite', store => new Promise((resolve, reject) => {
-          const cursor = store.openKeyCursor();
-          cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); if (!keep.has(c.key)) store.delete(c.key); c.continue(); };
+          const keeping = keep(), cursor = store.openKeyCursor();
+          cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); if (!keeping.has(c.key)) store.delete(c.key); c.continue(); };
           cursor.onerror = () => reject(cursor.error);
         }));
       } catch {}

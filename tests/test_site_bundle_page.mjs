@@ -69,7 +69,7 @@ const GENERATOR = `export default async ({files, wanted}) => ({data: {}, fields:
 // This browser's generated-content store, in memory (Bundles.generatedStore's interface).
 const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(digests.filter(d => map.has(d)).map(d => [d, map.get(d)])),
   put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
-  retain: async keep => { for (const d of [...map.keys()]) if (!keep.has(d)) map.delete(d); }});
+  retain: async keep => { const keeping = keep(); for (const d of [...map.keys()]) if (!keeping.has(d)) map.delete(d); }});
 
 async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
@@ -716,4 +716,19 @@ test('a visit drops part lists whose key is gone, once old, and parts no list na
   await page.tick(() => store.map.size === 1);
   assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
   assert.deepEqual(Object.keys(partLists(page)), ['2'.repeat(64)]);
+});
+
+test('parts another tab keeps while this visit is pruning stay: the lists are read as the parts are dropped', async t => {
+  const store = memoryStore(new Map([['a'.repeat(64), 'unlisted']]));
+  const opening = Promise.withResolvers(), retain = store.retain;
+  let pruned = false;
+  // The store opens slowly; meanwhile another tab writes its list, then its part.
+  store.retain = async keep => { await opening.promise; await retain(keep); pruned = true; };
+  const page = await bundlePage(t, {bundles: [genBundle('Bundle G', 'wisp')], store});
+  await page.tick(() => page.locked().length);
+  page.storage.set('opxy-site-bundle-parts', JSON.stringify({['3'.repeat(64)]: {salt: 'other', parts: ['b'.repeat(64)], time: Date.now()}}));
+  store.map.set('b'.repeat(64), 'other tab');
+  opening.resolve();
+  await page.tick(() => pruned);
+  assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
 });

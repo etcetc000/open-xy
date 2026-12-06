@@ -1638,7 +1638,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // Once a visit: lists left by unlocks whose key is gone, and the parts no list names, are dropped.
       if (!partsPruned) {
         partsPruned = true;
-        await keptContent().retain?.(Bundles.prunedBundleParts(bundleStorage()));
+        await keptContent().retain?.(() => Bundles.prunedBundleParts(bundleStorage()));
         if (epoch !== bundleEpoch) return;
       }
       const opened = [], notes = [];
