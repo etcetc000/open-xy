@@ -134,6 +134,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (!favorites.delete(id)) favorites.add(id);
     try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites])); } catch {}
   }
+  // What changed since this browser last opened these machines (core.machineNews): a New or Updated tag on cards.
+  const SEEN_KEY = 'open-xy-seen-machines';
+  let news = new Map();
+  function noteNews() {
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null'); } catch {}
+    const result = core.machineNews(kit.machines, stored, Date.now());
+    news = result.news;
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(result.seen)); } catch {}
+  }
   // Named machine selections, kept in this browser only (core.readPresets). A preset
   // chooses machines; their numbers still come from the layout.
   const PRESETS_KEY = 'open-xy-machine-presets';
@@ -826,6 +836,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     meta.append(...[core.machineAuthor(m), KIND_NAMES[m.kind], size].filter(Boolean).map(text => node('span', text)));
     const tags = node('span', undefined, 'card-tags');
     tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
+    const status = !locked && news.get(m.id);
+    if (status) tags.append(node('span', status === 'new' ? 'New' : 'Updated', 'tag card-news'));
     const high = !locked && core.cpuHigh(m);
     if (high) tags.append(node('span', 'CPU-high', 'tag card-cpu-high'));
     if (locked) tags.append(node('span', 'Locked', 'tag'));
@@ -1539,7 +1551,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       wizard.setFirmwareState('empty'); $('firmware-result').textContent = 'OS not loaded';
       $('firmware').value = '';
     }
-    kit = value; unlockedBundles = unlocked;
+    kit = value; unlockedBundles = unlocked; noteNews();
     expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
     selected = selected.filter(id => kit.machines.some(m => m.id === id));
     try {
@@ -1686,7 +1698,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   async function loadCollectionData(data) {
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
-    invalidate(); stock = null; kit = next;
+    invalidate(); stock = null; kit = next; noteNews();
     selectionRemembered = false; selectedExtensions = []; extensionSettings = {}; editedExtensionSettings.clear();
     $('selection-memory').textContent = '';
     // A loaded or still-checking OS was for the previous collection: it is loaded again.

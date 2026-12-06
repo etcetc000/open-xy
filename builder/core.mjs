@@ -527,7 +527,40 @@ const SORTS = {
   author: (a, b) => machineAuthor(a.m).localeCompare(machineAuthor(b.m), undefined, {sensitivity: 'base'}) ||
     byName(a.m, b.m) || a.index - b.index,
   kind: (a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || byName(a.m, b.m) || a.index - b.index,
+  // The latest release first (machineUpdated); machines without a date after, each group by name.
+  updated: (a, b) => machineUpdated(b.m).localeCompare(machineUpdated(a.m)) || byName(a.m, b.m) || a.index - b.index,
 };
+// The day a catalog machine's pinned release was committed (kit `updated`, tooling.catalog.commit_date), or ''.
+export const machineUpdated = m => typeof m.updated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.updated) ? m.updated : '';
+
+// What changed since this browser last opened the site's machines: each machine 'new' (its ID unseen) or 'updated'
+// (seen at another release), for NEWS_DAYS from when this browser first saw it so; the first visit marks nothing.
+// `seen` is what news() stored last (or anything else, read as nothing); returns {news: Map id -> status, seen} with
+// `seen` to store. A machine's release is its pinned commit; one without (a bundle's) is new once, never updated.
+// Machines no longer listed are remembered too (a bundle may be locked on a visit), the oldest dropped past NEWS_LIMIT.
+export const NEWS_DAYS = 14;
+export const NEWS_LIMIT = 1000;
+const DAY = 24 * 60 * 60 * 1000;
+export function machineNews(machines, seen, now) {
+  const before = seen?.format === 'opxy-seen/1' && seen.machines && typeof seen.machines === 'object' ? seen.machines : null;
+  const records = {};
+  for (const [id, r] of Object.entries(before ?? {})) {
+    if (MACHINE_ID.test(id) && r && typeof r === 'object' && (r.release === null || typeof r.release === 'string') &&
+        Number.isFinite(r.at) && ['base', 'new', 'updated'].includes(r.status)) records[id] = r;
+  }
+  const news = new Map();
+  for (const m of machines) {
+    const release = m.source?.commit ?? null, previous = records[m.id];
+    const r = !previous ? {release, at: now, status: before ? 'new' : 'base'}
+      : previous.release !== release && release !== null ? {release, at: now, status: previous.status === 'new' &&
+          now - previous.at < NEWS_DAYS * DAY ? 'new' : 'updated'}
+      : previous;
+    records[m.id] = r;
+    if (r.status !== 'base' && now - r.at < NEWS_DAYS * DAY) news.set(m.id, r.status);
+  }
+  const kept = Object.entries(records).sort(([, a], [, b]) => b.at - a.at).slice(0, NEWS_LIMIT);
+  return {news, seen: {format: 'opxy-seen/1', machines: Object.fromEntries(kept)}};
+}
 export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',

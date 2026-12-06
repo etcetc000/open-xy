@@ -736,6 +736,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .card-tags .tag { padding:1px 6px; }
 .machine-card:is([data-origin="bundled"],[data-origin="official"]) .card-origin { border-color:#888; }
 .card-tags .card-cpu-high { color:#ffd45c; border-color:#ffd45c; }
+.card-tags .card-news { color:#7ee0a1; border-color:#7ee0a1; }
 .machine-card .card-check { position:absolute; right:8px; bottom:8px; display:grid; place-items:center; appearance:none; width:30px; height:30px; margin:0; background:var(--paper); border:2px solid #777; border-radius:7px; cursor:pointer; }
 .machine-card .card-check:hover { border-color:var(--ink); }
 .machine-card .card-check:checked { background:var(--accent); border-color:var(--accent); }

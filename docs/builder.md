@@ -101,12 +101,17 @@ directing you to format.
    marked **CPU-high**, in its row and details; hover or focus the mark for an immediate explanation of its effect on voice count
    ([catalog](catalog.md)).
    Above the list, search by name, maintainer, repository (such as a collection's
-   name), description, kind or keyword, sort by name, maintainer or kind, and
-   filter by kind, by the catalog's [keywords](catalog.md#keywords) or by your
+   name), description, kind or keyword, sort by name, maintainer, kind or
+   **Recently updated** (the newest catalog release first, dated by the commit the
+   catalog pins; machines without one after), and filter by kind, by the catalog's [keywords](catalog.md#keywords) or by your
    favorites. Keyword filters take up to three lines, in alphabetical order:
    when they don't all fit, the most used ones show, with any you are filtering
    by, and **+N more** shows the rest. Star a row to make it a
-   favorite; favorites are kept in this browser only. Filtering never changes
+   favorite; favorites are kept in this browser only. A row tagged **New** is a
+   machine this browser hadn't seen before, and **Updated** one with a release it
+   hadn't seen; each tag shows for two weeks from that visit. The first visit
+   tags nothing, and what was seen is kept in this browser only
+   (`core.machineNews`). Filtering never changes
    the selection: the count under the filters says how many selected machines
    it hides. **Presets**, beside the selection count, saves the selected
    machines under a name and chooses them again in one step, replacing the
