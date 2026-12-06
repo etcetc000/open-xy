@@ -349,31 +349,41 @@ export function forgetBundleKey(storage, bundle) {
   storeKeys(storage, keys);
 }
 
-// The generated parts (SHA-256) each kept unlock uses, by salt, beside the keys: written before the parts are kept,
-// so a part is removed only when no unlock this browser still has, opened this visit or not, refers to it.
+// The generated parts (SHA-256) each kept unlock uses, by bundle (its SHA-256, as the site lists it), beside the keys:
+// written before the parts are kept, so a part is removed only when no list refers to it. A list whose key is gone
+// is dropped once it is older than PART_GRACE (an unlock under way in another tab writes its list before its key).
 const PART_STORE = 'opxy-site-bundle-parts';
+const PART_GRACE = 10 * 60 * 1000;
 function keptParts(storage) {
   try {
     const value = JSON.parse(storage?.getItem(PART_STORE) ?? '{}');
-    return plainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, list]) =>
-      Array.isArray(list) && list.every(digest))) : {};
+    return plainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, e]) => plainObject(e) &&
+      typeof e.salt === 'string' && Number.isFinite(e.time) && Array.isArray(e.parts) && e.parts.every(digest))) : {};
   } catch { return {}; }
 }
-// Record the parts this bundle's unlock uses, dropping the lists of salts whose key is no longer kept; whether this
-// browser could.
-export function rememberBundleParts(storage, bundle, digests) {
-  const keys = keptKeys(storage), salt = bundle.listing.unlock.salt;
-  const parts = Object.fromEntries(Object.entries(keptParts(storage)).filter(([s]) => s !== salt && own(keys, s)));
-  parts[salt] = [...digests];
+function storeParts(storage, parts) {
   try { storage?.setItem(PART_STORE, JSON.stringify(parts)); return Boolean(storage); } catch { return false; }
 }
-// Drop this bundle's list: the parts it used that no other kept list names, to be removed.
+// Record the parts this bundle's unlock uses; whether this browser could (if not, its unlock must not be kept).
+export function rememberBundleParts(storage, bundle, digests, now = Date.now()) {
+  const parts = keptParts(storage);
+  parts[bundle.id] = {salt: bundle.listing.unlock.salt, parts: [...digests], time: now};
+  return storeParts(storage, parts);
+}
+// Drop this bundle's list: the parts it used that no other list names, to be removed.
 export function forgetBundleParts(storage, bundle) {
-  const parts = keptParts(storage), salt = bundle.listing.unlock.salt, mine = parts[salt] ?? [];
-  delete parts[salt];
-  try { storage?.setItem(PART_STORE, JSON.stringify(parts)); } catch {}
-  const others = new Set(Object.values(parts).flat());
+  const parts = keptParts(storage), mine = parts[bundle.id]?.parts ?? [];
+  delete parts[bundle.id];
+  storeParts(storage, parts);
+  const others = new Set(Object.values(parts).flatMap(e => e.parts));
   return mine.filter(d => !others.has(d));
+}
+// Drop the lists whose key is gone (past the grace time): every part a remaining list names, to be kept.
+export function prunedBundleParts(storage, now = Date.now()) {
+  const keys = keptKeys(storage), parts = keptParts(storage);
+  for (const [id, e] of Object.entries(parts)) if (!own(keys, e.salt) && now - e.time > PART_GRACE) delete parts[id];
+  storeParts(storage, parts);
+  return new Set(Object.values(parts).flatMap(e => e.parts));
 }
 
 // The short tag a bundle's machines show on their cards (tooling.site_bundle.bundle_tag): the tag the site lists it
@@ -454,9 +464,9 @@ export const generatedDigests = payload => payload.generated === undefined ? [] 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
 // webkitRelativePath, whose first part is the chosen folder), or a dropped directory (a FileSystemDirectoryEntry);
 // tools/check_site_bundle_folder.mjs gives a folder on disk the same way (folderFromTree). Paths match
-// case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen folder itself
-// or one at most FOLDER_DEPTH levels below it, and exactly one such directory. At most FOLDER_SEARCH directories are
-// looked in, and a directory listing at most FOLDER_LISTING entries. Only the files asked for are read; a dropped
+// case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen folder itself,
+// else one of its folders, else one of theirs (FOLDER_DEPTH), the first level holding it, which must hold it once. At
+// most FOLDER_SEARCH folders are looked in at a level, and a directory listing holds at most FOLDER_LISTING entries. Only the files asked for are read; a dropped
 // directory is listed only along the way to them.
 const FOLDER_DEPTH = 2, FOLDER_SEARCH = 4096, FOLDER_LISTING = 100000;
 const keyAgain = key => `This folder holds ${key} more than once: choose the folder that holds one copy.`;
@@ -487,21 +497,23 @@ export function folderFromTree({root, list, open}) {
   let base = null;
   return {
     async find(key) {
-      const hits = [];
-      let level = [root], searched = 0;
+      // The shallowest level that holds it wins, and must hold it once; deeper levels are not looked at.
+      let level = [root];
       for (let depth = 0; ; depth++) {
-        searched += level.length;
-        check(searched <= FOLDER_SEARCH, `This folder holds too many folders to look for ${key} in: choose the ` +
-          'folder that holds it, or the one just above.');
+        const hits = [];
         for (const directory of level) if (await resolve(directory, key)) hits.push(directory);
         check(hits.length < 2, keyAgain(key));
-        if (depth === FOLDER_DEPTH) break;
+        if (hits.length) { base = hits[0]; return; }
         const next = [];
-        for (const directory of level) next.push(...(await listed(directory)).filter(e => e.directory).map(e => e.entry));
+        if (depth < FOLDER_DEPTH) for (const directory of level) for (const e of await listed(directory)) {
+          if (!e.directory) continue;
+          next.push(e.entry);
+          check(next.length <= FOLDER_SEARCH, `${key} is not in this folder, and it holds too many folders to look ` +
+            'further: choose the folder that holds it, or the one just above.');
+        }
+        check(next.length, `${key} is not in this folder.`);
         level = next;
       }
-      check(hits.length === 1, `${key} is not in this folder.`);
-      base = hits[0];
     },
     async file(path) {
       const entry = await resolve(base, path);
@@ -762,6 +774,17 @@ export function generatedStore(indexedDB = globalThis.indexedDB) {
     async remove(digests) {
       if (!indexedDB) return;
       try { await run('readwrite', store => { for (const d of digests) store.delete(d); }); } catch {}
+    },
+    // Remove every part not in `keep` (a Set of SHA-256).
+    async retain(keep) {
+      if (!indexedDB) return;
+      try {
+        await run('readwrite', store => new Promise((resolve, reject) => {
+          const cursor = store.openKeyCursor();
+          cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); if (!keep.has(c.key)) store.delete(c.key); c.continue(); };
+          cursor.onerror = () => reject(cursor.error);
+        }));
+      } catch {}
     },
   };
 }

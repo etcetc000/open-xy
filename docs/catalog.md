@@ -278,14 +278,15 @@ strings, integers (within 2^53 - 1), booleans, null, lists and objects.
 
 **At unlock** the builder:
 
-1. finds the listed key path in the chosen folder: in the folder itself or a
-   folder one or two levels below it (so a parent of the copied tree works),
-   names matched without regard to case. Exactly one of these may hold it; a
-   copy deeper down is not looked for. At most 4096 folders are looked in
-   (the chosen one and those one and two levels below); with more, the
-   builder asks for a folder nearer the copy. A dropped folder, one chosen
-   with the file dialog and `tools/check_site_bundle_folder.mjs` share this
-   rule and its limits. A folder dropped on the
+1. finds the listed key path in the chosen folder: in the folder itself, else
+   in one of its folders, else one level further down (so a parent of the
+   copied tree works), names matched without regard to case. The first level
+   that holds it wins and must hold it once; deeper levels are not looked at,
+   so a copy with many folders of its own is found at once. At most 4096
+   folders are looked through at a level; with more, the builder asks for a
+   folder nearer the copy. A dropped folder, one chosen with the file dialog
+   and `tools/check_site_bundle_folder.mjs` share this rule and its limits.
+   A folder dropped on the
    page is listed only on the way to the files it needs; a folder chosen with
    the file dialog gives the page every file name in it, but only the files the
    payload names are read;
@@ -302,10 +303,13 @@ The made parts, never the folder's files, are kept in this browser's
 IndexedDB by SHA-256 (at most 4096 parts and 64 MiB, the oldest dropped
 first), so a kept unlock opens the bundle on the next visit without the folder.
 If they are gone, the bundle stays locked and the builder asks for the folder
-again. Which parts each kept unlock uses is stored with its key, before the
-parts are kept. **Forget unlock** removes the key at once and then, after any
-unlock already under way, the parts no other kept unlock uses, whether or not
-that bundle opened on this visit. Dropping only the unlock
+again. Which parts each kept unlock uses is stored beside the keys, per
+bundle, before the parts are kept; if the browser cannot store it, the unlock
+lasts only until the page reloads, and the builder says so. **Forget unlock**
+removes the key at once and again after any unlock already under way, then the
+parts no other bundle's list names, whether or not that bundle opened on this
+visit. Each visit drops lists whose key is gone (after ten minutes, so an
+unlock under way in another tab keeps its own) and the parts no list names. Dropping only the unlock
 file opens such a bundle only while the made parts are kept.
 
 ### Site features

@@ -68,7 +68,8 @@ const GENERATOR = `export default async ({files, wanted}) => ({data: {}, fields:
   ({machine}) => [machine, {artwork: new TextDecoder().decode(files.get('content/art.txt'))}]))});`;
 // This browser's generated-content store, in memory (Bundles.generatedStore's interface).
 const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(digests.filter(d => map.has(d)).map(d => [d, map.get(d)])),
-  put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); }});
+  put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
+  retain: async keep => { for (const d of [...map.keys()]) if (!keep.has(d)) map.delete(d); }});
 
 async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
@@ -646,4 +647,73 @@ test('Forget unlock while another unlock is keeping the same part leaves the par
   await page.tick(() => page.kept().length === 1 && page.locked().length === 1);
   assert.deepEqual(page.locked(), ['WISP']);
   assert.equal(store.map.size, 1);
+});
+
+// Two generated-content bundles making one artwork each; the folder that makes `art`.
+const genBundle = (title, id, {salt = new Uint8Array(32).fill(7), art = '<g id="shared_panel" />'} = {}) => ({title,
+  url: `bundles/${id}.json`, file: utf8.encode('the device key'), ids: [id], salt, generated: {key: 'upgrade/key.bin', artwork: art}});
+const artFolder = (art = '<g id="shared_panel" />') => [['Copy/upgrade/key.bin', 'the device key'], ['Copy/content/art.txt', art]]
+  .map(([path, text]) => ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length, arrayBuffer: async () => utf8.encode(text).buffer}));
+const chooseFolder = (page, title, art) => page.ofClass(page.section(title), 'unlock-file')[0].onchange({target: {files: artFolder(art), value: ''}});
+const partLists = page => JSON.parse(page.storage.get('opxy-site-bundle-parts') ?? '{}');
+
+test('an unlock whose part list cannot be stored works until reload and is not kept', async t => {
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [genBundle('Bundle G', 'wisp')], store});
+  await page.tick(() => page.locked().length);
+  const set = page.storage.set.bind(page.storage);
+  page.storage.set = (key, value) => { if (key === 'opxy-site-bundle-parts') throw new Error('QuotaExceededError'); return set(key, value); };
+  await chooseFolder(page, 'Bundle G');
+  await page.tick(() => !page.locked().length);
+  assert.deepEqual(page.kept(), []);
+  assert.match(page.result(), /could not keep the unlock, so it lasts until this page is reloaded: then choose the folder again/);
+});
+
+test('bundles sharing a salt keep their own part lists', async t => {
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [genBundle('Bundle G', 'wisp', {art: '<g id="one" />'}),
+    genBundle('Bundle H', 'glint', {art: '<g id="two" />'})], store});
+  await page.tick(() => page.locked().length === 2);
+  await chooseFolder(page, 'Bundle G', '<g id="one" />');
+  await page.tick(() => page.locked().length === 1);
+  await chooseFolder(page, 'Bundle H', '<g id="two" />');
+  await page.tick(() => !page.locked().length);
+  const lists = Object.values(partLists(page));
+  assert.equal(lists.length, 2);
+  assert.deepEqual(new Set(lists.flatMap(e => e.parts)), new Set(store.map.keys()));
+  assert.equal(store.map.size, 2);
+});
+
+test('Forget unlock during the same bundle’s unlock wins: no key, list or part is left', async t => {
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [genBundle('Bundle G', 'wisp')], store});
+  await page.tick(() => page.locked().length);
+  // The folder input as first shown: its choice can arrive after the bundle is unlocked and showing Forget.
+  const input = page.ofClass(page.section('Bundle G'), 'unlock-file')[0];
+  await chooseFolder(page, 'Bundle G');
+  await page.tick(() => !page.locked().length);
+  // Unlocked again (its key kept again at the end), and forgotten meanwhile.
+  page.gates.open = true;
+  input.onchange({target: {files: artFolder(), value: ''}});
+  await page.tick(() => page.held.open);
+  const forgetting = page.forget('Bundle G');
+  page.held.open();
+  await forgetting;
+  await page.tick(() => page.locked().length);
+  assert.deepEqual(page.kept(), []);
+  assert.deepEqual(partLists(page), {});
+  assert.equal(store.map.size, 0);
+  assert.deepEqual(page.locked(), ['WISP']);
+});
+
+test('a visit drops part lists whose key is gone, once old, and parts no list names', async t => {
+  const store = memoryStore(new Map([['a'.repeat(64), 'old'], ['b'.repeat(64), 'recent'], ['c'.repeat(64), 'unlisted']]));
+  const lists = {['1'.repeat(64)]: {salt: 'gone', parts: ['a'.repeat(64)], time: 0},
+    ['2'.repeat(64)]: {salt: 'pending', parts: ['b'.repeat(64)], time: Date.now()}};
+  const page = await bundlePage(t, {bundles: [genBundle('Bundle G', 'wisp')], store,
+    stored: {'opxy-site-bundle-parts': JSON.stringify(lists)}});
+  await page.tick(() => page.locked().length);
+  await page.tick(() => store.map.size === 1);
+  assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
+  assert.deepEqual(Object.keys(partLists(page)), ['2'.repeat(64)]);
 });

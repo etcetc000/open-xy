@@ -279,8 +279,11 @@ class BuilderTests(unittest.TestCase):
         site, _combined, data = sealed()
         self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A/B')))
         self.assertIn('is not in this folder', unlock_folder(site, data, device_folder('Top/A/B/C'))['error'])
-        # A second copy at another depth is refused too, not passed over.
-        self.assertIn('more than once', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/A/B'))['error'])
+        # The shallowest copy wins; a second at the same level is refused.
+        result = unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/X/B', {KEY: b'not the key'}))
+        self.assertNotIn('error', result)
+        self.assertIn('Top/A/Upgrade/Key.bin', result['read'])
+        self.assertIn('more than once', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/B'))['error'])
         # A copy too deep to count does not get in the way.
         self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/X/Y/Z')))
 
