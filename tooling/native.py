@@ -8,6 +8,7 @@ so their naming scheme is fixed.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import functools
 import hashlib
 import json
 import os
@@ -493,6 +494,12 @@ def sdk_defines(machines):
     return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
 
 
+@functools.lru_cache(maxsize=1024)
+def include_folder(path):
+    """An include path as the compiler is given it, resolved once per build (each unit names the same few)."""
+    return str((ROOT / path).resolve())
+
+
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
@@ -508,7 +515,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     assembly = obj.with_suffix('.s')
     generated = Path(source).is_absolute()
     flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
-             *('-I' + str((ROOT / path).resolve()) for path in includes), '-fstack-usage']
+             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
     subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
                    cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
                    timeout=300, **hidden_process())
