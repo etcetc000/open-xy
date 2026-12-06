@@ -3,6 +3,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -241,6 +242,16 @@ class Fetching(unittest.TestCase):
         self.assertTrue(catalog.pinned(m, catalog.load(listing)))
         listing.write_text(json.dumps(document(dict(listed, commit='1' * 40))), encoding='utf-8')
         self.assertFalse(catalog.pinned(m, catalog.load(listing)))
+
+    def test_a_pinned_machine_is_dated_by_its_release_commit(self):
+        # The committer's own day, not UTC's: the same for every build of that commit.
+        (self.repository / 'engine.cpp').write_text('// v2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'v2'],
+                       cwd=self.repository, check=True, capture_output=True, creationflags=catalog.NO_WINDOW,
+                       env=dict(os.environ, GIT_COMMITTER_DATE='2026-03-04T23:30:00-08:00'))
+        commit = catalog.git('rev-parse', 'HEAD', cwd=self.repository).strip()
+        m = catalog.fetch(dict(self.entry, commit=commit), self.cache)
+        self.assertEqual(catalog.commit_date(m), '2026-03-04')
 
 
 class KeywordOnlyChanges(unittest.TestCase):

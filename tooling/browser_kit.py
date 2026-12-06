@@ -16,7 +16,7 @@ import sys
 import tempfile
 
 from .adapters import aux_preset_files, catalog_entry
-from .catalog import official
+from .catalog import commit_date, official
 from .definitions import KIT_CONTROLS_SDK, control_positions, paged, shift_words, synth_shift
 from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
@@ -124,6 +124,8 @@ def machine_entry(m, profile, sources, output, preview_cxx):
                        else 'official' if official(sources[m.id]) else 'catalog')
     if m.id in sources:
         entry['source'] = {key: sources[m.id][key] for key in ('repository', 'tag', 'commit', 'maintainer')}
+        # When its release was made, for the builder's newest-first sort (core.mjs machineUpdated).
+        entry['updated'] = commit_date(m)
         if 'cpu' in sources[m.id]:
             entry['cpu'] = sources[m.id]['cpu']
         # The catalog's words for browsing it in the builder (catalog.KEYWORDS).

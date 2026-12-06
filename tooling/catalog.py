@@ -384,6 +384,17 @@ def pinned(m, entries):
         return False
 
 
+def commit_date(m):
+    """The day (YYYY-MM-DD, in the committer's time zone) the commit a pinned machine's folder holds was committed:
+    when its release was made. The same for every build of that commit."""
+    root = m.root
+    while root != root.parent and not (root / '.git').exists():
+        root = root.parent
+    day = git('log', '-1', '--format=%cs', 'HEAD', cwd=root).strip()
+    require(re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) is not None, f'{m.id}: no commit date at its pinned commit')
+    return day
+
+
 def base_entries(base, listed, path):
     """A catalog file's entries at a git revision; a revision without the file held none."""
     name = path.relative_to(ROOT).as_posix()

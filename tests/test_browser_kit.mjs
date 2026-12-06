@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1100,6 +1100,9 @@ test('machines are found by name, author, kind, description and keyword, in a ch
   assert.deepEqual(ids({sort:'author'}), ['mine', 'beta2', 'zeta', 'alpha', 'core']);
   assert.deepEqual(ids({sort:'kind'}), ['beta2', 'core', 'zeta', 'mine', 'alpha']);
   assert.deepEqual(ids({sort:'unknown'}), ids());
+  // Newest release first; a machine without a release date (or a malformed one) after, by name.
+  const dated = machines.map(m => ({...m, updated: {zeta:'2026-01-02', alpha:'2026-11-30', core:'2026-05-05', beta2:'May 5'}[m.id]}));
+  assert.deepEqual(browseMachines(dated, {sort:'updated'}).map(({m}) => m.id), ['alpha', 'core', 'zeta', 'beta2', 'mine']);
   assert.deepEqual(ids({query:'BOB'}), ['beta2', 'zeta']);
   assert.deepEqual(ids({query:'  tape   delay '}), ['alpha']);
   assert.deepEqual(ids({query:'pad bob'}), ['zeta']);
@@ -1452,4 +1455,33 @@ test('a machine is named to people by its title, else its name, and by both titl
   assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
   const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
   assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
+});
+
+test('cards say New or Updated for two weeks after a release this browser had not seen', () => {
+  const release = c => ({repository:'https://github.com/a/b', tag:'v1', commit:c.repeat(40), maintainer:'a'});
+  const day = 24 * 60 * 60 * 1000;
+  const machines = [{id:'synth', source:release('1')}, {id:'pack'}];
+  // The first visit marks nothing; nor does anything stored that isn't this format.
+  for (const stored of [null, {}, {format:'other', machines:{}}, 'x']) assert.deepEqual([...machineNews(machines, stored, 0).news], []);
+  let {seen} = machineNews(machines, null, 0);
+  // Unchanged: nothing.
+  assert.deepEqual([...machineNews(machines, seen, day).news], []);
+  // A new release of a listed machine, and a machine never seen.
+  const later = [{id:'synth', source:release('2')}, {id:'pack'}, {id:'fresh'}];
+  ({seen} = machineNews(later, seen, 10 * day));
+  assert.deepEqual([...machineNews(later, seen, 11 * day).news], [['synth', 'updated'], ['fresh', 'new']]);
+  // Two weeks after it was first seen so, a tag goes.
+  assert.deepEqual([...machineNews(later, seen, 24 * day - 1).news].length, 2);
+  assert.deepEqual([...machineNews(later, seen, 24 * day).news], []);
+  // A machine updated while still new stays New; one without a release (a bundle's) is never Updated.
+  ({seen} = machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 12 * day));
+  assert.deepEqual([...machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 13 * day).news], [['fresh', 'new']]);
+  // A machine missing from a visit (a locked bundle's) is remembered, so it isn't New when it is back.
+  ({seen} = machineNews([{id:'synth', source:release('2')}], seen, 30 * day));
+  assert.deepEqual([...machineNews(later, seen, 31 * day).news], []);
+  // Malformed records are dropped and the memory is bounded, the oldest going first.
+  const crowd = Array.from({length: NEWS_LIMIT + 5}, (_, i) => ({id: 'm' + i}));
+  const kept = machineNews(crowd, {format:'opxy-seen/1', machines:{bad:{at:'x'}, 'Not an id':{release:null, at:0, status:'new'}}}, 0).seen;
+  assert.equal(Object.keys(kept.machines).length, NEWS_LIMIT);
+  assert.ok(!('bad' in kept.machines) && !('Not an id' in kept.machines));
 });
