@@ -6,9 +6,12 @@ names are part of the published browser kit (its linker orders objects by name),
 so their naming scheme is fixed.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
+import functools
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -16,6 +19,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
@@ -212,23 +216,25 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
     offered = hot_code_offered(machines, profile)
-    built = {}
-    for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
-        for m in moved:
-            for step in voice_heap.PLACED_STEPS:
-                name = f'{m.id}/{step}.o'
-                require(name in objects, f'The native build has no {name}')
-                obj = child(Path(directory) / memory, name)
-                obj.parent.mkdir(parents=True, exist_ok=True)
-                source = adapter_source(obj.parent, m, step, sweep, services, memory)
-                compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
-                obj.write_bytes(finish_machine_object(read(obj), m, step))
-                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
-                if memory == voice_heap.STANDARD:
-                    require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
-                else:
-                    built[name] = read(obj)
-    return built
+    def build(unit):
+        memory, m, step = unit
+        name = f'{m.id}/{step}.o'
+        require(name in objects, f'The native build has no {name}')
+        obj = child(Path(directory) / memory, name)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        source = adapter_source(obj.parent, m, step, sweep, services, memory)
+        compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+        obj.write_bytes(finish_machine_object(read(obj), m, step))
+        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        if memory == voice_heap.STANDARD:
+            require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
+
+    # Each synth's units for one layout in order in one job (they share its generated-source folder), the jobs side by
+    # side (in_parallel); the result in the same order as built one at a time.
+    layouts = (voice_heap.STANDARD, voice_heap.EXPANDED)
+    in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
+    return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
+            for m in moved for step in voice_heap.PLACED_STEPS}
 
 
 def fixed_after(patch, services, profiling, chosen):
@@ -429,6 +435,36 @@ def own_unit_defines(m):
     return controls_defines(m) + lifecycle + saved
 
 
+def build_jobs():
+    """How many compiler jobs run side by side: OPXY_BUILD_JOBS, else the processor count (at most 8)."""
+    value = os.environ.get('OPXY_BUILD_JOBS')
+    if value is not None:
+        require(value.isdigit() and int(value) >= 1, 'OPXY_BUILD_JOBS is a whole number of jobs, 1 or more')
+        return int(value)
+    return max(1, min(8, os.cpu_count() or 1))
+
+
+def in_parallel(groups, work, jobs=None):
+    """Run `work` on each item of each group: a group's items in order, the groups side by side (build_jobs). Every
+    group runs to its end or its first failure; then the first failure in group order is raised, so a build fails
+    with the same message whatever the timing."""
+    groups = [g for g in groups if g]
+    jobs = build_jobs() if jobs is None else jobs
+
+    def run(group):
+        for item in group:
+            work(item)
+
+    if jobs == 1 or len(groups) < 2:
+        for group in groups:
+            run(group)
+        return
+    with ThreadPoolExecutor(max_workers=min(jobs, len(groups))) as pool:
+        futures = [pool.submit(run, group) for group in groups]
+    for future in futures:
+        future.result()
+
+
 def compile_machine_cxx(gcc, tools, m, source, obj, offered):
     """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
     its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
@@ -458,6 +494,12 @@ def sdk_defines(machines):
     return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
 
 
+@functools.lru_cache(maxsize=1024)
+def include_folder(path):
+    """An include path as the compiler is given it, resolved once per build (each unit names the same few)."""
+    return str((ROOT / path).resolve())
+
+
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
@@ -473,7 +515,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     assembly = obj.with_suffix('.s')
     generated = Path(source).is_absolute()
     flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
-             *('-I' + str((ROOT / path).resolve()) for path in includes), '-fstack-usage']
+             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
     subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
                    cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
                    timeout=300, **hidden_process())
@@ -1334,14 +1376,16 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
     # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
+    hot_lock = threading.Lock()
 
     def cxx(source, obj, m):
         # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
         found = compile_machine_cxx(gcc, tools, m, source, obj, offered)
         if offered and hot_functions(m):
-            names, functions = hot_found.setdefault(m.id, (set(), set()))
-            names.update(found[0])
-            functions.update(found[1])
+            with hot_lock:
+                names, functions = hot_found.setdefault(m.id, (set(), set()))
+                names.update(found[0])
+                functions.update(found[1])
 
     services = active_services(profile, service_users(machines))
     input_features = 'motion_runtime' in services
@@ -1369,12 +1413,29 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             return check_native_object(execute([tools['objdump'], '-h', '-t', obj]), unit, f'{m.id}/native/{unit.name}.s')
         return cxx(str(adapter_source(folder, m, step, sweep, data_services, memory)), obj, m)
 
-    for name, m, step in plan(machines, profile):
+    # The SDK units' sources first, one at a time (some are generated into the shared sdk folder); then each SDK
+    # unit compiles on its own, and each machine's units in order in one job (they share its generated-source
+    # folder). The jobs run side by side (build_jobs); every object is the same as built one at a time.
+    units = plan(machines, profile)
+    sdk_how = {}
+    for name, m, step in units:
+        if m is None:
+            obj = directory / name
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
+
+    def finished_unit(name, m, step):
         obj = directory / name
-        build_unit(obj, m, step)
+        if m is None:
+            build_sdk_unit(gcc, tools, sdk_how[name], obj, sdk_asm)
+        else:
+            build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+
+    in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
+                lambda unit: finished_unit(*unit))
     for m in machines:
         if offered and hot_functions(m) is not None:
             check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
