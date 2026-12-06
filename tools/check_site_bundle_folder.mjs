@@ -16,44 +16,18 @@ const out = args.includes('--out') ? args.splice(args.indexOf('--out'), 2)[1] : 
 const [kitPath, bundlePath, root] = args;
 if (!root) { console.error('usage: check_site_bundle_folder.mjs <site kit.json> <bundle.json> <folder> [--out <kit.json>]'); process.exit(2); }
 
-// A folder on disk with the browser folder's interface (find, then file), names matched without regard to case.
-function diskFolder(top) {
-  const child = (dir, name) => {
-    const found = readdirSync(dir).filter(n => n.toLowerCase() === name.toLowerCase());
-    if (found.length > 1) throw new Error(`${dir} holds ${name} twice, in names that differ only in case.`);
-    return found.length ? join(dir, found[0]) : null;
-  };
-  const resolve = (dir, path) => {
-    let at = dir;
-    for (const part of path.split('/')) {
-      if (!statSync(at).isDirectory()) return null;
-      at = child(at, part);
-      if (!at) return null;
-    }
-    return statSync(at).isFile() ? at : null;
-  };
-  let base = null;
-  return {
-    async find(key) {
-      // The builder's rule: the folder itself or one at most two levels below holds the key, and only one does.
-      let level = [top];
-      const hits = [];
-      for (let depth = 0; depth <= 2 && level.length; depth++) {
-        hits.push(...level.filter(dir => resolve(dir, key)));
-        if (depth < 2) level = level.flatMap(dir => readdirSync(dir).map(n => join(dir, n)).filter(p => statSync(p).isDirectory()));
-      }
-      if (hits.length > 1) throw new Error(`This folder holds ${key} more than once.`);
-      if (!hits.length) throw new Error(`${key} is not in this folder.`);
-      base = hits[0];
-    },
-    async file(path) {
-      const at = resolve(base, path);
-      if (!at) return null;
-      const bytes = readFileSync(at);
-      return {size: bytes.length, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)};
-    },
-  };
-}
+// A folder on disk, searched and read by the builder's own rule (Bundles.folderFromTree).
+const diskFolder = root => Bundles.folderFromTree({root,
+  list: directory => readdirSync(directory).map(name => {
+    const path = join(directory, name);
+    let isDirectory = false;
+    try { isDirectory = statSync(path).isDirectory(); } catch {}  // a broken link is no folder
+    return {name, directory: isDirectory, entry: path};
+  }),
+  open: path => {
+    const bytes = readFileSync(path);
+    return {size: bytes.length, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length)};
+  }});
 
 try {
   const site = JSON.parse(readFileSync(kitPath, 'utf8'));

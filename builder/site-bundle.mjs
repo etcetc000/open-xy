@@ -349,6 +349,33 @@ export function forgetBundleKey(storage, bundle) {
   storeKeys(storage, keys);
 }
 
+// The generated parts (SHA-256) each kept unlock uses, by salt, beside the keys: written before the parts are kept,
+// so a part is removed only when no unlock this browser still has, opened this visit or not, refers to it.
+const PART_STORE = 'opxy-site-bundle-parts';
+function keptParts(storage) {
+  try {
+    const value = JSON.parse(storage?.getItem(PART_STORE) ?? '{}');
+    return plainObject(value) ? Object.fromEntries(Object.entries(value).filter(([, list]) =>
+      Array.isArray(list) && list.every(digest))) : {};
+  } catch { return {}; }
+}
+// Record the parts this bundle's unlock uses, dropping the lists of salts whose key is no longer kept; whether this
+// browser could.
+export function rememberBundleParts(storage, bundle, digests) {
+  const keys = keptKeys(storage), salt = bundle.listing.unlock.salt;
+  const parts = Object.fromEntries(Object.entries(keptParts(storage)).filter(([s]) => s !== salt && own(keys, s)));
+  parts[salt] = [...digests];
+  try { storage?.setItem(PART_STORE, JSON.stringify(parts)); return Boolean(storage); } catch { return false; }
+}
+// Drop this bundle's list: the parts it used that no other kept list names, to be removed.
+export function forgetBundleParts(storage, bundle) {
+  const parts = keptParts(storage), salt = bundle.listing.unlock.salt, mine = parts[salt] ?? [];
+  delete parts[salt];
+  try { storage?.setItem(PART_STORE, JSON.stringify(parts)); } catch {}
+  const others = new Set(Object.values(parts).flat());
+  return mine.filter(d => !others.has(d));
+}
+
 // The short tag a bundle's machines show on their cards (tooling.site_bundle.bundle_tag): the tag the site lists it
 // with (kit.bundles), else its listing's, else its listing's title.
 export function bundleTag(bundle) {
@@ -425,77 +452,52 @@ export const generatedDigests = payload => payload.generated === undefined ? [] 
   [...new Set([...payload.generated.data, ...payload.generated.previews, ...payload.generated.fields].map(e => e.sha256))];
 
 // A folder the person chose, as the browser gives it: the files of an <input webkitdirectory> (each with its
-// webkitRelativePath, whose first part is the chosen folder), or a dropped directory (a FileSystemDirectoryEntry).
-// Paths match case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen
-// folder itself or one at most two levels below it, and exactly one such directory (FOLDER_DEPTH). Only the files
-// asked for are read; a dropped directory is listed only along the way to them.
-const FOLDER_DEPTH = 2;
+// webkitRelativePath, whose first part is the chosen folder), or a dropped directory (a FileSystemDirectoryEntry);
+// tools/check_site_bundle_folder.mjs gives a folder on disk the same way (folderFromTree). Paths match
+// case-insensitively. The base is the directory holding `key` (the listing's unlock path): the chosen folder itself
+// or one at most FOLDER_DEPTH levels below it, and exactly one such directory. At most FOLDER_SEARCH directories are
+// looked in, and a directory listing at most FOLDER_LISTING entries. Only the files asked for are read; a dropped
+// directory is listed only along the way to them.
+const FOLDER_DEPTH = 2, FOLDER_SEARCH = 4096, FOLDER_LISTING = 100000;
 const keyAgain = key => `This folder holds ${key} more than once: choose the folder that holds one copy.`;
-export function folderFromFiles(files) {
-  const entries = [...files].map(file => ({path: (file.webkitRelativePath || file.name).replace(/\\/g, '/'), file}));
-  const lower = new Map();
-  for (const e of entries) {
-    const k = e.path.toLowerCase();
-    lower.set(k, [...(lower.get(k) ?? []), e.file]);
-  }
-  let base = null;
-  return {
-    async find(key) {
-      const k = key.toLowerCase();
-      // The prefix before `key`, less the chosen folder's own name, has at most FOLDER_DEPTH parts.
-      const depth = prefix => Math.max(0, prefix.split('/').filter(Boolean).length - 1);
-      const bases = [...lower.keys()].filter(p => p === k || p.endsWith('/' + k)).map(p => p.slice(0, p.length - k.length))
-        .filter(prefix => depth(prefix) <= FOLDER_DEPTH);
-      check(bases.length > 0, `${key} is not in this folder.`);
-      check(bases.length === 1 && lower.get(bases[0] + k).length === 1, keyAgain(key));
-      base = bases[0];
-    },
-    async file(path) {
-      const found = lower.get(base + path.toLowerCase()) ?? [];
-      check(found.length < 2, `This folder holds ${path} twice, in names that differ only in case.`);
-      return found[0] ?? null;
-    },
-  };
-}
 
-export function folderFromEntry(root) {
+// A folder from a tree: `list(directory)` gives its entries as [{name, directory (boolean), entry}] and `open(entry)`
+// a file's {size, arrayBuffer()}; `root` is the chosen folder's directory.
+export function folderFromTree({root, list, open}) {
   const listings = new Map();
-  const list = directory => {
-    if (!listings.has(directory)) listings.set(directory, (async () => {
-      const reader = directory.createReader(), out = [];
-      for (;;) {
-        const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
-        if (!batch.length) return out;
-        out.push(...batch);
-        check(out.length <= 100000, 'This folder holds too many files.');
-      }
-    })());
+  const listed = directory => {
+    if (!listings.has(directory)) listings.set(directory, Promise.resolve(list(directory)).then(entries => {
+      check(entries.length <= FOLDER_LISTING, 'This folder holds a folder with too many files in it.');
+      return entries;
+    }));
     return listings.get(directory);
   };
+  // The entry at `path` below `directory`, or null.
   const resolve = async (directory, path) => {
-    let at = directory;
-    const parts = path.split('/');
-    for (const [i, part] of parts.entries()) {
-      if (!at.isDirectory) return null;
-      const found = (await list(at)).filter(e => e.name.toLowerCase() === part.toLowerCase());
+    let at = {directory: true, entry: directory};
+    for (const part of path.toLowerCase().split('/')) {
+      if (!at.directory) return null;
+      const found = (await listed(at.entry)).filter(e => e.name.toLowerCase() === part);
       check(found.length < 2, `This folder holds ${path} twice, in names that differ only in case.`);
-      if (!found.length || (i < parts.length - 1 && !found[0].isDirectory)) return null;
+      if (!found.length) return null;
       at = found[0];
     }
-    return at.isFile ? at : null;
+    return at.directory ? null : at.entry;
   };
   let base = null;
   return {
     async find(key) {
-      let level = [root];
       const hits = [];
-      for (let depth = 0; depth <= FOLDER_DEPTH && level.length; depth++) {
+      let level = [root], searched = 0;
+      for (let depth = 0; ; depth++) {
+        searched += level.length;
+        check(searched <= FOLDER_SEARCH, `This folder holds too many folders to look for ${key} in: choose the ` +
+          'folder that holds it, or the one just above.');
         for (const directory of level) if (await resolve(directory, key)) hits.push(directory);
         check(hits.length < 2, keyAgain(key));
         if (depth === FOLDER_DEPTH) break;
         const next = [];
-        for (const directory of level) next.push(...(await list(directory)).filter(e => e.isDirectory));
-        check(next.length <= 256, hits.length ? keyAgain(key) : `${key} is not in this folder.`);
+        for (const directory of level) next.push(...(await listed(directory)).filter(e => e.directory).map(e => e.entry));
         level = next;
       }
       check(hits.length === 1, `${key} is not in this folder.`);
@@ -503,9 +505,39 @@ export function folderFromEntry(root) {
     },
     async file(path) {
       const entry = await resolve(base, path);
-      return entry ? new Promise((resolve_, reject) => entry.file(resolve_, reject)) : null;
+      return entry === null ? null : open(entry);
     },
   };
+}
+
+export function folderFromFiles(files) {
+  const entries = [...files].map(file => ({parts: (file.webkitRelativePath || file.name).replace(/\\/g, '/').split('/'), file}));
+  // The chosen folder is the first part every path shares; bare names (no folder) are its files.
+  const top = entries.length && entries.every(e => e.parts.length > 1 && e.parts[0] === entries[0].parts[0]) ? 1 : 0;
+  const directories = new Map([['', new Map()]]);
+  for (const {parts, file} of entries) {
+    let at = '';
+    for (const [i, name] of parts.slice(top).entries()) {
+      // Folders are one whatever the case their files' paths spell them in.
+      const children = directories.get(at), last = i === parts.length - top - 1, path = at + '/' + name.toLowerCase();
+      if (last) { children.set(path + '\u0000' + children.size, {name, directory: false, entry: file}); break; }
+      if (!directories.has(path)) { directories.set(path, new Map()); children.set(path, {name, directory: true, entry: path}); }
+      at = path;
+    }
+  }
+  return folderFromTree({root: '', list: path => [...directories.get(path).values()], open: file => file});
+}
+
+export function folderFromEntry(root) {
+  return folderFromTree({root, async list(directory) {
+    const reader = directory.createReader(), out = [];
+    for (;;) {
+      const batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+      if (!batch.length) return out.map(e => ({name: e.name, directory: e.isDirectory, entry: e}));
+      out.push(...batch);
+      check(out.length <= FOLDER_LISTING, 'This folder holds a folder with too many files in it.');
+    }
+  }, open: entry => new Promise((resolve, reject) => entry.file(resolve, reject))});
 }
 
 // These paths of a folder whose base was found (folder.find, with the listing's unlock path), read: path -> bytes.
@@ -560,6 +592,7 @@ async function runGenerator(source, input, {timeout = GENERATOR_SECONDS * 1000, 
           w = new worker(host, {type: 'module'});
           w.onmessage = ({data}) => data?.ok ? resolve(data.result) : reject(failed(data?.message ?? 'no answer'));
           w.onerror = event => { event?.preventDefault?.(); reject(failed(event?.message || 'it could not start')); };
+          w.onmessageerror = () => reject(failed('its result could not be read'));
           w.postMessage(input);
         });
       } finally { clearTimeout(timer); w?.terminate(); if (kind === 'blob') URL.revokeObjectURL(host); }
@@ -645,8 +678,12 @@ export async function fillGenerated(payload, content) {
     const mine = g.previews.filter(e => e.machine === m.id);
     if (!mine.length) continue;
     check(plainObject(m.preview) && typeof m.preview.wasm === 'string', 'Unsupported site bundle');
-    const wasm = decode64(m.preview.wasm);
+    const wasm = decode64(m.preview.wasm), filled = new Set();
     for (const e of mine) {
+      // Symbols with the same bytes the compiler merged share one place: it is filled once.
+      const place = `${e.offset}:${e.size}:${e.sha256}`;
+      if (filled.has(place)) continue;
+      filled.add(place);
       const value = await piece(e.sha256);
       check(value instanceof Uint8Array && value.length === e.size && e.offset + e.size <= wasm.length &&
         wasm.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');

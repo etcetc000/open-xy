@@ -1590,7 +1590,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
             if (epoch !== bundleEpoch) return;
           }
           payload = await Bundles.fillGenerated(payload, content);
-          bundle.generated = digests;
+          // Which parts this unlock uses is written before they are kept, so no forget can remove them meanwhile.
+          Bundles.rememberBundleParts(bundleStorage(), bundle, digests);
           await keptContent().put(content);
           if (epoch !== bundleEpoch) return;
         }
@@ -1605,16 +1606,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     });
   }
   function forgetBundle(bundle) {
-    // The key goes at once, so a reload never reopens the bundle, whatever is still queued; so does what was made.
+    // The key goes at once, so a reload never reopens the bundle, whatever is still queued; what was made goes in turn.
     Bundles.forgetBundleKey(bundleStorage(), bundle);
-    if (bundle.generated) {
-      // Parts another bundle this browser still unlocks also uses stay.
-      const shared = new Set(siteBundles.filter(b => b !== bundle && b.generated && Bundles.keptBundleKey(bundleStorage(), b))
-        .flatMap(b => b.generated));
-      keptContent().remove(bundle.generated.filter(d => !shared.has(d)));
-    }
     return queueBundles(async () => {
       const epoch = bundleEpoch;
+      // What was made for it goes too, after any unlock queued before, except parts another kept unlock uses.
+      const unused = Bundles.forgetBundleParts(bundleStorage(), bundle);
+      if (unused.length) await keptContent().remove(unused);
       try {
         const unlocked = unlockedBundles.filter(b => b !== bundle);
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
@@ -1641,7 +1639,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           if (payload.generated !== undefined) {
             const digests = Bundles.generatedDigests(payload);
             payload = await Bundles.fillGenerated(payload, await keptContent().get(digests));
-            bundle.generated = digests;
+            Bundles.rememberBundleParts(bundleStorage(), bundle, digests);
           }
           bundle.payload = payload; opened.push(bundle);
         } catch (error) {

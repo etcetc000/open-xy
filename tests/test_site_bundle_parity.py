@@ -10,6 +10,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from off_path_code import FIXTURES, toolchain
 from tooling import site_bundle
 from tooling.pipeline import ROOT

@@ -42,3 +42,30 @@ test('an unlock file found twice, or names differing only in case, are refused',
     {name: 'key.bin', webkitRelativePath: 'B/x/upgrade/key.bin'}]);
   await assert.rejects(listed.find('upgrade/key.bin'), /more than once/);
 });
+
+// The same tree as the file dialog gives it: every file with its path under the chosen folder.
+const files = (spec, path = 'Chosen') => Object.entries(spec).flatMap(([n, v]) => typeof v === 'string'
+  ? [{name: n, webkitRelativePath: path + '/' + n, size: v.length, arrayBuffer: async () => utf8.encode(v).buffer}]
+  : files(v, path + '/' + n));
+const both = spec => [Bundles.folderFromEntry(tree(spec, {listed: [], read: []})), Bundles.folderFromFiles(files(spec))];
+
+test('a dropped folder and a chosen one follow one rule, with many folders beside the copy', async () => {
+  const many = n => Object.fromEntries(Array.from({length: n}, (_, i) => ['f' + i, {[`g${i}`]: {'x.txt': 'x'}}]));
+  // 300 folders one level down, each with one below it, and the copy among them: found, read from the copy.
+  for (const folder of both({...many(300), Copy: {upgrade: {'key.bin': 'key'}}})) {
+    await folder.find('upgrade/key.bin');
+    assert.equal(new TextDecoder().decode((await Bundles.readFolder(folder, ['upgrade/key.bin'])).get('upgrade/key.bin')), 'key');
+  }
+  // Two levels down counts; three does not, and a deeper second copy is not looked for.
+  for (const folder of both({a: {b: {upgrade: {'key.bin': 'key'}}}, x: {y: {z: {upgrade: {'key.bin': 'other'}}}}})) {
+    await folder.find('upgrade/key.bin');
+    assert.equal(new TextDecoder().decode((await Bundles.readFolder(folder, ['upgrade/key.bin'])).get('upgrade/key.bin')), 'key');
+  }
+  for (const folder of both({a: {b: {c: {upgrade: {'key.bin': 'key'}}}}}))
+    await assert.rejects(folder.find('upgrade/key.bin'), /is not in this folder/);
+  for (const folder of both({a: {upgrade: {'key.bin': '1'}}, b: {c: {upgrade: {'key.bin': '2'}}}}))
+    await assert.rejects(folder.find('upgrade/key.bin'), /more than once/);
+  // Past the search limit (4096 folders) both say so, whether or not a copy is there.
+  for (const folder of both({...many(5000), Copy: {upgrade: {'key.bin': 'key'}}}))
+    await assert.rejects(folder.find('upgrade/key.bin'), /too many folders to look for upgrade\/key\.bin in/);
+});

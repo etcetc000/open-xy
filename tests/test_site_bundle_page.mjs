@@ -590,3 +590,60 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   await again.tick(() => !store.map.size);
   assert.equal(store.map.size, 0);
 });
+
+test('Forget unlock removes only made parts no other kept unlock uses, opened this visit or not', async t => {
+  // G and H, sealed with different salts, make the same artwork: one part, used by both.
+  const art = '<g id="shared_panel" />';
+  const G = () => ({title: 'Bundle G', url: 'bundles/g.json', file: utf8.encode('the device key'), ids: ['wisp'],
+    generated: {key: 'upgrade/key.bin', artwork: art}});
+  const H = () => ({title: 'Bundle H', url: 'bundles/h.json', file: utf8.encode('the device key'), ids: ['glint'],
+    salt: new Uint8Array(32).fill(9), generated: {key: 'upgrade/key.bin', artwork: art}});
+  const folder = () => [['Copy/upgrade/key.bin', 'the device key'], ['Copy/content/art.txt', art]].map(([path, text]) =>
+    ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length, arrayBuffer: async () => utf8.encode(text).buffer}));
+  const choose = (page, title) => page.ofClass(page.section(title), 'unlock-file')[0].onchange({target: {files: folder(), value: ''}});
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [G(), H()], store});
+  await page.tick(() => page.locked().length === 2);
+  await choose(page, 'Bundle G');
+  await page.tick(() => page.locked().length === 1);
+  await choose(page, 'Bundle H');
+  await page.tick(() => !page.locked().length);
+  assert.equal(store.map.size, 1);
+  // Next visit H is not opened (not listed this time): forgetting G keeps the part H's kept unlock uses.
+  const next = await bundlePage(t, {bundles: [G()], store, stored: Object.fromEntries(page.storage)});
+  await next.tick(() => next.lastKit()?.machines.some(m => m.id === 'wisp'));
+  await next.forget('Bundle G');
+  assert.equal(store.map.size, 1);
+  const later = await bundlePage(t, {bundles: [H()], store, stored: Object.fromEntries(next.storage)});
+  await later.tick(() => later.lastKit()?.machines.some(m => m.id === 'glint'));
+  assert.equal(later.lastKit().machines.find(m => m.id === 'glint').artwork, art);
+  // Forgetting H too leaves nothing.
+  await later.forget('Bundle H');
+  assert.equal(store.map.size, 0);
+});
+
+test('Forget unlock while another unlock is keeping the same part leaves the part', async t => {
+  const art = '<g id="shared_panel" />';
+  const G = () => ({title: 'Bundle G', url: 'bundles/g.json', file: utf8.encode('the device key'), ids: ['wisp'],
+    generated: {key: 'upgrade/key.bin', artwork: art}});
+  const H = () => ({title: 'Bundle H', url: 'bundles/h.json', file: utf8.encode('the device key'), ids: ['glint'],
+    salt: new Uint8Array(32).fill(9), generated: {key: 'upgrade/key.bin', artwork: art}});
+  const folder = () => [['Copy/upgrade/key.bin', 'the device key'], ['Copy/content/art.txt', art]].map(([path, text]) =>
+    ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length, arrayBuffer: async () => utf8.encode(text).buffer}));
+  const choose = (page, title) => page.ofClass(page.section(title), 'unlock-file')[0].onchange({target: {files: folder(), value: ''}});
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [G(), H()], store});
+  await page.tick(() => page.locked().length === 2);
+  await choose(page, 'Bundle G');
+  await page.tick(() => page.locked().length === 1);
+  // H's parts are kept but its key not yet (held at opening the kit) when G is forgotten.
+  page.gates.open = true;
+  choose(page, 'Bundle H');
+  await page.tick(() => page.held.open);
+  const forgetting = page.forget('Bundle G');
+  page.held.open();
+  await forgetting;
+  await page.tick(() => page.kept().length === 1 && page.locked().length === 1);
+  assert.deepEqual(page.locked(), ['WISP']);
+  assert.equal(store.map.size, 1);
+});

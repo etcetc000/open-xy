@@ -37,11 +37,11 @@ export default async function generate({files, wanted}) {
 """ % json.dumps(ARTWORK)
 
 
-def data_elf(alias=False):
+def data_elf(alias=False, extra=()):
     """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64;
-    with `alias`, a second global name for the first half of SECRET."""
-    rodata = SECRET + KEPT
-    names = [b'wisp_secret', b'wisp_table', b'wisp_alias']
+    with `alias`, a second global name for the first half of SECRET; `extra`: more global symbols, (name, bytes)."""
+    rodata = SECRET + KEPT + b''.join(b for _n, b in extra)
+    names = [b'wisp_secret', b'wisp_table', b'wisp_alias'] + [n.encode() for n, _b in extra]
     strtab = b'\0' + b'\0'.join(names) + b'\0'
     shstr = b'\0.rodata\0.symtab\0.strtab\0.shstrtab\0'
     syms = struct.pack('<IIIBBH', 0, 0, 0, 0, 0, 0)
@@ -49,6 +49,10 @@ def data_elf(alias=False):
     syms += struct.pack('<IIIBBH', 1 + len(names[0]) + 1, 16, 8, 0x11, 0, 1)  # GLOBAL OBJECT
     if alias:
         syms += struct.pack('<IIIBBH', len(names[0]) + len(names[1]) + 3, 0, 8, 0x11, 0, 1)
+    at = len(SECRET + KEPT)
+    for i, (_name, data) in enumerate(extra, 3):
+        syms += struct.pack('<IIIBBH', sum(len(n) + 1 for n in names[:i]) + 1, at, len(data), 0x11, 0, 1)
+        at += len(data)
     layout = []
     body = bytearray(52)
     for blob in (rodata, syms, strtab, shstr):
@@ -69,22 +73,22 @@ def data_elf(alias=False):
     return base64.b64encode(bytes(body)).decode()
 
 
-def kits(alias=False):
+def kits(alias=False, extra=(), preview=b'\0asm' + SECRET + b'tail' + SECRET):
     site, combined = site_kit(), combined_kit()
     obj = next(o for o in combined['objects'] if o['name'] == 'wisp/voice.o')
-    obj['bytes'] = data_elf(alias)
+    obj['bytes'] = data_elf(alias, extra)
     obj['sha256'] = hashlib.sha256(base64.b64decode(obj['bytes'])).hexdigest()
     wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
     wisp['artwork'] = ARTWORK
-    wisp['preview'] = dict(wasm=base64.b64encode(b'\0asm' + SECRET + b'tail' + SECRET).decode(), sha256='9' * 64)
+    wisp['preview'] = dict(wasm=base64.b64encode(preview).decode(), sha256='9' * 64)
     return site, combined
 
 
 SPEC = dict(generator=GENERATOR, key=KEY, files=list(FILES), data=dict(wisp=['wisp_secret']), fields=dict(wisp=['artwork']))
 
 
-def sealed(spec=SPEC, files=FILES, alias=False):
-    site, combined = kits(alias)
+def sealed(spec=SPEC, files=FILES, alias=False, **kit):
+    site, combined = kits(alias, **kit)
     return site, combined, site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
                                             generated=(spec, KEY, dict(files)))
 
@@ -200,6 +204,22 @@ class SealTests(unittest.TestCase):
         g = site_bundle.unseal(data, UNLOCK)[1]['generated']
         self.assertEqual({e['symbol']: e['sha256'] for e in g['data']},
                          dict(wisp_secret=hashlib.sha256(SECRET).hexdigest(), wisp_table=hashlib.sha256(KEPT).hexdigest()))
+
+    def test_symbols_with_the_same_bytes_may_share_a_preview_place(self):
+        # wisp_twin holds SECRET too; the preview has one copy of it for both (the compiler merged them).
+        twin = dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_twin']))
+        site, combined, data = sealed(twin, extra=[('wisp_twin', SECRET)], preview=b'\0asm' + SECRET)
+        g = site_bundle.unseal(data, UNLOCK)[1]['generated']
+        self.assertEqual(sorted((e['symbol'], e['offset']) for e in g['previews']), [('wisp_secret', 4), ('wisp_twin', 4)])
+        result = unlock_folder(site, data, device_folder())
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+        # A place that only partly overlaps another's is still refused: wisp_half is SECRET's second half and more.
+        half = SECRET[8:] + b'and more'
+        with self.assertRaisesRegex(ValueError, "wisp's preview: the bytes of wisp_secret overlap those of wisp_half"):
+            sealed(dict(SPEC, data=dict(wisp=['wisp_secret', 'wisp_half'])), extra=[('wisp_half', half)],
+                   preview=b'\0asm' + SECRET + b'and more')
 
     def test_seal_refuses_what_the_builder_would(self):
         with self.assertRaisesRegex(ValueError, 'over 64 MiB'):

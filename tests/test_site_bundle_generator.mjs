@@ -38,3 +38,15 @@ test('a generator that never answers is stopped and nothing is unlocked', async 
   assert.ok(workers[0].terminated);
   assert.deepEqual([...workers[0].input.files.keys()], ['a.bin']);
 });
+
+test('a result the page cannot read fails at once', async () => {
+  class Worker {
+    constructor() { this.terminated = false; }
+    postMessage() { setTimeout(() => this.onmessageerror({}), 0); }
+    terminate() { this.terminated = true; }
+  }
+  const started = Date.now();
+  await assert.rejects(Bundles.makeGenerated(payload('export default () => ({});'), new Map([['a.bin', FILE]]),
+    {timeout: 60000, worker: Worker}), /generator failed: its result could not be read/);
+  assert.ok(Date.now() - started < 5000);
+});

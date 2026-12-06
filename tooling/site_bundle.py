@@ -823,7 +823,10 @@ def leave_out(payload, spec, files):
                 at = original.find(part_bytes)
                 while at >= 0:
                     end = at + len(part_bytes)
-                    clash = next((n for n, a, b in taken if a < end and at < b), None)
+                    # Symbols with the same bytes may share one place (the compiler merged them): both are recorded
+                    # and the builder fills it once. A place that only partly overlaps another cannot be filled.
+                    clash = next((n for n, a, b in taken if a < end and at < b and
+                                  (a, b) != (at, end)), None)
                     require(clash is None, f"{m['id']}'s preview: the bytes of {name} overlap those of {clash}; "
                                            'generate one of them only')
                     taken.append((name, at, end))
