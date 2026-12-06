@@ -426,7 +426,7 @@ by what each needs:
   data symbols, which every link defines where the selection keeps the data
   (stock's addresses without it). It has no unit of its own.
 - **SDK units**: a capability whose hooks enter SDK code its service links
-  (`block_trims`, `output_slack`): the kit holds those units' objects, compiled
+  (`block_trims`, `output_slack`, `aux_brain`): the kit holds those units' objects, compiled
   with the rest, and links them only with the extension. A unit capability
   (`fast_helpers`) chooses which source two units every build links compile
   from: the kit holds both values' objects (`unitSources`) and links the chosen

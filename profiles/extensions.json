@@ -17,6 +17,7 @@
     "idle": {"build": true, "adapters": true},
     "block_trims": {"build": true},
     "output_slack": {"build": true},
+    "aux_brain": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"], "setting": {"label": "Fast helpers", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}},
     "pitch_constants": {"build": true},
     "hot_code": {"build": true, "step": true, "setting": {"label": "Hot code", "unit": "0 off, 1 on", "minimum": 0, "maximum": 1, "default": 0}},

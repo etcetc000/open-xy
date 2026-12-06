@@ -50,6 +50,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Display note releases | 2 | Observes both stock note-off map updates while preserving their original calls |
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`dsp_block.cpp`), which arms the output slack (`output_slack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
+| Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -1112,6 +1113,36 @@ without losing a stock path: both sample folder depths share one folder
 pattern (`840ae32c`), freeing `840ae308` for `^/aux_presets/?[\w\- #-)]*$`; the
 `.aiff` and `.aifc` patterns of preset folders share one file pattern
 (`840aedfc`), freeing `840aee6c` for the user's aux preset files.
+
+## Aux Brain
+
+Stock's Brain (track 9, 8 from 0) moves the notes of instrument tracks 1 to 8 only. Every
+note start on any track, sequenced or live (keys `8d594278`, MIDI in `8d57cef8` and
+`8d57d5e8`, previews), goes through `8d595738`, which builds a 32-byte note record (its
+track at +0xc, its pitch at +0xd, the source pitch at +0xe) and, on its immediate path,
+loads +0xd into R1 at `8d595a3c` for `8d58c418`, the project transpose, at `8d595a40`.
+The result goes to the audio board (`8d4dc490`) and, for the MIDI track, out as MIDI
+(`8d57a174`). Stock's per-tick remap (`8d58c474`) maps its held notes' source pitch through
+the Brain, `8d58c250(track, pitch, flags)` with flags `{0, 0}` (the key's transpose, then
+the chord's or the scale's snap; the pitch unchanged with no Brain set), for tracks up to 7
+only, and retunes them through the audio board (message 0xc3), never through MIDI; raising
+its limit would leave MIDI notes on.
+
+The `aux_brain` capability takes three loads of a record's pitch into R1 instead, each
+4 bytes, `R1 = B [SP + n] (Z)`, replaced by a CALL to a stub in `aux_brain_hooks.s` that
+does the load itself and then maps R1 with every other register kept (`hook.inc`); stock's
+next instruction calls the project transpose with R0 the track and R1 the pitch:
+
+| Site | Stock function | Track | Pitch | SDK |
+| --- | --- | --- | --- | --- |
+| `8d595a3c` | note start, `8d595882` | R0 | SP + 0x65 | `sdk_aux_brain_start`: the Brain map with flags `{0, 0}`, remembered per aux track and source pitch |
+| `8d59554c` | release, `8d595420`, after it found the record | R6 | SP + 0x49 | `sdk_aux_brain_held`: the remembered pitch |
+| `8d59285e` | retrigger cut, `8d592750`, before the same key starts again | R0 | SP + 0x35 | `sdk_aux_brain_held` |
+
+The record's +0xd stays the source pitch, so every stock lookup by pitch (a key's release
+`8d5941ac`, MIDI in's `8d57d6d0`, the retrigger's) finds the note as stock does. Tracks
+other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
+path, where stock runs its remap.
 
 ## Sample engines
 
