@@ -352,7 +352,8 @@ A module is reused only when all of these match:
   all), the environment (fixture files and folders by their contents), the
   compilers and other programs PATH finds (a compiler driver also by its `-v`
   report and the assembler, linker and runtime library it resolves, so a
-  binutils or runtime update behind an unchanged driver counts), and the
+  binutils or runtime update behind an unchanged driver counts; a report that
+  cannot be read in full turns reuse and recording off for the run), and the
   simulator install;
 - the name of every file and folder in the checkout, ignored ones too (a test
   may only ask whether a file exists), outside `.git`, `__pycache__`,
@@ -368,9 +369,9 @@ A module is reused only when all of these match:
 
 A failure is never recorded, and neither is a module that reaches the network
 or the package's own tests (`tests/test_native_package.py`, which always run).
-Passes are written only when the suite ends, and only if the context, the
-names, the contents and git's view are still those it began with: an edit
-during the run records nothing.
+Passes are written only when the suite ends, and only if the context (each
+compiler driver asked again), the names, the contents and git's view are still
+those it began with: an edit during the run records nothing.
 The records live outside the checkout (`%LOCALAPPDATA%/OPXY-SDK/check-cache`,
 `~/.cache/opxy-sdk/check-cache`, or `OPXY_CHECK_CACHE`), expire after 21 days
 and are capped at four per module and 128 MiB. The suite prints what it reused

@@ -61,10 +61,10 @@ class ReuseTests(unittest.TestCase):
         for name, text in modules.items():
             (self.root / f'{name}.py').write_text(text, encoding='utf-8')
 
-    def suite(self, report=None):
+    def suite(self, report=None, path=None):
         """Runs the folder's modules with reuse; returns (ok, the modules that ran, the modules reused)."""
         with patch.object(check_cache, 'CCES', str(self.root / 'no-simulator')):
-            cache = check_cache.Cache('public', self.root, {'PATH': os.environ.get('PATH', '')},
+            cache = check_cache.Cache('public', self.root, {'PATH': path or os.environ.get('PATH', '')},
                                       folder=self.records.name, root=self.root)
         report = report or Path(self.records.name) / 'report.json'
         with patch('builtins.print'):
@@ -133,6 +133,23 @@ class ReuseTests(unittest.TestCase):
         self.suite()
         self.assertEqual(self.suite()[2], ['test_reads.py', 'test_starts.py'])
 
+    def test_a_tool_changed_during_the_run_records_nothing(self):
+        # The end of the run asks every compiler driver again: an assembler updated meanwhile is seen.
+        with tempfile.TemporaryDirectory() as folder:
+            tools = fake_driver(Path(folder))
+            self.write(test_reads=READS, test_tool='import unittest\nfrom pathlib import Path\n'
+                       'class T(unittest.TestCase):\n'
+                       f'    def test_a(self): Path({str(tools / "as.exe")!r}).write_bytes(b"updated")\n')
+            report = Path(self.records.name) / 'report.json'
+            with patch.object(check_cache, 'query', fake_query(tools)):
+                self.assertEqual(self.suite(report, path=folder), (True, ['test_reads.py', 'test_tool.py'], []))
+                why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']
+                self.assertEqual(sorted(why), ['test_reads.py', 'test_tool.py'])
+                self.assertTrue(all('changed during the run' in reason for reason in why.values()), why)
+                (self.root / 'test_tool.py').unlink()  # the same tools, unchanged during the run: recorded
+                self.suite(path=folder)
+                self.assertEqual(self.suite(path=folder)[2], ['test_reads.py'])
+
     def test_a_failure_is_never_recorded(self):
         self.write(test_fails=FAILS, test_reads=READS)
         self.assertEqual(self.suite(), (False, ['test_fails.py', 'test_reads.py'], []))
@@ -167,18 +184,35 @@ class ReuseTests(unittest.TestCase):
         self.assertNotEqual(facts[0], check_cache.environment_facts({'OPXY_TEST_STOCK_OS': str(second)}))
 
 
+def fake_driver(folder):
+    """A g++ with an assembler, linker and runtime library beside it (fake_query answers for it)."""
+    for name in ('g++', 'node'):
+        program = folder / (name + '.exe' if os.name == 'nt' else name)
+        program.write_bytes(name.encode())
+        program.chmod(0o755)
+    for name in ('as.exe', 'ld.exe', 'libgcc.a'):
+        (folder / name).write_bytes(b'first')
+    return folder
+
+
+def fake_query(folder, version='gcc version 15.2.0', calls=None, answers=None):
+    """check_cache.query for fake_driver: the driver's report, or answers[argument] = [code, output]."""
+    def query(driver, arguments, path):
+        if calls is not None:
+            calls.append(driver)
+        printed = {'-v': version, '-print-prog-name=as': str(folder / 'as.exe'),
+                   '-print-prog-name=ld': 'ld.exe', '-print-libgcc-file-name': str(folder / 'libgcc.a')}
+        return [(answers or {}).get(extra[-1]) or [0, printed[extra[-1]] + '\n'] for extra in arguments]
+    return query
+
+
 class DriverTests(unittest.TestCase):
     """A compiler driver is keyed by what it reports and resolves, not only by its own binary."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.folder = Path(self.temp.name)
-        for name in ('g++', 'node'):
-            program = self.folder / (name + '.exe' if os.name == 'nt' else name)
-            program.write_bytes(name.encode())
-            program.chmod(0o755)
-        for name in ('as.exe', 'ld.exe', 'libgcc.a'):
-            (self.folder / name).write_bytes(b'first')
+        self.folder = fake_driver(Path(self.temp.name))
+        self.answers = {}
         self.version = 'gcc version 15.2.0'
         self.calls = []
         check_cache.IDENTITIES.clear()
@@ -188,10 +222,7 @@ class DriverTests(unittest.TestCase):
         self.temp.cleanup()
 
     def query(self, driver, arguments, path):
-        self.calls.append(driver)
-        printed = {'-v': self.version, '-print-prog-name=as': str(self.folder / 'as.exe'),
-                   '-print-prog-name=ld': 'ld.exe', '-print-libgcc-file-name': str(self.folder / 'libgcc.a')}
-        return [[0, printed[extra[0]] + '\n'] for extra in arguments]
+        return fake_query(self.folder, self.version, self.calls, self.answers)(driver, arguments, path)
 
     def facts(self, name='g++'):
         with patch.object(check_cache, 'query', self.query):
@@ -222,6 +253,36 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(check_cache.IDENTITIES, {})
         self.assertEqual(len(self.facts('node')), 2)
         self.assertEqual(len(self.calls), 1)
+
+    def test_a_report_that_cannot_be_read_in_full_records_nothing(self):
+        # A constant stand-in (an error text, a missing tool) would hide a change to the tool: nothing is recorded.
+        for argument, answer in (('-v', [None, 'timed out']), ('-print-prog-name=as', [1, 'error']),
+                                 ('-print-prog-name=ld', [0, 'no-such-linker\n']),
+                                 ('-print-libgcc-file-name', [0, 'missing-libgcc.a\n'])):
+            with self.subTest(argument=argument):
+                check_cache.IDENTITIES.clear()
+                self.answers = {argument: answer}
+                with self.assertRaises(check_cache.DriverUnreadable):
+                    self.facts()
+        error = check_cache.DriverUnreadable('g++ could not report its version')
+        environment = {k: v for k, v in os.environ.items() if k != 'CI'}
+        with patch.dict(os.environ, environment, clear=True), patch('tooling.check_cache.Cache', side_effect=error), \
+                patch('builtins.print') as printed:
+            self.assertIsNone(checks.suite_cache('public', True, 4))  # no reuse and no records this run
+        self.assertIn('could not report its version', str(printed.call_args))
+
+    def test_clang_builds_in_its_assembler_and_may_use_compiler_rt(self):
+        runtime = self.folder / 'clang_rt.builtins.lib'
+        runtime.write_bytes(b'first')
+        self.version = 'clang version 22.1.4'
+        self.answers = {'-print-prog-name=as': [0, 'no-such-as\n'],
+                        '-print-libgcc-file-name': [0, 'missing-libgcc.a\n']}
+        rt = [0, f'{runtime}\n']
+        with patch.object(check_cache, 'query', lambda d, arguments, p: [rt] if arguments == (
+                check_cache.COMPILER_RT_QUERY,) else self.query(d, arguments, p)):
+            identity = check_cache.program('g++', str(self.folder))[2]
+        self.assertEqual(identity['assembler'], 'built in')
+        self.assertEqual(identity['runtime'], [str(runtime), check_cache.file_state(runtime)])
 
     @unittest.skipUnless(shutil.which('g++') or shutil.which('clang++'), 'no host compiler on PATH')
     def test_a_real_driver_reports_its_tools(self):

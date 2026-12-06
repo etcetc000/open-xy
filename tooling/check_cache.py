@@ -7,8 +7,9 @@ keyed on the whole checkout:
 - The context: this record's format, the checkout's path, the kind of run (public or native), Python (version and
   interpreter), the platform, every Python file of the test folder (each module's process imports them all), the
   environment (fixture paths by their contents), the compilers and other programs found on PATH (a compiler driver
-  also by its own report: its -v output and the assembler, linker and runtime library it resolves), and the
-  simulator install the tests use. Another context never sees this one's records.
+  also by its own report: its -v output and the assembler, linker and runtime library it resolves; a report that
+  cannot be read in full turns reuse and recording off for the run), and the simulator install the tests use.
+  Another context never sees this one's records.
 - The paths: the name of every file and folder in the checkout (a test may only ask whether a file exists, which
   Python does not report), outside .git, __pycache__, local/checks and node_modules (whose lock file stands for it).
 - What the module's own Python process read (each file's contents when it first read it, and each folder it listed),
@@ -21,8 +22,8 @@ keyed on the whole checkout:
 - A module that reaches the network, or whose trace failed, is never recorded; nor are the package tests
   (checks.PACKAGE_TESTS), which always run on the package in hand.
 
-Passes are held until the suite ends and written only if the context, the paths, the contents and git's view are
-then what they were when it began: an edit during the run records nothing.
+Passes are held until the suite ends and written only if the context (every compiler driver asked again), the
+paths, the contents and git's view are then what they were when it began: an edit during the run records nothing.
 
 Records live outside the checkout (OPXY_CHECK_CACHE, or the user's local app data), expire after MAX_AGE, and are
 capped per module and in total.
@@ -53,8 +54,11 @@ PROGRAMS = ('g++', 'gcc', 'c++', 'cc', 'clang++', 'clang', 'wasm-ld', 'ld.lld', 
 # reports too: an MSYS2 or LLVM binutils or runtime update changes the tools behind an unchanged driver binary.
 DRIVER = re.compile(r'(^|-)(g\+\+|gcc|c\+\+|cc|clang\+\+|clang)(-[0-9.]+)?(\.exe)?$', re.IGNORECASE)
 DRIVER_QUERIES = (('-v',), ('-print-prog-name=as',), ('-print-prog-name=ld',), ('-print-libgcc-file-name',))
+# A clang driver that finds no libgcc reports its own runtime library instead.
+COMPILER_RT_QUERY = ('--rtlib=compiler-rt', '-print-libgcc-file-name')
 QUERY_TIMEOUT = 60
-# Each driver's report, by its path and contents, for this run (cleared as a Cache is made: once per suite).
+# Each driver's report, by its path and contents, for one snapshot (Cache.snapshot clears it: at the start of a
+# suite and again at its end, so a tool changed during the run is seen).
 IDENTITIES = {}
 IDENTITIES_LOCK = threading.Lock()
 # Variables whose values change between shells and terminal or agent sessions without changing what a test sees.
@@ -160,8 +164,14 @@ def query(driver, arguments, path):
     return results
 
 
+class DriverUnreadable(Exception):
+    """A compiler driver's report could not be read in full: no record can stand for its tools, so the suite runs
+    every module and records none (checks.suite_cache, Cache.commit)."""
+
+
 def resolved_tool(printed, driver, path):
-    """[path, state] of a tool the driver printed: a path, or a bare name it would look up itself."""
+    """[path, state] of a tool the driver printed: a path, or a bare name it would look up itself (its own folder,
+    then PATH), or None when neither has it."""
     printed = printed.strip().splitlines()[-1].strip() if printed.strip() else ''
     if not printed:
         return None
@@ -170,20 +180,37 @@ def resolved_tool(printed, driver, path):
     search = os.pathsep.join(filter(None, (os.path.dirname(driver), path if path is not None else
                                            os.environ.get('PATH'))))
     found = shutil.which(printed, path=search)
-    return [found, file_state(found)] if found else [printed, 'absent']
+    if not found and os.path.dirname(printed):  # a path printed without its extension (clang on Windows)
+        found = shutil.which(os.path.basename(printed), path=os.path.dirname(printed))
+    return [found, file_state(found)] if found else None
 
 
 def driver_identity(driver, path):
     """A compiler driver as its runs see it: its -v report, and the assembler, linker and runtime library it
-    resolves (each by contents). Queried once per driver per run."""
+    resolves (each by contents). Queried once per driver per snapshot. Raises DriverUnreadable when a query fails
+    or a tool cannot be found: a constant stand-in would hide a change to it. A clang driver's assembler is built
+    in when none is found (the driver's own contents key it), and its runtime is compiler-rt when it finds no
+    libgcc."""
     key = (driver, file_state(driver), path)
     with IDENTITIES_LOCK:
         if key in IDENTITIES:
             return IDENTITIES[key]
-    (_vc, version), (ac, assembler), (lc, linker), (rc, runtime) = query(driver, DRIVER_QUERIES, path)
-    identity = dict(version=version, assembler=resolved_tool(assembler, driver, path) if ac == 0 else assembler,
-                    linker=resolved_tool(linker, driver, path) if lc == 0 else linker,
-                    runtime=resolved_tool(runtime, driver, path) if rc == 0 else runtime)
+    answers = dict(zip(('version', 'assembler', 'linker', 'runtime'), query(driver, DRIVER_QUERIES, path)))
+    for part, (code, output) in answers.items():
+        if code != 0:
+            raise DriverUnreadable(f'{driver} could not report its {part} (code {code}: {output.strip()[-200:]})')
+    clang = 'clang version' in answers['version'][1]
+    identity = dict(version=answers['version'][1])
+    for part in ('assembler', 'linker', 'runtime'):
+        identity[part] = resolved_tool(answers[part][1], driver, path)
+        if identity[part] is None and clang and part == 'assembler':
+            identity[part] = 'built in'
+        elif identity[part] is None and clang and part == 'runtime':
+            (code, output), = query(driver, (COMPILER_RT_QUERY,), path)
+            identity[part] = resolved_tool(output, driver, path) if code == 0 else None
+        if identity[part] is None:
+            raise DriverUnreadable(f'{driver} reports a {part} that cannot be found '
+                                   f'({answers[part][1].strip()[-200:]!r})')
     with IDENTITIES_LOCK:
         IDENTITIES[key] = identity
     return identity
@@ -390,8 +417,6 @@ class Cache:
         self.folder, self.start, self.env = Path(folder or home()), Path(start), dict(env)
         self.kind, self.root, self.cces = kind, root, CCES
         began = time.monotonic()
-        with IDENTITIES_LOCK:
-            IDENTITIES.clear()  # each driver is asked once per run
         self.context, self.paths, self.contents, self.git = self.snapshot()
         self.place = self.folder / self.context[:24]
         self.states, self.listings = {}, {}
@@ -399,7 +424,10 @@ class Cache:
         self.seconds = time.monotonic() - began
 
     def snapshot(self):
-        """(context, paths, contents, git): the run's state, as records are keyed on it."""
+        """(context, paths, contents, git): the run's state, as records are keyed on it. Every compiler driver is
+        asked again, so a tool changed since the last snapshot is seen."""
+        with IDENTITIES_LOCK:
+            IDENTITIES.clear()
         context = digest_text(context_facts(self.kind, self.start, self.env, self.cces))
         paths, contents = checkout_facts(self.root)
         return context, paths, contents, digest_text(git_facts(self.env, self.root))
