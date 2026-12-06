@@ -287,6 +287,25 @@ def tag_commit(repository, tag):
     return found.get(f'refs/tags/{tag}^{{}}') or found.get(f'refs/tags/{tag}')
 
 
+# The SDK's hot-code plan for its firmware (docs/cpu-capabilities.md#hot_code). Every fetched collection names it,
+# so a build or kit of the catalog offers hot_code, as the site does.
+HOT_CODE_PLAN = ROOT / 'profiles/opxy-1.2.1-hot-code.json'
+
+
+def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN):
+    """The collection file of fetched machine and extension folders, in catalog order, naming the hot-code plan
+    relative to the file (as tooling.machines.read_collection resolves it)."""
+    cache = Path(cache).resolve()
+    relative = lambda folders: [{'path': os.path.relpath(f, cache)} for f in folders]
+    value = {'schema': 1, 'machines': relative(machines), 'extensions': relative(extensions)}
+    if plan is not None:
+        value['hot_code'] = Path(os.path.relpath(plan, cache)).as_posix()
+    collection = cache / 'collection.json'
+    collection.parent.mkdir(parents=True, exist_ok=True)
+    collection.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    return collection
+
+
 def fetch(entry, cache=CACHE):
     """One published machine's or extension's folder at exactly its catalog commit,
     checked against its entry."""
@@ -446,12 +465,7 @@ def main(argv=None):
                     tested[listed].append(fetched.root)
                 print(f"Fetched {fetched.id} {entry['tag']} ({entry['commit'][:12]}): {fetched.root}")
         # Every published machine and extension, in catalog order: a collection for any build command.
-        collection = Path(args.cache) / 'collection.json'
-        relative = lambda folders: [{'path': os.path.relpath(f, Path(args.cache).resolve())} for f in folders]
-        collection.parent.mkdir(parents=True, exist_ok=True)
-        collection.write_text(json.dumps({'schema': 1, 'machines': relative(found['machines']),
-                                          'extensions': relative(found['extensions'])}, indent=2) + '\n',
-                              encoding='utf-8')
+        collection = write_collection(args.cache, found['machines'], found['extensions'])
         print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
         if args.prune:
             for name in prune(args.cache, [f for folders in found.values() for f in folders]):

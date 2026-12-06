@@ -375,5 +375,23 @@ class Controls(unittest.TestCase):
             self.assertEqual(catalog.main(['check', '--base', 'HEAD', '--cache', str(self.cache)]), 0)
 
 
+class FetchedCollection(unittest.TestCase):
+    def test_the_fetched_collection_names_the_sdks_hot_code_plan(self):
+        from tooling import hot_code
+        from tooling.machines import read_collection
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / 'catalog'
+            folder = cache / 'probe-0123456789ab'
+            folder.mkdir(parents=True)
+            path = catalog.write_collection(cache, [folder], [])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['machines'], [{'path': 'probe-0123456789ab'}])
+            self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(path))
+            without = catalog.write_collection(cache, [folder], [], plan=None)
+            self.assertNotIn('hot_code', json.loads(without.read_text(encoding='utf-8')))
+        # The plan is the SDK's firmware's, in the shape the step reads.
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])
+
+
 if __name__ == '__main__':
     unittest.main()

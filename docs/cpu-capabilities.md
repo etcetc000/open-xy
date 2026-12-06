@@ -602,6 +602,9 @@ figures: `python tests/sim_cycles.py`.
 (`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
 extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
 collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
+The SDK ships the plan for OS 1.2.1, `profiles/opxy-1.2.1-hot-code.json` (stock regions only: addresses and the
+SHA-256 of their stock bytes), and `sdk.py catalog fetch` names it in `local/catalog/collection.json`, so a
+build or kit of the fetched catalog, the release's site kit included, offers `hot_code`.
 
 A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
 `OPXY_HOT_CODE`, every machine C++ unit with `-ffunction-sections` and the SDK's audio snapshot transport one
