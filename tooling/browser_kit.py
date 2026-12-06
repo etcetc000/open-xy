@@ -553,14 +553,19 @@ def main(argv=None):
                              'else the tests use on this host has changed since (not with --personal)')
     parser.add_argument('--fail-fast', action='store_true',
                         help='stop the release checks at the first failing test module (sdk.py check --fail-fast)')
+    parser.add_argument('--full-check', action='store_true',
+                        help='run every release test module, reusing no earlier module pass (sdk.py check --full)')
+    parser.add_argument('--check-report', type=Path,
+                        help='write which release test modules ran and which were reused (JSON)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
     if args.personal and args.reuse_check:
         parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
-    if args.personal and args.fail_fast:
-        parser.error('--fail-fast applies to release kits; a personal kit runs no release check')
+    if args.personal and (args.fail_fast or args.full_check or args.check_report):
+        parser.error('--fail-fast, --full-check and --check-report apply to release kits; a personal kit runs no '
+                     'release check')
     try:
         if not args.personal:
             require_release_host()
@@ -587,7 +592,9 @@ def main(argv=None):
         if not args.personal:  # the package's tests, and this tree's native suite unless it already passed
             try:
                 status = checks.main(['--native-package', str(package), *options, '--host-cxx', args.host_cxx,
-                                      *(['--fail-fast'] if args.fail_fast else [])],
+                                      *(['--fail-fast'] if args.fail_fast else []),
+                                      *(['--full'] if args.full_check else []),
+                                      *(['--report', str(args.check_report)] if args.check_report else [])],
                                      fresh_package=True, reuse=args.reuse_check)
             except SystemExit as error:  # its argument parser refused the options
                 status = error.code
