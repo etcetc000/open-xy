@@ -340,9 +340,6 @@
     "output_slack": [
       "output_slack"
     ],
-    "boot_log_fix": [
-      "boot_log_fix"
-    ],
     "load_governor": [
       "load_governor"
     ],
@@ -2934,13 +2931,12 @@
     },
     {
       "kind": "limit",
-      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte; boot_log_fix)",
+      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte): every build, against the boot crash in the bridge (docs/abi-1.2.1.md)",
       "address": "0x8400ea65",
       "file_offset": "0x1d759",
       "length": 1,
       "before": "01",
-      "after": "00",
-      "service": "boot_log_fix"
+      "after": "00"
     },
     {
       "kind": "limit",

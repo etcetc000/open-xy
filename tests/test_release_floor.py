@@ -19,7 +19,7 @@ from tooling.formats import header, ldr
 from tooling.pipeline import ROOT, check_patch_boundaries, config, document
 from tooling.stock_tables import decode
 
-# Image capabilities this SDK has beside these two (such as boot_log_fix); each is off.
+# Image capabilities this SDK has beside these two; each is off.
 IMAGE_CAPABILITIES = tuple(c for c in capabilities() if c not in extensions.build_capabilities())
 OTHER_IMAGE_CAPABILITIES = {c: None for c in IMAGE_CAPABILITIES if c not in ('long_samples', 'release_floor')}
 
