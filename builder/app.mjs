@@ -912,12 +912,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     acceptUnlockDrop(zone, bundle);
     return zone;
   }
-  // How to get a bundle's unlock file, when its listing says (unlock.help): folded steps beside its drop target, as
-  // text, with only its https:// URLs as links.
-  function unlockHelp(bundle) {
+  // How to get a bundle's unlock file, when its listing says (unlock.help): steps beside its drop target, as text,
+  // with only its https:// URLs as links; open under a section's heading, folded in the side panel.
+  function unlockHelp(bundle, open = false) {
     const help = bundle.listing.unlock.help;
     if (!help) return [];
     const details = node('details', undefined, 'unlock-help');
+    if (open) details.open = true;
     const steps = node('ol');
     steps.append(...help.map(step => {
       const item = node('li');
@@ -997,9 +998,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       head.append(choose, forget);
       sectionSelects.push({choose, ids});
     }
-    // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits under the
+    // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
-    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle)); }
+    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle, true)); }
     if (!open) return section;
     if (closed.length) section.append(unlockZone(bundle, 'banner'));
     const grid = node('div', undefined, 'machine-grid');

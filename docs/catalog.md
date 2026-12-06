@@ -206,8 +206,9 @@ earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
 the same salt, label and file lets every browser that unlocked the earlier one
 open it without the file. `--help-step`, repeated in order, lists up to 8
 steps (each up to 300 printable characters) on how to get the unlock file. The
-builder shows them as plain text under a folded "How do I get this?" beside the
-bundle's drop targets, with only `https://` URLs as links:
+builder shows them as plain text under "How do I get this?", open under the
+bundle's section heading and folded beside its side-panel drop target, with only
+`https://` URLs as links:
 
 ```sh
 python -m tooling.site_bundle seal ... --help-step "Sign in at https://example.com/account." --help-step "Download your license file from your account page."
