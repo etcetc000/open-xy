@@ -419,7 +419,7 @@ A kit carries an extension's [capabilities](extensions.md#settings-extensions)
 by what each needs:
 
 - **image edits**: fixed bytes at stock sites (`long_samples`, `release_floor`,
-  `boot_log_fix`, and the build capabilities `load_governor` and
+  and the build capabilities `load_governor` and
   `pitch_constants`). The browser writes them when the extension is selected.
 - **data moves**: `fast_memory`'s fixed-byte edits, which the browser writes with
   the extension, its loader zero-fill records, which it adds after the module, and the

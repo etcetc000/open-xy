@@ -1,7 +1,7 @@
 # Settings extensions of this SDK
 
-`cpu` ("CPU (experimental)") names six CPU capabilities
-([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)): `boot_log_fix`,
+`cpu` ("CPU (experimental)") names five CPU capabilities
+([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)):
 `block_trims`, `output_slack`, `load_governor`, `pitch_constants` and `fast_helpers`,
 the last one off (setting 0). It is experimental, always.
 Like every settings extension it holds only `extension.json`: the SDK owns every

@@ -415,7 +415,7 @@ class Extensions(unittest.TestCase):
         # idle is deprecated: not shipped in cpu (docs/cpu-capabilities.md#idle), still in the registry.
         self.assertEqual((cpu.id, cpu.text['name'], cpu.capabilities, cpu.linked, cpu.settings),
                          ('cpu', 'CPU (experimental)',
-                          ('boot_log_fix', 'block_trims', 'output_slack', 'load_governor', 'pitch_constants',
+                          ('block_trims', 'output_slack', 'load_governor', 'pitch_constants',
                            'fast_helpers', 'hot_code', 'l2_loader', 'l2_wide', 'fast_memory'),
                           False, {'fast_helpers': 0, 'hot_code': 0, 'l2_loader': 0, 'l2_wide': 0}))
         for key in ('description', 'note'):
@@ -427,28 +427,26 @@ class Extensions(unittest.TestCase):
         self.assertIn('on-chip L2 (off)', cpu.text['description'])
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
-        self.assertEqual(services, set(CPU) - {'idle'} | {'boot_log_fix', 'load_governor', 'pitch_constants', 'fast_helpers',
+        self.assertEqual(services, set(CPU) - {'idle'} | {'load_governor', 'pitch_constants', 'fast_helpers',
                                                           'hot_code'})
         self.assertFalse(native.hot_code_on(Machines(cpu), config()))
         self.assertFalse({'send_fx', 'idle_cut'} & {step for _n, _m, step in native.plan(Machines(cpu))})
 
     def test_a_collection_may_select_a_subset_with_its_own_extension(self):
         # A collection's own settings extension in place of cpu: only what it names is on.
-        subset = extension_at(folder(self, ('boot_log_fix', 'idle', 'block_trims')))
+        subset = extension_at(folder(self, ('idle', 'block_trims')))
         services = active_services(config(), native.service_users(Machines(subset)))
-        self.assertEqual(services & (set(CPU) | {'boot_log_fix', 'load_governor', 'fast_helpers', 'pitch_constants'}),
-                         {'boot_log_fix', 'idle', 'block_trims'})
+        self.assertEqual(services & (set(CPU) | {'load_governor', 'fast_helpers', 'pitch_constants'}),
+                         {'idle', 'block_trims'})
 
-    def test_the_boot_log_fix_is_its_own_image_capability(self):
-        # One data byte, fixed bytes: an image setting, separate from idle.
+    def test_every_build_stops_the_gui_log_forwarding(self):
+        # One data byte, in every build whatever it selects: no capability turns it on or off.
         profile = config()
-        self.assertEqual(edits_of(profile, 'boot_log_fix'), {'0x8400ea65': 'limit'})
-        self.assertNotIn('boot_log_fix', extensions.build_capabilities())
-        self.assertIn('boot_log_fix', extensions.capabilities())
-        self.assertNotIn('0x8400ea65', edits_of(profile, 'idle'))
-        idle_only = active_services(profile, native.service_users(Machines(extension_at(folder(self, ['idle'])))))
-        self.assertFalse(any(patch_active(p, idle_only, True) for p in profile['patches']
-                             if p.get('service') == 'boot_log_fix'))
+        edit = next(p for p in profile['patches'] if p['address'] == '0x8400ea65')
+        self.assertEqual((edit['kind'], edit['before'], edit['after']), ('limit', '01', '00'))
+        self.assertNotIn('service', edit)
+        self.assertNotIn('boot_log_fix', extensions.capabilities())
+        self.assertTrue(patch_active(edit, set(), True) and patch_active(edit, set(), False))
 
 
 @unittest.skipUnless(off_path_code.toolchain(), 'No Blackfin toolchain')
@@ -559,7 +557,7 @@ class StockAddresses(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied')
     def test_every_edit_replaces_the_stock_image_bytes(self):
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
-        names = set(CPU) | {'boot_log_fix', 'load_governor', 'pitch_constants'}
+        names = set(CPU) | {'load_governor', 'pitch_constants'}
         edits = [p for p in config()['patches'] if p.get('service') in names]
         self.assertGreaterEqual(len(edits), 10)
         for p in edits:

@@ -13,7 +13,6 @@
   "capabilities": {
     "long_samples": {},
     "release_floor": {"setting": {"label": "Idle threshold", "unit": "dB", "minimum": -66, "maximum": -20, "default": -48}},
-    "boot_log_fix": {},
     "load_governor": {"build": true},
     "idle": {"build": true, "adapters": true},
     "block_trims": {"build": true},

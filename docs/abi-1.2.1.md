@@ -24,6 +24,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Change | Edits | Purpose |
 | --- | --- | --- |
 | Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 4 MiB option writes 16 MiB instead (profile `experimental_memory`, [builder](builder.md#capacity-and-machine-numbers)) |
+| Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |

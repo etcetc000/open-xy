@@ -2,8 +2,7 @@
 
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
-cut the stock firmware's audio work, or change how it sheds load, and
-one image capability, `boot_log_fix`, kept with them because the `cpu` extension selects it. All of them are
+cut the stock firmware's audio work, or change how it sheds load. All of them are
 **experimental**. Each is a named group of SDK-owned edits, off unless a settings
 extension in the collection names it. Off, every one of its sites holds stock's
 bytes and its SDK units are not linked. Every edit carries
@@ -19,8 +18,6 @@ builder: `sdk.py settings apply` refuses them. The builder offers every one but 
 ([deprecated](#idle)), which changes every machine's generated voice and effect code
 (`"adapters": true` in the registry), so a kit, whose objects serve every selection, refuses
 it ([builder](builder.md#capabilities)).
-`boot_log_fix`, one fixed data byte, is an image
-capability: `sdk.py settings apply` can write it into an existing image.
 `sdk.py settings show --image os.ldr` reports
 whether an image was built with each, except `fast_helpers`, which has no site in
 the image: a build's `analysis/compile-report.json` names the sources it chose
@@ -31,8 +28,8 @@ Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 onl
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects ten:
-`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects nine:
+`block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
 `fast_helpers`, `hot_code`, `l2_loader` and `l2_wide`, the last four at their setting 0, off, and `fast_memory`. It does not select
 `idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
@@ -48,7 +45,6 @@ without it has byte for byte ([Off means off](#off-means-off)).
 
 | Capability | Edits | Units linked when on |
 | --- | --- | --- |
-| `boot_log_fix` (an image capability) | limit `8400ea65` (one data byte) | none |
 | `idle` | hooks `sdk_send_fx` at `8d5116a0` and `8d511908`, `sdk_idle_render` at `8d51c7a6` | `send_fx`, `idle_cut` |
 | `block_trims` | hooks `sdk_track_mix` at `8d511014` and (without profiling) `8d510f04`, `sdk_lfo_pass` at `11a044e6`, `sdk_tape_play` at `8d503878`, `sdk_tape_tail` at `8d50fac4` | `track_hooks`, `floor_hooks` |
 | `output_slack` | hook `sdk_dsp_block_audio` at `8c0c6ffe` (and, once armed, a run-time swap of the audio task's block pointer `11b008cc`) | `dsp_block`, `dsp_block_hooks`, `output_slack`, `output_slack_hooks` |
@@ -75,7 +71,6 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 
 | Capability | Runs in the audio callback | Cycles of a 580,352-cycle block | Module bytes |
 | --- | --- | --- | --- |
-| `boot_log_fix` | nothing | 0 | 0 |
 | `idle` | per send per block: `sdk_send_fx` (a scan of 384 words while the send is quiet, then the effect's call is skipped once idle); per sounding voice per block: `sdk_idle_render` (stock's chooser plus a check) | a quiet send: its scans, one hardware loop of two instructions a word over 384 words (about 770 instructions; counted from the built code, not timed); a sounding send: a scan of its 128-word bus before the effect's call, one hardware loop of two instructions a word (about 260 instructions), and about 90 more of checks (counted from the built code, not timed); with `release_floor`, the drum sampler's tables scan up to 1,024 samples a block in all (not counted); without `release_floor`, an SDK voice whose engine defines `settled()` still takes its block's peak and asks `settled()` every block, though nothing is cut (no catalog engine defines `settled()`, so nothing for the catalog; not counted). Saves an idle send's whole effect call and a cut voice's remaining blocks; not measured in this repository | 3,476; RAM 36,704 zeroed and 8 initialised (33,472 of sample tables, 504 of send state) |
 | `block_trims` | per sounding track per block: `sdk_track_mix`; per LFO pass: `sdk_lfo_pass`; per block: `sdk_tape_play`, `sdk_tape_tail` | Functional-Sim, from this repository's tests ([block_trims](#block_trims)): a silent sounding track's mixes 402 against stock's 1,704; an LFO pass check 45 against 58 (up to 72 calls a block); an idle tape about 2,610 a block | 1,268; RAM 4 zeroed |
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
@@ -100,26 +95,6 @@ without the toolchain. Nothing is stored, so a change elsewhere in the SDK canno
 a change to a capability that the copy no longer matches fails, naming the step. By hand:
 `python tests/off_path_code.py` (needs the pinned Blackfin tools). Each capability's own tests
 below show its sites stock and its units absent with it off.
-
-## boot_log_fix
-
-Not a CPU change: a fix for a boot crash, kept with the CPU work because the `cpu`
-extension selects it. It is an image capability (one fixed data byte), so `sdk.py settings
-apply` can also write it into an existing image, and a browser kit can carry it.
-
-What it changes in stock: the GUI board's log-sink switch (`8400ea65`, a data
-byte) goes from 1 to 0, so the GUI board's log lines are not forwarded over the
-SPI bridge to the audio board. The reason is the author's observation on one OP-XY,
-which this repository cannot reproduce: a boot crash in the SPI bridge's code while the
-log was forwarded.
-
-Off: the byte stays 1.
-
-What it risks: GUI board log lines are no longer seen on the audio board's side
-(a diagnostic loss, no sound change).
-
-Not verified: that it prevents the crash. Host tests show it is its own edit, apart
-from `idle`.
 
 ## idle
 

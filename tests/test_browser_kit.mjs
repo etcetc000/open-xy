@@ -176,9 +176,9 @@ test('a kit carries a capability only with what the browser needs for it', async
     k.extensions = [{...meta, id:'faster', capabilities:[capability]}];
     return openKit(k);
   };
-  // Image edits: long_samples, boot_log_fix, and load_governor's and pitch_constants' fixed bytes,
+  // Image edits: long_samples, and load_governor's and pitch_constants' fixed bytes,
   // which the profile marks as the build's: the browser writes them.
-  for (const capability of ['long_samples', 'boot_log_fix', 'load_governor', 'pitch_constants']) await opens(capability);
+  for (const capability of ['long_samples', 'load_governor', 'pitch_constants']) await opens(capability);
   // Hooks into SDK code: only with that service's own objects in the kit, which the export compiles
   // (block_trims, output_slack). idle changes every machine's generated code, so a kit never holds
   // its objects (the export refuses it: tooling.browser_kit.refuse_adapter_capabilities);
