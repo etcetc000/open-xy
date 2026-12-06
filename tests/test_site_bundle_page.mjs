@@ -494,7 +494,7 @@ test('a locked card and the side panel take the unlock file too, chosen or dropp
   assert.deepEqual(panel(), []);
 });
 
-test('a locked bundle with help shows its steps, folded, beside its banner and the side panel target', async t => {
+test('a locked bundle with help shows its steps, open under its heading and folded beside the side panel target', async t => {
   const help = ['Sign in at https://example.com/account. Then https://example.com/files).',
     'Download your license file from your account page.', '<b>Not</b> markup: <a href="http://x.test">x</a> & http://example.com'];
   const page = await bundlePage(t, {bundles: [{...A(), help}, B()]});
@@ -504,9 +504,9 @@ test('a locked bundle with help shows its steps, folded, beside its banner and t
   const [banner] = helpOf(page.section('Bundle A'));
   assert.equal(helpOf(page.section('Bundle A')).length, 1);
   assert.deepEqual(helpOf(page.section('Bundle B')), []);
-  const shown = details => {
+  const shown = (details, open) => {
     assert.equal(details.tagName, 'DETAILS');
-    assert.equal(details.open, undefined);
+    assert.equal(details.open, open);
     const [summary, list] = details.children;
     assert.equal(summary.tagName, 'SUMMARY');
     assert.equal(summary.textContent, 'How do I get this?');
@@ -528,12 +528,12 @@ test('a locked bundle with help shows its steps, folded, beside its banner and t
     ['Download your license file from your account page.'],
     // Markup and anything but https:// stay text.
     ['<b>Not</b> markup: <a href="http://x.test">x</a> & http://example.com']];
-  assert.deepEqual(shown(banner), steps);
+  assert.deepEqual(shown(banner, true), steps);
   // In the side panel, under its unlock target, for A's machine; not for B's.
   page.ofClass(page.card('wisp'), 'card-open')[0].onclick();
   const panel = page.$('inspector-unlock').children;
   assert.deepEqual(panel.map(e => e.className), ['unlock-zone unlock-panel', 'unlock-help']);
-  assert.deepEqual(shown(panel[1]), steps);
+  assert.deepEqual(shown(panel[1], undefined), steps);
   page.ofClass(page.card('moss'), 'card-open')[0].onclick();
   assert.deepEqual(helpOf(page.$('inspector-unlock')), []);
   // Unlocked, its help goes with its banner.
