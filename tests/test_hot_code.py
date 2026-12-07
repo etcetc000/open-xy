@@ -131,21 +131,48 @@ class OnWhenDeclaredWithAPlan(unittest.TestCase):
                 self.assertNotIn('hot-code plan', self.warnings)
 
     def test_declared_without_a_plan_it_takes_the_shipped_one(self):
-        # The cpu extension is always fully on: a collection that selects hot_code and names no plan builds with the
-        # SDK's plan for its firmware (the one a fetched catalog names), and says so.
+        # A collection that selects hot_code and names no plan builds with the SDK's plan for its firmware (the one a
+        # fetched catalog names), and says so.
         shipped = native.shipped_hot_code_plan(config())
         self.assertEqual(shipped, catalog.HOT_CODE_PLAN)
         profile, machines, _defs = self.configure(['hot_code'])
         self.assertEqual(machines.inputs, {'hot_code': str(shipped)})
         self.assertTrue(native.hot_code_on(machines, profile))
-        self.assertIn('INFO: hot_code is selected and the collection names no hot-code plan: using the SDK\'s '
-                      'profiles/opxy-1.2.1-hot-code.json', self.warnings)
-        # Without a shipped plan for the firmware: said, and built without the step.
-        with mock.patch.object(native, 'shipped_hot_code_plan', lambda profile: None):
-            profile, machines, _defs = self.configure(['hot_code'])
-        self.assertFalse(native.hot_code_on(machines, profile))
-        self.assertIn('WARNING: hot_code is selected but neither the collection nor the SDK has a hot-code plan',
-                      self.warnings)
+        self.assertIn("INFO: hot_code runs with the SDK plan, profiles/opxy-1.2.1-hot-code.json", self.warnings)
+        # Never a build without the step: with no plan anywhere for the firmware, the build stops.
+        with mock.patch.object(native, 'shipped_hot_code_plan', lambda profile: None),                 self.assertRaisesRegex(ValueError, 'ships no hot-code plan for opxy-1.2.1.*the build stops'):
+            self.configure(['hot_code'])
+
+    def test_the_cpu_extension_always_runs_the_shipped_plan(self):
+        # The SDK's cpu extension takes no plan from the collection: one that differs is ignored, said on stderr; the
+        # shipped one (as a fetched catalog names it) is taken silently; and without a shipped plan the build stops,
+        # whatever the collection names.
+        cpu = (ROOT / 'extensions/cpu',)
+        shipped = native.shipped_hot_code_plan(config())
+        for plan, warned in ((None, False), (PLAN, True), (json.loads(shipped.read_text(encoding='utf-8')), False)):
+            with self.subTest(plan=None if plan is None else plan is PLAN):
+                profile, machines, _defs = self.configure([], None, plan, extensions_=cpu)
+                self.assertEqual(machines.inputs, {'hot_code': str(shipped)})
+                self.assertTrue(native.hot_code_on(machines, profile))
+                self.assertEqual('ignoring the collection plan' in self.warnings, warned)
+        with mock.patch.object(native, 'shipped_hot_code_plan', lambda profile: None),                 self.assertRaisesRegex(ValueError, 'ships no hot-code plan for opxy-1.2.1 .*: the build stops'):
+            self.configure([], None, PLAN, extensions_=cpu)
+
+    @unittest.skipUnless(stock_os(), 'needs the stock OS (OPXY_TEST_STOCK_OS)')
+    def test_a_plan_that_does_not_match_the_stock_firmware_stops_the_step(self):
+        # A shipped plan whose region hash is not stock's (tampered, or for another build of the firmware) is refused
+        # by the step, so the build stops instead of running without hot code.
+        profile = config()
+        plan = json.loads(native.shipped_hot_code_plan(profile).read_text(encoding='utf-8'))
+        plan['regions'][0]['stock_sha256'] = '0' * 64
+        view = l1_decode.View(stock_os().read_bytes(), ldr)
+        with self.assertRaisesRegex(ValueError, "stock does not hold the plan's bytes"):
+            hot_code.pin(plan, view, view, hot_code.Facts(profile), profile, {}, {})
+        with self.assertRaisesRegex(ValueError, 'a plan for opxy-0.0.0, not opxy-1.2.1'):
+            path = Path(tempfile.mkdtemp()) / 'plan.json'
+            self.addCleanup(shutil.rmtree, path.parent)
+            path.write_text(json.dumps({**plan, 'firmware': 'opxy-0.0.0'}), encoding='utf-8')
+            hot_code.read_plan(path, profile)
 
     def test_on_when_declared_with_its_plan(self):
         # Declared with the collection's plan it is on, even from an extension.json that still sets it to 0 (an
@@ -156,7 +183,7 @@ class OnWhenDeclaredWithAPlan(unittest.TestCase):
                 self.assertTrue(native.hot_code_on(machines, profile))
                 self.assertTrue(native.hot_code_offered(machines, profile))
                 self.assertEqual('ignoring settings for hot_code' in self.warnings, settings is not None)
-                self.assertNotIn('hot-code plan', self.warnings)   # the collection's own plan is kept
+                self.assertNotIn('SDK plan', self.warnings)   # another extension's collection plan is kept
                 self.assertNotEqual(machines.inputs['hot_code'], str(native.shipped_hot_code_plan(profile)))
         self.assertEqual(set(machines.inputs), {'hot_code'})
         self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
