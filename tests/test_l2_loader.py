@@ -466,14 +466,15 @@ class Profile(unittest.TestCase):
         self.assertLessEqual(home + size, ring[0])
 
     def test_l2_wide_without_the_loader_is_refused_before_compiling(self):
-        # l2_wide at 1 with l2_loader at 0 would apply the page-table edits with no loader to use them: refused,
-        # first thing in compile_collection (no toolchain is reached: the paths given here do not exist).
+        # An extension declaring l2_wide without l2_loader would apply the page-table edits with no loader to use
+        # them: refused, first thing in compile_collection (no toolchain is reached: the paths given here do not exist).
         import dataclasses
         from unittest import mock
         from tooling import native
         e = extensions.extension_at(ROOT / 'extensions/cpu')
-        alone = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1}))
-        both = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1, 'l2_loader': 1}))
+        alone = extensions.active_capabilities(dataclasses.replace(
+            e, capabilities=tuple(c for c in e.capabilities if c != 'l2_loader')))
+        both = extensions.active_capabilities(e)
         self.assertIn('l2_wide', alone)
         self.assertNotIn('l2_loader', alone)
         with self.assertRaisesRegex(ValueError, 'l2_wide needs l2_loader'):
@@ -485,19 +486,17 @@ class Profile(unittest.TestCase):
             native.compile_collection(tempfile.gettempdir(), Path('missing-toolchain'), Path('missing-compiler'),
                                       config(), [], {}, '0.0.0')
 
-    def test_a_switch_in_the_cpu_extension_off_by_default(self):
+    def test_a_switch_in_the_cpu_extension_on_without_a_setting(self):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
-        self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True, 'setting': {
-            'label': 'On-chip L2', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}})
+        self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True})
+        self.assertEqual(registry['l2_wide'], {'build': True, 'switch': True})
         self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide'))
         cpu = document(ROOT / 'extensions/cpu/extension.json')
-        self.assertIn('l2_loader', cpu['capabilities'])
-        self.assertEqual(cpu['settings']['l2_loader'], 0)
-        # Only at 1 does it turn its service on.
+        self.assertTrue({'l2_loader', 'l2_wide'} <= set(cpu['capabilities']))
+        self.assertNotIn('settings', cpu)
+        # Declared, it turns its service on.
         e = extensions.extension_at(ROOT / 'extensions/cpu')
-        self.assertNotIn('l2_loader', extensions.active_capabilities(e))
-        import dataclasses
-        self.assertIn('l2_loader', extensions.active_capabilities(dataclasses.replace(e, settings={'l2_loader': 1})))
+        self.assertTrue({'l2_loader', 'l2_wide'} <= set(extensions.active_capabilities(e)))
 
     def test_tick_shares_the_background_site(self):
         profile = config()
@@ -699,7 +698,7 @@ class Loader(unittest.TestCase):
 class Build(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('OPXY_TEST_COMPILER'), 'needs the pinned Blackfin tools (set OPXY_TEST_COMPILER)')
     def test_a_build_with_it_serves_every_machine_it_can(self):
-        """sdk.py compile of a synth and an effect with a settings extension with l2_loader at 1: both get a blob from
+        """sdk.py compile of a synth and an effect with a settings extension declaring l2_loader: both get a blob from
         the two links, the records are the module's last initialised data, and the module ends below the ring."""
         import json
         import shutil
@@ -712,7 +711,7 @@ class Build(unittest.TestCase):
             (work / 'loader').mkdir()
             (work / 'loader/extension.json').write_text(json.dumps({
                 'id': 'loader', 'name': 'On-chip loader', 'description': 'Runs selected machines from on-chip L2.',
-                'claims': [], 'actions': [], 'capabilities': ['l2_loader'], 'settings': {'l2_loader': 1}}), encoding='utf-8')
+                'claims': [], 'actions': [], 'capabilities': ['l2_loader']}), encoding='utf-8')
             out = work / 'out'
             command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
                        '--compiler', str(home), '--out', str(out), '--overwrite', '--profiling', 'on',

@@ -374,8 +374,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
                screenTemplate=screen.template().decode('utf-8'))
     # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
-    # with it at hot_code 1 (builder/hot_code.mjs). A kit without one does not offer the setting (it stays 0,
-    # and the builder refuses 1).
+    # with it whenever a selected extension declares hot_code (builder/hot_code.mjs). A kit without one builds
+    # without the step, as sdk.py build of its collection does.
     plan = native.collection_inputs(machines).get(hot_code.SERVICE)
     if plan is not None and native.hot_code_offered(machines, profile):
         kit['hotCode'] = hot_code.read_plan(plan, profile)
@@ -383,11 +383,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         claims = {s: [list(r) for r in claimed(profile)] for s, claimed in native.TAIL_CLAIMS.items()}
         if claims:
             kit['tailClaims'] = claims
-    else:
-        for row in kit['extensions']:
-            row.get('settings', {}).pop(hot_code.SERVICE, None)
-            if row.get('settings') == {}:
-                del row['settings']
+
     services = native.active_services(profile, native.service_users(machines))
     fallbacks = native.service_fallbacks(services | ({'l2_loader'} if l2 is not None else set()),
                                          native.master_shared(machines))
@@ -404,6 +400,15 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     chosen_units = unit_sources(output, tools, compiler, profile, machines, built)
     if chosen_units:
         kit['unitSources'] = chosen_units
+        # The kit's own copy of each such unit is the plain one (value 0), as a package built without the capability
+        # links it, though a package with it on (the cpu extension) links the fast one: no selection links that copy
+        # (linkKit takes every unit from unitSources), and the kit's SDK objects, which a site bundle's requirements
+        # name by hash, stay those of every earlier kit.
+        plain = {o['name']: o for entries in (v['0'] for v in chosen_units.values()) for o in entries}
+        for o in objects:
+            if o['name'] in plain and o['sha256'] != plain[o['name']]['sha256']:
+                o.update(bytes=plain[o['name']]['bytes'], sha256=plain[o['name']]['sha256'])
+                child(object_dir, o['name']).write_bytes(base64.b64decode(o['bytes']))
     if moved:
         kit['layoutObjects'] = moved
     list_bundles(kit, personal)

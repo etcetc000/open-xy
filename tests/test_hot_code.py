@@ -1,14 +1,17 @@
-"""The hot_code build capability (docs/cpu-capabilities.md#hot_code): the registry entry and its setting, that it
-is off unless an extension sets it to 1 (and then needs the collection's plan), the audio code placement that rides
-with it, the browser kit's refusal, and the step's checks on synthetic code. With the pinned Blackfin tools and the
-stock OS, a fixture collection is built with it off and on, end to end, through sdk.py build's own verification.
+"""The hot_code build capability (docs/cpu-capabilities.md#hot_code): the registry entry, which has no setting, that
+it is on wherever an extension declares it and the collection names its plan (without a plan the build warns and
+runs without it), the audio code placement that rides with it, the browser kit, and the step's checks on synthetic
+code. With the pinned Blackfin tools and the stock OS, a fixture collection is built without it and with it, end to
+end, through sdk.py build's own verification.
 
 tests/test_hot_code_place.py runs place and verify on a synthetic firmware; tests/test_stock_l1_loads.py and
 tests/test_stock_l1_sources.py hold the SDK to the whole loads the step's page scan needs.
 """
 from concurrent.futures import ThreadPoolExecutor
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -72,9 +75,8 @@ PLAN = {'format': hot_code.FORMAT, 'firmware': 'opxy-1.2.1',
 
 
 class Registry(unittest.TestCase):
-    def test_a_step_capability_is_a_setting_off_by_default_with_no_edit(self):
-        self.assertEqual(REGISTRY['hot_code'], {'build': True, 'step': True, 'setting': {
-            'label': 'Hot code', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}})
+    def test_a_step_capability_has_no_setting_and_no_edit(self):
+        self.assertEqual(REGISTRY['hot_code'], {'build': True, 'step': True})
         self.assertIn('hot_code', extensions.capabilities())
         self.assertEqual(extensions.step_capabilities(), ('hot_code',))
         self.assertNotIn('hot_code', extensions.unit_capabilities())
@@ -83,11 +85,11 @@ class Registry(unittest.TestCase):
 
     def test_the_registry_refuses_other_shapes(self):
         real = document
-        for shape in ({'build': True, 'step': True},
-                      {'step': True, 'setting': REGISTRY['hot_code']['setting']},
-                      {'build': True, 'step': True, 'setting': dict(REGISTRY['hot_code']['setting'], default=1)},
-                      {'build': True, 'step': True, 'setting': dict(REGISTRY['hot_code']['setting'], maximum=2)},
-                      {'build': True, 'step': True, 'units': ['divide'], 'setting': REGISTRY['hot_code']['setting']}):
+        setting = {'label': 'Hot code', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}
+        for shape in ({'build': True, 'step': True, 'setting': setting},
+                      {'step': True},
+                      {'build': True, 'step': False},
+                      {'build': True, 'step': True, 'units': ['divide']}):
             def fake(path, shape=shape):
                 data = real(path)
                 if Path(path).name == 'extensions.json':
@@ -109,49 +111,51 @@ class Registry(unittest.TestCase):
             image_settings.apply(b'', [extension_at(settings_extension(self, ['hot_code']))])
 
 
-class OffUnlessSetToOne(unittest.TestCase):
+class OnWhenDeclaredWithAPlan(unittest.TestCase):
     def configure(self, *args, **kwargs):
-        return native.configuration(read_collection(collection_file(self, *args, **kwargs)))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = native.configuration(read_collection(collection_file(self, *args, **kwargs)))
+        self.warnings = err.getvalue()
+        return result
 
-    def test_off_without_the_capability_and_at_0(self):
-        for capabilities, settings in (([], None), (['load_governor'], None), (['hot_code'], None),
-                                       (['hot_code'], {'hot_code': 0})):
-            with self.subTest(capabilities=capabilities, settings=settings):
-                profile, machines, _defs = self.configure(capabilities, settings)
+    def test_off_without_the_capability_or_without_a_plan(self):
+        for capabilities in ([], ['load_governor'], ['hot_code']):
+            with self.subTest(capabilities=capabilities):
+                profile, machines, _defs = self.configure(capabilities)
                 self.assertFalse(native.hot_code_on(machines, profile))
                 self.assertFalse(native.hot_code_offered(machines, profile))
                 self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
                                  (b'linked', {}))
+                # Declared without a plan, the build says it runs without hot code; never silent, never refused.
+                self.assertEqual('names no hot-code plan' in self.warnings, capabilities == ['hot_code'])
 
-    def test_on_at_1_with_its_plan_and_never_one_without_the_other(self):
-        profile, machines, _defs = self.configure(['hot_code'], {'hot_code': 1}, PLAN)
-        self.assertTrue(native.hot_code_on(machines, profile))
-        self.assertTrue(native.hot_code_offered(machines, profile))
-        self.assertEqual(set(machines.inputs), {'hot_code'})
-        self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
-        with self.assertRaisesRegex(ValueError, "needs the collection's hot-code plan"):
-            self.configure(['hot_code'], {'hot_code': 1})
-        # A plan with the capability selected at 0 offers it: compiled for it, the step not run.
-        for settings in (None, {'hot_code': 0}):
+    def test_on_when_declared_with_its_plan(self):
+        # Declared with the collection's plan it is on, even from an extension.json that still sets it to 0 (an
+        # earlier copy of extensions/cpu): the value is ignored with a warning.
+        for settings in (None, {'hot_code': 0}, {'hot_code': 1}):
             with self.subTest(settings=settings):
                 profile, machines, _defs = self.configure(['hot_code'], settings, PLAN)
+                self.assertTrue(native.hot_code_on(machines, profile))
                 self.assertTrue(native.hot_code_offered(machines, profile))
-                self.assertFalse(native.hot_code_on(machines, profile))
-                self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
-                                 (b'linked', {}))
+                self.assertEqual('ignoring settings for hot_code' in self.warnings, settings is not None)
+                self.assertNotIn('names no hot-code plan', self.warnings)
+        self.assertEqual(set(machines.inputs), {'hot_code'})
+        self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
         # A plan without an extension selecting hot_code is unused: nothing is offered or compiled for it.
-        for capabilities, settings in ((['load_governor'], None), ([], None)):
+        for capabilities in (['load_governor'], []):
             with self.subTest(capabilities=capabilities):
-                profile, machines, _defs = self.configure(capabilities, settings, PLAN)
+                profile, machines, _defs = self.configure(capabilities, None, PLAN)
                 self.assertFalse(native.hot_code_offered(machines, profile))
                 self.assertFalse(native.hot_code_on(machines, profile))
 
-    def test_the_cpu_extension_ships_it_off(self):
+    def test_the_cpu_extension_turns_it_on(self):
         cpu = extension_at(ROOT / 'extensions/cpu')
-        self.assertEqual(cpu.settings.get('hot_code'), 0)
+        self.assertIn('hot_code', cpu.capabilities)
+        self.assertEqual(cpu.settings, {})
 
     def test_a_collection_names_its_plan_beside_it(self):
-        path = collection_file(self, ['hot_code'], {'hot_code': 1}, PLAN)
+        path = collection_file(self, ['hot_code'], None, PLAN)
         data = json.loads(path.read_text(encoding='utf-8'))
         data['hot_code'] = 'missing.json'
         path.write_text(json.dumps(data), encoding='utf-8')
@@ -160,18 +164,15 @@ class OffUnlessSetToOne(unittest.TestCase):
 
 
 class BrowserKit(unittest.TestCase):
-    def test_a_kit_carries_it_with_its_setting(self):
+    def test_a_kit_carries_it_without_a_setting(self):
         # The builder runs the step as sdk.py build does (builder/hot_code.mjs;
-        # tests/test_browser_kit_export_hot_code.py compares the images), so a kit carries the capability and its
-        # setting, at 0 or 1.
+        # tests/test_browser_kit_export_hot_code.py compares the images), so a kit carries the capability, with no
+        # setting: selected, it is on (builder/core.mjs chosenSettings).
         cpu = extension_at(ROOT / 'extensions/cpu')
         browser_kit.refuse_adapter_capabilities([cpu])
         row = extensions.metadata([cpu], {'cpu': 'official'})[0]
         self.assertIn('hot_code', row['capabilities'])
-        self.assertEqual(row['settings']['hot_code']['value'], 0)
-        on = extension_at(settings_extension(self, ['hot_code', 'block_trims'], {'hot_code': 1}))
-        browser_kit.refuse_adapter_capabilities([on])
-        self.assertEqual(extensions.metadata([on], {on.id: 'personal'})[0]['settings']['hot_code']['value'], 1)
+        self.assertNotIn('settings', row)
 
 
 class Home(unittest.TestCase):
@@ -539,8 +540,8 @@ def move_plan(stock):
 class Build(unittest.TestCase):
     """sdk.py build of a fixture collection that links every SDK unit naming stock's L1 code a build of it can
     (a synth, an effect, a kit with a Drumline page extension, a master processor; profiling on): without the
-    capability the image is the one the tree this branch starts from builds (test_stock_l1_loads.base_tree), and
-    off (at 0) the one without it, byte for byte; on, the step places the plan, points the Drumline page's whole
+    capability the image is the one the tree this branch starts from builds (test_stock_l1_loads.base_tree), byte
+    for byte; with it, the step places the plan, points the Drumline page's whole
     load of stock's render at its new place, sdk.py build's own verification rebuilds it, and the record says so;
     sdk.py verify rebuilds it from the package's copy of the plan, whatever became of the collection's."""
 
@@ -564,47 +565,25 @@ class Build(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
 
-    def compile(self, settings, plan):
-        out = Path(tempfile.mkdtemp(prefix='hot-code-compile-')) / 'module'
-        self.addCleanup(shutil.rmtree, out.parent, ignore_errors=True)
-        path = collection_file(self, ['load_governor', 'hot_code'], settings, plan, self.machines, self.extensions)
-        command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(toolchain() / 'bin'),
-                   '--compiler', str(toolchain()), '--collection', str(path), '--out', str(out)]
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=1800)
-        self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
-        return {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob('*.o')}
-
-    def test_a_collection_offering_it_compiles_one_set_of_objects_for_0_and_1(self):
-        # A collection that names a plan compiles for hot_code at 0 as at 1 (native.hot_code_offered): one set of
-        # objects, so a kit of it serves both settings. Only the link and the step differ.
-        plan = smoother_plan(stock_os().read_bytes())
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            at0, at1 = pool.map(lambda s: self.compile(s, plan), ({'hot_code': 0}, {'hot_code': 1}))
-        self.assertGreater(len(at0), 20)
-        self.assertEqual(sorted(at0), sorted(at1))
-        self.assertEqual([n for n in at0 if at0[n] != at1[n]], [])
-
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
         base = test_stock_l1_loads.base_tree(work / 'base')
         if base is None:
             self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            jobs = [pool.submit(self.build, ['load_governor'], root=base), pool.submit(self.build, ['load_governor']),
-                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 0})]
-            before, without, off = (job.result() for job in jobs)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(self.build, ['load_governor'], root=base), pool.submit(self.build, ['load_governor'])]
+            before, without = (job.result() for job in jobs)
         report = json.loads((without / 'analysis/compile-report.json').read_text(encoding='utf-8'))
         self.assertTrue({'drumline', 'samples', 'master_filter'} <= set(report['services']), report['services'])
         self.assertTrue(report['profiling'])
         for name in ('candidate/os.ldr', 'analysis/module.bin'):
             self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'base tree: ' + name)
-            self.assertEqual((off / name).read_bytes(), (without / name).read_bytes(), name)
-        self.assertFalse((off / 'analysis/hot-code.json').exists())
-        self.assertNotIn('code_placement', json.loads((off / 'analysis/compile-report.json').read_text()))
+        self.assertFalse((without / 'analysis/hot-code.json').exists())
+        self.assertNotIn('code_placement', json.loads((without / 'analysis/compile-report.json').read_text()))
 
         plan = smoother_plan(stock_os().read_bytes())
-        on = self.build(['load_governor', 'hot_code'], {'hot_code': 1}, plan)
+        on = self.build(['load_governor', 'hot_code'], None, plan)
         record = json.loads((on / 'analysis/hot-code.json').read_text(encoding='utf-8'))
         self.assertEqual(record['verification']['checks'], 'all passed')
         self.assertEqual(record['verification']['regions'], 1)
@@ -636,21 +615,18 @@ class Build(unittest.TestCase):
 
     def test_with_fast_memory_each_alone_and_together(self):
         # fast_memory's data moves and hot_code's step meet in the stock image (the step pins its regions to the
-        # build's edits, moves included, and adds its record beside the moves' fills). Each alone, both together,
-        # and hot_code off beside fast_memory, which leaves fast_memory's image byte for byte. The plan's second region
+        # build's edits, moves included, and adds its record beside the moves' fills). Each alone and both together.
+        # The plan's second region
         # holds six move sites: with fast_memory the step takes them as the build's fixed bytes and the clone keeps
         # the moved addresses; without it the same region is stock's.
         from tooling import data_moves
         plan = move_plan(stock_os().read_bytes())
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
-                    pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], {'hot_code': 0}),
-                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 1}, plan),
-                    pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], {'hot_code': 1}, plan)]
-            moved, moved_off, hot, both = (job.result() for job in jobs)
-        for name in ('candidate/os.ldr', 'analysis/module.bin'):
-            self.assertEqual((moved_off / name).read_bytes(), (moved / name).read_bytes(), name)
-        self.assertFalse((moved_off / 'analysis/hot-code.json').exists())
+                    pool.submit(self.build, ['load_governor', 'hot_code'], None, plan),
+                    pool.submit(self.build, ['load_governor', 'fast_memory', 'hot_code'], None, plan)]
+            moved, hot, both = (job.result() for job in jobs)
+        self.assertFalse((moved / 'analysis/hot-code.json').exists())
         moves = data_moves.edits(config())
         fills = data_moves.fill_records(config())
         for package, with_moves in ((moved, True), (hot, False), (both, True)):
@@ -690,7 +666,7 @@ class Build(unittest.TestCase):
         # blocks go to L1 data bank B; the loader's edits are its ring sites and hooks, its ring goes to the module
         # reservation's top and its arena is on-chip L2. They meet in one data symbol: the loader reads stock's voice
         # wrappers (stock_voice_wrappers), which are in fast_memory's engine block, so with both the loader reads them
-        # where the move puts them. Each alone, both, and the loader at 0 beside fast_memory (fast_memory's image).
+        # where the move puts them. Each alone and both.
         from tooling import data_moves, l2_loader
         profile = config()
         moves = data_moves.edits(profile)
@@ -702,16 +678,13 @@ class Build(unittest.TestCase):
         theirs = [*l2_loader.arena(True), (l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES)]
         self.assertFalse([(a, b) for a in bank_b for b in theirs if a[0] < b[1] and b[0] < a[1]])
         caps = ['load_governor', 'fast_memory', 'l2_loader']
-        with ThreadPoolExecutor(max_workers=4) as pool:
+        with ThreadPoolExecutor(max_workers=3) as pool:
             jobs = [pool.submit(self.build, ['load_governor', 'fast_memory']),
-                    pool.submit(self.build, caps, {'l2_loader': 0}),
-                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
-                    pool.submit(self.build, caps, {'l2_loader': 1})]
-            moved, moved_off, loader, both = (job.result() for job in jobs)
-        for name in ('candidate/os.ldr', 'analysis/module.bin'):
-            self.assertEqual((moved_off / name).read_bytes(), (moved / name).read_bytes(), name)
+                    pool.submit(self.build, ['load_governor', 'l2_loader']),
+                    pool.submit(self.build, caps)]
+            moved, loader, both = (job.result() for job in jobs)
         report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
-        self.assertNotIn('l2_loader', report(moved_off))
+        self.assertNotIn('l2_loader', report(moved))
         self.assertEqual(sorted(b['owner'] for b in report(both)['l2_loader']['blobs']),
                          sorted(b['owner'] for b in report(loader)['l2_loader']['blobs']))
         self.assertTrue(report(both)['l2_loader']['blobs'])
@@ -734,20 +707,16 @@ class Build(unittest.TestCase):
     def test_with_the_on_chip_loader_each_works_alone_and_together(self):
         # hot_code and l2_loader share no profile site; they share the module's link (the loader's records are
         # finalized from the placed link and linked again with its script) and the reservation's free tail
-        # (Drumline's home goes below the loader's moved log ring, the ring is its free-tail claim, native.TAIL_CLAIMS). Each alone, both on,
-        # both off: every build passes sdk.py build's own verification, and both off is the image without either.
+        # (Drumline's home goes below the loader's moved log ring, the ring is its free-tail claim, native.TAIL_CLAIMS). Each alone and
+        # both: every build passes sdk.py build's own verification.
         from tooling import l2_loader
         plan = smoother_plan(stock_os().read_bytes())
         caps = ['load_governor', 'hot_code', 'l2_loader']
         with ThreadPoolExecutor(max_workers=3) as pool:
-            jobs = [pool.submit(self.build, ['load_governor']),
-                    pool.submit(self.build, caps, {'hot_code': 0, 'l2_loader': 0}),
-                    pool.submit(self.build, ['load_governor', 'hot_code'], {'hot_code': 1}, plan),
-                    pool.submit(self.build, ['load_governor', 'l2_loader'], {'l2_loader': 1}),
-                    pool.submit(self.build, caps, {'hot_code': 1, 'l2_loader': 1}, plan)]
-            without, off, hot, loader, both = (job.result() for job in jobs)
-        for name in ('candidate/os.ldr', 'analysis/module.bin'):
-            self.assertEqual((off / name).read_bytes(), (without / name).read_bytes(), name)
+            jobs = [pool.submit(self.build, ['load_governor', 'hot_code'], None, plan),
+                    pool.submit(self.build, ['load_governor', 'l2_loader']),
+                    pool.submit(self.build, caps, None, plan)]
+            hot, loader, both = (job.result() for job in jobs)
         report = lambda out: json.loads((out / 'analysis/compile-report.json').read_text(encoding='utf-8'))
         record = lambda out: json.loads((out / 'analysis/hot-code.json').read_text(encoding='utf-8'))
         home = lambda out: int(record(out)['report']['drumline']['moved_to'], 16)

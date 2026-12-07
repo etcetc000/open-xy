@@ -63,15 +63,6 @@ class SiteBundleParity(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
 
-    def settings_extension(self, settings):
-        folder = self.work() / 'cpu'
-        folder.mkdir()
-        declared = json.loads((ROOT / 'extensions/cpu/extension.json').read_text(encoding='utf-8'))['capabilities']
-        (folder / 'extension.json').write_text(json.dumps({
-            'id': 'cpu', 'name': 'CPU, test settings', 'description': 'Test: cpu at these settings.', 'claims': [],
-            'actions': [], 'capabilities': declared, 'settings': settings}), encoding='utf-8')
-        return folder
-
     def test_a_selection_with_bundle_machines_is_sdk_py_build_of_the_combined_collection(self):
         # Without site features (the bundle's machine needs none); seal carries whatever SDK units it adds.
         site_machines = [FIXTURES / 'probesynth', FIXTURES / 'probefx', FIXTURES / 'probesample']
@@ -89,16 +80,17 @@ class SiteBundleParity(unittest.TestCase):
                                             UNLOCK, 'the test file'))
         listed = work / 'kit.json'
         listed.write_text(json.dumps(site_kit), encoding='utf-8')
-        for name, settings, profiling in (('plain', None, 'on'), ('l2', {'l2_loader': 1}, 'on'),
-                                          ('fast', {'fast_helpers': 1}, 'off')):
+        # Without cpu, and with it: every capability it declares on (fast helpers, on-chip L2 and the rest; this
+        # collection names no hot-code plan), as the builder links it with no settings.
+        for name, selected, profiling in (('plain', False, 'on'), ('cpu', True, 'off')):
             with self.subTest(name):
-                extensions = [self.settings_extension(settings)] if settings else []
+                extensions = [cpu] if selected else []
                 built = self.sdk('build', *site_machines, *bundle_machines, extensions=extensions,
                                  options=('--sweep', 'off', '--profiling', profiling))
                 out = work / name
                 result = subprocess.run(['node', '--input-type=module', '-e', LINK, str(listed), str(bundle), str(unlock),
                                          str(stock_os()), str(built / 'layout.json'),
-                                         json.dumps(['cpu'] if settings else []), json.dumps(settings or {}), profiling,
+                                         json.dumps(['cpu'] if selected else []), json.dumps({}), profiling,
                                          str(out)], cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr[-3000:])
                 self.assertEqual(out.with_suffix('.bin').read_bytes(), (built / 'analysis/module.bin').read_bytes())

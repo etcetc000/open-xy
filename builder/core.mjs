@@ -863,7 +863,7 @@ export async function openKit(kit) {
     check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
     objects.push({...o, ...readObject(bytes)});
   }
-  // Each unit capability's objects for every value of its setting (tooling.browser_kit.unit_sources):
+  // Each unit capability's objects off (0) and on (1) (tooling.browser_kit.unit_sources):
   // SDK objects of the kit, by name, each value naming the same ones.
   const unitSources = {};
   check(kit.unitSources === undefined || typeof kit.unitSources === 'object' && kit.unitSources !== null &&
@@ -979,9 +979,9 @@ function carriedCapability(kit, c) {
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
 }
 
-// The value of each unit capability (fast_helpers) a build links (linkKit): the chosen one, else
-// the selected extension's own, when a selected extension carries it; 0 (off, the plain sources
-// every build without it links) otherwise.
+// The value of each unit capability (fast_helpers) a build links (linkKit): 1 when a selected extension
+// carries it (chosenSettings), 0 (off, the plain sources every build without it links) otherwise.
+
 export function unitSettings(kit, extensionIds = [], settings = {}) {
   const chosen = chosenSettings(kit, {extensions: extensionIds}, settings), carried = carriedUnits(kit, extensionIds), values = {};
   for (const c of Object.keys(kit.unitSources ?? {})) {
@@ -1402,8 +1402,8 @@ function l2RecordsObject(data) {
     {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
 }
 
-// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
-// extension selects the capability with its setting at 1.
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): a selected
+// extension declares the capability and the kit carries its plan (chosenSettings).
 function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
 
 // The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
@@ -1460,7 +1460,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
-  // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
+  // A switch (l2_loader) is on when a selected extension declares it (chosenSettings; recovery may rebuild it off).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
@@ -1500,7 +1500,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
   // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
   const wide = services.has('l2_wide');
-  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: set it to 1 as well, or set On-chip L2 above 256 KB to 0.');
+  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: an extension that declares l2_wide declares l2_loader too.');
   check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
@@ -1733,13 +1733,23 @@ export function redirect(edit, destination) {
   after.set(words((edit.call ? 0xe300 : 0xe200) | value >>> 16, value & 0xffff));
   return after;
 }
-// Capability settings a build writes: chosen values, else each selected extension's own.
+// A build capability the kit carries with a value: a unit capability (fast_helpers: kit.unitSources), a switch
+// (l2_loader: kit.switches) or a step capability (hot_code, with the kit's plan). None has a setting: a selected
+// extension that declares one turns it on (1), as sdk.py build does (tooling/extensions.py active_capabilities).
+const switchedOn = (kit, c) => Object.hasOwn(kit.unitSources ?? {}, c) || (kit.switches ?? []).includes(c) ||
+  STEP_CAPABILITIES.includes(c) && Boolean(kit.hotCode);
+// Capability values a build writes: each build capability a selected extension declares at 1 (switchedOn), each
+// capability setting at the extension's own value. `settings` override them; the builder passes none: only
+// recovery does, to rebuild an OS made before these capabilities lost their settings (recoverFirmware).
 function chosenSettings(kit, linked, settings) {
   const chosen = {};
-  for (const e of (kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id)))
+  for (const e of (kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id))) {
+    for (const c of e.capabilities ?? []) if (switchedOn(kit, c)) chosen[c] = 1;
     for (const [c, v] of Object.entries(e.settings ?? {})) chosen[c] ??= v.value;
+  }
   return {...chosen, ...settings};
 }
+
 export async function patchFirmware(kit, linked, stock, {profiling = true, settings = {}} = {}) {
   check(typeof profiling === 'boolean', 'Profiling must be a boolean');
   const values = chosenSettings(kit, linked, settings);
@@ -1810,7 +1820,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   if (!hotCodeOn(linked.services, values)) return candidate;
   // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
   // kit's collection supplied.
-  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot code.');
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
     ['__extensions_reserved_end', low + moduleBytes(p)]]);
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
@@ -1911,8 +1921,10 @@ const capabilityApplied = (p, service, input) => {
 // its reviewed bytes, including a value whose bytes equal stock's.
 export function imageSettings(kit, input) {
   const found = {};
-  // A switch is on exactly when its edits are (its hooks differ from stock's).
-  for (const c of kit.switches ?? []) if (capabilityApplied(kit.profile, c, input)) found[c] = 1;
+  // A switch is on exactly when its edits are (its hooks differ from stock's). Off is said too (0): a selected
+  // extension that declares it turns it on unless told otherwise (chosenSettings), and an OS made when it had a
+  // setting may hold it off.
+  for (const c of kit.switches ?? []) found[c] = capabilityApplied(kit.profile, c, input) ? 1 : 0;
   for (const edit of kit.profile.patches.filter(e => e.choices && e.setting)) {
     if (!capabilityApplied(kit.profile, edit.service, input)) continue;
     const value = Object.entries(edit.choices).find(([, b]) => equal(siteBytes(input, edit), unhex(b)))?.[0];
@@ -1922,7 +1934,7 @@ export function imageSettings(kit, input) {
 }
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
-// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// A step capability's value a build of these extensions holds (hot_code: on when declared, with the kit's plan), which
 // no image site shows; recoverFirmware reports it beside the image's settings.
 export function stepSettings(kit, extensionIds, settings = {}) {
   const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));

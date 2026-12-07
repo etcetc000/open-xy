@@ -103,8 +103,8 @@ def build_settings(machines):
 
 
 # Build capabilities that choose an SDK unit's source (the registry's "units", docs/cpu-capabilities.md):
-# set to 1, the unit compiles from the file named here; at 0 (the default), and in every build that does
-# not select the capability, from its plain source (RUNTIME_ASM, RUNTIME_CXX). The object keeps its name
+# in a build that selects the capability, the unit compiles from the file named here; in every other, from
+# its plain source (RUNTIME_ASM, RUNTIME_CXX). The object keeps its name
 # and its place in the link order. fast_helpers: the hand-written fill and copy (memory) and the divide
 # steps (divide); the plain files are public's, and the host and browser preview never use these.
 UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',
@@ -122,10 +122,9 @@ def check_unit_sources():
 
 def unit_sources(machines, profile):
     """SDK unit -> the source a unit capability chooses for it in this build: only those whose
-    capability the build selects with its setting at 1 (none otherwise)."""
-    services, settings = active_services(profile, service_users(machines)), build_settings(machines)
-    return {unit: source for name, units in UNIT_SOURCES.items() if name in services and settings.get(name, 0) == 1
-            for unit, source in units.items()}
+    capability the build selects (none otherwise)."""
+    services = active_services(profile, service_users(machines))
+    return {unit: source for name, units in UNIT_SOURCES.items() if name in services for unit, source in units.items()}
 
 
 # The plain source of each SDK unit a unit capability can choose another source for.
@@ -134,16 +133,16 @@ PLAIN_SOURCES = {'divide': RUNTIME_ASM, 'memory': RUNTIME_CXX}
 
 def hot_code_on(machines, profile):
     """Whether a build runs the hot_code step and places its audio code (docs/cpu-capabilities.md#hot_code):
-    an extension selects the capability with its setting at 1. At 0 (the default) nothing of it runs."""
-    return hot_code_offered(machines, profile) and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+    an extension selects the capability and the collection names its plan (hot_code_offered)."""
+    return hot_code_offered(machines, profile)
 
 
 def hot_code_offered(machines, profile):
-    """Whether a collection offers hot_code: an extension selects the capability (at 0 or 1) and the collection
-    names its plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM,
-    -ffunction-sections for machines' own units), at 0 as at 1, so one set of objects serves both settings; only
-    the relink that places audio code and the step after the link run at 1 alone. Every other collection compiles
-    as without the capability."""
+    """Whether a collection offers hot_code: an extension selects the capability and the collection names its
+    plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM, -ffunction-sections for
+    machines' own units), so one set of objects serves the builds with and without it (a browser kit links both);
+    only the relink that places audio code and the step after the link run with it. Every other collection
+    compiles as without the capability."""
     return (hot_code.SERVICE in active_services(profile, service_users(machines)) and
             hot_code.SERVICE in collection_inputs(machines))
 
@@ -181,9 +180,9 @@ def compile_unit_source(gcc, tools, source, obj, defines):
 
 def unit_variants(directory, tools, compiler, profile, machines):
     """For a browser kit (tooling/browser_kit.py): each unit capability the collection's extensions
-    declare -> each value of its setting -> {object name: bytes} of the units it chooses the source
-    of, compiled and normalized as compile_collection compiles them for a build at that value (0:
-    the plain sources, 1: UNIT_SOURCES). Empty for a collection that declares none."""
+    declare -> 0 (a build without it: the plain sources) and 1 (a build with it: UNIT_SOURCES) ->
+    {object name: bytes} of the units it chooses the source of, compiled and normalized as
+    compile_collection compiles them for that build. Empty for a collection that declares none."""
     declared = {c for e in extensions_of(machines) for c in e.capabilities}
     gcc, defines = compiler_paths(compiler), sdk_unit_defines(profile, machines)
     variants = {}
@@ -278,14 +277,13 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')
-    # hot_code at 1 needs the collection's plan. A plan offers hot_code only with an extension that selects it (at 0
-    # or 1, hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
-    # without the cpu extension as before.
+    # hot_code runs with the collection's plan. A plan offers hot_code only with an extension that selects it
+    # (hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
+    # without the cpu extension as before. Selected without a plan, the step cannot run: said, never silent.
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
-    at_one = selected and build_settings(machines).get(hot_code.SERVICE, 0) == 1
-    require(not at_one or hot_code.SERVICE in machines.inputs,
-            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}) '
-            '(docs/cpu-capabilities.md#hot_code)')
+    if selected and hot_code.SERVICE not in machines.inputs:
+        print('WARNING: hot_code is selected but the collection names no hot-code plan ({"hot_code": "<plan>"}), '
+              'so this build runs without hot code (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
@@ -394,10 +392,10 @@ PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
 # Defined for every SDK unit, C++ and assembly, of a collection that offers hot_code (hot_code_offered: it
-# names a plan, at 0 or 1): each reference SDK code makes to stock's L1 code is then one whole load
+# names a plan): each reference SDK code makes to stock's L1 code is then one whole load
 # (stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
-# setting at 0 and at 1. Every other build compiles those units as before, so its image is the one without
-# the capability.
+# builds with and without the step. Every other build compiles those units as before, so its image is the one
+# without the capability.
 HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 # The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
@@ -1366,9 +1364,9 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # OPXY_KIT_CONTROLS, and of a build with a modelEdit kit OPXY_MODEL_EDIT; a machine's
     # own units never do. A machine's own units take its own defines alone (own_unit_defines):
     # a player declaring trackInstrument, Controls.instrument.
-    # A collection offering hot_code (hot_code_offered, at 0 or 1): each machine function in a section of its own,
-    # which audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of
-    # objects for both settings. Placement and the step run at 1 alone. Every other build compiles as without it.
+    # A collection offering hot_code (hot_code_offered): each machine function in a section of its own, which
+    # audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of objects
+    # for builds with and without the step. Every other build compiles as without it.
     offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
@@ -1517,7 +1515,7 @@ def check_l2_services(services):
     """l2_wide only widens the on-chip loader's range: on without l2_loader it would edit stock's page tables for
     nothing (docs/cpu-capabilities.md#l2_wide), so such a build is refused before anything compiles."""
     require(l2_loader.SERVICE in services or l2_loader.WIDE_SERVICE not in services,
-            'l2_wide needs l2_loader: set On-chip L2 to 1 as well, or l2_wide to 0')
+            'l2_wide needs l2_loader: an extension that declares l2_wide declares l2_loader too')
 
 
 def l2_wide_on(profile, machines):
@@ -2527,7 +2525,8 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
     and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
     pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
-    passes the package's copy. With the capability off (not selected, or at 0): the image unchanged, and no files."""
+    passes the package's copy. With the capability off (not selected, or no plan): the image unchanged, and no files."""
+
     if not hot_code_on(machines, profile):
         return linked, {}
     plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
