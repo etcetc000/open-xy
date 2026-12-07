@@ -157,6 +157,100 @@ class Benchmark(unittest.TestCase):
         self.assertIn('- probestage: its track stage run failed or was silent', text)
         self.assertIn('- probestage: heaviest 1.526% at midpoint (stock) in this run.', text)
 
+    def test_a_profiling_builds_mixed_workload_comes_last_and_leaves_the_rest_alone(self):
+        from tooling.benchmark import MIX, MIX_SYNTHS, case_key, case_label, mix_groups
+        synth = fixture('probesynth')
+        many = [replace(synth, id=f'synth{i}', identity=dict(engine=40 + i, page=90 + i)) for i in range(6)]
+        selected = [fixture('probefx'), *reversed(many)]
+        plain, mixed = cases(selected, sweep=True), cases(selected, sweep=True, mix=True)
+        # Every other report is the same, in the same order; the mixed ones follow.
+        self.assertEqual(mixed[:len(plain)], plain)
+        own = mixed[len(plain):]
+        self.assertEqual(len(own), 10)
+        self.assertTrue(all(c['source'] == 'mix' and c['kind'] == 'mix' and c['benchmark'] == MIX and c['metric'] == 3
+                            for c in own))
+        # Each synth alone, then threes, then fives, in record order (by ID), wrapping round.
+        self.assertEqual([[p['name'] for p in c['mix']] for c in own],
+                         [[f'synth{i}'] for i in range(6)] +
+                         [['synth0', 'synth1', 'synth2'], ['synth3', 'synth4', 'synth5'],
+                          ['synth0', 'synth1', 'synth2', 'synth3', 'synth4'],
+                          ['synth5', 'synth0', 'synth1', 'synth2', 'synth3']])
+        self.assertEqual([p['metric'] for p in own[-1]['mix']], [10, 11, 12, 13, 14])
+        self.assertEqual(case_key(own[7]), 'mixed: synth3+synth4+synth5')
+        self.assertEqual(case_label(own[7]), '3 synths together, 2 notes each')
+        self.assertEqual(case_label(own[0]), '1 synth alone, 2 notes')
+        # Fewer synths: groups of all of them; one synth, or none, makes no mix.
+        self.assertEqual(mix_groups(2), [(0,), (1,), (0, 1)])
+        self.assertEqual(mix_groups(4), [(0,), (1,), (2,), (3,), (0, 1, 2), (3, 0, 1), (0, 1, 2, 3)])
+        self.assertEqual(mix_groups(1), [])
+        self.assertEqual(cases([synth, fixture('probefx')], mix=True), cases([synth, fixture('probefx')]))
+        # Bounded: at most MIX_SYNTHS synths play, each in at least one group of every size.
+        lots = [replace(synth, id=f'synth{i:02}', identity=dict(engine=40 + i, page=90 + i)) for i in range(30)]
+        own = cases(lots, mix=True)[9 + 30:]
+        self.assertEqual(len(own), MIX_SYNTHS + 8 + 5)
+        self.assertEqual({p['name'] for c in own for p in c['mix']}, {f'synth{i:02}' for i in range(MIX_SYNTHS)})
+        for groups in (mix_groups(n) for n in range(2, MIX_SYNTHS + 1)):
+            self.assertTrue(all(len(set(g)) == len(g) <= 5 for g in groups))
+
+    def test_results_add_a_mix_section_and_keep_every_other_report_as_before(self):
+        from tools.benchmark import results_of
+        synth = fixture('probesynth')
+        two = [replace(synth, id=name, identity=dict(engine=40 + i, page=90 + i)) for i, name in enumerate(('alpha', 'beta'))]
+        identity = dict(firmware_sha256='c' * 64)
+        def frame(averages, peaks=None):
+            peaks = peaks or {}
+            return dict(command=0x94, route=0x12, payload_hex=b''.join(
+                struct.pack('>HHH', peaks.get(i, 2 * averages.get(i, 1000)), averages.get(i, 1000), 1451)
+                for i in range(20)).hex())
+        # A build without the mix: the same results as before, no new section.
+        plain = cases(two)
+        decoded = decode(dict(complete=True, errors=[], frames=[frame({}) for _ in plain]), plain)
+        results, lines = results_of(decoded, identity)
+        self.assertEqual(results['engines'], decoded)
+        self.assertNotIn('mixes', results)
+        self.assertFalse(any('Synths together' in line for line in lines))
+        # With it: alpha alone, beta alone, then both; beta's share is 20% above its own run alone.
+        expected = cases(two, mix=True)
+        self.assertEqual(len(expected), len(plain) + 3)
+        frames = [frame({}) for _ in plain] + [frame({3: 2000, 10: 2000}), frame({3: 3000, 10: 3000}),
+                                               frame({3: 5600, 10: 2000, 11: 3600}, {3: 65535})]
+        results, lines = results_of(decode(dict(complete=True, errors=[], frames=frames), expected), identity)
+        self.assertEqual(results['engines'], decoded)
+        alone, together = results['mixes'][1], results['mixes'][2]
+        self.assertEqual((alone['members'], alone['measured']), (['beta'], True))
+        self.assertAlmostEqual(alone['total']['mean_budget_percent'], 100 * 3000 / 65535, places=5)
+        self.assertEqual(together['members'], ['alpha', 'beta'])
+        self.assertTrue(together['total']['worst_block_clipped'])
+        self.assertAlmostEqual(together['shares']['beta']['mean_budget_percent'], 100 * 3600 / 65535, places=5)
+        self.assertEqual(together['change_percent'], {'alpha': 0.0, 'beta': 20.0})
+        text = '\n'.join(lines)
+        self.assertIn('## Synths together (opxy-synth-mix-v1)', text)
+        self.assertIn('| mixed: alpha+beta | **total** | 8.545% | >=100% (clipped) | | |', text)
+        self.assertIn('| | beta | 5.493% | 10.986% | 4.578% | +20.0% |', text)
+        self.assertNotIn('mixed', '\n'.join(l for l in lines if l.startswith('- ')))
+        # A group that could not run (silent: a member not registered) is listed without figures.
+        frames[-1] = frame({i: 0 for i in range(20)}, {i: 0 for i in range(20)})
+        results, lines = results_of(decode(dict(complete=True, errors=[], frames=frames), expected), identity)
+        self.assertEqual(results['mixes'][2]['measured'], False)
+        self.assertNotIn('total', results['mixes'][2])
+        self.assertIn('| mixed: alpha+beta | (not measured', '\n'.join(lines))
+
+    def test_only_a_build_with_the_mix_compiles_the_runner_with_it(self):
+        from tooling import native
+        with tempfile.TemporaryDirectory() as folder:
+            plain = native.sdk_unit_source([], (), (), set(), '0.0.0')(folder, 'benchmark')
+            self.assertEqual(plain[1], 'sdk/platform/opxy-1.2.1/benchmark.cpp')
+            mixed = native.sdk_unit_source([], (), (), set(), '0.0.0', mix=True)(folder, 'benchmark')
+            source = Path(mixed[1]).read_text(encoding='utf-8')
+            self.assertIn('#define OPXY_BENCHMARK_MIX 1', source)
+            self.assertIn('#define OPXY_ENGINE_RECORDS 0x', source)
+            self.assertTrue(source.endswith('#include "benchmark.cpp"\n'))
+        with self.assertRaisesRegex(ValueError, 'mixed workload needs a profiling build'):
+            native.compile_collection(folder, None, None, {}, [], {}, '0.0.0', profiling=False, mix=True)
+        # The runner keeps its mixed workload behind the build's define.
+        runtime = (Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/benchmark.cpp').read_text(encoding='utf-8')
+        self.assertEqual(runtime.count('#ifdef OPXY_BENCHMARK_MIX'), 3)
+
     def test_list_controls_name_their_option(self):
         from tooling.benchmark import position
         self.assertEqual(position(dict(control=1, label='Octave', value=7, option='+2')), 'Octave +2')

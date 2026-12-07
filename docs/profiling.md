@@ -238,6 +238,48 @@ missing records on changed submissions. Retiring an entry does not require a new
 python sdk.py catalog check --base origin/staging
 ```
 
+## Synths together
+
+A profiling build ends its diagnostic with the mixed workload,
+`opxy-synth-mix-v1`, after every machine's runs: several of the build's synths
+play at once, so you can see whether they cost more together than alone, for
+instance by evicting each other's code from the 16 KB instruction cache.
+`--mix off` leaves it out; a build with profiling off never has it, and its image
+is the same as without this workload. Every other report keeps its place and its
+figures. The mix is for comparing builds and groups; it is not a catalog record.
+
+Its groups depend only on the build's synths in record order (by ID), the first
+24 of them; with fewer than two there is none. Each synth plays alone first, in
+the same harness, then in groups of 3 and in groups of 5 (of all the synths when
+there are fewer): each group the next synths in that order, wrapping round to
+the first, until every synth has been in a group of that size. Fourteen synths
+give 14 runs alone, 5 groups of 3 and 3 of 5: 22 reports. Each report lists its
+members in its name (`mixed: a+b+c`).
+
+Each member's factory gives two voices (indices 192 and up, which stock leaves
+alone while playback is stopped), held for 1,500 blocks at the phase increments
+of A4 and E5, controls at midpoint. Every block renders every voice once with
+interrupts masked, at most ten renders: five synths, two notes each. Report
+record 3 holds the whole block's time, records 10 onwards each member's share (its
+own renders), in its order. It includes neither stock's envelope, filter nor
+mixing, so it is not a sum of whole-voice runs: compare a member's share in a
+group with its run alone. A member that is not registered when the run starts
+leaves its groups' reports empty, and the readout lists them as not measured.
+With the on-chip loader capability, members run from wherever their code is at
+the time; the mix requests no loads.
+
+`profile benchmark` writes them to `results.json` as `mixes`, one entry per
+report: its `members`, `total` and each member's `shares` (mean and worst block,
+in the same budget units), and for a group each member's run `alone` and its
+`change_percent` against it. `results.md` adds a section, **Synths together**,
+with the same figures. `engines` keeps every other report as before, so a
+capture of a build without the mix reads as it did. `tools/cpu_compare.py`
+prints a mix report's total and each member's share by name.
+
+Each synth renders two voices for 1,500 blocks alone and once more in each group
+size, so the workload costs about six of its stock runs' renders, plus one
+report each: with 14 synths of 1.5-3% each, its 22 reports add about ten seconds.
+
 ## What is measured
 
 All workloads run on the Blackfin handling the diagnostic USB-MIDI command.
@@ -246,6 +288,7 @@ the audio core during normal project playback. Every block is 64 samples.
 
 | Machine kind / benchmark | Scope and fixed workload |
 | --- | --- |
+| Synths together / `opxy-synth-mix-v1` | After every machine's runs ([synths together](#synths-together)): each of the build's first 24 synths alone, then groups of 3 and of 5, each through its own factory, two held notes each at the phase increments of A4 and E5, controls at midpoint, rendered together for 1,500 blocks with interrupts masked. Record 3 is the block's total, records 10 onwards each member's share. Excludes stock's envelope, filter and mixing. |
 | Synth / `opxy-synth-c8-sweep-v1` | Stock whole-voice timer, including oscillator and filter, with the track's M3 off ([firmware](abi-1.2.1.md#what-a-build-changes)). Stock diagnostic plays note 60 at velocity 127 for 1,000 blocks and releases for 500, first with controls 0-3 at midpoint (stock's own run, `opxy-synth-c8-v1`), then once per swept setting: one control at a time through nine positions from 0 to full scale (each option of a list), the others at their defaults, as the SDK's host estimate sweeps them, then once with every control at the position that ran heaviest in that capture (the firmware picks them from stock's timing totals; the readout names them from the same capture's reports). The voice adapter renders with the swept controls while a sweep run is active. Other combinations of controls are not run. |
 | Effect / `opxy-effect-callback-v2` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path, and not a declared `busShift`'s raise and lower ([bus shift](api.md#bus-shift)). |
 | Drum kit / `opxy-drum-callback-v3` | The kit's voices through the SDK's drum adapter (+20 start and +12 render), with a stored key's unpacking, offsets, amplitude and same-key choke, on 1,500 blocks each, a note's start timed with its block. One voice of every model with all its controls at 64, 0 and 127; the kit's own keys at `voiceCapacity` voices, saved at their defaults, as a project's are, struck every 100 blocks; two voices retriggering one key every 8 blocks with the heaviest of those; and `voiceCapacity` voices of the heaviest, each on a key of its own. Those runs have the track's M3 off. Then the last again with M3 on: stock's ladder on every voice, cutoff, resonance, envelope and key amounts at a resonant middle. Excludes stock's drum renderer, envelope and mixing, so it isn't a whole-voice figure as a synth's is. `opxy-drum-callback-v1` ran the ladder in every run; `opxy-drum-callback-v2` is this workload with interrupts enabled |

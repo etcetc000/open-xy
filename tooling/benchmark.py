@@ -18,6 +18,13 @@ SWEEP = 'opxy-synth-c8-sweep-v1'
 # A synth's track stage, after its synth runs: the stage callback alone on a state of its
 # own (track_stage_voice.cpp.in), reported at the callback metric effects use.
 STAGE, STAGE_METRIC = 'opxy-synth-stage-v1', 7
+# A profiling build's mixed workload (benchmark_mix.hpp), after every machine's runs: each
+# of the build's first MIX_SYNTHS synths alone, then groups of each of MIX_SIZES, MIX_NOTES
+# held notes per synth, their renders timed together per block. A report's whole goes to
+# record MIX_METRIC, each member's share to MIX_FIRST_METRIC + its place in the group.
+MIX = 'opxy-synth-mix-v1'
+MIX_NOTES, MIX_PARTS, MIX_SYNTHS, MIX_METRIC, MIX_FIRST_METRIC = 2, 5, 24, 3, 10
+MIX_SIZES = (3, 5)
 
 STOCK = [('prism', 18), ('simple', 32), ('hardsync', 19), ('dissolve', 20),
          ('axis', 22), ('organ', 6), ('epiano', 7), ('wavetable', 31), ('chord', 13)]
@@ -59,12 +66,62 @@ def sweep_settings(m):
     return result
 
 
-def cases(machines, sweep=False):
+def mix_sizes(count):
+    """The mixed workload's group sizes for `count` synths (benchmark_mix.hpp sizes): each
+    of MIX_SIZES, or `count` when it is fewer, ascending and distinct."""
+    return list(dict.fromkeys(min(size, count) for size in MIX_SIZES))
+
+
+def mix_groups(count):
+    """The mixed workload's groups for `count` synths, in report order, each a tuple of
+    places in record order (benchmark_mix.hpp group): every synth alone, then for each size
+    the next synths in record order, wrapping round to the first, until every synth has
+    been in a group of that size. None below two synths."""
+    if count < 2:
+        return []
+    groups = [(place,) for place in range(count)]
+    for size in mix_sizes(count):
+        groups += [tuple((index * size + k) % count for k in range(size)) for index in range(-(-count // size))]
+    return groups
+
+
+def mix_synths(machines):
+    """The synths the mixed workload plays, in record order: the first MIX_SYNTHS."""
+    return [m for m in record_order(machines) if m.kind == 'synth'][:MIX_SYNTHS]
+
+
+def mix_cases(machines):
+    """The mixed workload's reports in order (mix_groups), each naming its members and
+    the record each one's share is at."""
+    synths = mix_synths(machines)
+    result = []
+    for group in mix_groups(len(synths)):
+        members = [synths[place] for place in group]
+        result.append(dict(name='mixed: ' + '+'.join(m.id for m in members), source='mix', kind='mix', benchmark=MIX,
+                           metric=MIX_METRIC, notes=MIX_NOTES,
+                           mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i) for i, m in enumerate(members)]))
+    return result
+
+
+def mix_unit(folder):
+    """A profiling build's benchmark unit: benchmark.cpp with its mixed workload
+    (benchmark_mix.hpp), which finds each synth's factory in stock's engine records."""
+    from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
+    path = Path(folder) / 'benchmark_mix.cpp'
+    path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
+                    f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
+                    f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n#include "benchmark.cpp"\n',
+                    encoding='utf-8', newline='\n')
+    return path
+
+
+def cases(machines, sweep=False, mix=False):
     """The reports a run sends, in order: stock's nine, then each machine's, in the order
     of its records (by kind, then ID: machines.record_order); in a sweep
     build a synth's swept settings follow its standard run, then one run with every
     control at the position that ran heaviest (combined_positions); a synth with a track
-    stage then runs its stage."""
+    stage then runs its stage. A build with the mixed workload (`mix`) ends with its
+    reports (mix_cases)."""
     result = [dict(name=name, engine=engine, source='stock') for name, engine in STOCK]
     for m in benchmarked(record_order(machines)):
         case = dict(name=m.id, engine=m.identity.get('engine', m.identity.get('effect')), source='sdk',
@@ -81,7 +138,7 @@ def cases(machines, sweep=False):
             result.append(dict(case, benchmark=SWEEP, combined=True))
         if track_stage.track_stage(m) is not None:
             result.append(dict(case, benchmark=STAGE, metric=STAGE_METRIC, stage=True))
-    return result
+    return result + (mix_cases(machines) if mix else [])
 
 
 def position(setting):
@@ -108,7 +165,9 @@ def drum_label(run):
 
 def case_label(case):
     """What a case ran, as people read it: a swept setting, the combined run, a synth's
-    midpoint run or a callback's defaults."""
+    midpoint run, a callback's defaults or a mixed workload's group."""
+    if case.get('kind') == 'mix':
+        return mix_label(case)
     if case.get('drum'):
         return drum_label(case['drum'])
     if case.get('setting'):
@@ -118,6 +177,83 @@ def case_label(case):
     if case.get('stage'):
         return 'track stage'
     return 'midpoint (stock)' if case.get('kind', 'synth') == 'synth' else 'defaults'
+
+
+def mix_label(case):
+    """A mixed workload's group as people read it."""
+    if len(case['mix']) == 1:
+        return f"1 synth alone, {case['notes']} notes"
+    return f"{len(case['mix'])} synths together, {case['notes']} notes each"
+
+
+def mix_stages(case):
+    """A mixed workload report's records as people read them: {metric: label}, the
+    whole and each member's share."""
+    return {case['metric']: 'total', **{p['metric']: p['name'] for p in case['mix']}}
+
+
+def mix_results(decoded):
+    """The mixed workload's reports among decoded ones (decode), as results.json lists
+    them: each group's members, its whole block's mean and worst block, and each member's
+    share of them beside that member's own alone in the same harness, when it ran.
+    A report whose run could not be measured (a member not registered now, or silence)
+    has no figures."""
+    def figures(metric):
+        return dict(mean_budget_percent=round(metric['average_budget_percent'], 6),
+                    worst_block_budget_percent=round(metric['maximum_budget_percent'], 6),
+                    worst_block_clipped=metric['maximum_clipped'])
+    groups, alone = [], {}
+    for item in decoded:
+        case = item['machine']
+        if case.get('kind') != 'mix':
+            continue
+        metrics = item['metrics']
+        measured = not item['insufficient_voice_activity'] and metrics[case['metric']]['encoded_average'] > 0
+        group = dict(name=case['name'], benchmark=case['benchmark'], notes=case['notes'],
+                     members=[p['name'] for p in case['mix']], measured=measured)
+        if measured:
+            group['total'] = figures(metrics[case['metric']])
+            group['shares'] = {p['name']: figures(metrics[p['metric']]) for p in case['mix']}
+            if len(case['mix']) == 1:
+                alone[case['mix'][0]['name']] = group['shares'][case['mix'][0]['name']]
+        groups.append(group)
+    for group in groups:
+        if group['measured'] and len(group['members']) > 1:
+            group['alone'] = {name: alone[name] for name in group['members'] if name in alone}
+            # How much more each member's renders cost in the group than alone: the
+            # caches, and anything else the members share, as the group runs them.
+            group['change_percent'] = {
+                name: round(100 * (share['mean_budget_percent'] / alone[name]['mean_budget_percent'] - 1), 3)
+                for name, share in group['shares'].items() if alone.get(name, {}).get('mean_budget_percent')}
+    return groups
+
+
+def mix_lines(groups):
+    """results.md's section for the mixed workload (mix_results), or none."""
+    if not groups:
+        return []
+    lines = ['', '## Synths together (' + groups[0]['benchmark'] + ')', '',
+             'Each group renders its synths\' notes in the same blocks; each member\'s share is its own '
+             'renders. "Alone" is that synth in the same harness on its own; the change is the share against it.',
+             '', '| Group | Member | Mean block budget | Worst observed block | Alone (mean) | Change |',
+             '| --- | --- | ---: | ---: | ---: | ---: |']
+    def worst(f):
+        return '>=100% (clipped)' if f['worst_block_clipped'] else f"{f['worst_block_budget_percent']:.3f}%"
+    for group in groups:
+        if not group['measured']:
+            lines.append(f"| {group['name']} | (not measured: a member was not registered, or the run was silent) | | | | |")
+            continue
+        total = group['total']
+        lines.append(f"| {group['name']} | **total** | {total['mean_budget_percent']:.3f}% | {worst(total)} | | |")
+        if len(group['members']) == 1:
+            continue
+        for name in group['members']:
+            share, alone = group['shares'][name], group.get('alone', {}).get(name)
+            change = group.get('change_percent', {}).get(name)
+            lines.append(f"| | {name} | {share['mean_budget_percent']:.3f}% | {worst(share)} | " +
+                         (f"{alone['mean_budget_percent']:.3f}% | " if alone else '| ') +
+                         (f'{change:+.1f}% |' if change is not None else '|'))
+    return lines
 
 
 def case_key(case):
