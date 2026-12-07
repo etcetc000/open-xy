@@ -340,6 +340,9 @@
     "output_slack": [
       "output_slack"
     ],
+    "late_blocks": [
+      "lateBlocks"
+    ],
     "aux_brain": [
       "aux_brain"
     ],
@@ -2740,6 +2743,61 @@
       "symbol": "sdk_dsp_block_audio",
       "call": true,
       "service": "output_slack"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "address": "0x8d4d247e",
+      "file_offset": "0x1096da",
+      "length": 8,
+      "before": "00de038cf4e60000",
+      "symbol": "sdk_late_wait",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's budget cut, its kill of every voice over the budget (8d51cf3c)",
+      "address": "0x8d51e5b2",
+      "file_offset": "0x15580e",
+      "length": 4,
+      "before": "ffe3c5f4",
+      "symbol": "sdk_late_cut",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's heavy-block tail kill (8d51e3fc)",
+      "address": "0x8d51e5d2",
+      "file_offset": "0x15582e",
+      "length": 4,
+      "before": "ffe315ff",
+      "symbol": "sdk_late_tails",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the stage report's send (11a00ec0), then the counts' frame",
+      "address": "0x8c0c7b80",
+      "file_offset": "0xfedbc",
+      "length": 8,
+      "before": "00dea011c00e0000",
+      "symbol": "sdk_late_send",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: a stage report subscription (command 0x93) taking effect; page bit 7 resets the counts",
+      "address": "0x8d5aee38",
+      "file_offset": "0x1e6090",
+      "length": 4,
+      "before": "ffe310fd",
+      "symbol": "sdk_late_subscribe",
+      "call": true,
+      "service": "late_blocks"
     },
     {
       "kind": "hook",

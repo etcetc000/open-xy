@@ -267,6 +267,45 @@ Graphics, project scheduling, disk/USB I/O and sample preparation are excluded.
 Check demanding settings, control motion, many simultaneous voices, feedback/tails
 and normal playback separately. A successful benchmark is not full hardware acceptance.
 
+## Late blocks while you play
+
+The benchmark above times machines in isolation. To see what the CPU icon's
+late colour means while your own project plays, a build made with
+`sdk.py build --profiling on` also counts, on the audio processor, every block
+the stock OS flags as late and what it cost. Install it as above, boot
+normally, connect USB, start your project, then:
+
+```sh
+python sdk.py profile late --watch 300
+```
+
+It subscribes to the OS's live stage report, prints one line a second for the
+given number of seconds, and unsubscribes. It plays nothing and changes no
+setting, so you can play while it runs. The counts start over when it begins
+(`--no-reset` keeps the device's counts since boot or the last reset; the
+lines still count from the start of the watch). `--out <fresh folder>` also
+saves every reading as `late.jsonl`. A build without the counter (any
+`--profiling off` build, a builder or website build) sends stage reports but
+no counts, and the command says so.
+
+| Shown | Meaning |
+| --- | --- |
+| `late` | Blocks whose run reached a whole block period (580,498 cycles at 400 MHz): the OS's own late flag, the condition that turns the CPU icon to its late colour for about a quarter of a second |
+| `absorbed` | Late blocks that still reached the output in time, so they played without a glitch. Only the CPU extension's `output_slack` makes that possible; without it the line says `n/a` |
+| `glitches` | Block boundaries at which the output did not get exactly one new block: it replayed the previous block (`repeated`) or a block was replaced before it played (`dropped`). Each is an audible click or stutter. Counted with or without the slack |
+| `behind` | Blocks the audio task started late, because the previous one ran past the next boundary |
+| `worst block` | The longest block the OS's block timer measured, in percent of a period and in cycles, and when |
+| `last late` | How long ago the last late block was |
+| `governor` | The OS load governor (or the CPU extension's `load_governor`, which changes its thresholds): blocks its voice budget cut ran and the voices it killed, its heavy-block tail kills, the budget now (with its extra voices) and the voices playing, and the lowest a cut left the budget |
+
+The glitch count compares when each block reached the output with the block
+boundaries, which the counter learns from the audio task's wake-ups; a block
+handed over within the interrupt latency after a boundary (a few
+microseconds) counts as in time. These are counts from the device's own
+signals, not a recording of the audio. The counter adds a few dozen
+instructions per block to the audio task, outside every machine's timing;
+`--profiling off` builds do not contain it.
+
 ## Agents and maintainers
 
 `sdk.py test`, `check`, `build` and catalog CI never contact a device. Hardware

@@ -4,6 +4,10 @@ Save the project and stop playback first: stock diagnostic setup changes tempora
 engine/playback state. --package must describe the exact installed firmware or
 swept RAM collection (which also requires its trusted SDK snapshot via --sdk).
 No firmware is installed by this command.
+
+`late` instead listens while you play: a hardware-profiling build's late-block counts
+(docs/profiling.md#late-blocks-while-you-play), printed once a second. It plays nothing and
+changes no setting.
 """
 import argparse, datetime, hashlib, json, re, time
 from pathlib import Path
@@ -73,8 +77,8 @@ def unpack(b):
         out.extend((x | (mask >> j & 1) << 7 for j, x in enumerate(g)))
     return bytes(out)
 
-def frame(route, cmd, seq=0):
-    b = bytes([route, seq, cmd, 0])
+def frame(route, cmd, seq=0, payload=b''):
+    b = bytes([route, seq, cmd, len(payload)]) + bytes(payload)
     return HEAD + pack(cobs(b + bytes([crc(b)])) + b'\x00') + b'\xf7'
 
 def selftest():
@@ -92,6 +96,149 @@ def selftest():
             raise ValueError('malformed accepted')
     if len(frame(0x21, 9)) > 64:
         raise ValueError('frame bounds')
+    if frame(0x21, 9, 3).hex() != 'f000207621662004210309024000f7':
+        raise ValueError('identity frame')
+    pending = bytearray(unpack(frame(0x21, 0x93, 7, b'\x01\x80')[len(HEAD):-1]))
+    if list(frames(pending)) != [(0x21, 7, 0x93, b'\x01\x80')] or pending:
+        raise ValueError('frame with payload')
+
+
+def frames(pending):
+    """Split the complete frames off `pending`: (route, seq, command, payload), or an error string."""
+    while 0 in pending:
+        split = pending.index(0)
+        chunk = bytes(pending[:split])
+        del pending[:split + 1]
+        if not chunk:
+            continue
+        try:
+            f = uncobs(chunk)
+            if len(f) < 5 or len(f) != f[3] + 5 or crc(f[:-1]) != f[-1]:
+                raise ValueError('bad frame length/CRC')
+        except ValueError as e:
+            yield str(e)
+            continue
+        yield f[0], f[1], f[2], f[4:-1]
+
+
+def late(a):
+    """Subscribe to stock's live stage report, which a hardware-profiling build follows with its late-block
+    counts (tooling/late_blocks.py), and print them once a second for --watch seconds; then unsubscribe.
+    The device's counts start over unless --no-reset; either way the lines count from the start of this watch."""
+    import rtmidi
+    from tooling import late_blocks
+    if not 2 <= a.watch <= 4 * 3600:
+        raise ValueError('--watch is 2 seconds to 4 hours')
+    if a.out is not None:
+        if a.out.exists():
+            raise ValueError('fresh output required')
+        a.out.mkdir(parents=True)
+    incoming = rtmidi.MidiIn(queue_size_limit=8192)
+    outgoing = rtmidi.MidiOut()
+    ins, outs = incoming.get_ports(), outgoing.get_ports()
+    pat = re.compile('OP[\\s_-]*XY', re.I)
+    ii = [i for i, n in enumerate(ins) if pat.search(n)]
+    oo = [i for i, n in enumerate(outs) if pat.search(n)]
+    if len(ii) != 1 or len(oo) != 1:
+        raise RuntimeError('Expected unique OP-XY MIDI input/output; ' + json.dumps({'inputs': ins, 'outputs': outs}))
+    pending, state = bytearray(), dict(seq=0, identity=None, reports=0, readings=[], errors=[])
+    log = (a.out / 'late.jsonl').open('x', encoding='utf-8') if a.out is not None else None
+
+    def send(command, payload=b''):
+        outgoing.send_message(list(frame(VERIFIED_BENCHMARK_ROUTE, command, state['seq'], payload)))
+        state['seq'] = state['seq'] + 1 & 255
+
+    def receive(seconds, each=None):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got = incoming.get_message()
+            if got is None:
+                time.sleep(0.002)
+                if each:
+                    each()
+                continue
+            b = bytes(got[0])
+            if not b.startswith(HEAD) or not b.endswith(b'\xf7'):
+                continue
+            try:
+                pending.extend(unpack(b[len(HEAD):-1]))
+            except ValueError as e:
+                state['errors'].append(str(e))
+                continue
+            if len(pending) > 8192:
+                raise ValueError('unframed receive limit')
+            for f in frames(pending):
+                if isinstance(f, str):
+                    state['errors'].append(f)
+                    continue
+                _route, _seq, command, payload = f
+                if command == 10:
+                    text = payload.decode('utf-8', 'replace').replace('\x00', '').strip()
+                    state['identity'] = dict(x.split(':', 1) for x in text.split(';') if ':' in x)
+                elif command == 0x94:
+                    state['reports'] += 1
+                elif command == late_blocks.COMMAND:
+                    try:
+                        reading = late_blocks.decode(payload)
+                    except ValueError as e:
+                        state['errors'].append(str(e))
+                        continue
+                    reading['time'] = time.monotonic()
+                    state['readings'].append(reading)
+                    del state['readings'][:-2]
+                    if log is not None:
+                        log.write(json.dumps(reading) + '\n')
+
+    subscribed = False
+    try:
+        incoming.ignore_types(sysex=False, timing=True, active_sense=True)
+        incoming.open_port(ii[0])
+        outgoing.open_port(oo[0])
+        send(5)
+        receive(1)
+        send(9)
+        receive(2)
+        ident = state['identity'] or {}
+        if ident.get('mode') != 'normal' or ident.get('os_version') != '1.2.1':
+            raise RuntimeError('Normal OS 1.2.1 not confirmed; nothing subscribed')
+        subscribed = True
+        send(late_blocks.SUBSCRIBE, bytes([1, 0 if a.no_reset else late_blocks.RESET_PAGE]))
+        baseline, start, shown = None, time.monotonic(), [0.0]
+
+        def show():
+            nonlocal baseline
+            if not state['readings'] or time.monotonic() - shown[0] < 1:
+                return
+            shown[0] = time.monotonic()
+            if baseline is None:
+                baseline = state['readings'][-1]
+            print(late_blocks.line(late_blocks.since(state['readings'][-1], baseline)), flush=True)
+
+        receive(3, show)
+        if not state['readings']:
+            raise RuntimeError('No late-block counts: ' + ('stage reports arrive, so this build has no counter '
+                                                         '(build with sdk.py build --profiling on)' if state['reports']
+                                                         else 'no stage reports either; check the MIDI connection'))
+        receive(max(0.0, a.watch - (time.monotonic() - start)), show)
+        if state['readings'] and baseline is not None:
+            print('FINAL ' + late_blocks.line(late_blocks.since(state['readings'][-1], baseline)), flush=True)
+    finally:
+        if subscribed:
+            try:
+                send(late_blocks.SUBSCRIBE, bytes([0, 0]))
+                time.sleep(0.3)
+            except Exception as e:
+                state['errors'].append('unsubscribe: ' + str(e))
+        for r in [outgoing, incoming]:
+            try:
+                r.close_port()
+                r.delete()
+            except Exception as e:
+                state['errors'].append('cleanup: ' + str(e))
+        if log is not None:
+            log.close()
+    if state['errors']:
+        print(json.dumps({'errors': state['errors'][:20]}))
 
 def readout(decoded):
     """The readout's table and summary lines for decoded reports (tooling.benchmark.decode):
@@ -163,7 +310,7 @@ def main(argv=None):
         from tooling.collection_profile import main as collection_main
         return collection_main(argv[1:])
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('mode', choices=['selftest', 'probe', 'benchmark', 'report', 'collection'])
+    p.add_argument('mode', choices=['selftest', 'probe', 'benchmark', 'report', 'collection', 'late'])
     p.add_argument('--out', type=Path)
     p.add_argument('--package', type=Path)
     p.add_argument('--sdk', type=Path, help='RAM collection: its exact trusted resident SDK snapshot')
@@ -173,12 +320,20 @@ def main(argv=None):
     p.add_argument('--capture', type=Path, action='append', default=[], help='report: capture.json from each independent run')
     p.add_argument('--machine', help='report: machine ID in the package')
     p.add_argument('--report-url', help='report: optional public HTTPS location where you will publish report.md')
+    p.add_argument('--watch', type=float, default=60, help='late: seconds to listen while you play (default 60)')
+    p.add_argument('--no-reset', action='store_true', help="late: keep the device's counts (since boot or the last reset)")
     a = p.parse_args(argv)
     a.route = VERIFIED_BENCHMARK_ROUTE
     selftest()
     if a.mode == 'selftest':
         print('PASS: codec vectors/roundtrip/rejection; no device access')
         return
+    if a.mode == 'late':
+        try:
+            import rtmidi  # noqa: F401
+        except ImportError:
+            raise SystemExit('Install the optional collector dependency: python -m pip install python-rtmidi')
+        return late(a)
     if a.mode == 'report':
         require(a.package and a.out and a.machine, 'report needs --package, --out and --machine')
         from tooling.profile_report import create
