@@ -56,7 +56,7 @@ MAINTAINER = r'[A-Za-z0-9-]{1,39}'
 # who hosts the repository does not decide it.
 OFFICIAL = ('fm2op', 'macroosc', 'karplus', 'timestretch', 'ringmod', 'pingpong', 'chords', 'resonator', 'additive',
             'barcode', 'ether', 'twist', 'gem')
-OFFICIAL_EXTENSIONS = ('capture', 'long_samples')
+OFFICIAL_EXTENSIONS = ('capture', 'long_samples', 'aux_brain')
 
 
 def official(entry):
