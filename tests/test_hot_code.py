@@ -256,8 +256,9 @@ class Home(unittest.TestCase):
         self.assertFalse(hasattr(browser_kit, 'refuse_hot_code_plan'))
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'], None, PLAN)))
         self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
+        # Declared without a plan it takes the SDK's shipped one, so it is offered all the same.
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'])))
-        self.assertNotIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
+        self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
 
 
 class Placement(unittest.TestCase):
