@@ -416,7 +416,11 @@ stock OS and builds of its own collection.
 ### Capabilities
 
 A kit carries an extension's [capabilities](extensions.md#settings-extensions)
-by what each needs:
+by what each needs. The builder shows no setting for any of them: a selected
+extension turns on every build capability it declares, and a capability with a
+setting (`release_floor`) takes the extension's own value. An OS file it loads
+restores its selection only; values an earlier builder wrote (such as `cpu`'s
+fast helpers at 0) are not carried, so the next build has everything on.
 
 - **image edits**: fixed bytes at stock sites (`long_samples`, `release_floor`,
   and the build capabilities `load_governor` and
@@ -429,19 +433,20 @@ by what each needs:
   (`block_trims`, `output_slack`, `aux_brain`): the kit holds those units' objects, compiled
   with the rest, and links them only with the extension. A unit capability
   (`fast_helpers`) chooses which source two units every build links compile
-  from: the kit holds both values' objects (`unitSources`) and links the chosen
-  one under the same names, in the same place.
-  A switch whose units change at 1 (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
+  from: the kit holds the objects of the build without it (0) and with it (1)
+  (`unitSources`) and links the one the selection needs under the same names, in
+  the same place.
+  A switch whose units change when it is on (`l2_wide`, [CPU capabilities](cpu-capabilities.md#l2_wide))
   works the same way: a kit whose collection declares the switch holds the units
-  a build with it on compiles (`switchUnits`) and links them at 1 in place of its
+  a build with it on compiles (`switchUnits`) and links them when it is on in place of its
   own of the same names. It is kept apart from `unitSources` because a switch does
   not fit that mechanism: `unitSources` is for a capability with no image edits
   whose units are plain SDK units every build links, it carries both values'
   objects, and the export's GNU ld check and recovery try each value alone. A
   switch has edits (recovery reads it from them), its units are a service's that
   link only with another switch on (`l2_wide` needs `l2_loader`), the kit already
-  holds its 0 objects, and its links at 1 hold the loader's records, which the GNU
-  ld check does not link as extra setting rows. The per-service alternates (`requiresService`,
+  holds its off objects, and its links when on hold the loader's records, which the GNU
+  ld check does not link as extra rows. The per-service alternates (`requiresService`,
   `unlessService`) do not fit either: they choose between two objects of
   different names by whether a service is linked, for a fixed set of input
   overlay units. A new alternate-object need should use one of these three, not
@@ -454,27 +459,35 @@ by what each needs:
 - **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
   runs on the built image. The builder runs the same step (`builder/hot_code.mjs`,
   a port of `tooling/hot_code.py` and `tooling/l1_decode.py`) and places the
-  audio code first as `sdk.py build` does, so at 1 its OS file is `sdk.py
+  audio code first as `sdk.py build` does, so its OS file is `sdk.py
   build`'s byte for byte, profiling on or off
   (`tests/test_browser_kit_export_hot_code.py`). It needs the collection's hot-code
-  plan: a kit exported from a collection that names one carries it (`hotCode`);
-  a kit without one does not offer the setting, and the builder refuses 1. The export's GNU ld check links each checked
-  selection at 1 too, with `sdk.py build`'s placed linker script. At 0 nothing
-  of it is in the build. An OS built with it at 1 is recovered like any other:
+  plan: a kit exported from a collection that names one carries it (`hotCode`),
+  and the builder runs the step whenever a selected extension declares `hot_code`;
+  a kit without one builds without it, as `sdk.py build` of its collection does. The export's
+  GNU ld check links each checked selection with it, with `sdk.py build`'s placed linker
+  script. Without it nothing of it is in the build. An OS built with it is recovered like any other:
   the builder undoes the step with the kit's plan (`unplace`, as
   `tooling/hot_code.py` does), finding the moved group's record after the
   module's, copying each region back from its copy and dropping the record,
   then reverses the edits; the stock OS comes back byte for byte, with the
-  selection and `hot_code` at 1.
+  selection.
+
+Recovery can still rebuild an OS made when `fast_helpers`, `hot_code`, `l2_loader`
+and `l2_wide` had settings (`cpu` at 0): it links with the values the image shows
+(`linkKit` and `patchFirmware` take them as an override that only recovery passes),
+and the release check's GNU ld links cover `fast_helpers` 0 and `hot_code` 0
+beside the extension for that alone.
 
 The site's `cpu` extension is the SDK's `cpu`. A build of the kit's whole
 collection with it is byte for byte the `sdk.py build` of that collection with
-`cpu` at the same fast helpers setting and profiling (the site's downloads have
-profiling off); without it, the `sdk.py build` of the machines alone. A smaller
+`cpu` at the same profiling (the site's downloads have profiling off), every
+speed-up it names on; without it, the `sdk.py build` of the machines alone. A smaller
 selection links the same objects, as every kit's selections do. Recovery tries
 both fast helpers values for an extension choice with `cpu`, since no site in
-the OS image shows which one a build has. Their objects pass the GNU ld check at export; the native build's
-stack and one-definition checks run on the value the kit's own build chose.
+the OS image shows which one a build has (an OS from an earlier builder may have
+them off). Their objects pass the GNU ld check at export; the native build's
+stack and one-definition checks run on the build with `cpu`.
 
 The browser links the normalized ELF32 Blackfin objects itself, supporting the
 LUIMM16, HUIMM16, PCREL24, PCREL24_JUMP_L and BYTE4 relocations. Unsupported

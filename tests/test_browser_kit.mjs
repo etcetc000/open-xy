@@ -220,33 +220,36 @@ test('a unit capability links its chosen value\'s objects in place of the build\
   kit.profile.services = {...kit.profile.services, fast_helpers:['fast_helpers']};
   const variant = (value, bytes) => [{...readObject(bytes), name:'sdk/divide.o', owner:null, path:`unit-sources/fast_helpers/${value}/sdk/divide.o`}];
   kit.unitSources = {fast_helpers:{'0':variant(0, plain), '1':variant(1, fast)}};
-  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0};
-  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false, settings:{fast_helpers:{...setting, value:0}}}];
-  const without = linkKit(kit, ['a']), own = linkKit(kit, ['a'], null, ['faster']);
-  const on = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:1});
+  // No setting: the extension that declares it turns it on (core.mjs chosenSettings), as the cpu extension does.
+  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false}];
+  const without = linkKit(kit, ['a']), on = linkKit(kit, ['a'], null, ['faster']);
+  // Only recovery of an OS made when it had a setting links it off beside the extension.
+  const off = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:0});
   // Without the extension a chosen value is ignored: every build without it links the plain sources.
   assert.deepEqual(linkKit(kit, ['a'], null, [], {fast_helpers:1}).module, without.module);
-  assert.deepEqual(own.module, without.module);
-  assert.deepEqual([without.units, own.units, on.units], [{fast_helpers:0}, {fast_helpers:0}, {fast_helpers:1}]);
-  assert.deepEqual(unitSettings(kit, ['faster'], {fast_helpers:1}), {fast_helpers:1});
+  assert.deepEqual(off.module, without.module);
+  assert.deepEqual([without.units, on.units, off.units], [{fast_helpers:0}, {fast_helpers:1}, {fast_helpers:0}]);
+  assert.deepEqual(unitSettings(kit, ['faster']), {fast_helpers:1});
+  assert.deepEqual(unitSettings(kit, []), {fast_helpers:0});
   // The same names in the same place: only the helper's bytes differ.
   assert.deepEqual(on.objects.map(o => o.name), without.objects.map(o => o.name));
   assert.equal(on.objects[1].path, 'unit-sources/fast_helpers/1/sdk/divide.o');
   assert.deepEqual([...on.module].map((b, i) => b === without.module[i] ? 0 : i).filter(Boolean), [4]);
   assert.deepEqual(on.globals, without.globals);
-  // The extension's own value is the default; a value outside the kit's is refused.
-  kit.extensions[0].settings.fast_helpers.value = 1;
-  assert.deepEqual(linkKit(kit, ['a'], null, ['faster']).module, on.module);
+  // An old kit's row with a setting at 0 (an earlier cpu extension) is on too: the setting is not read.
+  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0, value:0};
+  assert.deepEqual(linkKit({...kit, extensions:[{...kit.extensions[0], settings:{fast_helpers:setting}}]}, ['a'], null,
+    ['faster']).module, on.module);
   assert.throws(() => linkKit(kit, ['a'], null, ['faster'], {fast_helpers:2}), /outside its range/);
-  kit.extensions[0].settings.fast_helpers.value = 0;
   // The OS is patched for the values the module was linked with.
-  await assert.rejects(patchFirmware(kit, on, stock), /linked for other capability settings/);
-  const image = await patchFirmware(kit, on, stock, {settings:{fast_helpers:1}});
+  await assert.rejects(patchFirmware(kit, off, stock), /linked for other capability settings/);
+  const image = await patchFirmware(kit, on, stock);
   // No image site shows the value: recovery tries each and reports the one that rebuilds it.
   assert.deepEqual(imageSettings(kit, image), {});
   assert.deepEqual(await recoverFirmware(kit, image), {stock, selected:['a'], extensions:['faster'], memory:'standard', settings:{fast_helpers:1}});
-  // At 0 the image is the one without the extension, which recovery tries first.
-  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, own, stock)), {stock, selected:['a'], extensions:[], memory:'standard'});
+  // Off, the image is the one without the extension, which recovery tries first.
+  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, off, stock, {settings:{fast_helpers:0}})),
+    {stock, selected:['a'], extensions:[], memory:'standard'});
 });
 
 test('a capability setting writes the reviewed bytes of its value and is recovered with it', async () => {

@@ -17,8 +17,8 @@ from tooling.pipeline import ROOT
 class BrowserKitExport(KitExport, unittest.TestCase):
     def test_the_cpu_extension_on_the_site_is_sdk_py_build(self):
         # The SDK's cpu extension in a kit, whole. The export's own checks link every checked selection with
-        # and without it, and with fast_helpers at 1, against GNU ld, and the whole collection with it against
-        # the kit's native package.
+        # and without it (with it, every capability on), and with fast_helpers 0 as recovery of an earlier OS links
+        # it, against GNU ld, and the whole collection with it against the kit's native package.
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
         cpu = ROOT / 'extensions/cpu'
         kit_dir = self.export(*machines, extensions=[cpu])
@@ -28,6 +28,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         # Every kit carries the transport's stock calls, whether its collection links them or not.
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
         self.assertEqual((entry['capabilities'], entry['origin']), (declared, 'official'))
+        self.assertNotIn('settings', entry)   # one switch: nothing to set
         self.assertEqual(sorted(o.get('service') for o in kit['objects'] if o.get('service') in
                                 ('idle', 'block_trims', 'output_slack', 'fast_memory')),
                          ['block_trims'] * 2 + ['output_slack'] * 4)
@@ -37,8 +38,11 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         self.assertFalse(set(kit['profile']['data_symbols']) & set(kit['definitions']))
         self.assertEqual({c: sorted(o['name'] for o in v['1']) for c, v in kit['unitSources'].items()},
                          {'fast_helpers': ['sdk/divide.o', 'sdk/memory.o']})
-        # cpu declares hot_code, but this collection names no hot-code plan, so the kit offers only 0 (the builder
-        # refuses 1): the export's own check passed and linked cpu at its own 0 alone, never at 1.
+        # The kit's own copies of those units are the plain ones, though its package links the fast ones.
+        plain_units = {o['name']: o['sha256'] for o in kit['unitSources']['fast_helpers']['0']}
+        self.assertEqual({o['name']: o['sha256'] for o in kit['objects'] if o['name'] in plain_units}, plain_units)
+        # cpu declares hot_code, but this collection names no hot-code plan, so the kit has none and builds without
+        # the step, as sdk.py build of the collection does: the export's own check never linked a hot_code value.
         self.assertNotIn('hotCode', kit)
         checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
         self.assertTrue(any('cpu' in r['extensions'] for r in checked), 'cpu never checked')
@@ -51,44 +55,28 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         self.assertEqual(module, (plain / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
 
-        # With it and fast_helpers at 1, profiling off as the site's downloads: the same OS as sdk.py build
-        # with a settings extension naming cpu's capabilities at that setting (fast_memory's moves, fills
-        # and moved data symbols included).
-        settings = self.work() / 'cpu-fast'
-        settings.mkdir()
-        (settings / 'extension.json').write_text(json.dumps({
-            'id': 'cpu', 'name': 'CPU, fast helpers on', 'description': 'Test: cpu with fast helpers on.',
-            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'fast_helpers': 1}}), encoding='utf-8')
-        fast = self.build(*machines, extensions=[settings], profiling='off')
-        self.assertIn('unit_sources', json.loads((fast / 'analysis/compile-report.json').read_text(encoding='utf-8')))
-        module, firmware = self.link(kit_dir, fast, ['cpu'], {'fast_helpers': 1}, 'off')
-        self.assertEqual(module, (fast / 'analysis/module.bin').read_bytes())
-        self.assertEqual(firmware, (fast / 'candidate/os.ldr').read_bytes())
-        from tooling.formats import ldr
-        self.assertEqual(len(ldr(firmware)), len(ldr((plain / 'candidate/os.ldr').read_bytes())) + 2)  # the fills
-
-        # The on-chip loader at 1 (a switch, kit.l2): the builder finalizes the same blobs and records from the
-        # kit's plans and its own link, so the OS is sdk.py build's with cpu at that setting.
+        # With it, selected as the builder selects it (no settings), profiling on and off: the same OS as sdk.py
+        # build with the cpu extension, every capability it names on: the fast helpers' units, fast_memory's moves,
+        # fills and moved data symbols, and the on-chip loader (a switch, kit.l2) and its range above 256 KB, whose
+        # blobs and records the builder finalizes from the kit's plans and its own link.
         self.assertEqual(kit['switches'], ['l2_loader', 'l2_wide'])
         self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
         self.assertEqual(sorted(o['name'] for o in kit['objects'] if o.get('service') == 'l2_loader'),
                          ['sdk/l2_loader.o', 'sdk/l2_loader_hooks.o'])
-        loader = self.work() / 'cpu-l2'
-        loader.mkdir()
-        (loader / 'extension.json').write_text(json.dumps({
-            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
-            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
         for profiling in ('on', 'off'):
-            built = self.build(*machines, extensions=[loader], profiling=profiling)
-            plan_ = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['l2_loader']
-            self.assertEqual(sorted(b['owner'] for b in plan_['blobs']), ['probefx', 'probesynth'])
-            module, firmware = self.link(kit_dir, built, ['cpu'], {'l2_loader': 1}, profiling)
+            built = self.build(*machines, extensions=[cpu], profiling=profiling)
+            report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
+            self.assertIn('unit_sources', report)
+            self.assertEqual(sorted(b['owner'] for b in report['l2_loader']['blobs']), ['probefx', 'probesynth'])
+            self.assertEqual(len(report['l2_loader']['arena']), 2)   # l2_wide's second range
+            module, firmware = self.link(kit_dir, built, ['cpu'], {}, profiling)
             self.assertEqual(module, (built / 'analysis/module.bin').read_bytes(), profiling)
             self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes(), profiling)
 
     def test_recovery_finds_on_chip_l2_off_and_on_among_six_extensions(self):
         # With more extensions than the builder tries every choice of, recovery must see cpu in an image whose
-        # On-chip L2 is 0 (its hooks then hold stock's bytes) and relink with the image's setting when it is 1.
+        # On-chip L2 is off (an OS made when it had a setting: its hooks then hold stock's bytes) and relink with
+        # the image's value, on as every build now makes it, or off.
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
         work = self.work()
         extra = []
@@ -120,8 +108,9 @@ class BrowserKitExport(KitExport, unittest.TestCase):
 
     def test_on_chip_l2_above_256_kb_on_the_site_is_sdk_py_build(self):
         # l2_wide (docs/cpu-capabilities.md#l2_wide): the kit carries the loader unit a native build with it on compiles
-        # (kit.switchUnits), beside the kit's own. With On-chip L2 at 1 and l2_wide at 0 or 1 the builder's module and
-        # OS are sdk.py build's with cpu at those settings, and recovery finds the build and both settings again.
+        # (kit.switchUnits), beside the kit's own. With On-chip L2 on and l2_wide on (the cpu extension) or off (an
+        # extension declaring the rest of cpu's capabilities; recovery links it so) the builder's module and OS are
+        # sdk.py build's, and recovery finds the build and both values again.
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
         cpu = ROOT / 'extensions/cpu'
         kit_dir = self.export(*machines, extensions=[cpu])
@@ -134,32 +123,19 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         self.assertNotEqual(units[0]['sha256'], units[1]['sha256'])
         self.assertEqual((kit_dir / 'objects/switch-units/l2_wide/sdk/l2_loader.o').read_bytes(),
                          base64.b64decode(units[1]['bytes']))
-        # Exported from a package built with both on (cpu's own settings at 1), the kit carries the same objects and
-        # switch units: its own loader unit is the one built with l2_wide off, the wide one only in switchUnits.
-        on = self.work() / 'cpu-on'
-        on.mkdir()
-        (on / 'extension.json').write_text(json.dumps({
-            'id': 'cpu', 'name': 'CPU, on-chip L2 wide on', 'description': 'Test: cpu with on-chip L2 wide on.',
-            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1, 'l2_wide': 1}}),
-            encoding='utf-8')
-        both = json.loads((self.export(*machines, extensions=[on]) / 'kit.json').read_text(encoding='utf-8'))
-        self.assertEqual([(o['name'], o['sha256']) for o in both['objects']],
-                         [(o['name'], o['sha256']) for o in kit['objects']])
-        self.assertEqual(both['switchUnits'], kit['switchUnits'])
-        self.assertEqual(both['l2'], kit['l2'])
+        narrow = self.work() / 'cpu-narrow'
+        narrow.mkdir()
+        (narrow / 'extension.json').write_text(json.dumps({
+            'id': 'cpu', 'name': 'CPU, on-chip L2 below 256 KB', 'description': 'Test: cpu without l2_wide.',
+            'claims': [], 'actions': [], 'capabilities': [c for c in declared if c != 'l2_wide']}), encoding='utf-8')
         for wide, profiling in ((0, 'off'), (1, 'off'), (1, 'on')):
             with self.subTest(l2_wide=wide, profiling=profiling):
-                settings = {'l2_loader': 1, 'l2_wide': wide}
-                folder = self.work() / 'cpu-wide'
-                folder.mkdir()
-                (folder / 'extension.json').write_text(json.dumps({
-                    'id': 'cpu', 'name': 'CPU, on-chip L2 wide', 'description': 'Test: cpu with on-chip L2 settings.',
-                    'claims': [], 'actions': [], 'capabilities': declared, 'settings': settings}), encoding='utf-8')
-                built = self.build(*machines, extensions=[folder], profiling=profiling)
+                settings = {} if wide else {'l2_wide': 0}
+                built = self.build(*machines, extensions=[cpu if wide else narrow], profiling=profiling)
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
                 self.assertEqual(len(report['l2_loader']['arena']), 1 + wide)
                 self.assertEqual(sorted(b['owner'] for b in report['l2_loader']['blobs']), ['probefx', 'probesynth'])
-                # sdk.py build linked the very unit the kit carries for this setting.
+                # sdk.py build linked the very unit the kit carries for this build.
                 self.assertEqual((built / 'analysis/sdk/l2_loader.o').read_bytes(), base64.b64decode(units[wide]['bytes']))
                 module, firmware = self.link(kit_dir, built, ['cpu'], settings, profiling)
                 self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
@@ -168,7 +144,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                 self.assertTrue(recovered['stock'] and recovered['changed'], recovered)
                 self.assertEqual(sorted(recovered['selected']), ['probefx', 'probesynth'])
                 self.assertEqual(recovered['extensions'], ['cpu'])
-                self.assertEqual((recovered['settings'].get('l2_loader'), recovered['settings'].get('l2_wide', 0)),
+                self.assertEqual((recovered['settings'].get('l2_loader'), recovered['settings'].get('l2_wide')),
                                  (1, wide), recovered)
 
 
@@ -201,20 +177,14 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         self.assertLess(names.index('sdk/extension_runtime.o'), names.index('sdk/l2_loader.o'))
         self.assertEqual(names.index('sdk/l2_loader_hooks.o') + 1, names.index('sdk/extension_probe.o'))
         self.assertTrue(kit['layoutObjects']['expanded'])
-        declared = json.loads((cpu / 'extension.json').read_text(encoding='utf-8'))['capabilities']
-        loader = work / 'cpu-l2'
-        loader.mkdir()
-        (loader / 'extension.json').write_text(json.dumps({
-            'id': 'cpu', 'name': 'CPU, on-chip L2 on', 'description': 'Test: cpu with on-chip L2 on.',
-            'claims': [], 'actions': [], 'capabilities': declared, 'settings': {'l2_loader': 1}}), encoding='utf-8')
         for memory in ('standard', 'expanded'):
             with self.subTest(memory=memory):
-                built = self.build(*machines, extensions=[loader, probe], profiling='off', memory=memory)
+                built = self.build(*machines, extensions=[cpu, probe], profiling='off', memory=memory)
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
                 blobs = {b['owner']: b for b in report['l2_loader']['blobs']}
                 self.assertEqual(sorted(blobs), ['probesynth', 'voiceheap'])
                 self.assertTrue(blobs['voiceheap']['tables'], blobs['voiceheap'])
-                module, firmware = self.link(kit_dir, built, ['cpu', 'probe'], {'l2_loader': 1}, 'off', memory)
+                module, firmware = self.link(kit_dir, built, ['cpu', 'probe'], {}, 'off', memory)
                 self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
 

@@ -440,7 +440,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   let wizardOptions, invalidations = 0, finishPatch, blockPatch = false;
   const previewModes = [];
   let currentFixture;
-  const linkedKits = [], patchedKits = [];
+  const linkedKits = [], patchedKits = [], linkSettings = [], patchSettings = [];
   let linkError = null, recoverResult = null;
   const fakeCore = {...Core,
     // Keep this test firmware-free: exercise the real app, asset writer and ZIP
@@ -457,8 +457,8 @@ test('Extensions graphics defaults to original designs without firmware extensio
     memoryKit:(kit, expanded) => expanded ? {...kit, profile:{...kit.profile, reserved_bytes:4 * 1024 ** 2}} : kit,
     recoverFirmware:async () => recoverResult ?? ({stock:Uint8Array.of(1)}),
     // A linkError marked standardOnly fits the experimental memory (its profile has reserved_bytes).
-    linkKit:kit => { linkedKits.push(kit); if (linkError && !(linkError.standardOnly && kit.profile.reserved_bytes)) throw linkError; return {segments:[], numbers:{}, sizes:{allocated:0, available:2048, initialized:0, working:0}}; },
-    patchFirmware:async kit => { patchedKits.push(kit);
+    linkKit:(kit, ...rest) => { linkedKits.push(kit); linkSettings.push(rest[3]); if (linkError && !(linkError.standardOnly && kit.profile.reserved_bytes)) throw linkError; return {segments:[], numbers:{}, sizes:{allocated:0, available:2048, initialized:0, working:0}}; },
+    patchFirmware:async (kit, linked, stock, options) => { patchedKits.push(kit); patchSettings.push(options?.settings);
       return blockPatch ? new Promise(resolve => { finishPatch = resolve; }) : Uint8Array.of(1, 2, 3); },
   };
   const wizard = {invalidate() { invalidations++; }, navigate() {}, previewLink:() => false,
@@ -810,33 +810,29 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.deepEqual(wizardOptions.getSelected(), []);
   assert.equal($('build').disabled, true);
   assert.match($('build-reason').textContent, /Choose at least one machine/);
-  // With no remembered selection, firmware also restores its capability setting.
+  // The builder sets no capability values: the CPU extension is one switch, so an OS recovered with the values an
+  // earlier builder wrote (fast_helpers 0 and the like) restores its selection and nothing else, and every link and
+  // build after it leaves each value to the kit (core.mjs chosenSettings: everything a selected extension declares on).
+  assert.doesNotMatch(html, /extension-setting/);
   savedBrowserState.delete('open-xy-selection');
-  const settingsKit = {...currentFixture.kit, extensions:[{
-    id:'floor', name:'Release floor', description:'Adjust the idle threshold.', origin:'personal',
-    claims:[], actions:[], linked:false, capabilities:['release_floor'],
-    settings:{release_floor:{label:'Idle threshold', unit:'dB', minimum:-66, maximum:-20, value:-48}}
+  const cpuKit = {...currentFixture.kit, extensions:[{
+    id:'cpu', name:'CPU (experimental)', description:'Every speed-up on.', origin:'official',
+    claims:[], actions:[], linked:false, capabilities:['fast_helpers', 'hot_code', 'l2_loader', 'l2_wide'],
   }]};
-  await builder.loadCollection(settingsKit);
-  recoverResult = {stock:Uint8Array.of(1), selected:['probe'], extensions:['floor'], settings:{release_floor:-36}};
-  assert.equal(await wizardOptions.onFirmware({name:'Recovered capability setting', size:1,
+  await builder.loadCollection(cpuKit);
+  recoverResult = {stock:Uint8Array.of(1), selected:['probe'], extensions:['cpu'],
+    settings:{fast_helpers:0, hot_code:0, l2_loader:0, l2_wide:0}};
+  linkSettings.length = patchSettings.length = 0;
+  assert.equal(await wizardOptions.onFirmware({name:'Recovered with old capability values', size:1,
     arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
-  assert.equal(Number($('extension-settings').children[0].children[1].value), -36);
-  assert.equal(savedBrowserState.has('open-xy-selection'), false);
-  const include = machineChecks()[0];
-  include.checked = false; include.onchange();
-  await builder.loadCollection(settingsKit);
-  recoverResult.settings = {release_floor:-30};
-  assert.equal(await wizardOptions.onFirmware({name:'Recovered settings with saved selection', size:1,
-    arrayBuffer:async () => Uint8Array.of(1).buffer}), true);
-  assert.deepEqual(wizardOptions.getSelected(), []);
-  assert.equal(Number($('extension-settings').children[0].children[1].value), -30);
-  const threshold = $('extension-settings').children[0].children[1];
-  threshold.value = -42; threshold.oninput(); threshold.onchange();
-  recoverResult.settings = {release_floor:-28};
-  await wizardOptions.onFirmware({name:'Keep edited setting', size:1,
-    arrayBuffer:async () => Uint8Array.of(1).buffer});
-  assert.equal(Number($('extension-settings').children[0].children[1].value), -42);
+  assert.deepEqual(wizardOptions.getSelected(), ['probe']);
+  assert.ok(linkSettings.length > 0);
+  assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
+  await $('build').onclick();
+  assert.ok(patchSettings.length > 0);
+  assert.ok(patchSettings.every(settings => settings === undefined), JSON.stringify(patchSettings));
+  assert.ok(linkSettings.every(settings => settings === undefined), JSON.stringify(linkSettings));
+  recoverResult = null;
 });
 
 test('machine graphics settings preserve selected master artwork and reject asset collisions', async () => {

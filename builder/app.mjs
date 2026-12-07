@@ -70,28 +70,23 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // the selection would fit it (any failure there means no hint).
   // Only after a selection fails to fit: one more in-browser link, under a millisecond.
   const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions, capabilitySettings(extensions))); }
+    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions)); }
     catch { return false; }
   };
   // No hint while an OS is being checked: it sets the option itself.
   const roomHint = (message, then, ...selection) => (/[.!?]$/.test(message) ? message : message + '.') +
     (!checkingOs && fitsLarger(...selection) ? ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.` : '');
-  let kit, stock, catalog, selected = [], selectedExtensions = [], extensionSettings = {}, inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
+  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
   let siteSource = null, siteBundles = [], unlockedBundles = [], bundleQueue = Promise.resolve(), bundleEpoch = 0;
-  // The settings chosen for the selected extensions' capabilities: the link (a unit capability
-  // chooses objects) and the OS edits both take them.
-  const capabilitySettings = extensions => Object.fromEntries(Object.entries(extensionSettings).filter(([c]) =>
-    (kit.extensions ?? []).some(e => extensions.includes(e.id) && e.settings?.[c])));
   // The machine numbers of this person's firmware (core.mjs assignNumbers): from their
   // last build here, or a layout.json they load. Kept in this browser as a convenience;
   // the layout.json in every download is the record.
-  const editedExtensionSettings = new Set();
   const NUMBERS_KEY = 'open-xy-machine-numbers';
   const SELECTION_KEY = 'open-xy-selection';
-  // Ticked for a browser with no saved selection (for now, the CPU extension, with all its settings on); a saved
-  // selection keeps its own extensions.
+  // Ticked for a browser with no saved selection (for now, the CPU extension: ticked, every speed-up it names is
+  // on, as it has no settings); a saved selection keeps its own extensions.
   const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
   function rememberSelection() {
@@ -358,9 +353,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
           renderMachines();
         }
-        for (const [capability, value] of Object.entries(recovered.settings ?? {})) {
-          if (!editedExtensionSettings.has(capability)) extensionSettings[capability] = value;
-        }
+        // The capability values recovery reports (recovered.settings) are not carried: an extension has no
+        // settings here, so the next build turns on everything its extensions declare.
         renderExtensions();
         $('firmware-result').textContent = (selectionRemembered
           ? '✓ open-xy OS verified · your saved choices are kept'
@@ -1217,21 +1211,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;
-    // Capability settings: one slider each, written into the OS when it is built.
-    $('extension-settings').replaceChildren();
-    for (const [capability, setting] of Object.entries(extension.settings ?? {})) {
-      const label = node('label', undefined, 'extension-setting'), input = node('input'), value = node('output');
-      const show = () => { value.textContent = input.value + ' ' + setting.unit; };
-      input.type = 'range'; input.min = setting.minimum; input.max = setting.maximum; input.step = 1;
-      input.value = extensionSettings[capability] ?? setting.value;
-      input.disabled = !selectedExtensions.includes(extension.id);
-      input.oninput = () => { editedExtensionSettings.add(capability); extensionSettings[capability] = Number(input.value); show(); };
-      input.onchange = () => { invalidate(); recalculate(); };
-      show();
-      label.append(node('span', setting.label), input, value);
-      $('extension-settings').append(label);
-    }
-    $('extension-settings').hidden = !extension.settings;
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
   }
   // Why the selection cannot be built, beside the memory bar, which stays in view as the gallery scrolls. A screen
@@ -1254,7 +1233,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     try {
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
-      linked = core.linkKit(memory, selected, numbers, selectedExtensions, capabilitySettings(selectedExtensions));
+      linked = core.linkKit(memory, selected, numbers, selectedExtensions);
       const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
         size: linked.segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
         color: colors[kit.machines.indexOf(m) % colors.length]}));
@@ -1290,10 +1269,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
     try {
       const selection = [...selected], settings = graphicsConfiguration.settings(selectedMachines()), extensions = core.extensionSelection(kit, selectedExtensions);
-      const chosen = capabilitySettings(extensions);
-      const expanded = expandedMemory(), memory = kitFor(expanded), result = core.linkKit(memory, selection, numbers, extensions, chosen);
+      const expanded = expandedMemory(), memory = kitFor(expanded), result = core.linkKit(memory, selection, numbers, extensions);
       const files = await core.buildAssets(memory, selection, catalog, result.numbers, settings, result.extensions);
-      files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false, settings: chosen});
+      files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
       const hashes = {};
       for (const [name, bytes] of Object.entries(files)) hashes[name] = await core.sha256(bytes);
       // Every number this firmware has given out, for the next build (core.readLayout).
@@ -1302,7 +1280,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
       files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
-        settings, capability_settings: chosen, sizes: result.sizes, ...(expanded ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
+        settings, sizes: result.sizes, ...(expanded ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
       layout = nextLayout; built = files; rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
@@ -1484,8 +1462,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ? `This layout used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer. ` : '';
       let wanted = loaded.selected && !loaded.memoryUnavailable ? loaded.expanded === true : expandedMemory(), grown = false;
       if (loaded.selected) {
-        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions,
-          capabilitySettings(extensions));
+        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions);
         try { link(wanted); }
         catch (error) {
           if (error.capacity !== true) throw error;
@@ -1699,7 +1676,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
     invalidate(); stock = null; kit = next; noteNews();
-    selectionRemembered = false; selectedExtensions = []; extensionSettings = {}; editedExtensionSettings.clear();
+    selectionRemembered = false; selectedExtensions = [];
     $('selection-memory').textContent = '';
     // A loaded or still-checking OS was for the previous collection: it is loaded again.
     if (hadOs) {
@@ -1731,9 +1708,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         setExpandedMemory(true);
       }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
-    // The default extensions start with every setting at its highest (for the CPU extension: each speed-up on).
-    for (const extension of (kit.extensions ?? []).filter(e => DEFAULT_EXTENSIONS.includes(e.id)))
-      for (const [capability, setting] of Object.entries(extension.settings ?? {})) extensionSettings[capability] = setting.maximum;
     catalog = core.decode64(kit.stockCatalog);
     $('notices').textContent = kit.notices;
     $('notices').closest('details').hidden = false;

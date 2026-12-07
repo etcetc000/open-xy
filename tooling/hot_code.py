@@ -1,7 +1,7 @@
 """The hot_code build capability: the hottest stock audio code runs from L1 code memory.
 
-A post-link step of sdk.py build (docs/cpu-capabilities.md "hot_code"), run on the linked image when a
-settings extension selects the capability with its setting at 1, driven by a plan the collection names
+A post-link step of sdk.py build (docs/cpu-capabilities.md "hot_code"), run on the linked image when an
+extension selects the capability (it has no setting), driven by a plan the collection names
 ({"hot_code": "<plan>"}, format opxy-hot-code/1): the stock regions to copy, named by stock's own bytes, so one
 plan serves every build of a firmware version.
 
