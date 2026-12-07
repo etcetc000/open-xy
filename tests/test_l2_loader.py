@@ -543,7 +543,41 @@ class Profile(unittest.TestCase):
         body = loader[loader.index('void flush(u32 first, u32 end) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
-        self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");'))
+        # Then the branch predictor is cleared (a stale prediction from code loaded there before crashed a device).
+        self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");\n'
+                                               '    clear_predictor();'))
+
+    def test_a_load_clears_the_branch_predictor_as_the_vendor_library_does(self):
+        # The device flush, compiled: after the last IFLUSH it clears the Blackfin+ branch predictor (BP_CFG at
+        # 0x1fc0a000, CLRBP bit 0) with interrupts off, SYSCFG's predictor-enable bit (8) set for the write and clear
+        # for the clear's wait, then SYSCFG restored (as adi_code_cache_invalidate). Without it a blob loaded where
+        # another machine's code ran followed a stale prediction into its own loop with a null pointer (device crash
+        # in the mixed workload, a data CPLB miss at address 0 in arena code).
+        compiler = blackfin_compiler()
+        if compiler is None:
+            self.skipTest('needs the pinned Blackfin compiler (set OPXY_TEST_COMPILER)')
+        from tooling.native import CXX_FLAGS, includes
+        with tempfile.TemporaryDirectory(prefix='l2-flush-') as folder:
+            listing = Path(folder) / 'l2_loader.s'
+            subprocess.run([str(compiler), *CXX_FLAGS, *('-I' + str(ROOT / path) for path in includes()), '-S',
+                            str(PLATFORM / 'l2_loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
+                           timeout=300, **HIDDEN)
+            text = listing.read_text(encoding='utf-8')
+        start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
+        flush = text[start:text.index('.size\t__ZN12_GLOBAL__N_15flushEjj', start)]
+        lines = [line.strip() for line in flush.splitlines()]
+        last_iflush = max(i for i, line in enumerate(lines) if line.startswith('IFLUSH'))
+        tail = '\n'.join(lines[last_iflush:])
+        # Inlined or called, the clear follows the last IFLUSH.
+        if 'clear_predictor' in tail:
+            start = text.index('__ZN12_GLOBAL__N_115clear_predictorEv:')
+            tail = text[start:text.index('.size\t__ZN12_GLOBAL__N_115clear_predictorEv', start)]
+        # CLI; SYSCFG with bit 8 set; BP_CFG (0x1fc0a000: halves 8128, 40960) with bit 0 set; SYSCFG with bit 8
+        # clear; SYSCFG restored; STI.
+        order = [tail.index(token) for token in ('CLI ', 'SYSCFG', 'BITSET (R1, 8)', 'P2.H = 8128;', 'P2.L = 40960;',
+                                                 'BITSET (R1, 0)', 'BITCLR (R1,8)', 'STI ')]
+        self.assertEqual(order, sorted(order), tail)
+        self.assertGreaterEqual(tail.count('SYSCFG ='), 3, tail)   # enabled, disabled for the wait, restored
 
     def test_unchanged_requests_post_nothing(self):
         header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')

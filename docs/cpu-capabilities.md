@@ -758,7 +758,10 @@ What it changes in stock:
 
 How a switch stays safe (`l2_loader.hpp`): a load copies the segments, writes its patches
 and table addresses, flushes every line it wrote (data lines written back and
-invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), and only then
+invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), clears the
+Blackfin+ branch predictor (its table keeps predictions by address, so code loaded where
+another machine's code ran would otherwise follow the old code's branches; cleared as the
+vendor's run-time library does after changing code, about 200 cycles), and only then
 stores the vtable words, one aligned store each. So a call reads either the DDR original
 or a complete, flushed copy. An eviction stores the DDR originals first and waits for two
 flips of the audio task's block flag before anything writes the freed space, so no block

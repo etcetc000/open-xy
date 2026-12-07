@@ -73,6 +73,26 @@ void copy(u32 to, u32 from, u32 bytes) {
     for (u32 i = 0; i < bytes / 2; ++i) d[i] = s[i];
 }
 void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
+// The Blackfin+ branch predictor remembers branches by address. Code rewritten at an address it has predicted (a
+// blob loaded where another machine's code ran) must not be predicted from the old code: a stale entry sends the new
+// code to the old branch's target with whatever its registers hold (seen on a device: a store through a null pointer
+// in a blob loaded over another). As the vendor's run-time library clears it after changing code
+// (adi_code_cache_invalidate): interrupts off, the predictor enabled while BP_CFG's clear bit is set, then disabled
+// for the clear's 150 cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
+// predictor stock left disabled.
+const u32 kBpCfg = 0x1fc0a000, kClearPredictions = 1, kPredictorEnable = 0x100, kClearCycles = 150;
+void clear_predictor() {
+    u32 mask, syscfg;
+    __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory");
+    __asm__ __volatile__("CSYNC; %0 = SYSCFG;" : "=d"(syscfg) : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg | kPredictorEnable) : "memory");
+    word(kBpCfg) = word(kBpCfg) | kClearPredictions;
+    __asm__ __volatile__("SSYNC;" : : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg & ~kPredictorEnable) : "memory");
+    for (u32 i = 0; i < kClearCycles; ++i) __asm__ __volatile__("NOP;" : : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
+    __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory");
+}
 void flush(u32 first, u32 end) {
     for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
         __asm__ __volatile__("FLUSHINV [%0];" : : "a"(line) : "memory");
@@ -80,6 +100,7 @@ void flush(u32 first, u32 end) {
     for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
         __asm__ __volatile__("IFLUSH [%0];" : : "a"(line) : "memory");
     __asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");
+    clear_predictor();
 }
 // Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
 // address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.

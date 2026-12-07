@@ -6,7 +6,8 @@
 // background worker then brings the selected machines' blobs into the arena (step, until it returns kDone):
 //
 //   load:  copy the blob's DDR segments to a free place in the arena, write its patches, flush (data lines written
-//          back and invalidated, then instruction lines invalidated, as tooling/benchmark.py cold_sync), and only
+//          back and invalidated, then instruction lines invalidated, as tooling/benchmark.py cold_sync, then the
+//          branch predictor cleared), and only
 //          then store its vtable's audio words with their places in the arena.
 //   evict: when a selected machine does not fit, machines no slot selects (least recently selected first) are
 //          re-pointed to their DDR originals; once the audio task's block flag (it flips before every block) has
@@ -101,7 +102,8 @@ struct Platform {
     void (*store)(u32 word, u32 value);             // one aligned vtable-word store, then SSYNC
     void (*copy)(u32 to, u32 from, u32 bytes);      // DDR into the arena
     void (*half)(u32 at, u16 value);                // a patch
-    void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC
+    void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC; then the
+                                                    // branch predictor cleared (l2_loader.cpp clear_predictor)
     bool (*in_use)(const Blob& blob);               // stock's state shows a voice or effect of its machine alive
 };
 
