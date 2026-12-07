@@ -428,7 +428,8 @@ class Extensions(unittest.TestCase):
         self.assertNotIn('release_floor', cpu.capabilities)
         services = active_services(config(), native.service_users(Machines(cpu)))
         self.assertEqual(services, set(CPU) - {'idle'} | {'load_governor', 'pitch_constants', 'fast_helpers',
-                                                          'hot_code', 'l2_loader', 'l2_wide'})
+                                                          'hot_code', 'l2_loader', 'l2_wide',
+                                                          'audio_tick'})   # the loader's tick shares its site
         # Without a plan the hot-code step cannot run (sdk.py build warns); with the collection's plan it does.
         self.assertFalse(native.hot_code_on(Machines(cpu), config()))
         self.assertTrue(native.hot_code_on(Machines(cpu, inputs={'hot_code': 'plan.json'}), config()))
