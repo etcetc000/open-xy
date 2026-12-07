@@ -340,6 +340,9 @@
     "output_slack": [
       "output_slack"
     ],
+    "aux_brain": [
+      "aux_brain"
+    ],
     "load_governor": [
       "load_governor"
     ],
@@ -2737,6 +2740,39 @@
       "symbol": "sdk_dsp_block_audio",
       "call": true,
       "service": "output_slack"
+    },
+    {
+      "kind": "hook",
+      "name": "Note start on the MIDI and CV aux tracks: its pitch through stock's Brain, before the project transpose",
+      "address": "0x8d595a3c",
+      "file_offset": "0x1ccc98",
+      "length": 4,
+      "before": "b1e46500",
+      "symbol": "sdk_aux_brain_start_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Note release on the MIDI and CV aux tracks: the pitch its start sent",
+      "address": "0x8d59554c",
+      "file_offset": "0x1cc7a8",
+      "length": 4,
+      "before": "b1e44900",
+      "symbol": "sdk_aux_brain_release_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Retrigger's cut of a held MIDI or CV aux note: the pitch its start sent",
+      "address": "0x8d59285e",
+      "file_offset": "0x1c9aba",
+      "length": 4,
+      "before": "b1e43500",
+      "symbol": "sdk_aux_brain_cut_hook",
+      "call": true,
+      "service": "aux_brain"
     },
     {
       "kind": "hook",
