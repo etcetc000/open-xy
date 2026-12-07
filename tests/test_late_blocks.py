@@ -154,6 +154,30 @@ class HostReading(unittest.TestCase):
         after = late_blocks.decode(report(blocks=10, late=1, resets=1))
         self.assertEqual(late_blocks.since(after, before)['late'], 1)
 
+    def test_the_subscription_goes_to_the_dsp_board(self):
+        # The counting runs on the DSP board (node 5); the GUI board (node 1, the one with USB) passes frames on.
+        self.assertEqual(late_blocks.subscription(True, reset=True), (0x25, 0x93, bytes([1, 0x80])))
+        self.assertEqual(late_blocks.subscription(True), (0x25, 0x93, bytes([1, 0])))
+        self.assertEqual(late_blocks.subscription(False, reset=True), (0x25, 0x93, bytes([0, 0])))
+
+    def test_only_the_dsp_boards_counts_are_read(self):
+        value = late_blocks.received(0x52, report(flags=3, period=580498, blocks=100, late=1))
+        self.assertEqual(value['board'], 'DSP board')
+        self.assertTrue(late_blocks.line(value).startswith('DSP board '))
+        # A report from the GUI board (route 0x12, role byte 1 in the flags), or one claiming the wrong board.
+        for route, flags in ((0x12, 3 | 1 << 8), (0x12, 3), (0x52, 3 | 1 << 8), (0x51, 3)):
+            with self.assertRaises(ValueError):
+                late_blocks.received(route, report(flags=flags, period=580498, blocks=100))
+
+    def test_only_the_dsp_board_appends_counts(self):
+        source = (PLATFORM / 'late_blocks.cpp').read_text(encoding='utf-8')
+        self.assertIn('if (command != kStageReport || byte(kRole) != 0) return;', source)
+        # The device command subscribes, reads and unsubscribes through the routed helpers.
+        tool = (ROOT / 'tools/benchmark.py').read_text(encoding='utf-8')
+        self.assertEqual(tool.count('late_blocks.subscription('), 2)
+        self.assertIn('late_blocks.received(route, payload)', tool)
+        self.assertNotIn('send(late_blocks.SUBSCRIBE', tool)
+
     def test_without_the_slack_absorbed_is_not_available(self):
         line = late_blocks.line(late_blocks.decode(report(flags=2, period=580498, blocks=100, late=1)))
         self.assertIn('absorbed n/a', line)

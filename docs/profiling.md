@@ -279,8 +279,11 @@ normally, connect USB, start your project, then:
 python sdk.py profile late --watch 300
 ```
 
-It subscribes to the OS's live stage report, prints one line a second for the
-given number of seconds, and unsubscribes. It plays nothing and changes no
+It subscribes to the audio processor's live stage report (USB reaches the
+other processor, which passes the subscription on), prints one line a second
+for the given number of seconds, and unsubscribes. Each line starts with the
+board the counts come from, always `DSP board`: counts from any other are
+refused. It plays nothing and changes no
 setting, so you can play while it runs. The counts start over when it begins
 (`--no-reset` keeps the device's counts since boot or the last reset; the
 lines still count from the start of the watch). `--out <fresh folder>` also

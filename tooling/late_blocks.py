@@ -1,6 +1,7 @@
 """The late-block counter's report on the host (sdk/platform/opxy-1.2.1/late_blocks.hpp,
 docs/profiling.md#late-blocks-while-you-play): a hardware-profiling build sends it after each of
-stock's live stage reports while the host subscribes (command 0x93), every 200 ms or so.
+the DSP board's live stage reports while the host subscribes there (command 0x93, route 0x25), every 200 ms
+or so.
 
 decode() reads one frame's payload; line() prints one reading, measured from a baseline
 reading when given. No device access here: tools/benchmark.py `profile late` does that.
@@ -13,6 +14,13 @@ COMMAND = 0x9b            # the report's frame command (late_blocks.hpp kCommand
 MAGIC = 0x314b424c        # "LBK1"
 SUBSCRIBE = 0x93          # stock's stage report subscription: payload [enable, page]
 RESET_PAGE = 0x80         # page bit 7: the counts start over (late_blocks.cpp sdk_late_subscribe)
+# Frame routes are (source << 4) | destination. Stock's nodes: 2 the host, 1 the GUI board (the one with USB),
+# 5 the DSP board. The GUI board's router passes frames for 5 over the bridge between the boards and the DSP
+# board's replies for 2 back to USB, and each board's dispatcher keeps the subscriber's source as the reply route.
+# The counting (the audio task, the governor) runs on the DSP board, so the subscription goes there.
+HOST, GUI, DSP = 2, 1, 5
+BOARDS = {GUI: 'GUI board', DSP: 'DSP board'}
+SUBSCRIBE_ROUTE = HOST << 4 | DSP
 BLOCK_SECONDS = 64 / 44100
 # late_blocks.hpp Counters, in order.
 NAMES = ('flags', 'period', 'blocks', 'late', 'absorbed', 'overruns', 'repeats', 'skips', 'behind', 'worst',
@@ -32,6 +40,23 @@ def decode(payload):
     value['slack'] = bool(value['flags'] & 1)
     value['anchored'] = bool(value['flags'] & 2)
     value['role'] = value['flags'] >> 8 & 0xff
+    return value
+
+
+def subscription(enable, reset=False):
+    """(route, command, payload) of the frame that starts (or stops) the DSP board's reports."""
+    return SUBSCRIBE_ROUTE, SUBSCRIBE, bytes([1 if enable else 0, RESET_PAGE if enable and reset else 0])
+
+
+def received(route, payload):
+    """A report frame's reading, with the board it came from; counts from any board but the DSP board are refused
+    (a report's role byte is 0 on the DSP board, and its frame's source is node 5)."""
+    value = decode(payload)
+    source = route >> 4
+    require(route & 15 == HOST, 'Late-block report not addressed to the host')
+    require(source == DSP and value['role'] == 0,
+            'Late-block counts from the %s, not the DSP board' % BOARDS.get(source, 'node %d' % source))
+    value['board'] = BOARDS[DSP]
     return value
 
 
@@ -79,5 +104,5 @@ def line(value):
                 f"tail kills {value['tail_kills']} in {value['tail_events']} blocks, budget {value['budget']}"
                 f"+{value['extra']}, {value['active']} voices"
                 + (f", lowest cut to {value['budget_min']}" if value['budget_min'] else ''))
-    return (f"{seconds:6.1f} s | late {late} ({absorbed}) | {glitches} | behind {value['behind']} | {worst} | "
+    return (f"{value.get('board', 'board ?')} {seconds:6.1f} s | late {late} ({absorbed}) | {glitches} | behind {value['behind']} | {worst} | "
             f"{last_text} | {governor}")

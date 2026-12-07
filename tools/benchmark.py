@@ -141,11 +141,11 @@ def late(a):
     oo = [i for i, n in enumerate(outs) if pat.search(n)]
     if len(ii) != 1 or len(oo) != 1:
         raise RuntimeError('Expected unique OP-XY MIDI input/output; ' + json.dumps({'inputs': ins, 'outputs': outs}))
-    pending, state = bytearray(), dict(seq=0, identity=None, reports=0, readings=[], errors=[])
+    pending, state = bytearray(), dict(seq=0, identity=None, reports=0, report_routes=set(), readings=[], errors=[])
     log = (a.out / 'late.jsonl').open('x', encoding='utf-8') if a.out is not None else None
 
-    def send(command, payload=b''):
-        outgoing.send_message(list(frame(VERIFIED_BENCHMARK_ROUTE, command, state['seq'], payload)))
+    def send(command, payload=b'', route=VERIFIED_BENCHMARK_ROUTE):
+        outgoing.send_message(list(frame(route, command, state['seq'], payload)))
         state['seq'] = state['seq'] + 1 & 255
 
     def receive(seconds, each=None):
@@ -171,15 +171,16 @@ def late(a):
                 if isinstance(f, str):
                     state['errors'].append(f)
                     continue
-                _route, _seq, command, payload = f
+                route, _seq, command, payload = f
                 if command == 10:
                     text = payload.decode('utf-8', 'replace').replace('\x00', '').strip()
                     state['identity'] = dict(x.split(':', 1) for x in text.split(';') if ':' in x)
                 elif command == 0x94:
                     state['reports'] += 1
+                    state['report_routes'].add(route)
                 elif command == late_blocks.COMMAND:
                     try:
-                        reading = late_blocks.decode(payload)
+                        reading = late_blocks.received(route, payload)
                     except ValueError as e:
                         state['errors'].append(str(e))
                         continue
@@ -202,7 +203,8 @@ def late(a):
         if ident.get('mode') != 'normal' or ident.get('os_version') != '1.2.1':
             raise RuntimeError('Normal OS 1.2.1 not confirmed; nothing subscribed')
         subscribed = True
-        send(late_blocks.SUBSCRIBE, bytes([1, 0 if a.no_reset else late_blocks.RESET_PAGE]))
+        route, command, payload = late_blocks.subscription(True, reset=not a.no_reset)
+        send(command, payload, route)
         baseline, start, shown = None, time.monotonic(), [0.0]
 
         def show():
@@ -216,16 +218,19 @@ def late(a):
 
         receive(3, show)
         if not state['readings']:
-            raise RuntimeError('No late-block counts: ' + ('stage reports arrive, so this build has no counter '
-                                                         '(build with sdk.py build --profiling on)' if state['reports']
-                                                         else 'no stage reports either; check the MIDI connection'))
+            boards = ', '.join(late_blocks.BOARDS.get(r >> 4, 'node %d' % (r >> 4)) for r in sorted(state['report_routes']))
+            raise RuntimeError('No late-block counts from the DSP board: ' + (
+                f'stage reports arrive from the {boards}, so this build has no counter (build with sdk.py build '
+                '--profiling on)' if state['reports'] else 'no stage reports either; check the MIDI connection')
+                + ('; ' + '; '.join(state['errors'][-3:]) if state['errors'] else ''))
         receive(max(0.0, a.watch - (time.monotonic() - start)), show)
         if state['readings'] and baseline is not None:
             print('FINAL ' + late_blocks.line(late_blocks.since(state['readings'][-1], baseline)), flush=True)
     finally:
         if subscribed:
             try:
-                send(late_blocks.SUBSCRIBE, bytes([0, 0]))
+                route, command, payload = late_blocks.subscription(False)
+                send(command, payload, route)
                 time.sleep(0.3)
             except Exception as e:
                 state['errors'].append('unsubscribe: ' + str(e))

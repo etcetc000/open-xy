@@ -1,6 +1,8 @@
 // Late blocks while a project plays (late_blocks.hpp): the late_blocks service's hooks, each a stock call
-// replaced by a call that makes it and counts. DSP board; the report runs on the board that sends stock's live
-// stage report (the same one).
+// replaced by a call that makes it and counts. The audio task and the governor run on the DSP board only. Both
+// boards run stock's live stage report, each for the link that subscribed it there: the host reaches the DSP
+// board's through the GUI board's router (frame route 0x25, replies 0x52; tooling/late_blocks.py), and only the
+// DSP board appends the counts, so a report from the GUI board, which plays nothing, carries none.
 #include "stock.hpp"
 #include "late_blocks.hpp"
 
@@ -95,13 +97,13 @@ void sdk_late_send(u32 link, u32 command, const void* payload, u32 bytes, u32 se
     typedef void Send(u32, u32, const void*, u32, u32, u32, u32);
     Send* const send = stock_whole<Send, 0x11a00ec0>();   // stock L1 code: loaded whole
     send(link, command, payload, bytes, sequence, route, target);
-    if (command != kStageReport) return;
+    if (command != kStageReport || byte(kRole) != 0) return;   // the DSP board's report only
     const u32 pool = reinterpret_cast<u32>(stock_audio_engine) + lb::kPool;
     report[0] = lb::kMagic;
     const u32* from = reinterpret_cast<const u32*>(&counts);
     for (u32 i = 0; i < lb::kWords; ++i) report[1 + i] = from[i];
     lb::Counters* now = reinterpret_cast<lb::Counters*>(report + 1);
-    now->flags = (now->flags & 0xffu) | byte(kRole) << 8;
+    now->flags = (now->flags & 0xffu) | byte(kRole) << 8;       // 0: the host checks the board
     now->budget = word(pool + lb::kBudget);
     now->extra = word(pool + lb::kExtra);
     now->active = word(pool + lb::kActive);
