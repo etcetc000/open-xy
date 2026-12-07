@@ -400,6 +400,10 @@ HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 # The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
+# The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
+# (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
+# build compiles the loader without them.
+L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
 
 
 # Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
@@ -1485,7 +1489,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(provenance(machines) == before, 'Sources changed during compilation')
     report = dict(schema=1, target=TARGET, status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
-                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix),
+                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
                   **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
                   reserved_bytes=profile['reserved_bytes'],
@@ -1754,7 +1758,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
         if step == 'benchmark' and mix:
-            return cxx(benchmark.mix_unit(folder))
+            return cxx(benchmark.mix_unit(folder, l2_loader.SERVICE in services))
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -1793,8 +1797,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
-        if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
-            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
+        if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
+            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
+                *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
+                *((L2_PLACEMENT_DEFINE,) if mix else ()))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'

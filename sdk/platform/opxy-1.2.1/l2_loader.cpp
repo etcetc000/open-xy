@@ -279,6 +279,52 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
     if (post) post_job();
 }
 
+#ifdef OPXY_L2_PLACEMENT
+// The mixed workload's loads (benchmark_mix.hpp; a profiling build with the mixed workload compiles this, every other
+// build compiles the loader without it). Synchronous, as benchmark-one's: the members' engine numbers go to slots 0..
+// count-1 (the other slots select nothing), every loaded blob is re-pointed to DDR and freed (forced drain: no block
+// runs while the diagnostic does), and the members are loaded in slot order with the cache-aware placement on or off
+// (`spread`), so each group is placed as a project selecting just those machines would place them. The slots' choices
+// are the diagnostic's own: on the board that plays, the background tick's reconcile requests stock's own again.
+// where[2p]: member p's code (case_status's states: 1 the arena; 2 DDR, no blob; 3 DDR, it did not fit; 4 DDR, a job
+// was running; 5 DDR, no load finished); where[2p + 1]: its entry's place modulo 4 KiB plus one (0: not in the arena).
+// Returns the bytes the placement left free (padded) for this group; *fallbacks: its placements that fell back to
+// first fit.
+extern "C" u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks)
+    __asm__("sdk_l2_mix_load");
+u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks) {
+    ll::State& s = sdk_l2_state;
+    const u32 padded = s.padded, fell = s.fallbacks;
+    s.sync = 1;
+    barrier();
+    const bool skipped = s.busy != 0;
+    if (!skipped) {
+        {
+            Masked m;
+            for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = k < count ? numbers[k] : ll::kNone;
+            s.generation = s.generation + 1;
+            s.spread = spread;
+            ll::release_all(s, sdk_l2_table, platform);
+        }
+        run(true);
+        s.spread = 0;
+    } else {
+        ++s.count.skipped;
+    }
+    barrier();
+    s.sync = 0;
+    for (u32 p = 0; p < count; ++p) {
+        const u32 i = ll::find(sdk_l2_table, numbers[p], 0);
+        const bool there = i != ll::kNone && s.at[i] && !s.leaving[i];
+        where[2 * p] = i == ll::kNone ? 2 : there ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
+        where[2 * p + 1] = there ? ((s.at[i] + (sdk_l2_table.blob[i]->entries ? sdk_l2_table.blob[i]->entry[0].offset : 0))
+                                    & (ll::kWay - 1)) + 1 : 0;
+    }
+    *fallbacks = s.fallbacks - fell;
+    return s.padded - padded;
+}
+#endif
+
 void sdk_l2_tick() {
     if (*reinterpret_cast<const volatile unsigned char*>(kRole) != 0) return;   // the DSP board only
     u32 stock[ll::kSlots];

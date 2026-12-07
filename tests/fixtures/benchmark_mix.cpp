@@ -3,6 +3,10 @@
 // (tooling/benchmark.py mix_groups) render together, each report with the whole and each
 // member's share; a member that is not registered leaves its groups' reports empty. It
 // then prints the groups it would run for 0..30 synths, which the host test compares.
+// Each member renders with its track's record as parameters (controls at midpoint during
+// the run, restored after) and the prepared amplitude at full scale. Compiled again with
+// OPXY_BENCHMARK_L2: every group runs once per placement, loaded through the loader's
+// mixed-workload load first (a stub here), its report carrying the loader's counts.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -17,18 +21,27 @@ Test stock_tests[9];
 unsigned calls, expected_total, ready[kSynthCount] = {1, 1, 1, 1, 1, 1};
 void need(bool value) { if (!value) std::abort(); }
 u32 records[35][11], resets, exports, clock_value, pitch[64];
-// Each report's records, as stock sent them: the whole (3) and five shares (10-14).
-u32 sent[64][6][11];
+#ifdef OPXY_BENCHMARK_L2
+const u32 kPasses = 2;
+#else
+const u32 kPasses = 1;
+#endif
+// Each report's twenty records, as stock sent them.
+u32 sent[128][20][11];
+// Stock's audio-side track records (58 words, 0xe8 bytes apart) and the prepared amplitude.
+i32 track_words[8][58], amplitude[64];
+i32 track_value(u32 t, u32 w) { return static_cast<i32>(0x1000 * t + w); }
 // Engine records, 48 bytes each: the factory a pointer at the start, as stock's word 0.
 alignas(8) unsigned char engines[256 * 48];
 // What a voice of synth i costs per render, in cycles: every sum is distinct.
 const u32 cost[kSynthCount] = {10, 20, 40, 80, 160, 320};
 unsigned starts, destroys, renders[kSynthCount], live;
+// A synth that renders silence (state it needs not found), and one whose code the loader reports not loaded.
+u32 silent = kSynthCount, unloaded = 0;
 void reset_records() { ++resets; std::memset(records, 0, sizeof(records)); }
 void export_records(u32 blocks) {
-    need(blocks == 1500 && exports < 64);
-    std::memcpy(sent[exports][0], records[3], sizeof(records[3]));
-    for (u32 p = 0; p < 5; ++p) std::memcpy(sent[exports][1 + p], records[10 + p], sizeof(records[3]));
+    need(blocks == 1500 && exports < 128);
+    std::memcpy(sent[exports], records, sizeof(sent[0]));
     ++exports;
 }
 void benchmark_one(void* controller, const Test* test, u32 index, u32 total) {
@@ -44,10 +57,15 @@ int start(void* self) { ++starts; ++live; static_cast<Voice*>(self)->started = 1
 int render(void* self, i32* output, const i32* parameters) {
     const Voice* voice = static_cast<Voice*>(self);
     need(voice->started && parameters[0] == 0x40000000 && parameters[7] == 0x40000000);
+    // Its track's record: one of the first five, past its controls as stock left it.
+    const u32 track = static_cast<u32>(reinterpret_cast<const i32(*)[58]>(parameters) - track_words);
+    need(parameters == track_words[track] && track < 5 && parameters[8] == track_value(track, 8));
+    need(amplitude[0] == 0x7fffffff && amplitude[63] == 0x7fffffff);
+    amplitude[0] = 0;  // stock's would change between renders: each render's is set again
     need(pitch[0] == 42852281u || pitch[0] == 64205876u);
     ++renders[voice->machine];
     clock_value += cost[voice->machine];
-    for (u32 i = 0; i < 64; ++i) output[i] = 1;
+    for (u32 i = 0; i < 64; ++i) output[i] = voice->machine == silent ? 0 : 1;
     return 0;
 }
 const void* const table[11] = {reinterpret_cast<const void*>(&destroy), reinterpret_cast<const void*>(&destroy),
@@ -99,29 +117,65 @@ Address host_stock_address(Address address) {
     if (address == 0x8409f3b4) return reinterpret_cast<Address>(stock_tests);
     if (address == 0x8d57c848) return reinterpret_cast<Address>(benchmark_one);
     if (address == kPitchIncrements) return reinterpret_cast<Address>(pitch);
+    if (address >= 0x84eab39c && address < 0x84eab39c + 8 * 0xe8 && (address - 0x84eab39c) % 0xe8 == 0)
+        return reinterpret_cast<Address>(track_words[(address - 0x84eab39c) / 0xe8]);
+    if (address == 0x11903400) return reinterpret_cast<Address>(amplitude);
     need(false);
     return 0;
 }
 }}
 
+#ifdef OPXY_BENCHMARK_L2
+// The loader's mixed-workload load: records each call; member p is in L2 at phase 64 * (p + 1).
+u32 loads[128][6], load_count;
+extern "C" u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks) {
+    need(load_count < 128 && count >= 1 && count <= 5 && spread == load_count / 10);
+    loads[load_count][0] = count;
+    for (u32 p = 0; p < count; ++p) {
+        loads[load_count][1 + p] = numbers[p];
+        where[2 * p] = numbers[p] == unloaded ? 4 : 1;
+        where[2 * p + 1] = 64 * (p + 1) + 1;
+    }
+    ++load_count;
+    *fallbacks = spread;
+    return 32 * count;
+}
+#endif
+// The encoded maximum a count's record carries (stock: cycles * 65535 / 580352, rounded down).
+u32 encoded(const u32* record) { return static_cast<u32>(static_cast<unsigned long long>(record[4]) * 65535 / 580352); }
+
 int main() {
+    for (u32 t = 0; t < 8; ++t)
+        for (u32 w = 0; w < 58; ++w) track_words[t][w] = track_value(t, w);
     place<0>(); place<1>(); place<2>(); place<3>(); place<4>(); place<5>();
     machines[kSynthCount].kind = opxy::platform::machine_kind::kEffect;  // no runs, never in the mix
     // Stock's nine, each synth's standard run, then the ten mixed reports.
-    expected_total = 9 + kSynthCount + 10;
+    expected_total = 9 + kSynthCount + 10 * kPasses;
     sdk_benchmark_run();
-    need(calls == 9 + kSynthCount && resets == 10 && exports == 10 && live == 0 && starts == destroys);
+    need(calls == 9 + kSynthCount && resets == 10 * kPasses && exports == 10 * kPasses && live == 0 && starts == destroys);
     u32 members = 0;
-    for (u32 g = 0; g < 10; ++g) {
+    for (u32 r = 0; r < 10 * kPasses; ++r) {
+        const u32 g = r % 10;
         u32 whole = 0;
         for (u32 p = 0; p < groups[g][0]; ++p) {
             const u32 share = 2 * cost[groups[g][1 + p]];  // two notes each
-            const u32* record = sent[g][1 + p];
+            const u32* record = sent[r][10 + p];
             need(record[10] == 1500 && record[4] == share && record[6] == share && record[8] == 1500 * share);
             whole += share;
         }
-        need(sent[g][0][10] == 1500 && sent[g][0][4] == whole && sent[g][0][6] == whole && sent[g][0][8] == 1500 * whole);
-        for (u32 p = groups[g][0]; p < 5; ++p) need(sent[g][1 + p][10] == 0);  // no share past the members
+        need(sent[r][3][10] == 1500 && sent[r][3][4] == whole && sent[r][3][6] == whole && sent[r][3][8] == 1500 * whole);
+        for (u32 p = groups[g][0]; p < 5; ++p) need(sent[r][10 + p][10] == 0);  // no share past the members
+#ifdef OPXY_BENCHMARK_L2
+        // The pass, the padding, the fallbacks and each member's location and phase, as counts.
+        need(encoded(sent[r][0]) == r / 10 + 1 && encoded(sent[r][1]) == 32 * groups[g][0] && encoded(sent[r][2]) == r / 10);
+        need(loads[r][0] == groups[g][0]);
+        for (u32 p = 0; p < groups[g][0]; ++p)
+            need(loads[r][1 + p] == 40 + groups[g][1 + p] && encoded(sent[r][15 + p]) == 1 &&
+                 encoded(sent[r][4 + p]) == 64 * (p + 1) + 1);
+        for (u32 p = groups[g][0]; p < 5; ++p) need(sent[r][15 + p][10] == 0 && sent[r][4 + p][10] == 0);
+#else
+        for (u32 m = 0; m < 20; ++m) need((sent[r][m][10] == 0) == (m != 3 && (m < 10 || m >= 10 + groups[g][0])));  // no loader: no counts
+#endif
         members += groups[g][0];
     }
     need(starts == 2 * members);
@@ -129,22 +183,57 @@ int main() {
         u32 times = 0;
         for (u32 g = 0; g < 10; ++g)
             for (u32 p = 0; p < groups[g][0]; ++p) times += groups[g][1 + p] == i;
-        need(renders[i] == 1500 * 2 * times);
+        need(renders[i] == kPasses * 1500 * 2 * times);
     }
+    // Every track record as stock left it: the controls restored.
+    for (u32 t = 0; t < 8; ++t)
+        for (u32 w = 0; w < 58; ++w) need(track_words[t][w] == track_value(t, w));
     // A synth not registered now: no standard run, and every group with it reports nothing,
     // so the count of reports stays the host's.
     calls = 0; exports = 0; resets = 0; starts = destroys = 0;
     ready[2] = 0;
-    expected_total = 9 + kSynthCount - 1 + 10;
+#ifdef OPXY_BENCHMARK_L2
+    load_count = 0;
+#endif
+    expected_total = 9 + kSynthCount - 1 + 10 * kPasses;
     sdk_benchmark_run();
-    need(calls == 9 + kSynthCount - 1 && exports == 10 && live == 0 && starts == destroys);
-    for (u32 g = 0; g < 10; ++g) {
+    need(calls == 9 + kSynthCount - 1 && exports == 10 * kPasses && live == 0 && starts == destroys);
+    for (u32 r = 0; r < 10 * kPasses; ++r) {
         bool with = false;
-        for (u32 p = 0; p < groups[g][0]; ++p) with |= groups[g][1 + p] == 2;
-        need((sent[g][0][10] == 0) == with);
+        for (u32 p = 0; p < groups[r % 10][0]; ++p) with |= groups[r % 10][1 + p] == 2;
+        need((sent[r][3][10] == 0) == with && (sent[r][15][10] == 0) == (with || kPasses == 1));
     }
+    // Fail-safe: a group with a member that renders silence is not measured (no shares of nothing), and with the
+    // loader, one whose member's code is not where the loader says is not even rendered.
+    ready[2] = 1;
+    for (u32 round = 0; round < 2; ++round) {
+        calls = 0; exports = 0; resets = 0;
+        silent = round == 0 ? 3 : kSynthCount;
+        unloaded = round == 1 ? 40 + 4 : 0;
+        std::memset(renders, 0, sizeof renders);
+#ifdef OPXY_BENCHMARK_L2
+        load_count = 0;
+#else
+        if (round == 1) break;
+#endif
+        expected_total = 9 + kSynthCount + 10 * kPasses;
+        sdk_benchmark_run();
+        need(exports == 10 * kPasses && live == 0 && starts == destroys);
+        const u32 left = round == 0 ? 3 : 4;
+        u32 skipped = 0;
+        for (u32 r = 0; r < 10 * kPasses; ++r) {
+            bool with = false;
+            for (u32 p = 0; p < groups[r % 10][0]; ++p) with |= groups[r % 10][1 + p] == left;
+            need((sent[r][3][10] == 0) == with);
+            skipped += with;
+        }
+        // Not loaded: never rendered; silent: rendered, then not reported.
+        need(round == 0 ? renders[3] > 0 : renders[4] == 0);
+        need(skipped > 0);
+    }
+    silent = kSynthCount; unloaded = 0;
     // One synth makes no mix.
-    calls = 0; exports = 0; ready[2] = 1;
+    calls = 0; exports = 0;
     for (u32 i = 1; i < kSynthCount; ++i) machines[i].kind = opxy::platform::machine_kind::kEffect;
     expected_total = 9 + kSynthCount;
     sdk_benchmark_run();
@@ -152,6 +241,7 @@ int main() {
     // The groups for 0..30 synths (at most mix::kSynths of them play), for the host to compare.
     for (u32 count = 0; count <= 30; ++count) {
         const u32 playing = count < mix::kSynths ? count : mix::kSynths;
+        need(mix::kPasses == kPasses);
         std::printf("%u:", count);
         for (u32 g = 0, n = mix::reports(playing); g < n; ++g) {
             u32 places[mix::kParts];

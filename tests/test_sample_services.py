@@ -181,6 +181,9 @@ class SampleServices(unittest.TestCase):
     def test_benchmark_forwards_stock_and_only_owned_arbitrary_synths(self):
         self.run_fixture('benchmark')
 
+    def test_benchmark_mix_loads_each_group_through_the_loader_once_per_placement(self):
+        self.run_fixture('benchmark_mix', defines=('OPXY_BENCHMARK_L2=1',))
+
     def test_benchmark_mix_renders_each_group_together_and_lists_the_hosts_groups(self):
         from tooling.benchmark import MIX_SYNTHS, mix_groups
         printed = self.run_fixture('benchmark_mix')

@@ -235,6 +235,48 @@ class Benchmark(unittest.TestCase):
         self.assertNotIn('total', results['mixes'][2])
         self.assertIn('| mixed: alpha+beta | (not measured', '\n'.join(lines))
 
+    def test_with_the_loader_every_group_runs_once_per_placement_with_its_code_location(self):
+        from tools.benchmark import results_of
+        from tooling.benchmark import MIX_PLACEMENTS
+        synth = fixture('probesynth')
+        two = [replace(synth, id=name, identity=dict(engine=40 + i, page=90 + i)) for i, name in enumerate(('alpha', 'beta'))]
+        plain, placed = cases(two, mix=True), cases(two, mix=True, loader=True)
+        own = placed[len(plain) - 3:]
+        self.assertEqual(placed[:len(plain) - 3], plain[:-3])
+        self.assertEqual([c['placement'] for c in own], [MIX_PLACEMENTS[0]] * 3 + [MIX_PLACEMENTS[1]] * 3)
+        self.assertEqual([c['name'] for c in own[3:]],
+                         ['mixed (cache-aware): alpha', 'mixed (cache-aware): beta', 'mixed (cache-aware): alpha+beta'])
+        def frame(averages, counts):
+            return dict(command=0x94, route=0x12, payload_hex=b''.join(
+                struct.pack('>HHH', counts[i], counts[i], 1451) if i in counts else
+                struct.pack('>HHH', 2 * averages.get(i, 1000), averages.get(i, 1000), 1451) for i in range(20)).hex())
+        def mixed(averages, pass_, where, phases, padding=0, fallbacks=0):
+            counts = {0: pass_, 1: padding, 2: fallbacks}
+            counts.update({15 + i: w for i, w in enumerate(where)})
+            counts.update({4 + i: ph for i, ph in enumerate(phases)})
+            return frame(averages, counts)
+        frames = [frame({}, {}) for _ in plain[:-3]] + [
+            mixed({3: 2000, 10: 2000}, 1, [1], [129]), mixed({3: 3000, 10: 3000}, 1, [1], [1]),
+            mixed({3: 6000, 10: 2400, 11: 3600}, 1, [1, 3], [65, 0]),
+            mixed({3: 2000, 10: 2000}, 2, [1], [1]), mixed({3: 3000, 10: 3000}, 2, [1], [1]),
+            mixed({3: 5400, 10: 2200, 11: 3200}, 2, [1, 1], [1, 2049], 2016, 0)]
+        results, lines = results_of(decode(dict(complete=True, errors=[], frames=frames), placed), dict(firmware_sha256='c' * 64))
+        first, spread = results['mixes'][2], results['mixes'][5]
+        self.assertEqual(first['code'], {'alpha': dict(where='L2', entry_phase=64), 'beta': dict(where='DDR (did not fit)')})
+        self.assertEqual(spread['code'], {'alpha': dict(where='L2', entry_phase=0), 'beta': dict(where='L2', entry_phase=2048)})
+        self.assertEqual((spread['padding_bytes'], spread['fallbacks']), (2016, 0))
+        # Each pass against its own members alone; the cache-aware whole against the first-fit one.
+        self.assertEqual(first['change_percent'], {'alpha': 20.0, 'beta': 20.0})
+        self.assertEqual(spread['change_percent'], {'alpha': 10.0, 'beta': 6.667})
+        self.assertEqual(spread['versus_first_fit_percent'], -10.0)
+        text = '\n'.join(lines)
+        self.assertIn('| -10.0% vs first fit |', text)
+        self.assertIn('| mixed (cache-aware): alpha+beta | alpha L2 @0, beta L2 @2048 | 2016 | 0 |', text)
+        # A report from the other pass than this build's order is refused.
+        frames[-1] = mixed({3: 5400, 10: 2200, 11: 3200}, 1, [1, 1], [1, 2049])
+        with self.assertRaisesRegex(ValueError, 'pass differs'):
+            results_of(decode(dict(complete=True, errors=[], frames=frames), placed), dict(firmware_sha256='c' * 64))
+
     def test_only_a_build_with_the_mix_compiles_the_runner_with_it(self):
         from tooling import native
         with tempfile.TemporaryDirectory() as folder:
@@ -245,6 +287,19 @@ class Benchmark(unittest.TestCase):
             self.assertIn('#define OPXY_BENCHMARK_MIX 1', source)
             self.assertIn('#define OPXY_ENGINE_RECORDS 0x', source)
             self.assertTrue(source.endswith('#include "benchmark.cpp"\n'))
+            self.assertNotIn('OPXY_BENCHMARK_L2', source)
+            # With the on-chip loader: the runner loads each group, and the loader unit has the placement; neither
+            # without the mix, so a build without profiling compiles the loader as before.
+            loader = {'l2_loader'}
+            unit = native.sdk_unit_source([], (), (), loader, '0.0.0', mix=True)
+            self.assertIn('#define OPXY_BENCHMARK_L2 1', Path(unit(folder, 'benchmark')[1]).read_text(encoding='utf-8'))
+            self.assertIn(native.L2_PLACEMENT_DEFINE, unit(folder, 'l2_loader')[3])
+            wide = native.sdk_unit_source([], (), (), loader | {'l2_wide'}, '0.0.0', mix=True)(folder, 'l2_loader')[3]
+            self.assertIn(native.L2_PLACEMENT_DEFINE, wide)
+            self.assertIn(native.L2_WIDE_DEFINE, wide)
+            for services in (loader, loader | {'l2_wide'}):
+                plain_unit = native.sdk_unit_source([], (), (), services, '0.0.0')(folder, 'l2_loader')
+                self.assertNotIn(native.L2_PLACEMENT_DEFINE, plain_unit[3] if len(plain_unit) > 3 else ())
         with self.assertRaisesRegex(ValueError, 'mixed workload needs a profiling build'):
             native.compile_collection(folder, None, None, {}, [], {}, '0.0.0', profiling=False, mix=True)
         # The runner keeps its mixed workload behind the build's define.

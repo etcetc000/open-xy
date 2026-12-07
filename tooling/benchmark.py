@@ -25,6 +25,14 @@ STAGE, STAGE_METRIC = 'opxy-synth-stage-v1', 7
 MIX = 'opxy-synth-mix-v1'
 MIX_NOTES, MIX_PARTS, MIX_SYNTHS, MIX_METRIC, MIX_FIRST_METRIC = 2, 5, 24, 3, 10
 MIX_SIZES = (3, 5)
+# In a build with the on-chip loader (l2_loader) every group runs twice, its members loaded into L2 for each pass: with
+# the loader's first-fit placement, then its cache-aware placement (l2_loader.hpp spread_place). Each such report also
+# carries counts (benchmark_mix.hpp count_at): the pass at MIX_PASS_METRIC (1, 2), the bytes the placement left free at
+# MIX_PADDING_METRIC, its fallbacks to first fit at MIX_FALLBACK_METRIC, and per member its code location at
+# MIX_WHERE_METRIC + place (MIX_WHERE) and its entry's place modulo 4 KiB plus one at MIX_PHASE_METRIC + place.
+MIX_PLACEMENTS = ('first-fit', 'cache-aware')
+MIX_PASS_METRIC, MIX_PADDING_METRIC, MIX_FALLBACK_METRIC, MIX_PHASE_METRIC, MIX_WHERE_METRIC = 0, 1, 2, 4, 15
+MIX_WHERE = {1: 'L2', 2: 'DDR (no blob)', 3: 'DDR (did not fit)', 4: 'DDR (loader busy)', 5: 'DDR (not loaded)'}
 
 STOCK = [('prism', 18), ('simple', 32), ('hardsync', 19), ('dissolve', 20),
          ('axis', 22), ('organ', 6), ('epiano', 7), ('wavetable', 31), ('chord', 13)]
@@ -90,38 +98,43 @@ def mix_synths(machines):
     return [m for m in record_order(machines) if m.kind == 'synth'][:MIX_SYNTHS]
 
 
-def mix_cases(machines):
+def mix_cases(machines, loader=False):
     """The mixed workload's reports in order (mix_groups), each naming its members and
-    the record each one's share is at."""
+    the record each one's share is at; with the on-chip loader (`loader`), every group
+    once per placement (MIX_PLACEMENTS), each pass in turn."""
     synths = mix_synths(machines)
     result = []
-    for group in mix_groups(len(synths)):
-        members = [synths[place] for place in group]
-        result.append(dict(name='mixed: ' + '+'.join(m.id for m in members), source='mix', kind='mix', benchmark=MIX,
-                           metric=MIX_METRIC, notes=MIX_NOTES,
-                           mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i) for i, m in enumerate(members)]))
+    for placement in (MIX_PLACEMENTS if loader else (None,)):
+        for group in mix_groups(len(synths)):
+            members = [synths[place] for place in group]
+            name = ('mixed: ' if placement is None else f'mixed ({placement}): ') + '+'.join(m.id for m in members)
+            result.append(dict(name=name, source='mix', kind='mix', benchmark=MIX, metric=MIX_METRIC, notes=MIX_NOTES,
+                               **({'placement': placement} if placement else {}),
+                               mix=[dict(name=m.id, metric=MIX_FIRST_METRIC + i) for i, m in enumerate(members)]))
     return result
 
 
-def mix_unit(folder):
+def mix_unit(folder, loader=False):
     """A profiling build's benchmark unit: benchmark.cpp with its mixed workload
-    (benchmark_mix.hpp), which finds each synth's factory in stock's engine records."""
+    (benchmark_mix.hpp), which finds each synth's factory in stock's engine records; with
+    the on-chip loader (`loader`), it loads each group into L2 (OPXY_BENCHMARK_L2)."""
     from .stock_tables import ENGINE_COUNT, ENGINE_RECORDS
     path = Path(folder) / 'benchmark_mix.cpp'
     path.write_text('// Generated: the diagnostic runner with the mixed workload (tooling/benchmark.py mix_unit).\n'
                     f'#define OPXY_BENCHMARK_MIX 1\n#define OPXY_ENGINE_RECORDS {ENGINE_RECORDS:#x}\n'
-                    f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n#include "benchmark.cpp"\n',
+                    f'#define OPXY_ENGINE_LIMIT {ENGINE_COUNT}\n' +
+                    ('#define OPXY_BENCHMARK_L2 1\n' if loader else '') + '#include "benchmark.cpp"\n',
                     encoding='utf-8', newline='\n')
     return path
 
 
-def cases(machines, sweep=False, mix=False):
+def cases(machines, sweep=False, mix=False, loader=False):
     """The reports a run sends, in order: stock's nine, then each machine's, in the order
     of its records (by kind, then ID: machines.record_order); in a sweep
     build a synth's swept settings follow its standard run, then one run with every
     control at the position that ran heaviest (combined_positions); a synth with a track
     stage then runs its stage. A build with the mixed workload (`mix`) ends with its
-    reports (mix_cases)."""
+    reports (mix_cases; `loader`: the build has the on-chip loader)."""
     result = [dict(name=name, engine=engine, source='stock') for name, engine in STOCK]
     for m in benchmarked(record_order(machines)):
         case = dict(name=m.id, engine=m.identity.get('engine', m.identity.get('effect')), source='sdk',
@@ -138,7 +151,7 @@ def cases(machines, sweep=False, mix=False):
             result.append(dict(case, benchmark=SWEEP, combined=True))
         if track_stage.track_stage(m) is not None:
             result.append(dict(case, benchmark=STAGE, metric=STAGE_METRIC, stage=True))
-    return result + (mix_cases(machines) if mix else [])
+    return result + (mix_cases(machines, loader) if mix else [])
 
 
 def position(setting):
@@ -210,21 +223,42 @@ def mix_results(decoded):
         metrics = item['metrics']
         measured = not item['insufficient_voice_activity'] and metrics[case['metric']]['encoded_average'] > 0
         group = dict(name=case['name'], benchmark=case['benchmark'], notes=case['notes'],
-                     members=[p['name'] for p in case['mix']], measured=measured)
+                     members=[p['name'] for p in case['mix']], measured=measured,
+                     **({'placement': case['placement']} if 'placement' in case else {}))
         if measured:
             group['total'] = figures(metrics[case['metric']])
             group['shares'] = {p['name']: figures(metrics[p['metric']]) for p in case['mix']}
+            if 'placement' in case:
+                # The loader's counts (benchmark_mix.hpp count_at): each its record's encoded maximum.
+                def count(metric):
+                    return metrics[metric]['encoded_maximum']
+                require(count(MIX_PASS_METRIC) == MIX_PLACEMENTS.index(case['placement']) + 1,
+                        'A mixed report\'s pass differs from this build\'s order; refusing attribution')
+                group['padding_bytes'] = count(MIX_PADDING_METRIC)
+                group['fallbacks'] = count(MIX_FALLBACK_METRIC)
+                group['code'] = {p['name']: dict(where=MIX_WHERE.get(count(MIX_WHERE_METRIC + i), 'unknown'),
+                                                 **({'entry_phase': count(MIX_PHASE_METRIC + i) - 1}
+                                                    if count(MIX_PHASE_METRIC + i) else {}))
+                                 for i, p in enumerate(case['mix'])}
             if len(case['mix']) == 1:
-                alone[case['mix'][0]['name']] = group['shares'][case['mix'][0]['name']]
+                alone[(case.get('placement'), case['mix'][0]['name'])] = group['shares'][case['mix'][0]['name']]
         groups.append(group)
     for group in groups:
         if group['measured'] and len(group['members']) > 1:
-            group['alone'] = {name: alone[name] for name in group['members'] if name in alone}
+            group['alone'] = {name: alone[(group.get('placement'), name)] for name in group['members']
+                              if (group.get('placement'), name) in alone}
             # How much more each member's renders cost in the group than alone: the
             # caches, and anything else the members share, as the group runs them.
             group['change_percent'] = {
-                name: round(100 * (share['mean_budget_percent'] / alone[name]['mean_budget_percent'] - 1), 3)
-                for name, share in group['shares'].items() if alone.get(name, {}).get('mean_budget_percent')}
+                name: round(100 * (share['mean_budget_percent'] / group['alone'][name]['mean_budget_percent'] - 1), 3)
+                for name, share in group['shares'].items() if group['alone'].get(name, {}).get('mean_budget_percent')}
+    # A cache-aware group's whole block against the same members placed first fit.
+    first = {tuple(g['members']): g['total'] for g in groups if g['measured'] and g.get('placement') == MIX_PLACEMENTS[0]}
+    for group in groups:
+        base = first.get(tuple(group['members']))
+        if group['measured'] and group.get('placement') == MIX_PLACEMENTS[1] and base and base['mean_budget_percent']:
+            group['versus_first_fit_percent'] = round(
+                100 * (group['total']['mean_budget_percent'] / base['mean_budget_percent'] - 1), 3)
     return groups
 
 
@@ -241,10 +275,12 @@ def mix_lines(groups):
         return '>=100% (clipped)' if f['worst_block_clipped'] else f"{f['worst_block_budget_percent']:.3f}%"
     for group in groups:
         if not group['measured']:
-            lines.append(f"| {group['name']} | (not measured: a member was not registered, or the run was silent) | | | | |")
+            lines.append(f"| {group['name']} | (not measured: a member was not registered, rendered silence, or its code was not loaded) | | | | |")
             continue
         total = group['total']
-        lines.append(f"| {group['name']} | **total** | {total['mean_budget_percent']:.3f}% | {worst(total)} | | |")
+        versus = group.get('versus_first_fit_percent')
+        lines.append(f"| {group['name']} | **total** | {total['mean_budget_percent']:.3f}% | {worst(total)} | | " +
+                     (f'{versus:+.1f}% vs first fit |' if versus is not None else '|'))
         if len(group['members']) == 1:
             continue
         for name in group['members']:
@@ -253,6 +289,15 @@ def mix_lines(groups):
             lines.append(f"| | {name} | {share['mean_budget_percent']:.3f}% | {worst(share)} | " +
                          (f"{alone['mean_budget_percent']:.3f}% | " if alone else '| ') +
                          (f'{change:+.1f}% |' if change is not None else '|'))
+    placed = [g for g in groups if g['measured'] and 'code' in g]
+    if placed:
+        lines += ['', 'Where each group\'s code ran (the on-chip loader): each member\'s code, and its entry\'s place '
+                  'modulo 4 KiB (its instruction-cache sets); the bytes the placement left free; its fallbacks to '
+                  'first fit.', '', '| Group | Code | Padding | Fallbacks |', '| --- | --- | ---: | ---: |']
+        for g in placed:
+            code = ', '.join(f"{name} {c['where']}" + (f" @{c['entry_phase']}" if 'entry_phase' in c else '')
+                             for name, c in g['code'].items())
+            lines.append(f"| {g['name']} | {code} | {g['padding_bytes']} | {g['fallbacks']} |")
     return lines
 
 
