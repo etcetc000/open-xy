@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import base64
 import hashlib
+import json
 from .contributors import validate_source_boundary
 from .formats import require
 from .pipeline import PROFILE as FIRMWARE_PROFILE, ROOT, document
@@ -704,16 +705,36 @@ def generate_master_collection(folder, entries):
             steps=len(p['mapping']['labels']) if p['mapping']['kind']=='enum' else 0
             rows.append('{"%s","%s",%d,%d,%d}' % (p['id'],p['label'],round(p['default']*0x7fffffff),positions[i],steps))
         symbol='sdk_extension_'+e.id
+        # The shift row (docs/master-filter.md#shift-row): each control's ID, title, choice
+        # labels and count, and its declared default's stepped word (master_processor.hpp).
+        shift=[];tables=[]
+        for i,p in enumerate(definition.get('shift',[])):
+            labels=p['mapping']['labels'];count=len(labels)
+            tables.append('                static const char* const shift_labels_%d[] = {%s};' %
+                          (i,','.join(json.dumps(label) for label in labels)))
+            shift.append('{"%s","%s",shift_labels_%d,%d,%d}' % (p['id'],p['label'],i,count,master_shift_word(p)))
+        row=(['                static const Shift shift[] = {'+','.join(shift)+'};'] if shift else [])
         lines += ['    if(const auto* p='+symbol+'_processor()) {',
                   '        if(p->label && p->reset && p->prepare && p->process) {',
                   '            u32 n=0;while(n<16 && p->label[n])++n;',
                   '            if(n && n<16 && ++selected==type) {',
                   '                static const Parameter parameters[] = {'+','.join(rows)+'};',
-                  '                return {"'+e.master_processor.get('state_id',e.id)+'",p,parameters,'+str(len(rows))+','+symbol+'_panel()};',
+                  *tables, *row,
+                  '                return {"'+e.master_processor.get('state_id',e.id)+'",p,parameters,'+str(len(rows))+','+symbol+'_panel()'+
+                  (',shift,'+str(len(shift)) if shift else '')+'};',
                   '            }', '        }', '    }']
     lines += ['    return {};','}', 'u32 processor_count() {', '    u32 n=0;',
               '    while(n<max_processors && registration(n+1).processor)++n;', '    return n;', '}', '}}}', '']
     target=folder/'master_filter_collection.cpp';target.write_text('\n'.join(lines),encoding='utf-8');return target
+
+
+def master_shift_word(parameter):
+    """A master shift-row control's initial stepped word: the declared default's choice
+    (read as master_processor.hpp shift_choice reads a word) at the middle of its bucket."""
+    count = len(parameter['mapping']['labels'])
+    bucket = 0x7fffffff // count
+    choice = min(round(parameter['default'] * 0x7fffffff) // bucket, count - 1)
+    return choice * bucket + bucket // 2
 
 
 def generate_processor_panel(folder, extension):

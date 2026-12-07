@@ -28,12 +28,35 @@ immutable `opxy::master::Processor` from `<opxy/master_processor.hpp>` (label: 1
 | Callback | Audio-role contract |
 | --- | --- |
 | `reset()` | Discard all retained audio; called at audio block boundaries on activation and after fade-out |
-| `prepare(opxy::Parameters)` | Read eight normalized Q31 slots before each block; undeclared slots are zero |
+| `transport(const opxy::Transport&)` | Optional; read the audio clock's tempo and transport ([`opxy/transport.hpp`](../sdk/include/opxy/transport.hpp)), called before `prepare` in every block |
+| `prepare(opxy::Parameters)` | Read `master::prepared_slots` (12) Q31 words before each block: the eight parameter slots, then the shift row's four choices; undeclared slots are zero |
 | `process(left,right)` | Transform 64 stereo Q31 samples at 44.1 kHz in place |
 
+`transport` is the struct's last member: an initializer of the first four,
+`{label, reset, prepare, process}`, leaves it null and the SDK never calls it.
+
+### Shift row
+
+`definition.json` may declare `shift`: one to four enum controls, with the same
+schema and checks as an effect's shift row (IDs unique among the parameters, each
+with 2–256 labels). The product of their choice counts is at most 2^21. While
+Shift is held on MIX page 2 with the processor selected, turning encoder *e*
+below the row's length selects control *e*'s next or previous choice, one per
+detent, clamped at the ends; the other encoders turn nothing. Encoder clicks keep
+their parameter behavior. Without Shift, or for a processor without a row, the
+encoders edit the parameters as above.
+
+`prepare` reads control *i* in slot 8 + *i* as the stepped word an effect's DSP
+sees in `parameters[8 + i]`: the middle of the choice's bucket,
+`choice * (0x7fffffff / count) + (0x7fffffff / count) / 2`. Its declared default
+selects its initial choice, read from the Q31 word as that bucket. Choices are
+remembered with the processor's other controls, published with them, and
+restored with the project.
+
 Audio callbacks never allocate, block, perform I/O, draw or register anything.
-Complete parameter sets cross the stock B3 transport and become visible to audio
-only after a matching commit. The SDK owns the 20 ms stock/extension crossfade.
+Complete parameter sets, shift row included, cross the stock B3 transport and
+become visible to audio only after a matching commit
+([firmware contract](abi-1.2.1.md#master-processor-capability)). The SDK owns the 20 ms stock/extension crossfade.
 No sweep, neutral position, filter algorithm or control count is built into the
 processor interface. The old sweep encoding is accepted only for `.oxy` migration.
 
@@ -81,6 +104,17 @@ from existing display state. It does not run on audio. Existing displays need no
 implement it, and `draw::Input` and the browser drawing ABI are unchanged.
 Display state resets on project activation; the next frame carries every slot
 and the parameter index shown at each encoder position.
+
+`draw::Input.choices` holds the shift row's current choices at all times (0 beyond
+the declared ones), and `shift` is 1 while Shift is held on a processor with a
+shift row. Meanwhile the header leaves show the row's labels as titles and the
+selected choice labels (at most seven characters) as values, as a send effect's
+page does; `Frame.header` overrides still apply. `slots` holds the eight
+parameters as before.
+
+`opxy::master::project_bpm_x10()` gives the panel the project's tempo in tenths
+of BPM (0 when unknown). It is GUI-only: audio reads the tempo through
+`transport`.
 
 ## Projects and packaging
 

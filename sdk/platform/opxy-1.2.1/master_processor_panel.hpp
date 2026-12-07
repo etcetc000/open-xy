@@ -35,6 +35,22 @@ void blank() {
     const u32 black = 0xff000000;
     stock<void(i32 *, i32 *, i32, const u32 *)>(0x8d5fe884)(a, b, 224 * 1024, &black);
 }
+// While Shift shows the row, the header names its controls and their choices,
+// as a send effect's page does; Frame.header overrides still apply afterwards.
+void shift_header(const Shift* row, u32 count, const draw::Input& input) {
+    for (u32 i = 0; i < page_controls; ++i) {
+        const bool active = i < count;
+        if (Leaf* title = text_node(object.base.titles[i]))
+            set_text(title, active ? row[i].title : "");
+        if (Leaf* value = text_node(object.base.values[i])) {
+            char caption[draw::header_capacity] = {};
+            const char* label = active && input.choices[i] < row[i].choices ? row[i].labels[input.choices[i]] : "";
+            for (u32 n = 0; n + 1 < sizeof(caption) && label[n]; ++n)
+                caption[n] = label[n];
+            set_text(value, caption);
+        }
+    }
+}
 } // namespace
 void frame(i32 elapsed) {
     if (!registration(menu.type).processor) {
@@ -74,9 +90,19 @@ void frame(i32 elapsed) {
         input.shown[i] = menu.shown[i];
         input.parameters[i] = menu.values[menu.shown[i]];
     }
-    u32 count = 0;
-    const Parameter* declared = parameters(count);
-    refresh_authored_header(&object.base, declared, count, input);
+    // The shift row's choices hold at all times; shift only while Shift shows the row.
+    u32 shift_count = 0;
+    const Shift* row = shifts(shift_count);
+    for (u32 i = 0; i < shift_controls; ++i)
+        input.choices[i] = static_cast<u8>(menu.choice(i));
+    input.shift = shift_count && shift_held() ? 1 : 0;
+    if (input.shift) {
+        shift_header(row, shift_count, input);
+    } else {
+        u32 count = 0;
+        const Parameter* declared = parameters(count);
+        refresh_authored_header(&object.base, declared, count, input);
+    }
     binding::display_render(&state, &input, &output);
     Renderer::apply(&object, output);
     apply_header(&object.base, output);

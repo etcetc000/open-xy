@@ -221,6 +221,12 @@ void write_companion(void* project, u32 bytes, u32 crc) {
             w.put(i ? ", " : "");w.put("\"");w.put(parameters[i].id);w.put("\": ");
             w.number(static_cast<u32>(controls.values[i]));
         }
+        // The shift row's controls follow, keyed by their IDs as the parameters are.
+        u32 shift_count=0;const auto* shift=master_processor::shifts(shift_count,controls.type ? controls.type : 1);
+        for(u32 i=0;i<shift_count;++i) {
+            w.put(count || i ? ", " : "");w.put("\"");w.put(shift[i].id);w.put("\": ");
+            w.number(static_cast<u32>(controls.values[opxy::parameter_slots+i]));
+        }
         w.put("}\n    }");
     }
     // open-xy.players sorts last: written to the file directly.
@@ -800,6 +806,15 @@ bool master_section(Parser& p,bool& valid) {
                         if(!matched){matched=true;if(!p.natural(value,ok))return false;}
                         if(!ok || value>0x7fffffffu)master_values_ok[t]=false;
                         else parsed_master[t].values[i]=static_cast<i32>(value);
+                    }
+                    // A shift-row control's saved word selects its choice; the state
+                    // keeps that choice's stepped word.
+                    const auto* shift=master_processor::shifts(count,t ? t : 1);
+                    for(u32 i=0;i<count;++i)if(id.is(shift[i].id)) {
+                        if(!matched){matched=true;if(!p.natural(value,ok))return false;}
+                        if(!ok || value>0x7fffffffu)master_values_ok[t]=false;
+                        else parsed_master[t].values[opxy::parameter_slots+i]=master_processor::shift_word(
+                            master_processor::shift_choice(static_cast<i32>(value),shift[i].choices),shift[i].choices);
                     }
                 }
                 return matched ? true : p.skip();

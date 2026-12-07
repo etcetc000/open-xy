@@ -200,7 +200,11 @@ take, and `open-xy.locks` and `open-xy.control` get the room it leaves.
 
 Version 2 contains `processor` (`eq` or the extension's stable `state_id`) and
 `parameters`, an object mapping the shared parameter IDs to normalized Q31
-integers, 0–2147483647. Missing parameters use their declared defaults; unknown
+integers, 0–2147483647. A processor's [shift row](master-filter.md#shift-row)
+controls are entries of the same object, keyed by their IDs: each holds its
+choice's stepped word, and on reading any word selects the choice whose bucket
+holds it. Missing parameters and shift controls use their declared defaults, so
+projects saved before a processor had a shift row still load; unknown
 parameters are ignored. Invalid known values or unsupported versions do not
 activate the processor. Version 1's integer `sweep` (0–1023, neutral 512) remains
 readable: it maps to the first parameter as `sweep << 21`; later parameters use
