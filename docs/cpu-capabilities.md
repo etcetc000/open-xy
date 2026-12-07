@@ -36,8 +36,8 @@ The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects ni
 ticking it is the one switch. It does not select
 `idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
-same profiling. `hot_code` runs only when the collection names its plan ([below](#hot_code)): without one,
-`sdk.py build` warns and builds without it. A collection that wants only some of the
+same profiling. `hot_code` runs with the collection's plan or, when it names none, the SDK's shipped plan for the
+firmware ([below](#hot_code)), so `cpu` is always fully on. A collection that wants only some of the
 capabilities selects them with a settings extension of its own that names just those,
 in place of `cpu` (`sdk.py build` takes a settings extension from any folder the
 collection names).
@@ -579,8 +579,10 @@ figures: `python tests/sim_cycles.py`.
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
 (`tooling/hot_code.py`), run when a selected extension declares `hot_code` (the `cpu` extension does) and the
 collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the collection file. It has no setting.
-Declared without a plan, `sdk.py build` warns and builds without the step; a plan with no extension selecting
-`hot_code` is unused, and the collection builds as without it.
+Declared in a collection that names no plan, `sdk.py build` uses the SDK's shipped plan for the firmware
+(`profiles/<firmware>-hot-code.json`) and says so on an `INFO:` line, so the image is the one naming that plan
+gives; a collection's own plan is always kept. Only for a firmware the SDK ships no plan for does it warn and build
+without the step. A plan with no extension selecting `hot_code` is unused, and the collection builds as without it.
 The SDK ships the plan for OS 1.2.1, `profiles/opxy-1.2.1-hot-code.json` (stock regions only: addresses and the
 SHA-256 of their stock bytes), and `sdk.py catalog fetch` names it in `local/catalog/collection.json`, so a
 build or kit of the fetched catalog, the release's site kit included, offers `hot_code`.
@@ -645,7 +647,7 @@ byte (`analysis/hot-code-plan.json`), and the pinned plan, report and verificati
 `sdk.py verify` rebuilds from the package's copy of the plan, so the collection's file may move or change after
 the build. `sdk.py settings show` does not read it from an image (as `fast_helpers`).
 
-Off (not selected, or selected in a collection without a plan): no step runs, every unit compiles as without it (no
+Off (not selected, or selected for a firmware with no plan at all): no step runs, every unit compiles as without it (no
 `OPXY_HOT_CODE`: stock L1 addresses are built as before, in halves), the module links with the reviewed script, and
 the image is byte for byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
 builds them; `tests/test_stock_l1_loads.py` compiles every fixed SDK unit both ways).

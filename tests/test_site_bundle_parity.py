@@ -80,9 +80,10 @@ class SiteBundleParity(unittest.TestCase):
                                             UNLOCK, 'the test file'))
         listed = work / 'kit.json'
         listed.write_text(json.dumps(site_kit), encoding='utf-8')
-        # Without cpu, and with it: every capability it declares on (fast helpers, on-chip L2 and the rest; this
-        # collection names no hot-code plan), as the builder links it with no settings.
-        for name, selected, profiling in (('plain', False, 'on'), ('cpu', True, 'off')):
+        # With cpu: every capability it declares on (fast helpers, on-chip L2, hot code with the SDK's shipped plan, as
+        # this collection names none, and the rest), as the builder links it with no settings. The site kit's
+        # objects are compiled for hot code, so its build without cpu is not sdk.py build of the machines alone.
+        for name, selected, profiling in (('cpu', True, 'on'), ('cpu-off', True, 'off')):
             with self.subTest(name):
                 extensions = [cpu] if selected else []
                 built = self.sdk('build', *site_machines, *bundle_machines, extensions=extensions,

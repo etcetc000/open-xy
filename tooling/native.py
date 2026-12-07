@@ -137,6 +137,14 @@ def hot_code_on(machines, profile):
     return hot_code_offered(machines, profile)
 
 
+def shipped_hot_code_plan(profile):
+    """The SDK's own hot-code plan for this firmware (profiles/<firmware>-hot-code.json, as tooling/catalog.py
+    HOT_CODE_PLAN names it for 1.2.1), or None when the SDK ships none for it: a collection that selects hot_code
+    and names no plan builds with it (configuration)."""
+    path = ROOT / 'profiles' / (profile['id'] + '-hot-code.json')
+    return path if path.is_file() else None
+
+
 def hot_code_offered(machines, profile):
     """Whether a collection offers hot_code: an extension selects the capability and the collection names its
     plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM, -ffunction-sections for
@@ -279,11 +287,19 @@ def configuration(entries=None, layout=None, memory=STANDARD):
             'fast_memory moves where stock keeps it')
     # hot_code runs with the collection's plan. A plan offers hot_code only with an extension that selects it
     # (hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
-    # without the cpu extension as before. Selected without a plan, the step cannot run: said, never silent.
+    # without the cpu extension as before. Selected in a collection that names no plan, it runs with the SDK's
+    # shipped plan for this firmware (shipped_hot_code_plan), said on stderr; a collection's own plan is kept.
     selected = hot_code.SERVICE in active_services(profile, service_users(machines))
     if selected and hot_code.SERVICE not in machines.inputs:
-        print('WARNING: hot_code is selected but the collection names no hot-code plan ({"hot_code": "<plan>"}), '
-              'so this build runs without hot code (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+        shipped = shipped_hot_code_plan(profile)
+        if shipped is not None:
+            machines.inputs[hot_code.SERVICE] = str(shipped)
+            print(f'INFO: hot_code is selected and the collection names no hot-code plan: using the SDK\'s '
+                  f'{shipped.relative_to(ROOT).as_posix()} (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+        else:
+            print('WARNING: hot_code is selected but neither the collection nor the SDK has a hot-code plan for '
+                  f'{profile["id"]}, so this build runs without hot code (docs/cpu-capabilities.md#hot_code)',
+                  file=sys.stderr)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the

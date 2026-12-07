@@ -31,9 +31,9 @@ call a synth voice start, with every result equal to stock's).
 plain ones. Every native machine calls them; their results are checked against C
 in an instruction model, not on silicon (docs/cpu-capabilities.md lists the risks).
 
-`hot_code` runs only when the collection names its hot-code plan
-(`{"hot_code": "<plan>"}`; a fetched catalog names the SDK's): without one,
-`sdk.py build` warns and builds without it.
+`hot_code` runs with the collection's hot-code plan (`{"hot_code": "<plan>"}`)
+or, when it names none, the SDK's shipped plan for the firmware, so `cpu` is
+always fully on.
 
 No build capability has a setting. A copy of an older `extension.json` with
 `"settings"` (such as `"hot_code": 0`) still loads; `sdk.py build` warns and ignores
