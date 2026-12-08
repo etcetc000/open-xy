@@ -266,10 +266,12 @@ def subset(machines, chosen, chosen_extensions=None):
                       collection_inputs(machines))
 
 
-def configuration(entries=None, layout=None, memory=STANDARD):
+def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
-    Entries are machines.read_collection's."""
+    Entries are machines.read_collection's. `late`: a hardware-profiling package's late-block
+    counter (the late_blocks service), which the manifest records."""
+    require(type(late) is bool, 'Late blocks must be a boolean')
     profile = config()
     stock_tables.check_profile(profile)
     stock_limits.check_profile(profile)
@@ -283,7 +285,8 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
-        {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
+        {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
+         **({LATE_BLOCKS: True} if late else {})})
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
@@ -426,6 +429,11 @@ HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 # The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
+# The late-block counter (late_blocks.hpp, docs/profiling.md#late-blocks-while-you-play): its service and user, and
+# the define output_slack.cpp takes beside it to stamp each delivery.
+LATE_BLOCKS = 'late_blocks'
+LATE_BLOCKS_USER = 'lateBlocks'
+LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
 # (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
 # build compiles the loader without them.
@@ -703,7 +711,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
-             'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'aux_brain', 'aux_brain_hooks',
+             'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'stock_browser',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
@@ -823,6 +831,9 @@ UNIT_SERVICES['idle_cut'] = 'idle'
 UNIT_SERVICES.update(dict.fromkeys(('track_hooks', 'floor_hooks'), 'block_trims'))
 # The DSP board's per-block hook and the output slack it arms.
 UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks'), 'output_slack'))
+# A hardware-profiling build's late-block counter (late_blocks.hpp): never a machine's or an extension's choice, so
+# no other build (a kit, the builder, sdk.py build --profiling off) links it or changes a byte for it.
+UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
@@ -844,6 +855,7 @@ def service_users(machines):
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
     'saveShift', 'shiftButtons': a note player declaring them;
     'romFloat': a machine of any kind declaring romFloat),
+    'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none), the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
@@ -879,7 +891,8 @@ def service_users(machines):
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
-            [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)])
+            [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
 
 def module_bytes(profile):
@@ -1823,6 +1836,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
+        if step == 'output_slack' and LATE_BLOCKS in services:
+            return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
             return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
                 *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
@@ -2586,7 +2601,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     mix = manifest.get('benchmark_mix', False)
     require(mix is True or 'benchmark_mix' not in manifest, 'Manifest benchmark_mix must be true when present')
     memory = package_memory(package)
-    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory)
+    late = manifest.get('late_blocks', False)
+    require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
+    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
@@ -2630,18 +2647,20 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False, memory=STANDARD, mix=False):
+          overwrite=False, memory=STANDARD, late=False, mix=False):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard, or the builder's experimental larger memory, which the manifest and
     layout.json then record as the builder records it. Only a
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
-    never check the sweep override. Likewise only such a package ends its diagnostic with
-    the mixed workload (`mix`, docs/profiling.md)."""
+    never check the sweep override. `late`: with profiling, the late-block counter
+    (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling.
+    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md)."""
     require(type(profiling) is bool, 'Profiling must be a boolean')
+    require(profiling or not late, 'The late-block counter needs a profiling build')
     entries = [] if entries is None else entries
-    profile, machines, definitions = configuration(entries, layout, memory)
+    profile, machines, definitions = configuration(entries, layout, memory, late)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
     require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
@@ -2670,6 +2689,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         tracked.append('runtime.LICENSE')
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **({'benchmark_sweep': True} if sweep else {}),
+                                             **({'late_blocks': True} if late else {}),
                                              **({'benchmark_mix': True} if mix else {}),
                                              **({'layout': layout} if layout else {}),
                                              **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
@@ -2754,7 +2774,11 @@ def main(argv=None, command=None):
         # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
         memory = (package_memory(args.package) if command == 'verify' else
                   args.memory or (layout_memory(args.layout) if args.layout else STANDARD))
-        profile, machines, definitions = configuration(entries, layout, memory)
+        # A hardware-profiling build counts late blocks while a project plays (late_blocks.hpp); a package records it.
+        # `compile` (the module alone, as the builder links it) never has it.
+        late = (document(args.package / 'manifest.json').get('late_blocks', False) if command == 'verify' else
+                command == 'build' and args.profiling == 'on')
+        profile, machines, definitions = configuration(entries, layout, memory, late)
         if memory == EXPANDED:
             print('Experimental: ' + memory_label(profile))
         tools = resolve_toolchain(args.toolchain, args.compiler)
@@ -2782,7 +2806,7 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite, memory, mix)
+                                   args.profiling == 'on', sweep, args.overwrite, memory, late, mix)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'
