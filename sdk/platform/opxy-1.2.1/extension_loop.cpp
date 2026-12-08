@@ -73,8 +73,13 @@ const u32 kTransport = 0x86bd0064;
 struct Start { u32 tick; bool pending, counting, armed; };
 Start start;
 // loop_at_bar_end's request: when `track` next crosses a bar line, `loop` is
-// held and every track placed from `tick`, as play_from would start there.
-struct AtBarEnd { bool active; u32 track, tick; extensions::BarLoop loop; };
+// held and every track placed from `tick`, as play_from would start there. It
+// keeps what it was asked against (the project, the song, and each track's
+// pattern and length): if any of them changed by then, it is dropped instead.
+struct AtBarEnd {
+    bool active; u32 track, tick; extensions::BarLoop loop;
+    u32 project, song; u8 pattern[extensions::sequencer_tracks]; u16 steps[extensions::sequencer_tracks];
+};
 AtBarEnd at_bar_end;
 // The scene's length in song ticks: its longest track.
 u32 scene_ticks() {
@@ -271,8 +276,25 @@ bool opxy::platform::extension_loop_at_bar_end(const extensions::BarLoop& loop, 
     const bool playing = byte(kSequencer + 0x305d) || byte(kSequencer + 0x305e);
     if (!playing || !word(kProjectWord) || track >= extensions::sequencer_tracks || !steps(track) ||
         song_tick >= scene_ticks()) return false;
-    at_bar_end = {true, track, song_tick, loop};
+    const u32 project = word(kProjectWord);
+    at_bar_end = {true, track, song_tick, loop, project, song(project), {}, {}};
+    for (u32 t = 0; t < extensions::sequencer_tracks; ++t) {
+        at_bar_end.pattern[t] = static_cast<u8>(pattern_index(project, t));
+        at_bar_end.steps[t] = static_cast<u16>(steps(t));
+    }
     return true;
+}
+namespace {
+// The request still applies: same project and song, and every track still
+// plays the pattern, of the same length, it played when it was asked for.
+bool request_current(const opxy::platform::loop_stock::AtBarEnd& request) {
+    using namespace opxy::platform::loop_stock;
+    const u32 project = word(kProjectWord);
+    if (!project || project != request.project || song(project) != request.song) return false;
+    for (u32 t = 0; t < extensions::sequencer_tracks; ++t)
+        if (pattern_index(project, t) != request.pattern[t] || steps(t) != request.steps[t]) return false;
+    return true;
+}
 }
 void sdk_extensions_loop_advance(u32 object, u32 time, u32 events, u32 steps_on, u32 edit) {
     using namespace loop_stock;
@@ -283,11 +305,15 @@ void sdk_extensions_loop_advance(u32 object, u32 time, u32 events, u32 steps_on,
         const u32 now = field(object, kTime);
         if (time < now || time / bar_loop::bar_time != now / bar_loop::bar_time) {
             const AtBarEnd request = at_bar_end;
-            extension_loop(request.loop);
-            start.tick = request.tick;
-            place(kTransport, false);
-            follow(track);
-            return;
+            at_bar_end.active = false;
+            if (request_current(request)) {
+                extension_loop(request.loop);
+                start.tick = request.tick;
+                place(kTransport, false);
+                follow(track);
+                return;
+            }
+            // Asked against a pattern, song or project no longer playing: dropped.
         }
     }
     advance(object, time, events, steps_on, edit);

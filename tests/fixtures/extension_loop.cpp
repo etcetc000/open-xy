@@ -475,6 +475,36 @@ int main() {
     field_of(2, 0x198) = 20 * st;
     sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 1);
+    // A request keeps what it was asked against: a track's pattern (any
+    // track's), its length, or the song changed by the bar line drops it there,
+    // and the bar line is stock's.
+    CHECK(extension_loop(loop_of(2, extensions::no_bar)));
+    u8* const project = project_bytes + (project_word - kFakeProject);
+    u8& song_byte = project[7];
+    u8& track5_pattern = project[0x98 + project[6] * 33 + 5];
+    for (u32 change = 0; change < 3; ++change) {
+        CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
+        if (change == 0) ++track5_pattern;
+        if (change == 1) steps_of[5] += 16;
+        if (change == 2) ++song_byte;
+        field_of(2, 0x198) = 20 * st;
+        call_count = 0;
+        sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+        extension_sequencer(s);
+        CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
+        if (change == 0) --track5_pattern;
+        if (change == 1) steps_of[5] -= 16;
+        if (change == 2) --song_byte;
+        // Dropped, not waiting: the next bar line is stock's too.
+        sdk_extensions_loop_advance(object(2), 48 * st, 1, 1, 0);
+        extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
+    }
+    // Unchanged, it still applies.
+    CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
+    field_of(2, 0x198) = 20 * st;
+    sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+    extension_sequencer(s); CHECK(s.track[2].loop == 3);
+    CHECK(extension_loop(loop_of(2, extensions::no_bar)));
     // Refused stopped, for a track without steps, or past the scene's end.
     CHECK(!extension_loop_at_bar_end(loop_of(2, 3), 0, 0) && !extension_loop_at_bar_end(loop_of(2, 3), 64 * 480, 2));
     controller_byte(0x305e) = 0;

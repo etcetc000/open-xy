@@ -288,7 +288,10 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
     its looped bar wrapping), the loop is held and every track placed from the
     song tick, as `play_from` and `loop_bars` would do then, so a loop moves on
     the bar line. A later loop change, start or stop drops the request; it
-    counts as the callback's loop change and start.
+    counts as the callback's loop change and start. The request keeps the
+    project, the song and every track's pattern and length it was made
+    against: if any of them changed by the bar line, it is dropped there
+    instead of applying to what plays then.
 
 
 - **An event action** declares its callback with `event` in the registry;
