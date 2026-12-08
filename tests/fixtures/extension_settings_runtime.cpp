@@ -20,7 +20,8 @@ SettingRow rows[] = {{"loop keys", keys_values, 3, 2, "ext_tools_loop_keys"},
                      {"shift+play", info_values, 1, 0, nullptr}};
 ExtensionSettings page = {"tools", rows, 3};
 u32 claim_keys[] = {0}, action_claims[] = {0};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0};
+const __UINT64_TYPE__ claim_chords[] = {0};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
 ExtensionEntry collection[] = {{"plain", 0, 0, &plain, nullptr}, {"tools", 0, 0, &configured, &page}};
 const ExtensionEntry* list = collection;
 u32 list_count = 2;
@@ -41,6 +42,10 @@ u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
 void extension_notify(const char*) {}
+extensions::Motion extension_motion() { return {}; }
+extensions::InputMonitor extension_input_monitor() { return {}; }
+bool extension_monitor_input(bool) { return false; }
+const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {}; return b; }
 void extension_settings_load() {
     ++loads;
     extensions_setting(1, 0, saved_keys);

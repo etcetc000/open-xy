@@ -14,7 +14,7 @@ const customPreview = previewManifest.kind === 'cpp-browser-custom-preview';
 if (customPreview) {
   document.getElementById('preview-mode').textContent = 'Local authoring preview. This audition does not qualify a firmware build.';
 }
-import { createControls, editedShown, shownControls, VIEWS } from '../sdk/browser/controls.mjs';
+import { createControls, editedShown, pressedShown, shownControls, VIEWS } from '../sdk/browser/controls.mjs';
 const controls = createControls(previewManifest.definition);
 const { definition, parameters, positions, defaults, presets, displayValue, makePatch, readPatch, validateParameters, q31 } = controls;
 import { renderScreen as renderBase } from './screen.mjs';
@@ -24,8 +24,12 @@ import { createOutputMute } from './audio-output.mjs';
 import { PreviewDisplay, SvgDisplay, NoteActivity } from '../sdk/browser/display.mjs';
 import { selectArtwork } from '../sdk/browser/graphics.mjs';
 import { createGraphicsSelector } from './graphics.mjs';
+import { EncoderActivity } from '../sdk/browser/encoder_activity.mjs';
 const noteActivity = new NoteActivity();
-const renderScreen = (...args) => renderBase(...args, controls, shown, scene?.header, shiftHeld);
+// An extended display's encoder activity and whole-screen canvas.
+const encoderActivity = new EncoderActivity();
+const fullCanvas = previewManifest.definition.resources?.display?.fullCanvas === 1;
+const renderScreen = (...args) => renderBase(...args, controls, shown, scene?.header, shiftHeld, fullCanvas);
 const $ = id => document.getElementById(id);
 // A synth's Shift row (SDK 1.13): its present entries, each under page i >> 2, position i & 3.
 const shiftControls = controls.shift.map((p, i) => ({ p, i })).filter(({ p }) => !p.absent);
@@ -35,7 +39,8 @@ const controlId = id => {
   return `custom-control-${main >= 0 ? main : 8 + controls.shift.findIndex(p => p.id === id)}`;
 };
 // Whether the preview shows the Shift row, as holding Shift does on the device: from an
-// edit of one of its entries until a control of the page is edited.
+// edit of one of its entries until a control of the page is edited, or while the
+// Shift button is on.
 let shiftHeld = false;
 // Page copy comes from the machine: its definition and machine.json description.
 document.querySelector('.instrument-top h1').textContent = definition.name;
@@ -78,25 +83,32 @@ function playbackStatus() {
     : 'Play a key or phrase to start audio';
 }
 
-function addControl(param, position, label, edited) {
+function addControl(param, position, label, edited, slot = null) {
   const id = controlId(param.id);
   const item = document.createElement('div');
   item.className = 'control';
   item.dataset.controlPosition = position + 1;
   item.innerHTML = `<label for="${id}">${label}</label><svg id="knob-${id}" class="dial" viewBox="0 0 60 60" role="slider" tabindex="0" aria-label="${label} knob" aria-valuemin="0" aria-valuemax="1" aria-orientation="vertical"><title>Drag up or down to adjust. Hold Shift for fine control.</title><circle class="dial-ring" cx="30" cy="30" r="27"/><circle class="dial-cap" cx="30" cy="30" r="18"/><line id="dial-${id}" x1="30" y1="16" x2="30" y2="23"/></svg><output id="value-${id}" for="${id}"></output><input id="${id}" type="range" min="0" max="1" step="0.001" aria-label="${label}">`;
   $('controls').append(item);
+  // A physical gesture on the control: the display's encoder activity and last control touched.
+  const gesture = event => {
+    if (slot !== null) display?.controlInteraction(0, position, slot, parameterWords()[slot], event);
+    return encoderActivity.record(position, event);
+  };
+  for (const type of ['pointerdown', 'keydown']) $(id).addEventListener(type, event => { if (gesture(event)) draw(); });
   $(id).addEventListener('input', event => {
     values[param.id] = Number(event.target.value);
     edited();
+    gesture(event);
     update();
   });
-  bindKnob($(`knob-${id}`), $(id));
+  bindKnob($(`knob-${id}`), $(id), event => { if (gesture(event)) draw(); });
 }
 for (const [i, param] of parameters.entries()) {
   addControl(param, positions[i], param.label, () => {
     shiftHeld = false;
     shown = editedShown(shown, positions, i, previewManifest.definition.press === 'page');
-  });
+  }, i);
 }
 // The Shift row's entries: an edit shows the row on its page, as Shift and that page's encoder do.
 for (const { p, i } of shiftControls) {
@@ -107,13 +119,29 @@ for (const { p, i } of shiftControls) {
     shown = next;
   });
 }
-// A drum kit's model, chosen on the device with Shift and the first encoder.
+// Shift and an encoder press, for a synth with a Shift row: Shift holds the row in the
+// header, and a press switches pages with Shift held or not, as on the device, so
+// the row shown follows the page.
+if (shiftControls.length) {
+  const encoders = document.createElement('div');
+  encoders.className = 'segmented';
+  encoders.setAttribute('aria-label', 'Encoders');
+  encoders.innerHTML = '<button id="shift-hold" aria-pressed="false">Shift</button><button id="encoder-press">Press</button>';
+  document.querySelector('.screen-toolbar').insertBefore(encoders, document.querySelector('.zoom-label'));
+  $('shift-hold').addEventListener('click', () => { shiftHeld = !shiftHeld; update(); });
+  $('encoder-press').addEventListener('click', () => {
+    shown = pressedShown(shown, positions, 0, previewManifest.definition.press === 'page');
+    update();
+    status(`Page ${shown.some(s => s >= 4) ? 2 : 1}${shiftHeld ? ' · Shift row' : ''}`);
+  });
+}
+// A drum kit's model, chosen on the device with Shift.
 let model = 0;
 const models = previewManifest.definition?.resources?.modelCount ?? 0;
 if (models) {
   const item = document.createElement('div');
   item.className = 'control';
-  item.innerHTML = `<label for="drum-model">Shift + 1 / Model</label><output id="value-drum-model">1</output><input id="drum-model" type="range" min="0" max="${models - 1}" step="1" value="0" aria-label="Model">`;
+  item.innerHTML = `<label for="drum-model">Shift / Model</label><output id="value-drum-model">1</output><input id="drum-model" type="range" min="0" max="${models - 1}" step="1" value="0" aria-label="Model">`;
   $('controls').append(item);
   $('drum-model').addEventListener('input', event => { model = Number(event.target.value); update(); });
 }
@@ -123,19 +151,45 @@ for (const [name, preset] of Object.entries(presets)) {
   button.addEventListener('click', () => { values = { ...preset }; update(); status(`${name} loaded`); });
   $('presets').append(button);
 }
+// An audio display's snapshot and a levels display's levels come from the audio worklet
+// between quanta; frames wait for them, so their elapsed time accumulates meanwhile.
+let snapshotSerial = 0, pendingSnapshot = null, pendingDraw = false, pendingElapsed = 0;
+function takeAudio() {
+  if (!processor || !audioBackend || context?.state !== 'running') return Promise.resolve(null);
+  const id = ++snapshotSerial;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pendingSnapshot = null; reject(new Error('Audio snapshot timed out')); }, 1000);
+    pendingSnapshot = { id, resolve, timer };
+    send({ type: 'audioSnapshot', id, track: 0, reset: display?.audioResetRequested() ?? false,
+           resetTarget: display?.audioResetTarget() || 1 });
+  });
+}
 function draw(elapsed = 0) {
-  if (display) {
-    const words = parameterWords();
-    const input = shownControls(words.slice(0, 8), shown);
-    // A synth's Shift row: held while the preview shows it, on the page the encoders are on.
-    const row = shiftControls.length ? { held: shiftHeld ? 1 : 0, line: shown.some(s => s >= 4) ? 1 : 0, values: words.slice(8) } : null;
-    try {
-      scene.apply(display.tick(input, elapsed, visualNotes, 0, reducedMotion.matches, noteActivity, model, 0, [0, 0, 0, 0],
-                               null, { pan: 0, level: 0 }, 0, row));
+  pendingElapsed = Math.min(8192, pendingElapsed + elapsed);
+  if (pendingDraw) return;
+  const apply = taken => {
+    const dt = pendingElapsed;
+    pendingElapsed = 0;
+    if (display) {
+      const words = parameterWords();
+      const input = shownControls(words.slice(0, 8), shown);
+      // A synth's Shift row: held while the preview shows it, on the page the encoders are on.
+      const row = shiftControls.length ? { held: shiftHeld ? 1 : 0, line: shown.some(s => s >= 4) ? 1 : 0, values: words.slice(8) } : null;
+      try {
+        scene.apply(display.tick(input, dt, visualNotes, 0, reducedMotion.matches, noteActivity, model, 0, [0, 0, 0, 0],
+                                 null, { pan: 0, level: 0 }, 0, row, encoderActivity.snapshot(), null, 0,
+                                 taken?.snapshot ?? null, taken?.levels ?? null));
+        // A gesture's immediate redraw has no elapsed time; the next timed frame still sees it.
+        if (dt > 0) encoderActivity.clear();
+      }
+      catch (error) { display = scene = displayBackend = null; status(`Display stopped: ${error.message}`); }
     }
-    catch (error) { display = scene = displayBackend = null; status(`Display stopped: ${error.message}`); }
-  }
-  $('screen').innerHTML = renderScreen(values, view, samples, scene?.svg() || '');
+    $('screen').innerHTML = renderScreen(values, view, samples, scene?.svg() || '');
+  };
+  if (display?.audioWords || display?.outputLevels) {
+    pendingDraw = true;
+    takeAudio().then(apply).catch(error => status(error.message)).finally(() => { pendingDraw = false; });
+  } else apply(null);
 }
 async function loadPreview() {
   const manifest = previewManifest;
@@ -186,6 +240,7 @@ function update() {
     button.setAttribute('aria-pressed', String(parameters.every(p => presets[button.textContent][p.id] === values[p.id])));
   }
   for (const mode of VIEWS) $(mode).setAttribute('aria-pressed', String(mode === view));
+  if (shiftControls.length) $('shift-hold').setAttribute('aria-pressed', String(shiftHeld));
   send({ type: 'parameters', value: parameterWords() });
   if (models) { $('value-drum-model').textContent = String(model + 1); send({ type: 'model', value: model }); }
   draw();
@@ -209,10 +264,18 @@ async function enableAudio() {
           processor.onprocessorerror = () => {
             clearTimeout(timeout); reject(new Error('Audio processor failed.'));
             audioBackend = null; panic(); status('Audio processor stopped. Reload to retry.');
+            // A screen's pending snapshot reads nothing now, rather than waiting out its timeout.
+            if (pendingSnapshot) { clearTimeout(pendingSnapshot.timer); pendingSnapshot.resolve(null); pendingSnapshot = null; }
           };
           processor.port.onmessage = ({ data }) => {
             if (data.ready) {
               clearTimeout(timeout); audioBackend = { ...data, wasmSha256: digest }; resolve();
+            }
+            if (pendingSnapshot && data.audioSnapshot === pendingSnapshot.id) {
+              const pending = pendingSnapshot;
+              pendingSnapshot = null;
+              clearTimeout(pending.timer);
+              pending.resolve({ snapshot: data.snapshot, levels: data.levels });
             }
             if (data.error) status(data.error);
           };

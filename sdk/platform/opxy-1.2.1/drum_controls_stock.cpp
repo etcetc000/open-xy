@@ -233,7 +233,7 @@ u32 sdk_sample_slice_send(u32 track, u32 key, u32 packed, u32 manual, u32 fifth)
     payload[6] = static_cast<unsigned char>(manual);
     payload[7] = static_cast<unsigned char>(fifth);
     encode_source(payload + 8, slice_source);
-    return stock<u32(u32, u32, const void*, u32, u32, u32, u32)>(0x11a00ec0)(
+    return stock_whole<u32(u32, u32, const void*, u32, u32, u32, u32), 0x11a00ec0>()(
         0x841460b4u, 0x98u, payload, kSlicePayload, 0, 255, 255);
 }
 
@@ -309,8 +309,14 @@ u32 sdk_sample_ui_engine(u32 track) {
 // stock's held-pad actions; the latter must also recognize the engine so
 // releasing the pad clears the overlay. Stock copies the complete pad record
 // for both clipboard and slices, retaining the tagged settings word.
+// An owned drum kit answers as Drumline (4): stock then keeps its held-pad mode
+// (8c0b2068, the overlay flag at controller + 0x2c) for a kit's pads too, so with a
+// pad held M1..M4 scramble, copy, paste and reset it (table 0x8400e36c), each
+// through the SDK's kit versions where stock's would write Drumline's own
+// (drum_synthesis_stock.cpp sdk_drum_pad_scramble, sdk_drum_pad_reset).
 u32 sdk_sample_pad_key_engine(u32 track) {
     const u32 id = track_engine(track);
+    if (track < kTracks && sdk_drum_machine(id)) return 4;
     return track < kTracks ? sdk_sample_drum_alias(id) : id;
 }
 

@@ -4,15 +4,17 @@
 // reads what it saw. It is a test fixture, not a shipped extension.
 namespace opxy { namespace extensions { namespace probe {
 struct Seen {
-    u32 contexts, notes_on, notes_off, ticks, activity, controls, settings;
+    u32 contexts, notes_on, notes_off, ticks, activity, controls, motions, settings;
     u32 setting[2];  // each settings row's value, as last delivered
     Context context;
     LiveNote note;
     NoteOff off;
     Tick tick;
     Control control;
+    Motion motion;
+    InputMonitor monitor;
 };
-Seen seen;
+Seen seen = {};
 // What an accepted Record release does: 0 nothing, 1 replace, 2 insert, 3 replace track 3.
 u32 command, written;
 const Note take[2] = {{-12, 40, 60, 90}, {480, 60, 64, 100}};
@@ -23,6 +25,9 @@ void recordable_note_on(const Context&, const LiveNote& n) { ++seen.notes_on; se
 void selected_note_off(const Context&, const NoteOff& n) { ++seen.notes_off; seen.off = n; }
 void recording_tick(const Context&, const Tick& t) { ++seen.ticks; seen.tick = t; }
 void input_activity() { ++seen.activity; }
+void motion(const Motion& m, const InputMonitor& input, const MotionActions&) {
+    ++seen.motions; seen.motion = m; seen.monitor = input;
+}
 void setting(u32 row, u32 value) { ++seen.settings; if (row < 2) seen.setting[row] = value; }
 void queued_control(const Context& c, const Control& k, const Actions& actions) {
     ++seen.controls;
@@ -41,4 +46,5 @@ extern constexpr Hooks hooks = Hooks()
     .with_input_activity(input_activity)
     .with_queued_control(queued_control)
     .with_setting(setting);
+extern constexpr MotionHooks motion_hooks = {motion, nullptr};
 }}}

@@ -34,7 +34,8 @@ const extensions::Hooks more = extensions::Hooks().with_setting(more_setting);
 const SettingRow more_rows[] = {{"speed", loops_values, 2, 0, "ext_mores_speed"}};
 const ExtensionSettings more_page = {"more", more_rows, 1};
 const u32 claim_keys[] = {0}, action_claims[] = {0};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0};
+const __UINT64_TYPE__ claim_chords[] = {0};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
 const ExtensionEntry collection[] = {{"plain", 0, 0, &plain, nullptr}, {"tools", 0, 0, &configured, &page},
                                      {"mores", 0, 0, &more, &more_page}};
 
@@ -134,6 +135,10 @@ u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
 void extension_notify(const char*) {}
+extensions::Motion extension_motion() { return {}; }
+extensions::InputMonitor extension_input_monitor() { return {}; }
+bool extension_monitor_input(bool) { return false; }
+const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {}; return b; }
 Address host_stock_address(Address address) {
     switch (address) {
         case 0x8d4d2900: return reinterpret_cast<Address>(&allocate);
