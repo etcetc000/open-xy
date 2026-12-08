@@ -655,8 +655,9 @@ class Loader(unittest.TestCase):
         # The loader's state-machine test: a missing compiler is a failure, not a skip.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX (the on-chip loader state '
                                   'machine test cannot run, and must not be reported as passed)')
-        # Twice: as every build compiles it, and with l2_wide's second range (-DOPXY_L2_WIDE).
-        for defines in ((), ('-DOPXY_L2_WIDE=1',)):
+        # As every build compiles it, with l2_wide's second range (-DOPXY_L2_WIDE), and both again with the cache-aware
+        # placement a profiling build's mixed workload compiles in (-DOPXY_L2_PLACEMENT).
+        for defines in ((), ('-DOPXY_L2_WIDE=1',), ('-DOPXY_L2_PLACEMENT=1',), ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_PLACEMENT=1')):
             with self.subTest(defines=defines), tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
                 binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
                 command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
@@ -669,9 +670,12 @@ class Loader(unittest.TestCase):
                 self.assertTrue(result.stdout.startswith('ok'), result.stdout)
                 # With the second range every machine fits: loaded once, never evicted (the pressure cases run without);
                 # refused, the same pressure stays in the first range.
-                self.assertIn('wide refused ok:' if defines else 're-adoption ok:', result.stdout)
-                if defines:
+                wide = '-DOPXY_L2_WIDE=1' in defines
+                self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if wide:
                     self.assertIn('wide ok:', result.stdout)
+                if '-DOPXY_L2_PLACEMENT=1' in defines:
+                    self.assertIn('placement ok:', result.stdout)
 
     def test_the_refused_case_catches_placement_that_ignores_the_refusal(self):
         # The fixture's refused case fails against a loader whose placement takes the second range whatever

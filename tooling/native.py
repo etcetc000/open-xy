@@ -426,6 +426,10 @@ HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 # The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
+# The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
+# (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
+# build compiles the loader without them.
+L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
 
 
 # Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
@@ -1358,11 +1362,15 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
-                       sweep=False):
+                       sweep=False, mix=False):
     """Compile every machine and link those that fit (linked_machines), labelled with the
-    release version; return the module bytes, report and patched profile."""
-    require(type(profiling) is bool and type(sweep) is bool, 'Profiling and sweep must be booleans')
+    release version; return the module bytes, report and patched profile. With `mix` the
+    diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
+    it the runner is compiled as before."""
+    require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
+            'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
+    require(profiling or not mix, 'The mixed workload needs a profiling build')
     directory = Path(directory)
     for m in machines:
         if m.display != 'stock':
@@ -1397,7 +1405,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
     sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
-                               active_services(profile, service_users(machines)), version, chosen_sources)
+                               active_services(profile, service_users(machines)), version, chosen_sources, mix=mix)
     sdk_asm = sdk_assembler_flags(defines)
 
     # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
@@ -1419,7 +1427,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
                                      shared_headers(machines),
-                                     services, version, chosen_sources, input_features=False)
+                                     services, version, chosen_sources, input_features=False, mix=mix)
 
     def build_plain_aux(step, obj):
         obj.parent.mkdir(parents=True, exist_ok=True)
@@ -1507,8 +1515,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(provenance(machines) == before, 'Sources changed during compilation')
     report = dict(schema=1, target=TARGET, status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
-                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep),
-                  **({'benchmark_sweep': True} if sweep else {}),
+                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
+                  **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
@@ -1745,12 +1753,13 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
 
-def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None):
+def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
+                    mix=False):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
     (SHARED_HEADERS), `services` those it links and `chosen_sources` a unit capability's sources
-    (unit_sources)."""
+    (unit_sources); with `mix`, the diagnostic runner has the mixed workload (benchmark.mix_unit)."""
     chosen_sources = chosen_sources or {}
     # A build offering hot_code (its SDK units take HOT_CODE_DEFINE, sdk_unit_defines) compiles the audio snapshot
     # transport's units one section per function, whatever its machines list, so the audio code placement takes only
@@ -1774,6 +1783,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
+        if step == 'benchmark' and mix:
+            return cxx(benchmark.mix_unit(folder, l2_loader.SERVICE in services))
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -1812,8 +1823,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
-        if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
-            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
+        if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
+            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
+                *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
+                *((L2_PLACEMENT_DEFINE,) if mix else ()))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'
@@ -2570,12 +2583,15 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     require(type(profiling) is bool, 'Manifest profiling must be a boolean')
     sweep = manifest.get('benchmark_sweep', False)
     require(sweep is True or 'benchmark_sweep' not in manifest, 'Manifest benchmark_sweep must be true when present')
+    mix = manifest.get('benchmark_mix', False)
+    require(mix is True or 'benchmark_mix' not in manifest, 'Manifest benchmark_mix must be true when present')
     memory = package_memory(package)
     profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory)
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
-                                                           definitions, package_version(package), profiling, sweep)
+                                                           definitions, package_version(package), profiling, sweep,
+                                                           mix)
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
@@ -2614,14 +2630,15 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False, memory=STANDARD):
+          overwrite=False, memory=STANDARD, mix=False):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard, or the builder's experimental larger memory, which the manifest and
     layout.json then record as the builder records it. Only a
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
-    never check the sweep override."""
+    never check the sweep override. Likewise only such a package ends its diagnostic with
+    the mixed workload (`mix`, docs/profiling.md)."""
     require(type(profiling) is bool, 'Profiling must be a boolean')
     entries = [] if entries is None else entries
     profile, machines, definitions = configuration(entries, layout, memory)
@@ -2635,7 +2652,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     analysis.mkdir()
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
-                                                       definitions, version, profiling, sweep)
+                                                       definitions, version, profiling, sweep, mix)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
@@ -2653,6 +2670,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         tracked.append('runtime.LICENSE')
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **({'benchmark_sweep': True} if sweep else {}),
+                                             **({'benchmark_mix': True} if mix else {}),
                                              **({'layout': layout} if layout else {}),
                                              **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
                                                 if memory == EXPANDED else {}),
@@ -2705,6 +2723,9 @@ def main(argv=None, command=None):
         parser.add_argument('--sweep', choices=('on', 'off'),
                             help='time each synth control through its positions on the device '
                                  '(docs/profiling.md; default: on with profiling)')
+        parser.add_argument('--mix', choices=('on', 'off'),
+                            help='end the diagnostic with several synths rendering together, and each alone '
+                                 '(docs/profiling.md; default: on with profiling)')
         add_collection_arguments(parser)
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
@@ -2719,6 +2740,8 @@ def main(argv=None, command=None):
         if command != 'verify':
             sweep = (args.sweep or args.profiling) == 'on'
             require(args.profiling == 'on' or not sweep, 'A control sweep needs --profiling on')
+            mix = (args.mix or args.profiling) == 'on'
+            require(args.profiling == 'on' or not mix, 'The mixed workload needs --profiling on')
         if command == 'verify':
             require_release_host()  # only its tools reproduce published package bytes
         if command != 'compile':
@@ -2742,7 +2765,7 @@ def main(argv=None, command=None):
             output = fresh_output(args.out, args.overwrite, [*tools, *(m.root for m in machines)])
             _module, report, _patches = compile_collection(output, *tools, profile, machines, definitions,
                                                            startup_label.release_version(), args.profiling == 'on',
-                                                           sweep)
+                                                           sweep, mix)
             print(json.dumps(report['sizes'], indent=2))
             print('Memory ' + memory_summary(report['memory'], report['sizes']['allocated_span_bytes'],
                                             report['module_bytes']))
@@ -2759,7 +2782,7 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite, memory)
+                                   args.profiling == 'on', sweep, args.overwrite, memory, mix)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

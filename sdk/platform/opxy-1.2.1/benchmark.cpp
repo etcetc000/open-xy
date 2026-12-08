@@ -1,5 +1,6 @@
 // Explicit diagnostic command only; no callbacks added to the audio path. The runs
-// come from the selected machines' records (machine_record.hpp), in their order.
+// come from the selected machines' records (machine_record.hpp), in their order; a
+// profiling build's mixed workload (benchmark_mix.hpp) comes last.
 #include "stock.hpp"
 #include "benchmark.hpp"
 #include "machine_record.hpp"
@@ -72,6 +73,9 @@ static void callback_report(const Run& machine) {
     }
     stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
 }
+#ifdef OPXY_BENCHMARK_MIX
+#include "benchmark_mix.hpp"
+#endif
 
 void sdk_benchmark_run() {
     u32 total = 9;
@@ -83,6 +87,9 @@ void sdk_benchmark_run() {
             if (i == 0 && m.defaults) total += m.setting_count + 1;  // and the heaviest positions together
         }
     }
+#ifdef OPXY_BENCHMARK_MIX
+    total += mix::report_count();  // the mixed workload's, after every machine's
+#endif
     for (u32 i = 0; i < 9; ++i) run(at<const Test>(0x8409f3b4) + i, i, total);
     u32 index = 9;
     for (u32 r = 0; r < sdk_machine_record_count; ++r) {
@@ -126,4 +133,7 @@ void sdk_benchmark_run() {
             sdk_benchmark_engine = nullptr;
         }
     }
+#ifdef OPXY_BENCHMARK_MIX
+    mix::run_all();
+#endif
 }
