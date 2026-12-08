@@ -137,6 +137,18 @@ def hot_code_on(machines, profile):
     return hot_code_offered(machines, profile)
 
 
+# The SDK's own CPU extension (extensions/cpu): it always builds hot code with the SDK's shipped plan (configuration).
+CPU_EXTENSION = 'cpu'
+
+
+def shipped_hot_code_plan(profile):
+    """The SDK's own hot-code plan for this firmware (profiles/<firmware>-hot-code.json, as tooling/catalog.py
+    HOT_CODE_PLAN names it for 1.2.1), or None when the SDK ships none for it: the cpu extension, and a collection
+    that selects hot_code and names no plan, build with it (configuration)."""
+    path = ROOT / 'profiles' / (profile['id'] + '-hot-code.json')
+    return path if path.is_file() else None
+
+
 def hot_code_offered(machines, profile):
     """Whether a collection offers hot_code: an extension selects the capability and the collection names its
     plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM, -ffunction-sections for
@@ -277,13 +289,27 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')
-    # hot_code runs with the collection's plan. A plan offers hot_code only with an extension that selects it
-    # (hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
-    # without the cpu extension as before. Selected without a plan, the step cannot run: said, never silent.
-    selected = hot_code.SERVICE in active_services(profile, service_users(machines))
-    if selected and hot_code.SERVICE not in machines.inputs:
-        print('WARNING: hot_code is selected but the collection names no hot-code plan ({"hot_code": "<plan>"}), '
-              'so this build runs without hot code (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+    # hot_code never builds without its step: selected, it runs with a plan or the build stops (the step itself stops
+    # on a plan that does not match the stock firmware). The SDK's cpu extension always runs with the SDK's shipped
+    # plan for the firmware (shipped_hot_code_plan): a plan the collection names is ignored, said on stderr when it
+    # differs (a fetched catalog names the shipped one). Another extension selecting hot_code runs with the
+    # collection's plan, else the shipped one. A plan offers hot_code only with an extension that selects it
+    # (hot_code_offered); without one it is unused, so a fetched catalog builds without the cpu extension as before.
+    if hot_code.SERVICE in active_services(profile, service_users(machines)):
+        shipped, named = shipped_hot_code_plan(profile), machines.inputs.get(hot_code.SERVICE)
+        cpu = any(e.id == CPU_EXTENSION for e in machines.extensions if hot_code.SERVICE in e.capabilities)
+        require(shipped is not None or (named is not None and not cpu),
+                f'hot_code is selected but the SDK ships no hot-code plan for {profile["id"]} '
+                f'(profiles/{profile["id"]}-hot-code.json){"" if cpu else " and the collection names none"}: '
+                'the build stops rather than run without hot code (docs/cpu-capabilities.md#hot_code)')
+        if cpu or named is None:
+            if named is not None and document(Path(named)) != document(shipped):  # same plan, any spelling
+                print(f'WARNING: the cpu extension always builds hot code with the SDK plan: ignoring the '
+                      f'collection plan {named} (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            elif named is None:
+                print(f'INFO: hot_code runs with the SDK plan, {shipped.relative_to(ROOT).as_posix()} '
+                      '(docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            machines.inputs[hot_code.SERVICE] = str(shipped)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
