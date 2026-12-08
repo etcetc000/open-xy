@@ -58,7 +58,7 @@ of its own beside it.
 | --- | --- | --- |
 | Observe | Read-only; every subscriber, in collection order | Every event |
 | Transform | One ordered chain that may change or drop the event | None yet |
-| Claim | One owner per build; a second claimant fails the build | `record_double_tap`; the `monitor_input` action also has one owner |
+| Claim | One owner per build; a second claimant fails the build | `record_double_tap`, `metronome_checkpoint`; `song_page_shift_m1`, `song_page_shift_m4`, `record_stop` and `bar_menu`, which may keep a press from stock; `shift_play`; the `monitor_input` action also has one owner |
 
 ### Thread and host
 
@@ -72,7 +72,7 @@ filters to that track for it.
 | Kind | What | Here |
 | --- | --- | --- |
 | Events | Something happened | The `Hooks` callbacks |
-| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input`, `Actions::loop_bars`, `Actions::play_from`, `Actions::loop_at_bar_end` |
+| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::notify_for`, `Actions::withhold`, `Actions::monitor_input`, `Actions::loop_bars`, `Actions::play_from`, `Actions::loop_at_bar_end` |
 | Surfaces | Add to the screen | None for extensions yet: menu rows, pages, overlays |
 | Saved state | Data kept with a project | None for extensions yet |
 
@@ -90,12 +90,12 @@ only for the callback. The SDK does not sandbox native code.
 
 | Event | Delivers | Sites |
 | --- | --- | --- |
-| `context` | Project, pattern, selected track, length, scale, quantization and play state, and whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow); `sequencer`: each of the 16 tracks' bars, playing bar, shown bar, looped bar, bar length in song ticks, and how far the playhead is into its bar; before every other event | Controller update, Stop |
+| `context` | Project, pattern, selected track, length, scale, quantization and play state, whether its pattern is `editable` and its live notes `recordable` (not while the recorder is in a step or sample workflow), the stock `page` selected (`pages::song` is the song page), and `sequencer` (with the bar_loop service, for an extension declaring `loop_bars` or `play_from`): each of the 16 tracks' bars, playing bar, shown bar, looped bar, bar length in song ticks, and how far the playhead is into its bar; before every other event | Controller update, Stop |
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
 | `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures | Live onset |
-| `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
+| `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input (for Record, stock registered the press or release), or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`; `before_stock`: false here (see [withholding claims](#claims-and-actions)). Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
 | `sequencer_change` | A track's bar count or step scale changed while bars loop or are armed, after `context`. With `Actions`: an extension declaring `loop_bars` may move those loops here (for example to keep tracks lined up), but not start one | Controller update |
@@ -155,24 +155,83 @@ has no note-edit or popup actions.
 SDK's claims and actions. Each extension's `extension.json` lists those it uses.
 
 - **A claim** is an exclusive control on one key: a `label` the site shows and
-  the `key` it governs. One owner per build; two extensions with the same claim
+  the `key` it governs, and optionally when: `pages` (the stock pages it applies
+  on, as `Context::page` reports them, at most four), `shift`, `record` and
+  `bar` (each `"held"` or `"released"`; `record` not on Record's own key,
+  `bar` not on BAR's; BAR held is the bar menu open). One owner per build; two extensions with the same claim
   cannot be built together, and the site will not offer both. The owner
   recognizes its gesture itself; the shared
   [`DoubleTap`](../sdk/include/opxy/double_tap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
-  `record_double_tap` is capture's.
-  A claim may declare `chords`, the queued keys used with its `key` as a
-  modifier. The SDK defers that modifier's press on normal performance screens.
-  A matching chord bypasses stock and reports its modifier in `Control`;
-  repeats are suppressed and releases stay balanced in either order. An unused
-  modifier tap replays on release; another combination replays the modifier
-  before its next key. Shift, extra held controls and modal screens keep stock
-  dispatch. With no owner selected, there is no deferral. The
-  `metronome_checkpoint` claim owns Metronome + plus/minus/Record.
+  A claim fires, granting its actions, when its key arrives with its
+  conditions met, as the key arrived (the page, Shift, Record and BAR before
+  stock acted on it). `Control::shift` reports Shift held then.
+  - `record_double_tap` (key 50) is capture's.
+  - A claim may declare `chords`, the queued keys used with its `key` as a
+    modifier. The SDK defers that modifier's press on normal performance screens.
+    A matching chord bypasses stock and reports its modifier in `Control`;
+    repeats are suppressed and releases stay balanced in either order. An unused
+    modifier tap replays on release; another combination replays the modifier
+    before its next key. Shift, extra held controls and modal screens keep stock
+    dispatch. With no owner selected, there is no deferral. A chord claim takes
+    no conditions and does not withhold. The `metronome_checkpoint` claim owns
+    Metronome + plus/minus/Record.
+  - `song_page_shift_m1` (key 6, pages `[48]`, Shift held, withholds): Shift + M1
+    on the song page, stock's **clear all** (it removes every entry of the
+    selected song and puts the cursor at the end). `song_page_shift_m4` (key 9,
+    the same conditions, withholds): Shift + M4, stock's **delete** (the entry
+    before the cursor). Stock acts on them only while song playback is on and
+    no white key is held (a held white key makes M2 copy and M3 paste and
+    leaves M1 and M4 doing nothing); the claim fires on the key either way, so
+    the owner sees the press and decides itself whether stock would have
+    acted. Plain M1-M4 and Shift + M2/M3 (cursor back and on) stay stock's.
+    They let an extension guard those edits, for example asking for a second
+    press before clear all.
+  - `record_stop` (key 52, Record held, Shift released, withholds; every page):
+    Stop pressed while Record is held, stock's **hold to clear**. Stock clears
+    nothing on the press and does not stop the transport: it clears the
+    selected track's current pattern once Record and Stop have both been held
+    about 800 ms (measured from the later press), playing or stopped, and the
+    clear cannot be undone with Shift + Record. A quick Rec + Stop tap
+    clears nothing. An owner that withholds the first press and lets a second
+    one through turns the gesture into "press Stop twice with Record held,
+    and hold the second": stock's 800 ms hold still applies to the second
+    press. Shift + Stop is another stock gesture and does not fire the claim.
+  - `bar_menu` (key 51, BAR held, withholds; every page): Play in the bar
+    menu, with or without Shift. Stock's Play there starts or restarts
+    playback; an owner that withholds it uses the gesture for itself. With
+    the menu locked open (Shift + BAR) and an owner selected, a BAR press
+    there counts as held without closing the menu, so BAR + Play works there
+    too: BAR alone shows the next bar, as a BAR tap does on the unlocked
+    menu, and Shift + BAR closes the menu as ever.
+  - `shift_play` (key 51, Shift held, BAR released; every page): Shift +
+    Play, which stock ignores.
+  - **A withholding claim** (`"withholds": true`; not on an encoder or Shift)
+    lets its owner keep the press from stock. The runtime calls the owner's
+    `queued_control` **before** stock with the press (`before_stock` true;
+    `accepted` true; the claim's actions, such as `notify`, granted as in any
+    claim's call), and the owner calls `Actions::withhold()` to say stock must
+    not have it. Without that call, stock gets the press as always. A withheld
+    press and its release never reach stock (nor its held-key list): the
+    release is withheld whatever Shift and the page are by then. The press
+    stays owned until that release, so another press of the key before it (a
+    key repeat) is withheld too, without asking the owner: a repeat can never
+    count as the second press. A release ends ownership even with input
+    disabled (stock then has it as ever). Every extension
+    then gets the usual `queued_control` after stock (the owner too), with
+    `before_stock` false and, for a withheld event, `accepted` false. The owner
+    decides what counts as a second press; the shared
+    [`Confirm`](../sdk/include/opxy/confirm.hpp) helper does the usual one:
+    `press(control.key, control.time)` is false for a first press (withhold it
+    and say what a second would do) and true for the same key again within its
+    window (2 s unless given another), and another key's first press replaces a
+    waiting one. Only presses with input enabled are asked, and `withhold` is
+    ignored outside that one call.
 - **An action** is permission to change stock state. The runtime grants an
-  extension's actions inside its `queued_control` callback for a key it claims,
-  once stock accepted the event; an action's `requires` limits that to one
-  claim, and without it any claim its holder owns grants it.
+  extension's actions inside its `queued_control` callback for a claim it
+  holds, once stock accepted the event (and in a withholding claim's call
+  before stock); an action's `requires` limits that to one claim, and without
+  it any claim its holder owns grants it.
   - `edit_notes` (requires `record_double_tap`) unlocks `Actions::insert_notes`
     (add beside the existing notes) and `Actions::replace_notes` (clear the
     track's notes, then add), on any instrument track whose pattern is
@@ -181,7 +240,12 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
     and capacity behavior, returns the inserted prefix length and publishes
     once. Replacing is refused, changing nothing, while stock is still
     recording a held note there.
-  - `notify` unlocks `Actions::notify`: one short popup per callback.
+  - `notify` unlocks `Actions::notify` and `Actions::notify_for(text, milliseconds)`:
+    one short popup per callback between them. `notify` stays up half a second;
+    `notify_for` takes 250 to 5000 milliseconds (clamped), for a message the
+    user needs to read, such as a prompt that stays up for a confirm window.
+    The time is stock's own display time, accurate to a few percent; a later
+    stock message replaces it.
   - `checkpoint` allows one extension to call `Actions::checkpoint` from an
     accepted queued control event that it claims. The claim defines the shortcut:
     `CheckpointCommand::store`, `restore` or `undo`. It stores one temporary
@@ -267,7 +331,8 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   Calls outside their callback scope, with a stale context, or a second write,
   popup, loop change or start in one callback are refused.
 
-Observers cannot transform notes or suppress stock input.
+Observers cannot transform notes or suppress stock input; only a withholding
+claim's owner keeps a press from stock, and only that claim's key.
 
 ### Scene checkpoints
 
@@ -535,7 +600,8 @@ Extensions name their callbacks, so adding one changes none of them. Renaming
 or widening one updates every extension in the same pull request.
 
 **Add a claim** with one registry entry in [`profiles/extensions.json`](../profiles/extensions.json): its
-`label`, `key` and optional `chords` (queued keys only). Nothing else changes; the runtime reads claims from the
+`label`, `key`, and where it needs them `chords` (queued keys only) or its conditions (`pages`, `shift`,
+`record`) and `withholds`. Nothing else changes; the runtime reads claims from the
 generated registry. Never add a per-claim field to the collection or a
 per-claim branch to the runtime.
 

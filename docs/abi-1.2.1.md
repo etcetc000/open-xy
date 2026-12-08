@@ -506,6 +506,77 @@ null to clear that pattern's kept controls without discarding another pattern's.
 Browser service fallbacks
 omit checkpoint storage and optional support when their owners are unselected.
 
+**Claim conditions.** `Context::page` and a claim's `pages` read the word
+`0x84039230`, which each controller update sets from the top of stock's
+controller stack (`8c093f50` reads the top controller's page method, `+0x2c`).
+The song page is controller 0x29, page 48. A claim's `shift` reads stock's
+Shift query `8d51f184` (nonzero while Shift is held), as `Control::unmodified`
+does. A claim's `record` reads the byte `C+0x3060` (`C` = `0x860c6adc`, the
+sequencer controller; `0x860c9b3c`, Record held):
+Record's press handler sets it (`8c092964` → `8d597a50(C, 1)`) and its release
+clears it (`8c092f22`); it is a hold, not the armed byte `+0x305f`, and it is
+the byte stock's own Stop press tests. The key hook reads all three before
+stock's key dispatch, so a claim's conditions are those the key arrived under:
+the dispatch itself may change the page or Record's byte. The key queue hands
+events over one at a time, so a Record press queued before Stop has already
+been handled when Stop arrives (inferred from the pump, `8c0b60ec`).
+
+**Withheld keys.** A withholding claim needs no new site. At the key hook
+(`0x8c0b6184`) an event goes first to the players' Shift buttons where a build
+links them ([Players: Shift buttons](#players-shift-buttons)), then to the
+extensions' router; the router's path to stock skips stock's key dispatch
+(`8c0b5d58`) for a withheld press and its release, and still reports both to
+`queued_control`. M keys are always
+queued (only keyboard keys can dispatch at once), so that dispatch is the single
+way stock reaches the song page's Shift + M1-M4: the Shift press dispatcher
+`8c0b5b80` asks the top controller's Shift press method (`+0x10`, the song
+page's `8c0afe3c`), which hands keys 6-9 to `8c0afcd4`. It returns 1 for them on
+every path, so the global Shift table never sees them. Its jump table runs clear
+all for M1 (`8c0afdb6`: `8d5859f8` deletes each entry, then the cursor goes to
+the end) and delete for M4 (`8c0afe00`: the entry before the cursor), only while
+song playback is on and no white key is held. The same dispatch keeps stock's
+held-key list (`0x86bda0d4`): `8d5b8100` adds the key after its press handler,
+`8d5b8030` removes it first on release. Skipping both events together leaves the
+list consistent; a key absent from it reads as not held. The M key release does
+nothing on the song page (its release method `8c0af79c` returns 0; the global
+release for keys 6-9 is read up to a table whose entries for them were not
+extracted, inferred to return at once), and nothing set by the press needs it.
+Checked on hardware in development builds: Shift + M1 and Shift + M4 withheld on
+the song page leave the song as it was.
+
+**Rec + Stop.** Stop (key 52) with Record held reaches the global press table
+only (`0x8400b824[52]` = `8c092a50`; the song page's press method takes keys 6-9
+alone; other pages' press methods were not swept for key 52). With `C+0x3060`
+set, `8c092a50` only sets the byte `G+0x12` (`G` = `0x0801ebec`, the global
+controller) and returns: nothing is cleared and the transport is not stopped.
+The global periodic `8c0911c8` is the only reader of `G+0x12`: with keys 50 and
+52 both in the held-key list and the shorter of their held times at least 800
+(`8c0915c4`; milliseconds inferred), it clears the selected track's current
+pattern (`8d5940a4` → `8d593db0` over the selected track, then `8d593484`, which
+zeroes that track's pattern areas; which bytes are notes and which locks was not
+traced), then clears `G+0x12`. Both calls set `C+0x4610` to -1, the state in
+which stock's undo (`8d5929f0`, Shift + Record) returns at once, so the clear is
+beyond undo (checked on hardware). Stop's release (`8c092f12`) only clears `G+0x12`.
+Withholding the Stop press and its release leaves 52 out of the held-key list
+and `G+0x12` clear, so nothing is armed; Record's byte and the armed byte are
+untouched, and the next Rec + Stop press stock gets starts its own 800 ms
+(read). Shift + Stop is the Shift table's `8c0925f8`, another gesture. The same
+code runs playing or stopped; what the clear does to notes already sounding was
+not traced. Checked on hardware: a withheld first press clears nothing, a second
+press held clears the pattern, playing carries on, and Shift + Record does not
+restore it.
+
+**Popup time.** `Actions::notify` and `notify_for` call stock's message popup
+`8d549168(text, 1, 0, seconds)`. The fourth argument is the display time in
+seconds as binary32 bits: stock scales it by 1024.0 (ROM calls inferred to be a
+float multiply and conversion) into an integer countdown at `0x84eb5ba0`, which
+the popup's per-frame update (slot 3 of its method table `0x840579e8`,
+`8d5494e4`) lowers by the elapsed time; the message stays up while it is
+positive. A 2 s `notify_for` was checked on hardware in a development build. Every stock caller passes 2.0 (`0x40000000`);
+`notify` passes 0.5, and `notify_for` builds the bits with integer arithmetic
+from milliseconds. A later message, stock's or an extension's, replaces the text
+and the countdown.
+
 History uses the same position getter, pickup convention and scaled Q8 duration
 deltas as stock recording. Pattern quantization remains stock playback behavior.
 Completed notes do not expire with elapsed time. New onsets replace same-pitch
@@ -620,14 +691,14 @@ is picked up on the start's bar.
 Stock's key dispatch (`0x8c0b5d58`) sends a press to the screen's controller
 and the global handler (`0x8c0b5b10`; with Shift `0x8c0b5b80`), then records
 the key as held (`0x8d5b8100`).
-[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp)
-dispatches a press that a claim's holder takes on the current screen (the bar
-menu's Play with BAR held, with or without Shift) only to the held-key record,
-so stock's Play never runs there; releases keep stock's dispatch. Shift + BAR
+A claim's `bar` reads that held-key list for BAR (`0x8d5b7d7c(25)`, nonzero
+while held), before the dispatch, as `shift` and `record` are read. Shift + BAR
 locks the bar menu open (byte `0x0801ebec + 0x1d`, the global controller's;
 `0x8c09257a`); a BAR press with the lock set closes it (`0x8c09291c`), and a
 BAR release with the lock set leaves it open (`0x8c093030`). While a claim
-needs BAR held there, the adapter only records a BAR press as held, and acts
+with `"bar": "held"` has an owner, the adapter
+([`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp))
+only records a BAR press there as held, and acts
 at BAR's release unless another key was pressed meanwhile. With Shift held at
 the press, it dispatches the press without Shift (`0x8c0b5b10`), which unlocks
 and closes the menu. Without, it shows the selected track's next bar, as a BAR
@@ -3003,7 +3074,8 @@ same path. A taken press whose release never reaches this site (one dispatched
 through the other caller below, or a flushed queue) leaves its route taken: the
 next event of that button, pressed or not, is then neither counted nor given to
 stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
-router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
+router, which forwards to `8c0b5d58` itself, except a press a withholding claim
+keeps and its release: [Withheld keys](#extension-events)) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
 `kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
 recognises by address.

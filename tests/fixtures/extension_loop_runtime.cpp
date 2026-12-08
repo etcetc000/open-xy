@@ -1,6 +1,6 @@
 // loop_bars in the runtime: granted by its claim, one change per callback,
 // validated against the playing patterns, and ended without a claim by its holder;
-// a claim's keys taken on its screen only;
+// a BAR-held claim fires only with BAR held, and its owner may withhold the key;
 // sequencer_change may move loops that hold, never start one.
 #include <extension_runtime.cpp>
 #define CHECK(value) do { if (!(value)) return __LINE__; } while (false)
@@ -31,12 +31,10 @@ void looper(const extensions::Context& context, const extensions::Control& contr
         if (control.key == 8) waits += 1000 * actions.loop_at_bar_end(context, loop, 7680);
         return;
     }
-    if (mode == 8) {  // notify_for: notify's grant, one popup per callback, 100-10000 ms
-        actions.notify_for("short", 99);
-        actions.notify_for("long", 10001);
-        actions.notify_for("hint", 2000);
-        actions.notify_for("again", 2000);
-        actions.notify("again");
+    if (control.before_stock) {  // asked before stock: withhold, and loop there and then
+        extensions::BarLoop loop = none(); loop.bar[2] = 0;
+        actions.withhold();
+        results += actions.loop_bars(context, loop);
         return;
     }
     if (mode == 6) {  // Shift+Play: one start per callback
@@ -74,16 +72,16 @@ const extensions::Hooks first =
     extensions::Hooks().with_queued_control(looper).with_sequencer_change(mover);
 const extensions::Hooks second = extensions::Hooks()
     .with_queued_control(observer).with_sequencer_change(observer_change);
-// Claims: Record (50), keys 6-9 in the bar menu and Play (51) there with BAR
-// (25) held, and Play with no screen; edit_notes needs the first, the others
-// any claim.
-const u32 none_held = extensions::keys::none;
-const ClaimKey claim_keys[] = {{0, 50, 0, none_held}, {1, 6, 0x23, none_held}, {1, 7, 0x23, none_held},
-                               {1, 8, 0x23, none_held}, {1, 9, 0x23, none_held}, {1, 51, 0x23, 25},
-                               {2, 51, 0, none_held}};
-u32 action_claims[] = {1u, 0, 0, 0};
-const ExtensionRegistry tables = {claim_keys, 7, 3, action_claims, 4};
-u32 key_down = extensions::keys::none;
+// Claims: Record (50); M3 (8); Play (51) with BAR held, withholding.
+// edit_notes needs the first, the others any claim.
+u32 claim_keys[] = {50, 8, 51};
+const __UINT64_TYPE__ claim_chords[] = {0, 0, 0};
+const ClaimCondition claim_conditions[] = {
+    {{0}, 0, ClaimHold::any, ClaimHold::any, false, ClaimHold::any},
+    {{0}, 0, ClaimHold::any, ClaimHold::any, false, ClaimHold::any},
+    {{0}, 0, ClaimHold::any, ClaimHold::any, true, ClaimHold::held}};
+u32 action_claims[] = {1u, 0, 0, 0, 0, 0};
+const ExtensionRegistry tables = {claim_keys, 3, action_claims, 6, claim_chords, claim_conditions};
 ExtensionEntry collection[] = {{"looper", 6u, action_loop_bars | action_notify | action_play_from, &first},
                                {"observer", 0, 0, &second}};
 }
@@ -97,9 +95,7 @@ u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 180; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
 u32 popups;
-void extension_notify(const char*) { ++popups; }
-u32 popup_ms;
-void extension_notify_for(const char*, u32 ms) { ++popups; popup_ms = ms; }
+void extension_notify(const char*, u32) { ++popups; }
 u32 waiting, waited_tick, waited_track;
 bool extension_loop_at_bar_end(const extensions::BarLoop& loop, u32 tick, u32 track) {
     ++waiting; waited_tick = tick; waited_track = track; taken = loop; return true;
@@ -108,11 +104,20 @@ void extension_sequencer(extensions::Sequencer& s) { s = sequencer; }
 bool extension_loop(const extensions::BarLoop& loop) { ++loops; taken = loop; return true; }
 u32 starts, started_at;
 bool extension_play_from(u32 tick) { ++starts; started_at = tick; return true; }
-bool extension_key_held(u32 key) { return key == key_down; }
+const CheckpointBackend& extension_checkpoint_backend() { static const CheckpointBackend b = {}; return b; }
+u32 extension_page() { return 0; }
+extensions::Motion extension_motion() { return {0, 0, 0, 0, false}; }
+extensions::InputMonitor extension_input_monitor() { return {false, false, false}; }
+bool extension_monitor_input(bool) { return false; }
+const LoopBackend& extension_loop_backend() {
+    static const LoopBackend b = {extension_sequencer, extension_loop, extension_play_from, extension_loop_at_bar_end};
+    return b;
+}
 }}
+const ClaimState bar_down = {0, false, false, true}, bar_up = {0, false, false, false};
 void control(u32 key, bool accepted) {
-    const extensions::Control event = {key, true, accepted, false, 100, extensions::keys::bar, false, extensions::screens::bar_menu, true};
-    extensions_queued_control(event);
+    const extensions::Control event(key, true, accepted, false, 100);
+    extensions_queued_control(event, bar_down);
     ++controls;
 }
 int main() {
@@ -140,14 +145,21 @@ int main() {
     mode = 1; const u32 before = loops; control(8, true);
     CHECK(loops == before + 1 && results == 2 && refusals == 2 && taken.bar[2] == extensions::no_bar);
     CHECK(observed == controls);
-    // A claim's keys are its holder's, with or without Shift, on its screen
-    // only; a claim without one (51) never takes its key.
-    CHECK(extensions_takes(6, 0x23) && extensions_takes(9, 0x23) && !extensions_takes(25, 0x23));
-    CHECK(!extensions_takes(6, 0) && !extensions_takes(6, 5) && !extensions_takes(51, 0));
-    // A claim with a held key takes its key only while that key is held.
-    CHECK(!extensions_takes(51, 0x23) && extensions_needs_held(25, 0x23));
-    CHECK(!extensions_needs_held(25, 0) && !extensions_needs_held(24, 0x23) && !extensions_needs_held(none_held, 0x23));
-    key_down = 25; CHECK(extensions_takes(51, 0x23) && !extensions_takes(51, 0)); key_down = none_held;
+    // Play with BAR held: its holder is asked before stock, withholds it and
+    // loops there (the grant holds in that call); without BAR, nobody is asked.
+    {
+        const extensions::Control play(51, true, true, false, 100), release(51, false, true, false, 100);
+        const u32 before_results = results, before_loops = loops;
+        CHECK(!extensions_key_withheld(play, bar_up) && results == before_results);
+        CHECK(extensions_key_withheld(play, bar_down) && results == before_results + 1 && loops == before_loops + 1);
+        CHECK(extensions_key_withheld(release, bar_up));  // its release stays with it
+        CHECK(!extensions_key_withheld(release, bar_up));
+        CHECK(extensions_bar_claimed());
+        collection[0].claims = 2u; initialized = false;
+        CHECK(!extensions_bar_claimed());
+        collection[0].claims = 6u; initialized = false;
+        mode = 1; control(8, true);  // end that loop
+    }
     // sequencer_change: only while bars loop, only when a bar count or scale
     // changed; the holder may move the loop there, once, without a popup.
     sequencer.track[2].bar_ticks = 3840; extensions_sync(); CHECK(changes == 0);   // nothing loops
@@ -177,9 +189,5 @@ int main() {
     control(51, true); CHECK(waiting == 1);                     // stopped: refused
     playing = true; extensions_sync();
     control(51, false); CHECK(waiting == 1);                    // not taken by stock: no grant
-    // notify_for: notify's grant, within 100-10000 ms, one popup per callback.
-    mode = 8;
-    const u32 shown_before = popups;
-    control(51, true); CHECK(popups == shown_before + 1 && popup_ms == 2000);
     return 0;
 }

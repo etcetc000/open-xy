@@ -58,7 +58,7 @@ class Extensions(unittest.TestCase):
 
     def test_a_folder_declares_itself_against_the_registry(self):
         probe = extensions.extension_at(PROBE)
-        self.assertEqual((probe.id, probe.claims, probe.actions), ('probe', ('record_double_tap', 'bar_menu'), ('edit_notes', 'notify')))
+        self.assertEqual((probe.id, probe.claims, probe.actions), ('probe', ('record_double_tap',), ('edit_notes', 'notify')))
         for changes in (
             dict(id='../probe'), dict(id='runtime'), dict(id='delete'),  # paths, SDK objects, C++ keywords
             dict(claims=[]),  # edit_notes needs its claim
@@ -105,17 +105,91 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             extensions.check_collection([first, second])
 
+    def test_a_claim_may_name_its_pages_shift_and_record(self):
+        claims, _ = extensions.registry()
+        self.assertEqual(extensions.claim_condition(claims['record_double_tap']),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::any, false, ClaimHold::any}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, pages=[48, 12], shift='released')),
+                         '{{48u, 12u}, 2u, ClaimHold::released, ClaimHold::any, false, ClaimHold::any}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, record='released')),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::released, false, ClaimHold::any}')
+        for good in (dict(pages=[0, 255]), dict(shift='held'), dict(shift='released'), dict(pages=[1, 2, 3, 4]),
+                     dict(key=52, record='held'), dict(key=52, record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(good)
+            with self.subTest(**{k: str(v) for k, v in good.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data):
+                extensions.registry()
+        for bad in (dict(pages=[]), dict(pages=[1, 2, 3, 4, 5]), dict(pages=[48, 48]), dict(pages=[256]),
+                    dict(pages=48), dict(pages=[True]), dict(shift='any'), dict(shift=True), dict(opens='page'),
+                    dict(key=52, record='any'), dict(key=52, record=True),
+                    dict(record='held')):  # Record's own claim cannot ask whether Record is held
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(bad)
+            with self.subTest(**{k: str(v) for k, v in bad.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
+    def test_a_withholding_claim_keeps_a_press_and_its_release_from_stock(self):
+        claims, _ = extensions.registry()
+        for name, key in (('song_page_shift_m1', 6), ('song_page_shift_m4', 9)):
+            self.assertEqual((claims[name]['key'], claims[name]['pages'], claims[name]['shift'], claims[name]['withholds']),
+                             (key, [48], 'held', True))
+            self.assertEqual(extensions.claim_condition(claims[name]),
+                             '{{48u}, 1u, ClaimHold::held, ClaimHold::any, true, ClaimHold::any}')
+        # Rec + Stop, on every page: Stop with Record held and Shift released.
+        stop = claims['record_stop']
+        self.assertEqual((stop['key'], stop['record'], stop['shift'], stop['withholds'], 'pages' in stop),
+                         (52, 'held', 'released', True, False))
+        self.assertEqual(extensions.claim_condition(stop), '{{0}, 0u, ClaimHold::released, ClaimHold::held, true, ClaimHold::any}')
+        self.assertFalse(claims['record_double_tap'].get('withholds'))
+        # Bar tools: Play with BAR held (the bar menu open), withheld; Shift +
+        # Play without it.
+        self.assertEqual(extensions.claim_condition(claims['bar_menu']),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::any, true, ClaimHold::held}')
+        self.assertEqual(extensions.claim_condition(claims['shift_play']),
+                         '{{0}, 0u, ClaimHold::held, ClaimHold::any, false, ClaimHold::released}')
+
+        # A chord claim belongs to the router: no conditions and no withholding.
+        chord = claims['metronome_checkpoint']
+        for extra in (dict(withholds=True), dict(pages=[48]), dict(shift='held'), dict(record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['metronome_checkpoint'] = dict(chord, **extra)
+            with self.subTest(chord=str(extra)), mock.patch.object(extensions, 'document', return_value=data), \
+                    self.assertRaisesRegex(ValueError, 'chord claim takes no'):
+                extensions.registry()
+        for mutate in (lambda c: c.update(withholds=False),                  # only true declares it
+                       lambda c: c.update(withholds=1),
+                       lambda c: c.update(key=10),                           # an encoder
+                       lambda c: c.update(key=55)):                          # Shift
+            data = document(ROOT / extensions.PROFILE)
+            mutate(data['claims']['song_page_shift_m1'])
+            with mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
+    def test_a_claim_may_ask_whether_bar_is_held(self):
+        for good in (dict(bar='held'), dict(bar='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(good)
+            with self.subTest(**good), mock.patch.object(extensions, 'document', return_value=data):
+                extensions.registry()
+        for bad in (dict(bar='any'), dict(bar=True), dict(key=25, bar='held'),
+                    dict(chords=[51], bar='held')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(bad)
+            with self.subTest(**{k: str(v) for k, v in bad.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
     def test_actions_match_the_runtime_bits_and_claims_are_data(self):
         # An action is SDK code: one registry entry and one runtime constant, in
-        # registry order. A claim is data: a registry entry naming its keys.
+        # registry order. A claim is data: a registry entry naming its key.
         header = (ROOT / extensions.RUNTIME).read_text(encoding='utf-8')
         claims, actions = extensions.registry()
         declared = re.findall(r'const u32 action_(\w+) = 1u << (\d+);', header)
         self.assertEqual(declared, [(name, str(i)) for i, name in enumerate(actions)])
         self.assertNotRegex(header, r'const u32 claim_')
-        self.assertTrue(all(c['keys'] and all(type(k) is int for k in c['keys']) for c in claims.values()))
-        self.assertEqual((claims['bar_menu']['keys'], claims['bar_menu']['screen'], claims['bar_menu']['held']), ([51], 35, 25))
-        self.assertNotIn('screen', claims['shift_play'])
+        self.assertTrue(all(type(c['key']) is int for c in claims.values()))
 
     def test_checkpoint_permission_keeps_its_bit_without_motion(self):
         with Folder() as folder, tempfile.TemporaryDirectory() as output:
@@ -125,7 +199,7 @@ class Extensions(unittest.TestCase):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
                 self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys, 7, action_claims, 6, claim_chords, claim_conditions', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
@@ -133,22 +207,17 @@ class Extensions(unittest.TestCase):
         self.assertEqual(extensions.events(), ['context', 'recordable_note_on', 'selected_note_off',
                                                'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'sequencer_change', 'motion'])
         hook = lambda p: next(x for x in p['patches'] if x.get('events'))
-        served = lambda p: next(x for x in p['patches'] if x.get('actions'))
-        self.assertEqual({x['address'] for x in profile['patches'] if x.get('actions') == ['loop_bars']},
+        # The loop hooks are linked only with the bar_loop service (an
+        # extension declaring loop_bars or play_from).
+        self.assertEqual({x['address'] for x in profile['patches'] if x.get('service') == 'bar_loop'},
                          {'0x8d5ab84c', '0x8d5ab7d0', '0x8d5ac000', '0x8d5ac76e', '0x8d598038',
-                          '0x8d5474ee', '0x8d546fca'})
-        self.assertEqual({x['address'] for x in profile['patches'] if x.get('actions') == ['play_from']},
-                         {'0x8d597ffc', '0x11a0aa80'})
+                          '0x8d5474ee', '0x8d546fca', '0x8d597ffc', '0x11a0aa80'})
         for mutate in (
             lambda p: hook(p).pop('events'),
             lambda p: hook(p).update(events=['note_on']),
             lambda p: hook(p).update(events=[]),
             lambda p: next(x for x in p['patches'] if not x.get('service')).update(events=['context']),
             lambda p: [x.update(events=['context']) for x in p['patches'] if x.get('events')],
-            lambda p: served(p).update(actions=['loop']),
-            lambda p: served(p).update(actions=[]),
-            lambda p: served(p).update(actions=['loop_bars', 'loop_bars']),
-            lambda p: next(x for x in p['patches'] if not x.get('service')).update(actions=['loop_bars']),
         ):
             changed = copy.deepcopy(profile)
             mutate(changed)
@@ -159,7 +228,7 @@ class Extensions(unittest.TestCase):
         probe = extensions.extension_at(PROBE)
         [entry] = extensions.metadata([probe], {'probe': 'personal'})
         self.assertEqual(entry['origin'], 'personal')
-        self.assertEqual(entry['claim_labels'], {'record_double_tap': 'Record double-tap', 'bar_menu': 'BAR + Play'})
+        self.assertEqual(entry['claim_labels'], {'record_double_tap': 'Record double-tap'})
         self.assertLessEqual(len(entry['description']), extensions.TEXT_LIMITS['description'])
 
     def test_live_input_is_an_exclusive_optional_service(self):

@@ -129,7 +129,8 @@ void on_ready(const usb::Registry& registry) {
 const extensions::Hooks hooks = extensions::Hooks().with_usb_host_ready(on_ready);
 u32 claim_keys[] = {0}, action_claims[] = {0};
 const __UINT64_TYPE__ claim_chords[] = {{}};
-const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords};
+const ClaimCondition claim_conditions[] = {{{0}, 0, ClaimHold::any, ClaimHold::any, false, ClaimHold::any}};
+const ExtensionRegistry tables = {claim_keys, 0, action_claims, 0, claim_chords, claim_conditions};
 ExtensionEntry collection[] = {{"usbtest", 0, 0, &hooks}};
 }
 
@@ -143,10 +144,12 @@ u32 extension_scaled_delta(u32, u32 delta) { return delta; }
 i32 extension_collision_radius(u32) { return 0; }
 bool extension_record_held() { return false; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
-void extension_notify(const char*) {}
+void extension_notify(const char*, u32) {}
+u32 extension_page() { return 0; }
 extensions::Motion extension_motion() { return {}; }
 extensions::InputMonitor extension_input_monitor() { return {}; }
 bool extension_monitor_input(bool) { return false; }
+const LoopBackend& extension_loop_backend() { static const LoopBackend b = {}; return b; }
 const CheckpointBackend& extension_checkpoint_backend() {
     static const CheckpointBackend backend = {};
     return backend;
