@@ -299,21 +299,22 @@ bool request_current(const opxy::platform::loop_stock::AtBarEnd& request) {
 void sdk_extensions_loop_advance(u32 object, u32 time, u32 events, u32 steps_on, u32 edit) {
     using namespace loop_stock;
     const u32 track = byte(object + kIndex);
-    // The waiting track is about to cross a bar line (or wrap its looped bar):
-    // the loop and the place take over from here, as a start there would.
+    // A waiting request is checked at each step of its track: once a pattern,
+    // a length, the song or the project differs from when it was asked for,
+    // it is dropped for good (changing back does not bring it back). The
+    // waiting track about to cross a bar line (or wrap its looped bar): the
+    // loop and the place take over from here, as a start there would.
     if (at_bar_end.active && track == at_bar_end.track) {
+        if (!request_current(at_bar_end)) at_bar_end.active = false;
         const u32 now = field(object, kTime);
-        if (time < now || time / bar_loop::bar_time != now / bar_loop::bar_time) {
+        if (at_bar_end.active && (time < now || time / bar_loop::bar_time != now / bar_loop::bar_time)) {
             const AtBarEnd request = at_bar_end;
             at_bar_end.active = false;
-            if (request_current(request)) {
-                extension_loop(request.loop);
-                start.tick = request.tick;
-                place(kTransport, false);
-                follow(track);
-                return;
-            }
-            // Asked against a pattern, song or project no longer playing: dropped.
+            extension_loop(request.loop);
+            start.tick = request.tick;
+            place(kTransport, false);
+            follow(track);
+            return;
         }
     }
     advance(object, time, events, steps_on, edit);

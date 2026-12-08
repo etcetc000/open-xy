@@ -499,6 +499,20 @@ int main() {
         sdk_extensions_loop_advance(object(2), 48 * st, 1, 1, 0);
         extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar);
     }
+    // A change seen before the bar line drops it for good: changing back
+    // before the bar line does not bring it back.
+    for (u32 change = 0; change < 2; ++change) {
+        CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
+        if (change == 0) ++track5_pattern; else steps_of[5] += 16;
+        field_of(2, 0x198) = 18 * st;
+        sdk_extensions_loop_advance(object(2), 19 * st, 1, 1, 0);
+        if (change == 0) --track5_pattern; else steps_of[5] -= 16;
+        sdk_extensions_loop_advance(object(2), 20 * st, 1, 1, 0);
+        call_count = 0;
+        sdk_extensions_loop_advance(object(2), 32 * st, 1, 1, 0);
+        extension_sequencer(s);
+        CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
+    }
     // Unchanged, it still applies.
     CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
     field_of(2, 0x198) = 20 * st;
