@@ -30,6 +30,12 @@ MACHINES_VERSION = 1
 # over, by track and pattern index.
 CONTROL = 'open-xy.control'
 CONTROL_VERSION = 1
+# What each instrument track's note player keeps with the project (SDK 1.41, projectState):
+# its machine ID and its bytes, base64, by track index "0".."7".
+PLAYERS = 'open-xy.players'
+PLAYERS_VERSION = 1
+PLAYER_KEYS = {str(i) for i in range(8)}
+PLAYER_STATE_BYTES = 1024
 # The track and pattern keys of open-xy.control's aux section: indices 0..15.
 AUX_KEYS = {str(i) for i in range(16)}
 # owner.name: the owner is a GitHub user or organisation, lowercased; `open-xy` is the SDK's.
@@ -156,6 +162,38 @@ def aux_kept(document, data):
         held = {pattern: value for pattern, value in held.items() if value is not None}
         if held:
             result[int(track)] = held
+    return result
+
+
+# Whole groups of four, '=' only to pad the last (project_companion.cpp Parser::base64).
+PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
+
+
+def player_states(document, data):
+    """What each instrument track's note player kept with these project bytes, by track
+    index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
+    player_project.cpp), an entry is kept whole or not at all: a track key "0".."7", a
+    valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64; anything else is skipped,
+    never cut short. A newer section version gives nothing."""
+    section = document['sections'].get(PLAYERS)
+    if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
+        return {}
+    tracks = section.get('tracks')
+    result = {}
+    for track, entry in (tracks.items() if isinstance(tracks, dict) else ()):
+        if track not in PLAYER_KEYS or not isinstance(entry, dict):
+            continue
+        player, state = entry.get('player'), entry.get('state')
+        if not isinstance(player, str) or not MACHINE_ID.fullmatch(player) or not isinstance(state, str):
+            continue
+        if not PLAYER_STATE_BASE64.fullmatch(state):  # padding only at the very end
+            continue
+        try:
+            kept = base64.b64decode(state, validate=True)
+        except binascii.Error:
+            continue
+        if 1 <= len(kept) <= PLAYER_STATE_BYTES:
+            result[int(track)] = (player, kept)
     return result
 
 

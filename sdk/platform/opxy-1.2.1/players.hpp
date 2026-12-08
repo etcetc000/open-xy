@@ -5,6 +5,30 @@
 #include <opxy/player.hpp>
 
 namespace opxy { namespace platform {
+// A player's shift row (SDK 1.16): its enums' choice counts and default words.
+// Entry i sits under page i / 4, encoder i % 4, as in a synth's Shift row.
+struct PlayerShift {
+    u32 count;               // 1..4 controls, 1..8 on a paged player
+    u8 choices[8];           // 2..255 each, 0 beyond count
+    i32 defaults[8];         // each default choice's centre word
+};
+// GUI-written input beside a player's State (players.cpp): the shift row's
+// words, Shift+turn detent sums, encoder click counts and (SDK 1.39, the
+// player_buttons service) Shift + button press counts. Written only by the
+// GUI and read on any role.
+struct PlayerInput {
+    i32 shift_value[8];
+    i32 shift_turns[8];
+    u8 clicks[4];
+    u8 shift_presses[4];
+};
+// SDK 1.41: a player declaring projectState (player_project.cpp): its machine ID and its
+// adapter's calls of its own save and load on a State (opxy/player.hpp).
+struct PlayerSaved {
+    const char* id;
+    u32 (*save)(const void* state, u8* out, u32 capacity);
+    bool (*load)(void* state, const u8* in, u32 size);
+};
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
 struct Player {
@@ -13,7 +37,12 @@ struct Player {
     const void* const* vtable;
     const char* page;        // absolute symbol: its own page ID, or null without one
     int (*page_ready)();     // 1 while that page is in its slot
-    u8 steps[4];            // enum choice counts; one is an absent slot; zero keeps stock editing
+    u8 steps[8];            // enum choice counts; one is an absent slot; zero keeps stock editing
+    bool paged;              // a press switches the page between the first four and the last four
+    bool clicks;             // "press": "click": encoder 4's press is only a click, never stock's toggle
+    u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
+    const PlayerShift* shift;  // its shift row, or null
+    const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;
@@ -24,13 +53,60 @@ struct PlayerEntry {
 
 // The SDK state area inside a stock player slot, zeroed when the player is created.
 void* player_state(void* object);
+// The GUI-written input area after it, set to the shift row's defaults then.
+volatile PlayerInput* player_input(void* object);
 // The track's player object when it has this method table, else null.
 void* player_object(u32 track, const void* const* vtable);
+// The linked player of this stock type, else null (building the machine tables first).
+const Player* player_owned(u32 type);
+// The controls players.cpp builds for every player (Controls up to clicks, without
+// SDK 1.31's instrument and SDK 1.39's shift_presses), written to the first bytes of
+// *into, which a declaring player's larger Controls extends.
+void player_base_controls(void* object, void* into);
 // Registers a player's own page (sdk_register_screen) and, once one is in
-// place, lets the compositor paint it for the Maestro page.
+// place, lets the compositor paint it for the Maestro page. Installs the
+// per-frame Shift publication and routes the press either way: the press
+// switches a paged player's page only while that page is in place, and is
+// counted in an unpaged player's clicks.
 int register_player_page(const Record* record, const Screen* screen);
-// The track's four page parameters.
+// The first parameter the track's page shows: 4 on a paged player's second page, else 0.
+u32 player_row(u32 track);
+// The page stock selected for the last GUI frame (players.cpp, published by the
+// compositor's substitute); kMaestroPage while a player's page is shown.
+extern volatile u32 player_page_selected;
+const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), which a player's page replaces
+// The track's eight parameters.
+#if OPXY_PLAYER_INSTRUMENT
+// A player declaring resources.trackInstrument (or SDK 1.25 to 1.30) compiles its own units with
+// OPXY_PLAYER_INSTRUMENT (tooling/native.py): its controls come from the track
+// instrument's unit, which adds Controls.instrument to players.cpp's.
+// The track instrument's controls with instrument (track_instrument.cpp), written to
+// the first bytes of *into, as player_base_controls.
+void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
+static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
+#if !OPXY_PLAYER_BUTTONS
+opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
+static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
+#endif
+#else
+static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
+#if !OPXY_PLAYER_BUTTONS
 opxy::player::Controls player_controls(void* object);
+#endif
+#endif
+#if OPXY_PLAYER_BUTTONS
+// SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
+// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above, filled in
+// place, with the Shift + button presses counted in the input beside State appended
+// (player_buttons.cpp counts them).
+static inline opxy::player::Controls controls_with_presses(void* object) {
+    opxy::player::Controls controls;
+    own_base_controls(object, &controls);
+    const volatile PlayerInput* input = player_input(object);
+    for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
+    return controls;
+}
+#endif
 // Appends one chord record that stock plays from the next step and releases
 // with the key `root`; drops the plan when the object already holds eight.
 void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
@@ -43,10 +119,66 @@ const u32 kMaestroVtable = 0x8409f6d0;
 const u32 kMaestroRelease = 0x8d57d744;  // +0x18 (object, note)
 const u32 kMaestroReset = 0x8d57d9a2;    // +0x1c (object)
 const u32 kMaestroAllOff = 0x8d57d414;   // +0x28 (object)
+const u32 kMaestroActive = 0x8d57d464;   // +0x2c (object): whether it holds a chord record
 const u32 kMaestroStep = 0x8d57d8cc;     // +0x34 (object), sequencer role
+
+// SDK 1.38, the player_lifecycle service (player_lifecycle.cpp), linked only with a
+// player declaring controlUpdates, lifecycle or saveShift: these words follow the
+// input in the track's slot. The service's build entry sets quiet and seen to 0
+// whenever it builds an owned type; otherwise only the player's own unit writes
+// them, on the sequencer role (seen and the copy in a drain; quiet in press,
+// reset and all-notes-off).
+struct PlayerLife {
+    u32 quiet;               // lifecycle: 1 from reset or all-notes-off until the next press
+    u32 seen;                // controlUpdates: 0 until a drain has read the controls
+    i32 value[8];            // controlUpdates: the controls that drain read
+    i32 shift_value[8];
+    i32 shift_turns[8];
+    u8 clicks[4];
+    u8 shift_presses[4];     // SDK 1.39, with shiftButtons
+    // SDK 1.41, projectState: odd while State changes, so the project save's copy on the
+    // GUI can tell it saw no change in the middle (player_project.cpp). The player's own
+    // unit adds 1 entering and 1 leaving a press, a release, a step, a drain, a reset or
+    // all-notes-off; a build (player_lifecycle.cpp) holds it odd from before stock's factory
+    // until both restores are done, and leaves it 2 past where it found it.
+    u32 writing;
+};
+const u32 kPlayerLifeOffset = 0x1080;
+inline volatile PlayerLife* player_life(void* object) {
+    return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
+}
+// A build on a track's slot (the slot an SDK player last had there, or null): makes the
+// count odd and answers the even value it continues from.
+inline u32 player_rebuild_begin(void* slot) {
+    if (!slot) return 0;
+    volatile u32* count = &player_life(slot)->writing;
+    const u32 base = (*count + 1) & ~1u;
+    *count = base + 1;
+    __asm__ volatile("" ::: "memory");
+    return base;
+}
+// After the build and its restores: 2 past the base on the slot begun, even if stock's
+// factory wrote over the word; an object at another address only turns even.
+inline void player_rebuild_end(void* slot, u32 base, void* object) {
+    __asm__ volatile("" ::: "memory");
+    if (slot) player_life(slot)->writing = base + 2;
+    if (object && object != slot) {
+        volatile u32* count = &player_life(object)->writing;
+        *count = (*count + 2) & ~1u;
+    }
+}
+// lifecycle: keeps a copy of State and input, as reset or all-notes-off left them,
+// for the track and the player's type. Building that type on the track again this boot,
+// from the player menu or for a pattern, restores it (player_lifecycle.cpp).
+void player_keep_state(void* object, u32 type);
 }}
 
 extern "C" {
-extern const opxy::platform::PlayerEntry sdk_players[] __asm__("sdk_players");
-extern const opxy::u32 sdk_player_count __asm__("sdk_player_count");
+// The table startup builds from the selected machines' records (machine_tables.cpp).
+extern const opxy::platform::PlayerEntry* sdk_players __asm__("sdk_players");
+extern opxy::u32 sdk_player_count __asm__("sdk_player_count");
+// saveShift: the routing-mode method (+0x0c) of a player whose shift row is its
+// parameter words 4..7. It answers 0 as every player's does; the service's turn
+// entry knows such a player by it (player_lifecycle.cpp).
+opxy::u32 sdk_life_routing(void* object) __asm__("sdk_life_routing");
 }

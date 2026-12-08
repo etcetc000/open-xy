@@ -3,6 +3,7 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -242,6 +243,16 @@ class Fetching(unittest.TestCase):
         listing.write_text(json.dumps(document(dict(listed, commit='1' * 40))), encoding='utf-8')
         self.assertFalse(catalog.pinned(m, catalog.load(listing)))
 
+    def test_a_pinned_machine_is_dated_by_its_release_commit(self):
+        # The committer's own day, not UTC's: the same for every build of that commit.
+        (self.repository / 'engine.cpp').write_text('// v2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'v2'],
+                       cwd=self.repository, check=True, capture_output=True, creationflags=catalog.NO_WINDOW,
+                       env=dict(os.environ, GIT_COMMITTER_DATE='2026-03-04T23:30:00-08:00'))
+        commit = catalog.git('rev-parse', 'HEAD', cwd=self.repository).strip()
+        m = catalog.fetch(dict(self.entry, commit=commit), self.cache)
+        self.assertEqual(catalog.commit_date(m), '2026-03-04')
+
 
 class KeywordOnlyChanges(unittest.TestCase):
     """`check --base` and `test --changed-from` pass over an entry whose keywords alone
@@ -261,6 +272,7 @@ class KeywordOnlyChanges(unittest.TestCase):
                         mock.patch.object(catalog, 'base_entries',
                                           lambda base, listed, path: copy.deepcopy(self.before) if listed == 'machines' else []),
                         mock.patch.object(catalog, 'release_controls', lambda *args: []),
+                        mock.patch.object(catalog, 'stage_records', lambda *args: None),
                         mock.patch.object(catalog, 'fetch',
                                           lambda entry, cache: SimpleNamespace(id=entry['id'], root=self.cache / entry['id']))]
         for patcher in self.patches:
@@ -372,6 +384,24 @@ class Controls(unittest.TestCase):
         # Without a moved release, check --base needs no network or flag.
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(catalog.main(['check', '--base', 'HEAD', '--cache', str(self.cache)]), 0)
+
+
+class FetchedCollection(unittest.TestCase):
+    def test_the_fetched_collection_names_the_sdks_hot_code_plan(self):
+        from tooling import hot_code
+        from tooling.machines import read_collection
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / 'catalog'
+            folder = cache / 'probe-0123456789ab'
+            folder.mkdir(parents=True)
+            path = catalog.write_collection(cache, [folder], [])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['machines'], [{'path': 'probe-0123456789ab'}])
+            self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(path))
+            without = catalog.write_collection(cache, [folder], [], plan=None)
+            self.assertNotIn('hot_code', json.loads(without.read_text(encoding='utf-8')))
+        # The plan is the SDK's firmware's, in the shape the step reads.
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])
 
 
 if __name__ == '__main__':

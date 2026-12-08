@@ -24,7 +24,7 @@ def measurement(kind='synth', commit=None):
                      worst_setting=dict(control=1, label='Tone', value=0x7fffffff))
     if kind == 'drum':
         value.update(peak_percent=55.0, midpoint_percent=3.2, kit_percent=21.0, choke_percent=6.1, ceiling_percent=44.0,
-                     worst_model=dict(run='voice', voices=1, model=7, level=127))
+                     filter_percent=60.0, worst_model=dict(run='voice', voices=1, model=7, level=127))
     return value
 
 
@@ -82,7 +82,9 @@ class Measurements(unittest.TestCase):
             mean_index = indices[1] if machine.kind == 'drum' else indices[0]
             for capture in captures:
                 capture['frames'][mean_index] = frame(3000, 4000)
-            spike_index = indices[-1]  # combined synth or whole-kit ceiling for drums
+            # The combined synth run, or a kit's whole-kit ceiling: its filter run, last, has
+            # its own peak (filter_peak_percent), which peak_percent leaves out.
+            spike_index = indices[-2] if machine.kind == 'drum' else indices[-1]
             captures[0]['frames'][spike_index] = frame(1000, 12000)
             result, _, _, runs, _, _ = aggregate(captures, expected, identity, machine.id, 'e'*40, None)
             self.assertAlmostEqual(result['block_percent'], 300000/65535, places=5)
@@ -306,7 +308,9 @@ class Measurements(unittest.TestCase):
                   [dict(captures[0], complete=False), *captures[1:]],
                   [dict(captures[0], frames=frames[:-1]), *captures[1:]]]
         silent = copy.deepcopy(captures)
-        silent[0]['frames'][-1]['payload_hex'] = '00' * 120
+        # probesample's run (cases list machines by kind, then ID).
+        sample_at = next(i for i, c in enumerate(expected) if c['name'] == 'probesample')
+        silent[0]['frames'][sample_at]['payload_hex'] = '00' * 120
         broken.append(silent)
         # A single capture is refused for the same faults.
         broken += [[dict(captures[0], package={})], [dict(captures[0], errors=['CRC'])],
@@ -322,42 +326,86 @@ class Measurements(unittest.TestCase):
         drum = replace(base, kind='drum', id='probedrum', definition=definition)
         expected = cases([drum])
         own = [i for i, c in enumerate(expected) if c['source'] == 'sdk']
-        self.assertEqual(len(own), 1 + 2 * 3 + 2)
+        self.assertEqual(len(own), 1 + 2 * 3 + 3)
         identity = dict(firmware_sha256='a'*64, manifest_sha256='b'*64, compile_report_sha256='c'*64)
         averages = [1000] * len(expected)
         averages[own[0]] = 5000     # the kit's own keys, whole kits are above any one voice
         averages[own[2]] = 1200     # model 0 at 0
         averages[own[6]] = 2000     # model 1 at 127, the heaviest voice
         averages[own[4]] = 1500     # model 1 at 64, the heaviest at the middle
-        averages[own[-2]] = 3000    # the choke
-        averages[own[-1]] = 16000   # the ceiling
+        averages[own[-3]] = 3000    # the choke
+        averages[own[-2]] = 16000   # the ceiling, M3 off
+        averages[own[-1]] = 26000   # the ceiling again, M3 on: the ladder on every voice
         capture = dict(mode='benchmark', package=identity, expected_cases=expected, complete=True, errors=[],
                        collector_sha256='d'*64, frames=[frame(a) for a in averages], utc='0')
         result, values, case, runs, _combinations, silent = aggregate([capture], expected, identity, 'probedrum', 'e'*40, None)
-        self.assertEqual(result['benchmark'], 'opxy-drum-callback-v1')
+        self.assertEqual(result['benchmark'], 'opxy-drum-callback-v3')
         self.assertAlmostEqual(result['block_percent'], 200000/65535, places=5)
         self.assertAlmostEqual(result['midpoint_percent'], 150000/65535, places=5)
         self.assertAlmostEqual(result['kit_percent'], 500000/65535, places=5)
         self.assertAlmostEqual(result['choke_percent'], 300000/65535, places=5)
         self.assertAlmostEqual(result['ceiling_percent'], 1600000/65535, places=5)
+        # The filter run is its own figure, and the kit's peak is the kit as it starts, M3 off.
+        self.assertAlmostEqual(result['filter_percent'], 2600000/65535, places=5)
+        self.assertAlmostEqual(result['filter_peak_percent'], 5200000/65535, places=5)
+        self.assertAlmostEqual(result['peak_percent'], 3200000/65535, places=5)
         self.assertEqual(result['worst_model'], dict(run='voice', voices=1, model=1, level=127))
         # frame() doubles each average for its peak: the single-voice runs' worst is model 1 at 127.
         self.assertAlmostEqual(result['voice_peak_percent'], 400000/65535, places=5)
         self.assertEqual((len(values), len(runs), silent), (1, len(own), []))
         cpu_measurement.validate(result, 'drum', 'e'*40)
         # A saturated run names itself, and a heavy voice warns as a synth's does.
-        averages[own[-1]] = 65535
+        averages[own[-2]] = 65535
         with self.assertRaisesRegex(ValueError, 'the heaviest model, 8 voices'):
             aggregate([dict(capture, frames=[frame(a) for a in averages])], expected, identity, 'probedrum', 'e'*40, None)
         self.assertIn('model 7 at 127', cpu_measurement.above_recommended(measurement('drum')))
         for change in ({'worst_model': dict(run='voice', voices=1, model=64, level=127)},
                        {'worst_model': dict(run='voice', voices=1, model=1, level=5)},
                        {'kit_percent': 0}, {'midpoint_percent': 9.0},
+                       # The filter run: required in this workload, a percentage, its peak at least its mean.
+                       {'filter_percent': 0}, {'filter_percent': True}, {'filter_percent': float('inf')},
+                       {'filter_peak_percent': 59.0}, {'filter_peak_percent': 100}, {'filter_peak_percent': '70'},
                        # The single-voice peak lies between the heaviest voice's average and the peak.
                        {'voice_peak_percent': 4.0}, {'voice_peak_percent': 56.0}, {'voice_peak_percent': '6'},
                        {'voice_peak_percent': float('nan')}, {'voice_peak_percent': True}):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'cpu:'):
                 cpu_measurement.validate(dict(measurement('drum'), **change), 'drum')
+
+    def test_a_kits_earlier_workload_stays_valid_without_a_filter_run(self):
+        # opxy-drum-callback-v1 ran M3's ladder on every voice of every run: its records
+        # overstate rather than hide, so they stay valid, new or not, without filter fields.
+        earlier = {k: v for k, v in dict(measurement('drum'), benchmark='opxy-drum-callback-v1').items()
+                   if k != 'filter_percent'}
+        cpu_measurement.validate(earlier, 'drum', legacy=False)
+        cpu_measurement.validate(dict(earlier, voice_peak_percent=5.0), 'drum', legacy=False)
+        entry = dict(PUBLISHED, kind='drum', cpu=earlier)
+        catalog.changes([], [entry])
+        self.assertEqual(cpu_measurement.worst_case(dict(earlier, voice_peak_percent=5.0)), (5.0, 'peak'))
+        for extra in ({'filter_percent': 60.0}, {'filter_peak_percent': 70.0}):
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, 'cpu:'):
+                cpu_measurement.validate(dict(earlier, **extra), 'drum')
+        # The current workload needs its filter run; neither is a synth's.
+        with self.assertRaisesRegex(ValueError, 'unexpected measurement fields'):
+            cpu_measurement.validate({k: v for k, v in measurement('drum').items() if k != 'filter_percent'}, 'drum')
+        for benchmark in ('opxy-drum-callback-v1', 'opxy-drum-callback-v2', 'opxy-drum-callback-v3'):
+            with self.subTest(benchmark=benchmark), self.assertRaisesRegex(ValueError, 'benchmark must match'):
+                cpu_measurement.validate(dict(measurement('synth'), benchmark=benchmark), 'synth')
+
+    def test_records_timed_with_interrupts_enabled_keep_their_own_ids(self):
+        # Masking interrupts changed what effect, sample and drum blocks measure, so the
+        # IDs moved on; records under the earlier IDs stay valid (they can only overstate)
+        # and are never presented as the current workload.
+        self.assertEqual({k: v for k, v in cpu_measurement.BENCHMARKS.items() if k != 'synth'},
+                         {'effect': 'opxy-effect-callback-v2', 'sample': 'opxy-sample-callback-v2',
+                          'drum': 'opxy-drum-callback-v3'})
+        for kind, earlier in (('effect', 'opxy-effect-callback-v1'), ('sample', 'opxy-sample-callback-v1'),
+                              ('drum', 'opxy-drum-callback-v2')):
+            with self.subTest(kind=kind):
+                cpu_measurement.validate(dict(measurement(kind), benchmark=earlier), kind, legacy=False)
+                self.assertNotEqual(earlier, cpu_measurement.BENCHMARKS[kind])
+        from tooling.benchmark import METHODS
+        self.assertEqual({k: METHODS[k][0] for k in ('effect', 'sample', 'drum')},
+                         {k: cpu_measurement.BENCHMARKS[k] for k in ('effect', 'sample', 'drum')})
 
     def test_a_kits_single_voice_peak_leaves_out_its_whole_kit_runs(self):
         # Synthesized in the shape of a real kit's captures: three single-voice runs per
@@ -370,7 +418,7 @@ class Measurements(unittest.TestCase):
         own = [i for i, c in enumerate(expected) if c['source'] == 'sdk']
         voices = [i for i in own if expected[i]['drum']['run'] == 'voice']
         whole = [i for i in own if expected[i]['drum']['run'] != 'voice']
-        self.assertEqual((len(voices), len(whole)), (9, 3))
+        self.assertEqual((len(voices), len(whole)), (9, 4))
         identity = dict(firmware_sha256='a'*64)
         frames = [[frame(1000, 1500) for _ in expected] for _ in range(2)]
         for index in whole:              # whole kits: heavier on average and in spikes
@@ -393,6 +441,94 @@ class Measurements(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'voice_peak_percent'):
             cpu_measurement.validate({k: v for k, v in dict(measurement('drum'), voice_peak_percent=5.0).items()
                                       if k != 'peak_percent'}, 'drum')
+
+    def test_a_synths_track_stage_is_published_beside_its_voice_and_added_once(self):
+        expected = cases([fixture('probestage')], sweep=True)
+        own = [i for i, c in enumerate(expected) if c['source'] == 'sdk']
+        stage = own[-1]
+        self.assertTrue(expected[stage]['stage'])
+        identity = dict(firmware_sha256='a'*64)
+        averages = [1000] * len(expected)
+        averages[stage] = 700
+        peaks = [None] * len(expected)
+        peaks[stage] = 9000     # the stage's worst block: above every voice run's, kept apart
+        captures = [dict(mode='benchmark', package=identity, expected_cases=expected, complete=True, errors=[],
+                         collector_sha256='d'*64, frames=[frame(a, p) for a, p in zip(averages, peaks)], utc=str(i))
+                    for i in range(2)]
+        result, _values, _case, runs, _combinations, _silent = aggregate(captures, expected, identity, 'probestage',
+                                                                       'e'*40, None)
+        self.assertAlmostEqual(result['block_percent'], 100000/65535, places=5)
+        self.assertAlmostEqual(result['peak_percent'], 200000/65535, places=5)
+        self.assertAlmostEqual(result['stage_percent'], 70000/65535, places=5)
+        self.assertAlmostEqual(result['stage_peak_percent'], 900000/65535, places=5)
+        self.assertNotIn(expected[stage], [run for run, _median, _peak in runs])
+        cpu_measurement.validate(result, 'synth', 'e'*40, legacy=False)
+        # One voice with its track's stage: the worst case and the recommendation add them.
+        self.assertEqual(cpu_measurement.track_cost(result, 'peak_percent'),
+                         round(result['peak_percent'] + result['stage_peak_percent'], 6))
+        self.assertEqual(cpu_measurement.worst_case(result), (cpu_measurement.track_cost(result, 'peak_percent'), 'peak'))
+        self.assertIn('(a voice with its track stage)', cpu_measurement.high(result))
+        self.assertIn('with its track stage', cpu_measurement.above_recommended(result))
+        light = dict(measurement('synth'), block_percent=2.0, peak_percent=2.5, midpoint_percent=1.0, combined_percent=1.5)
+        self.assertIsNone(cpu_measurement.high(light))
+        self.assertIsNone(cpu_measurement.above_recommended(light))
+        self.assertIn('Mean 3.600%', cpu_measurement.above_recommended(dict(light, stage_percent=1.6, stage_peak_percent=2.1)))
+        self.assertIsNone(cpu_measurement.high(dict(light, stage_percent=1.0, stage_peak_percent=2.0)))
+        self.assertIn('4.600%', cpu_measurement.high(dict(light, stage_percent=1.0, stage_peak_percent=2.1)))
+        # An average-only record adds the stage's mean.
+        average = {k: v for k, v in dict(light, stage_percent=2.6, stage_peak_percent=3.0).items() if k != 'peak_percent'}
+        self.assertEqual(cpu_measurement.worst_case(average), (4.6, 'average'))
+        # A silent or failed stage run is refused, as is a saturated one.
+        for average_value, message in ((0, 'track stage run'), (65535, 'track stage')):
+            broken = [dict(c, frames=[frame(average_value if i == stage else a, p) for i, (a, p) in
+                                      enumerate(zip(averages, peaks))]) for c in captures]
+            with self.subTest(average=average_value), self.assertRaisesRegex(ValueError, message):
+                aggregate(broken, expected, identity, 'probestage', 'e'*40, None)
+        # The fields: both or neither, a synth sweep's only, the worst at least the mean.
+        for change in ({'stage_percent': 1.0}, {'stage_peak_percent': 1.0},
+                       {'stage_percent': 2.0, 'stage_peak_percent': 1.0}, {'stage_percent': 0, 'stage_peak_percent': 1.0},
+                       {'stage_percent': 1.0, 'stage_peak_percent': 100}, {'stage_percent': True, 'stage_peak_percent': 1.0},
+                       {'stage_percent': float('nan'), 'stage_peak_percent': 1.0}):
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, 'cpu:'):
+                cpu_measurement.validate(dict(measurement('synth'), **change), 'synth')
+        for kind in ('effect', 'sample', 'drum'):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, 'unexpected measurement fields'):
+                cpu_measurement.validate(dict(measurement(kind), stage_percent=1.0, stage_peak_percent=2.0), kind)
+        with self.assertRaisesRegex(ValueError, 'unexpected measurement fields'):
+            cpu_measurement.validate(dict(legacy_synth(), stage_percent=1.0, stage_peak_percent=2.0), 'synth')
+
+    def test_a_new_synth_record_has_stage_fields_exactly_when_its_release_has_a_stage(self):
+        staged, plain = fixture('probestage'), fixture('probesynth')
+        with_stage = dict(measurement('synth'), stage_percent=1.0, stage_peak_percent=2.0)
+        entry = dict(PUBLISHED, kind='synth')
+        for machine, cpu, ok in ((staged, with_stage, True), (plain, measurement('synth'), True),
+                                 (staged, measurement('synth'), False), (plain, with_stage, False)):
+            with self.subTest(machine=machine.id, staged='stage_percent' in cpu), \
+                    patch.object(catalog, 'fetch', lambda entry, cache, machine=machine: machine) as fetched:
+                if ok:
+                    catalog.stage_records([], [dict(entry, cpu=cpu)])
+                else:
+                    with self.assertRaisesRegex(ValueError, 'track stage'):
+                        catalog.stage_records([], [dict(entry, cpu=cpu)])
+        # A moved release that keeps its record is fetched too: a stage it adds needs a new run.
+        moved = dict(entry, cpu=measurement('synth'))
+        with patch.object(catalog, 'fetch', lambda entry, cache: staged):
+            with self.assertRaisesRegex(ValueError, 'track stage'):
+                catalog.stage_records([moved], [dict(moved, commit='b' * 40, tag='v2')])
+            # An older, pre-sweep record carried over cannot hide it either.
+            older = dict(entry, cpu=legacy_synth())
+            with self.assertRaisesRegex(ValueError, 'track stage'):
+                catalog.stage_records([older], [dict(older, commit='b' * 40, tag='v2')])
+        # Without a stage, a moved release keeps its older record.
+        with patch.object(catalog, 'fetch', lambda entry, cache: plain):
+            older = dict(entry, cpu=legacy_synth())
+            catalog.stage_records([older], [dict(older, commit='b' * 40, tag='v2')])
+        # An unchanged record, or another kind, is not fetched.
+        with patch.object(catalog, 'fetch', side_effect=AssertionError('fetched')):
+            catalog.stage_records([dict(entry, cpu=measurement('synth'))],
+                                  [dict(entry, cpu=dict(measurement('synth'), report='https://example.com/x'))])
+            catalog.stage_records([dict(entry, cpu=legacy_synth())],
+                                  [dict(entry, kind='effect', cpu=measurement('effect')), dict(entry, cpu=legacy_synth())])
 
     def test_a_sweep_publishes_its_heaviest_run_beside_the_midpoint(self):
         expected = cases([fixture('probesynth')], sweep=True)

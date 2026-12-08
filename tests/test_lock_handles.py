@@ -58,7 +58,7 @@ class LockHandles(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('lock handles ok', result.stdout)
 
-    def test_the_step_hook_and_the_handles_link_with_padmix_kits_only(self):
+    def test_the_step_hook_and_the_handles_link_with_a_padmix_kit_not_a_plain_one(self):
         address, symbol, before, target = STEP_HOOK
         patch = next(p for p in PROFILE['patches'] if p.get('symbol') == symbol)
         self.assertEqual((patch['kind'], patch['address'], patch['before'], patch['call'], patch['length'],
@@ -74,7 +74,7 @@ class LockHandles(unittest.TestCase):
         self.assertIn('lock_handles', native.SDK_UNITS)
 
     def test_startup_reaches_the_handles_only_when_linked(self):
-        linked, plain = render(['probe'], locks=True), render(['probe'])
+        linked, plain = render(locks=True), render()
         for name in ('size', 'write', 'begin', 'byte', 'loaded'):
             self.assertIn(f'sdk_step_locks_{name}(', linked)
             self.assertNotIn(f'sdk_step_locks_{name}', plain)

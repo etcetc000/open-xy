@@ -1,19 +1,25 @@
+import {createHash} from 'node:crypto';
 import {existsSync, readFileSync, readdirSync, realpathSync} from 'node:fs';
 import {basename, dirname, posix, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {gzipSync} from 'node:zlib';
 import {defineConfig, loadEnv, normalizePath} from 'vite';
-import {openKit} from './builder/core.mjs';
+import {KIT_JSON_KEYS, openKit} from './builder/core.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const browserRoot = resolve(root, 'builder');
-const renderers = ['controls.mjs', 'display.mjs', 'engine.mjs', 'processor.mjs', 'graphics.mjs'].map(name => resolve(root, 'sdk/browser', name));
+const renderers = ['controls.mjs', 'display.mjs', 'encoder_activity.mjs', 'engine.mjs', 'processor.mjs', 'graphics.mjs'].map(name => resolve(root, 'sdk/browser', name));
 // Data core.mjs shares with the tooling: the init preset template (tooling.adapters.default_preset).
 const sharedData = [resolve(root, 'tooling/default_preset.json')];
-const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs'];
+// Published unbundled at /sdk/<kit version>/ with the kit, so other sites can load the builder that matches it.
+const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
+const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
+const browserFiles = ['index.html', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
-const kitKeys = new Set(['format','version','profile','profileSource','definitions','fixed','linked','machines','extensions','objects','notices','stockCatalog','screenTemplate','serviceFallbacks']);
+// Every key the kit export writes (builder/core.mjs KIT_JSON_KEYS, checked against each export by the export tests).
+const kitKeys = new Set(KIT_JSON_KEYS);
 
 // Check both the supplied path and its physical destination, including a new
 // directory below an existing symlink/junction. Worktrees have a .git file.
@@ -51,10 +57,25 @@ export async function readCollection(path) {
   return JSON.stringify(kit);
 }
 
+// The encrypted site bundles a kit lists (kit.bundles, tooling/site_bundle.py release_bundles), read from
+// OPEN_XY_BUNDLES and published beside the site at their url (bundles/<name>.json) exactly as listed. A kit that
+// lists none needs no folder and publishes nothing more.
+export function listedBundles(kit, folder) {
+  const bundles = kit ? JSON.parse(kit).bundles ?? [] : [];
+  if (!bundles.length) return [];
+  if (!folder) throw new Error('This kit lists site bundles: set OPEN_XY_BUNDLES to the folder holding them.');
+  return bundles.map(({url, sha256}) => {
+    const source = readFileSync(resolve(folder, basename(url)));
+    if (createHash('sha256').update(source).digest('hex') !== sha256) throw new Error(`${url} differs from the kit's listing.`);
+    return {fileName:url, source};
+  });
+}
+
 export default defineConfig(async ({command, mode}) => {
   const env = loadEnv(mode, root, 'OPEN_XY_');
   const configured = process.env.OPEN_XY_KIT ?? env.OPEN_XY_KIT;
   const output = process.env.OPEN_XY_OUT_DIR ?? env.OPEN_XY_OUT_DIR;
+  const bundleFolder = process.env.OPEN_XY_BUNDLES ?? env.OPEN_XY_BUNDLES;
   const kitPath = configured ? resolve(root, configured) : null;
   if (mode === 'release' && !kitPath) throw new Error('OPEN_XY_KIT must identify a verified collection for a release build.');
   let kit = kitPath ? await readCollection(kitPath) : null;
@@ -112,6 +133,16 @@ export default defineConfig(async ({command, mode}) => {
           try { path = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); }
           catch { res.writeHead(400); res.end(); return; }
           if (!['GET','HEAD'].includes(req.method)) { res.writeHead(405); res.end(); return; }
+          let bundle = null;
+          // A listed site bundle, read from OPEN_XY_BUNDLES as a release build publishes it.
+          if (path.startsWith('/bundles/') && kit) {
+            try { bundle = listedBundles(kit, bundleFolder).find(b => '/' + b.fileName === path); }
+            catch (error) { server.config.logger.error(error.message); }
+          }
+          if (bundle) {
+            res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
+            res.setHeader('Content-Type','application/json'); res.end(req.method === 'HEAD' ? undefined : bundle.source); return;
+          }
           if (!paths.has(path)) { res.writeHead(404); res.end(); return; }
           // Reject junctions/symlinks for authored files as well.
           const file = browserFiles.includes(path.slice(1)) ? resolve(browserRoot,path.slice(1))
@@ -145,13 +176,22 @@ export default defineConfig(async ({command, mode}) => {
           '  Permissions-Policy: midi=(self), usb=(self)',
           '/',
           '  Cache-Control: no-cache',
-          '/kit.json',
+          '/kit.json.gz',
           '  Cache-Control: no-cache',
+          crossOrigin,
+          '/sdk/*',
+          crossOrigin,
           '/assets/*',
           '  Cache-Control: public, max-age=31536000, immutable',
           '',
         ].join('\n')});
-        if (kit) this.emitFile({type:'asset',fileName:'kit.json',source:kit});
+        // Compress the complete verified collection to stay within the host's per-asset limit.
+        // entry.mjs decodes the gzip file explicitly; no Content-Encoding override is needed.
+        if (!kit) return;
+        this.emitFile({type:'asset',fileName:'kit.json.gz',source:gzipSync(kit)});
+        for (const bundle of listedBundles(kit, bundleFolder)) this.emitFile({type:'asset', ...bundle});
+        const {version} = JSON.parse(kit);
+        for (const file of kitModules) this.emitFile({type:'asset',fileName:`sdk/${version}/${file}`,source:readFileSync(resolve(root, file))});
       },
     }],
   };

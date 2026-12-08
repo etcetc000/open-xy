@@ -4,12 +4,48 @@
 #include <opxy/transport.hpp>
 #include <opxy/types.hpp>
 
+// Stock OS 1.2.1 data the fast_memory capability can move into L1 data memory
+// (tooling/data_moves.py, docs/cpu-capabilities.md#fast_memory). Each name is a link-time
+// symbol (the profile's "data_symbols"): stock's own address, or its place in L1 in a build
+// with fast_memory, so one object serves both builds and a build without it links the same as one
+// without the capability.
+// SDK code names an address in a moved block only through these (tests/test_data_moves.py);
+// assembly uses the two block symbols plus an offset.
+extern "C" {
+// 84c696fc: the audio engine object, the audio loop's first argument.
+extern unsigned char stock_audio_engine[] __asm__("stock_audio_engine");
+// 84c69700: the engine's dry word per track (engine + 4 + 4 * track).
+extern const opxy::i32 stock_dry_words[] __asm__("stock_dry_words");
+// 84c69824: the audio clock's tempo, two words: BPM (IEEE-754 binary32 bits) and the delay's tempo.
+extern const volatile opxy::u32 stock_audio_tempo[] __asm__("stock_audio_tempo");
+// 84caa140, 84caa340: the FX I and FX II send buses (64 interleaved stereo frames each).
+extern opxy::i32 stock_fx1_bus[] __asm__("stock_fx1_bus");
+extern opxy::i32 stock_fx2_bus[] __asm__("stock_fx2_bus");
+}
+
 namespace opxy { namespace platform {
 typedef __UINTPTR_TYPE__ Address;
 
 // A stock object or function at an absolute address; functions use the C ABI.
 template <class T> T* at(Address address) { return reinterpret_cast<T*>(address); }
 template <class Function> Function* stock(u32 address) { return at<Function>(address); }
+// A stock function in L1 code memory (the profile's l1_code). In a build of a collection offering hot_code (it
+// names a plan, at 0 or 1: OPXY_HOT_CODE, docs/cpu-capabilities.md#hot_code) its address is loaded whole: one 64-bit
+// immediate load into a pointer register, as stock's own code reaches L1. The compiler builds most constant
+// addresses from two 16-bit halves (Pn.H, Pn.L, often apart), and one whose low 13 or more bits are zero from a
+// 16-bit immediate and a shift; loaded whole, every reference to stock L1 in the image is one instruction that
+// the hot_code step reads exactly, and may point elsewhere (tests/test_stock_l1_loads.py). Same size as two
+// halves: one 8-byte instruction for two 4-byte ones. Every other build compiles it as stock<Function>(address),
+// so its image is the one without the capability (tests/test_stock_l1_loads.py, tests/test_hot_code.py).
+template <class Function, u32 kAddress> Function* stock_whole() {
+#if defined(__bfin__) && defined(OPXY_HOT_CODE)
+    Function* function;
+    __asm__("%0 = %1;" : "=a"(function) : "i"(kAddress));
+    return function;
+#else
+    return stock<Function>(kAddress);
+#endif
+}
 inline u32 word(u32 address) { return *reinterpret_cast<const volatile u32*>(address); }
 inline u32 byte(u32 address) { return *reinterpret_cast<const volatile unsigned char*>(address); }
 
@@ -17,7 +53,6 @@ inline u32 byte(u32 address) { return *reinterpret_cast<const volatile unsigned 
 const u32 kSelectedTrack = 0x840a0534;     // byte: the GUI's selected track
 const u32 kScreen = 0x8400b9d0;            // current GUI screen
 const u32 kSampleBrowserScreen = 4;        // kScreen while the sample browser is open
-const u32 kAudioBpm = 0x84c69824;          // audio clock tempo, IEEE-754 binary32 bits
 const u32 kPitchIncrements = 0x11902c00;   // 64 per-sample phase increments of the voice being rendered
 const u32 kCurrentSample = 0x84052fc0;     // sample object the allocator publishes before a factory call
 const u32 kVoiceDefaultMethod = 0x8d5051c4;  // stock voice method-table entry +40
@@ -28,7 +63,7 @@ const u32 kNoEngine = 33;                  // stock "none" engine ID
 // BPM without floating-point helpers; 0 outside 20..300 BPM. The bounded
 // exponent gives shifts 15..19; mantissa*10 and rounding fit u32.
 inline u32 audio_bpm_x10() {
-    const u32 bits = word(kAudioBpm);
+    const u32 bits = stock_audio_tempo[0];  // 84c69824 (a data symbol, above)
     if (bits < 0x41a00000u || bits > 0x43960000u) return 0;
     const u32 shift = 150u - (bits >> 23);
     return (((bits & 0x007fffffu) | 0x00800000u) * 10u + (1u << (shift - 1u))) >> shift;
@@ -48,6 +83,12 @@ inline u32 project_bpm_x10() {
     const volatile u16* project = stock<const volatile u16*()>(0x8d584210)();
     const u32 tempo = project ? *project : 0;
     return tempo >= 200 && tempo <= 3000 ? tempo : 0;
+}
+
+// Nonzero on the GUI processor, zero on the audio one.
+inline bool gui_role() { return byte(0x86c05ca4u) != 0; }
+inline u32 audio_frame_index() {
+    return *at<const volatile u16>(0x84a50b98u);
 }
 
 inline u32 track_engine(u32 track) { return stock<u32(u32)>(0x8d58781c)(track); }
@@ -79,6 +120,12 @@ inline void* pad_region(u32 track, u32 key) {
 const u32 kDrumEditKey = 0x8400dfc8;
 inline u32 drum_held_key() { return word(kDrumEditKey); }
 inline u32 drum_played_key(u32 track) { return stock<u32(u32)>(0x8d4d6cb0)(track); }
+// Stock's GUI getter of a track's control parameter vector: {stock, begin, end},
+// eight Q31 words from begin (the screen's controls and a kit's track offsets).
+struct TrackParameters { u32 stock0; u32 begin, end; };
+inline const TrackParameters* track_parameters(u32 track) {
+    return stock<const TrackParameters*(u32)>(0x8d4d72a8)(track);
+}
 inline u32 drum_selected_key(u32 track) { return stock<u32(u32)>(0x8d4d6c98)(track); }
 // An owned kit's key, which its screen, Shift row and locks show and its
 // per-key edits change: the held key, else the selected one. The SDK never

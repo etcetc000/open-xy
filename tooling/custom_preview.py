@@ -9,10 +9,14 @@ import sys
 from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 
+from . import stock_content
 from .contributors import validate_source_boundary
 from .definitions import ROOT, label, stock_name, validate_definition
 from .formats import require, sha
+from .svg_safety import ARTWORK_LIMIT
+from .machines import long_path
 from .pipeline import add_overwrite_argument, fresh_output
+from . import screen
 
 KIND = 'cpp-browser-custom-preview'
 REQUIRED = {'definition.json', 'core.h', 'engine.cpp', 'display.h', 'display.cpp', 'panel.svg.fragment'}
@@ -20,7 +24,7 @@ SUFFIXES = {'.json', '.cpp', '.h', '.hpp', '.inc', '.fragment'}
 
 
 def source_files(directory):
-    directory = Path(os.path.abspath(directory))
+    directory = long_path(directory)
     require(directory.resolve() == directory and directory.is_dir(), 'Missing or redirected machine directory')
     files = {}
     for path in directory.rglob('*'):
@@ -51,6 +55,7 @@ def source_files(directory):
 
 def custom_identity(identity):
     stock_name(identity)
+    stock_content.check_identity(identity)
     # Published machines hold their IDs for good (catalog/machines.json), as do those with fixed numbers.
     from .catalog import load
     from .machines import FIXED_NUMBERS
@@ -68,7 +73,7 @@ def metadata(files):
     prefix = definition['id']
     graphics = drawing_bindings(display_ids(prefix, display), display)
     artwork = files['panel.svg.fragment']
-    require(len(artwork) <= 65536 and not re.search(br'<!DOCTYPE|<!ENTITY', artwork, re.I), 'Invalid drawing asset')
+    require(len(artwork) <= ARTWORK_LIMIT and not re.search(br'<!DOCTYPE|<!ENTITY', artwork, re.I), 'Invalid drawing asset')
     # The native build's rules, so a machine that previews also builds for the device.
     root = panel_root(artwork, 'panel.svg.fragment')
     elements = {}
@@ -234,7 +239,7 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
     outline = square_outline(display['points'])
     artwork = [f'<g id="{identity}_panel">']
     if controls > 4:
-        artwork.append(page_header_artwork(identity, display['paths']))
+        artwork.append(screen.page_header(identity, display['paths']))
     artwork += [f'  <path id="{node}" d="{outline}" fill="none" stroke="#ffffff" stroke-width="1"/>'
                 for node in nodes[:display['paths']]]
     if controls == 4:
@@ -253,14 +258,6 @@ def scaffold(out, identity, name, kind='synth', repository=False, controls=None,
           ' (add --cxx <clang++> if doctor --preview needed one)')
     print(f'Each device build gives its numbers: {python} sdk.py build --machine "{out}" '
           '(docs/build.md, step 3).')
-
-
-def page_header_artwork(identity, first_node):
-    """Authored half of opxy/page_header.hpp: eight bar nodes and sixteen texts."""
-    text = (ROOT / 'sdk/templates/shared/page_header.svg.in').read_text(encoding='utf-8')
-    for i in range(8):
-        text = text.replace('@NODE_%d@' % i, str(first_node + i))
-    return text.replace('@ID@', identity)
 
 
 def square_outline(points, half=32):

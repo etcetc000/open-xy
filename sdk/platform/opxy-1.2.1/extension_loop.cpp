@@ -459,3 +459,10 @@ void sdk_extensions_bar_color(u32 screen, u32 node, const u8* color) {
     stock<SetColor>(0x8d520608)(screen, node, grey);
 }
 
+extern "C" const opxy::platform::LoopBackend* sdk_loop_backend() __asm__("sdk_loop_backend");
+const opxy::platform::LoopBackend* sdk_loop_backend() {
+    static const opxy::platform::LoopBackend backend = {
+        opxy::platform::extension_sequencer, opxy::platform::extension_loop, opxy::platform::extension_play_from,
+        opxy::platform::extension_loop_at_bar_end};
+    return &backend;
+}

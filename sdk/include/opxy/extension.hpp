@@ -1,5 +1,6 @@
 #pragma once
 #include <opxy/types.hpp>
+#include <opxy/usb_host.hpp>
 
 namespace opxy { namespace extensions {
 
@@ -43,15 +44,11 @@ struct Tick { u32 delta_q8; bool discontinuity; };
 using Time = __UINT64_TYPE__;
 // Key numbers as stock reports them in queued controls.
 namespace keys {
-const u32 none = 0xffffffffu;
+const u32 metronome = 1, record = 50, minus = 53, plus = 54;
 const u32 m1 = 6, m2 = 7, m3 = 8, m4 = 9;
 const u32 bar = 25;  // Held: stock's bar menu; pressed: the next bar is shown.
-const u32 record = 50;
 const u32 play = 51, stop = 52;
-}
-// Stock's screen numbers (its current GUI page), as Control::screen reports them.
-namespace screens {
-const u32 bar_menu = 0x23;  // BAR's menu: BAR held, or kept open by pressing Shift first
+const u32 none = 256;
 }
 struct Control {
     u32 key;
@@ -62,16 +59,16 @@ struct Control {
     // No other key and no Shift held when the event arrived.
     bool unmodified;
     Time time;
-    // The one other key held with this one, without Shift, or keys::none.
-    u32 held;
-    // Shift held when the event arrived.
-    bool shift;
-    // Stock's screen when the event arrived (screens::bar_menu, ...).
-    u32 screen;
-    // A press the SDK took from stock for a claim its holder owns: stock's own
-    // action did not run (bar_menu: Play with BAR held in the bar menu).
-    bool taken;
+    // A claimed chord bypassed stock; its modifier was deferred by the SDK.
+    // Ordinary stock controls have keys::none here.
+    u32 modifier;
+    constexpr Control(u32 k = 0, bool p = false, bool a = false, bool u = false,
+                      Time t = 0, u32 m = keys::none)
+        : key(k), pressed(p), accepted(a), unmodified(u), time(t), modifier(m) {}
 };
+
+enum class CheckpointCommand { store, restore, undo };
+enum class CheckpointResult { success, empty, wrong_scene, busy, changed, unavailable };
 
 // Each action needs its permission (profiles/extensions.json) and works only in
 // a queued_control callback for a key the extension claims, once stock accepted
@@ -86,6 +83,9 @@ struct Actions {
     // Replace an instrument track's pattern notes with these. Refused, changing
     // nothing, while stock is still recording a held note there. Needs edit_notes.
     u32 (*replace_notes)(const Context&, u32 track, const Note*, u32 count);
+    // One temporary scene checkpoint, including active and sound-linked patterns.
+    // A successful restore keeps one recovery state for undo. Needs checkpoint.
+    CheckpointResult (*checkpoint)(const Context&, CheckpointCommand);
     // Hold tracks in one bar each: every playhead move, step-component jumps
     // and play start included, stays in that bar, and each pass resets
     // parameter locks as a pattern loop does. Bars must exist in the playing
@@ -105,15 +105,21 @@ struct Actions {
     // Loops hold as usual. Needs play_from.
     // Returns whether playback was asked for.
     bool (*play_from)(const Context&, u32 song_tick);
-    // notify, shown for `milliseconds` (100-10000) instead of half a second,
-    // with up to 63 characters. Needs notify; one popup per callback either way.
-    void (*notify_for)(const char* text, u32 milliseconds);
     // Playing: when the selected track's playing bar ends, play_from
     // `song_tick` with `loop` held, as both would do then, so a loop moves at
     // the bar line. A later loop change, start or stop drops it. Needs
     // loop_bars and play_from; counts as this callback's loop change and start.
     // Returns whether it was taken.
     bool (*loop_at_bar_end)(const Context&, const BarLoop&, u32 song_tick);
+    constexpr Actions(u32 (*insert)(const Context&, u32, const Note*, u32) = nullptr,
+                      void (*popup)(const char*) = nullptr,
+                      u32 (*replace)(const Context&, u32, const Note*, u32) = nullptr,
+                      CheckpointResult (*state)(const Context&, CheckpointCommand) = nullptr,
+                      bool (*loop)(const Context&, const BarLoop&) = nullptr,
+                      bool (*start)(const Context&, u32) = nullptr,
+                      bool (*loop_later)(const Context&, const BarLoop&, u32) = nullptr)
+        : insert_notes(insert), notify(popup), replace_notes(replace), checkpoint(state),
+          loop_bars(loop), play_from(start), loop_at_bar_end(loop_later) {}
 };
 
 using OnContext = void (*)(const Context&);
@@ -122,6 +128,7 @@ using OnSelectedNoteOff = void (*)(const Context&, const NoteOff&);
 using OnRecordingTick = void (*)(const Context&, const Tick&);
 using OnInputActivity = void (*)();
 using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&);
+using OnUsbHostReady = usb::OnUsbHostReady;
 using OnSequencerChange = void (*)(const Context&, const Actions&);
 
 // One callback per event, named for what it delivers. Each event lists its
@@ -133,8 +140,7 @@ using OnSequencerChange = void (*)(const Context&, const Actions&);
 //
 // All callbacks are synchronous on the controller path, in collection order.
 // Arguments are borrowed for the callback. No allocation, blocking or I/O.
-// Observers cannot transform live input or consume stock controls; only a
-// claim may take a stock control (bar_menu: Play with BAR held in the bar menu).
+// Observers cannot transform live input or consume stock controls.
 struct Hooks {
     // Selected-track recording context and play state; before every other event.
     OnContext context;
@@ -151,45 +157,71 @@ struct Hooks {
     // A queued control (Record and other queued keys; not keyboard keys
     // 26-49) after stock handled it. Actions act only for their claim owner.
     OnQueuedControl queued_control;
+    // Once, while the stock USB host stack starts up, before any device is
+    // enumerated: add USB host class drivers to the Registry (opxy/usb_host.hpp).
+    // Unlike the others this event is not on the controller path, and its
+    // drivers' probe and remove run on the host stack's task.
+    OnUsbHostReady usb_host_ready;
     // A track's bar count or step scale changed while bars loop (or are
     // armed), after the context callback. loop_bars may move those loops
     // here, as for a claimed key, but not start one.
     OnSequencerChange sequencer_change;
 
-    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
+    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
     // Every callback in order; prefer the with_ builders below.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
-                    OnInputActivity e, OnQueuedControl f, OnSequencerChange g = nullptr)
+                    OnInputActivity e, OnQueuedControl f, OnUsbHostReady g, OnSequencerChange h = nullptr)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), queued_control(f), sequencer_change(g) {}
+          input_activity(e), queued_control(f), usb_host_ready(g), sequencer_change(h) {}
 
     constexpr Hooks with_context(OnContext f) const {
-        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, sequencer_change);
+        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, sequencer_change);
     }
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const {
-        return Hooks(context, f, selected_note_off, recording_tick, input_activity,
-                     queued_control, sequencer_change);
+        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, sequencer_change);
     }
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const {
-        return Hooks(context, recordable_note_on, f, recording_tick, input_activity,
-                     queued_control, sequencer_change);
+        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control,
+                     usb_host_ready, sequencer_change);
     }
     constexpr Hooks with_recording_tick(OnRecordingTick f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity,
-                     queued_control, sequencer_change);
+        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control,
+                     usb_host_ready, sequencer_change);
     }
     constexpr Hooks with_input_activity(OnInputActivity f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f,
-                     queued_control, sequencer_change);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control,
+                     usb_host_ready, sequencer_change);
     }
     constexpr Hooks with_queued_control(OnQueuedControl f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f,
+                     usb_host_ready, sequencer_change);
+    }
+    constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const {
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
                      f, sequencer_change);
     }
     constexpr Hooks with_sequencer_change(OnSequencerChange f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity,
-                     queued_control, f);
-    }
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, f);
 };
+
+// A motion subscription is independent of the controller and USB callback table.
+// Motion uses signed stock channels before LFO smoothing; units are device-specific.
+struct Motion { i16 x, y, z; Time time; bool valid; };
+struct InputMonitor { bool active, owned, available; };
+struct MotionActions {
+    bool (*monitor_input)(bool enabled);
+};
+using OnMotion = void (*)(const Motion&, const InputMonitor&, const MotionActions&);
+struct InputMonitorText {
+    const char* title;
+    const char* choices[2];
+    const char* idle;
+    const char* active;
+    const char* save_failed;
+};
+struct MotionHooks { OnMotion motion; const InputMonitorText* monitor_text; };
+
 }}

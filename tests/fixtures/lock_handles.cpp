@@ -22,6 +22,16 @@ extern "C" void sdk_project_locks_write(void* f) { sdk_step_locks_write(f); }
 extern "C" void sdk_project_locks_begin() { sdk_step_locks_begin(); }
 extern "C" void sdk_project_locks_byte(opxy::u32 b) { sdk_step_locks_byte(b); }
 extern "C" void sdk_project_locks_loaded(void* p, opxy::u32 v) { sdk_step_locks_loaded(p, v); }
+// What startup.cpp gives a build without players' project state.
+extern "C" opxy::u32 sdk_project_players_size() { return 0; }
+extern "C" void sdk_project_players_write(void*) {}
+extern "C" void sdk_project_players_begin() {}
+extern "C" void sdk_project_players_entry(opxy::u32) {}
+extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
+extern "C" void sdk_project_players_state() {}
+extern "C" void sdk_project_players_byte(opxy::u32) {}
+extern "C" void sdk_project_players_end(opxy::u32) {}
+extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
 
 using opxy::platform::Address;
 using opxy::u32;
@@ -35,10 +45,11 @@ namespace sl = opxy::platform::step_locks;
 namespace {
 const char* number(unsigned n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
 }
-const opxy::platform::CompanionMachine sdk_companion_machines[] = {
+static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
     {"probe", number(41), number(90), false},
     {nullptr, nullptr, nullptr, false}
 };
+const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_machines_rows;
 
 namespace {
 const u32 kProjectBytes = 0x54076c;
@@ -638,3 +649,7 @@ full:
                 static_cast<unsigned>(text.size()));
     return 0;
 }
+
+// The machine tables are this fixture's own (above); startup would build them on the device.
+extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
+void sdk_machine_tables() {}

@@ -7,13 +7,30 @@ const ExtensionEntry* entries;
 const ExtensionRegistry* registry;
 u32 entry_count;
 bool initialized, dispatching;
-char notification[64];
+char notification[32];
 
 // The actions one callback may take, and what it has done with them: one stock
 // undo transaction and at most one notification per callback.
-// moving: a sequencer_change callback, where loops that hold may move.
-struct Transaction { u32 granted, declared; bool attempted, notified, looped, started, moving; };
+// declared: the actions the extension declares; looped and started: its one loop
+// change and start; moving: a sequencer_change callback, where loops that hold may move.
+#ifdef OPXY_PLAIN_EXTENSIONS
+struct Transaction { u32 granted; bool attempted, notified; u32 declared; bool looped, started, moving; };
 Transaction transaction;
+#else
+struct Transaction {
+    u32 granted; bool attempted, notified; ActionScope scope;
+    u32 declared; bool looped, started, moving;
+};
+Transaction transaction;
+bool monitor_requested;
+#endif
+// The tracks as the bar-loop service reads them; without it, none.
+void read_sequencer(extensions::Sequencer& sequencer) {
+    if (const auto read = extension_loop_backend().sequencer) return read(sequencer);
+    sequencer = extensions::Sequencer();
+    for (u32 t = 0; t < extensions::sequencer_tracks; ++t)
+        sequencer.track[t].bar = sequencer.track[t].shown = sequencer.track[t].loop = extensions::no_bar;
+}
 // Each track's bar count and song-time bar length at the last sync.
 struct Shape { u8 bars[extensions::sequencer_tracks]; u32 ticks[extensions::sequencer_tracks]; };
 Shape shape;
@@ -40,20 +57,37 @@ bool same_text(const char* a, const char* b) {
     return *a == *b;
 }
 u32 bits(u32 count) { return count >= 32 ? ~0u : (1u << count) - 1; }
+#ifdef OPXY_PLAIN_EXTENSIONS
 
 // The collection must agree with the registry, whatever the build checked:
 // claims exclusive and known, every action backed by a claim its holder owns.
+#else
+ActionScope scope(const ExtensionRegistry& table, u32 action) {
+    return table.action_scopes ? table.action_scopes[action] : ActionScope::claimed_control;
+}
+
+// The collection must agree with the registry, whatever the build checked:
+// Claims are exclusive and known; actions need their claimed key or event scope.
+#endif
 bool ready() {
     if (initialized) return entries != nullptr;
     initialized = true;
     u32 count = 0;
     const ExtensionEntry* list = extension_collection(count);
     const ExtensionRegistry& known = extension_registry();
-    if (!list || count > 16 || known.claim_count > 32 || known.claim_key_count > 32 ||
-        known.action_count > 32) return false;
-    for (u32 k = 0; k < known.claim_key_count; ++k)
-        if (known.claim_keys[k].claim >= known.claim_count) return false;
+    if (!list || count > 16 || known.claim_count > 32 || known.action_count > 32 ||
+        !known.claim_keys || !known.claim_chords || !known.action_claims) return false;
+    for (u32 c = 0; c < known.claim_count; ++c)
+        if (known.claim_keys[c] >= 256 || (known.claim_chords[c] &&
+            (known.claim_keys[c] >= 56 || (known.claim_keys[c] >= 26 && known.claim_keys[c] < 50) ||
+             known.claim_chords[c] >> 56 || (known.claim_chords[c] & (((1ull << 24) - 1) << 26)) ||
+             (known.claim_chords[c] & (1ull << known.claim_keys[c]))))) return false;
+#ifdef OPXY_PLAIN_EXTENSIONS
     u32 claimed = 0;
+#else
+    u32 claimed = 0, monitor_owners = 0;
+#endif
+    bool checkpoint_owner = false;
     for (u32 i = 0; i < count; ++i) {
         const ExtensionEntry& entry = list[i];
         if (!entry.id || !*entry.id || !entry.hooks || (entry.claims & claimed) ||
@@ -61,8 +95,23 @@ bool ready() {
             (entry.claims && !entry.hooks->queued_control)) return false;
         for (u32 a = 0; a < known.action_count; ++a) {
             if (!(entry.actions & (1u << a))) continue;
+#ifndef OPXY_PLAIN_EXTENSIONS
+            if (scope(known, a) == ActionScope::motion) {
+                if (!entry.motion_hooks || !entry.motion_hooks->motion || known.action_claims[a]) return false;
+                continue;
+            }
+            if (scope(known, a) != ActionScope::claimed_control) return false;
+#endif
             const u32 needs = known.action_claims[a] ? known.action_claims[a] : bits(known.claim_count);
             if (!(entry.claims & needs)) return false;
+        }
+#ifndef OPXY_PLAIN_EXTENSIONS
+        if (entry.actions & action_monitor_input) ++monitor_owners;
+        if (monitor_owners > 1) return false;
+#endif
+        if (entry.actions & action_checkpoint) {
+            if (checkpoint_owner) return false;
+            checkpoint_owner = true;
         }
         claimed |= entry.claims;
         for (u32 j = 0; j < i; ++j)
@@ -78,12 +127,18 @@ bool ready() {
 u32 granted(const ExtensionEntry& entry, const extensions::Control& control) {
     if (!control.accepted) return 0;
     u32 fired = 0;
-    for (u32 k = 0; k < registry->claim_key_count; ++k) {
-        const ClaimKey& pair = registry->claim_keys[k];
-        if ((entry.claims & (1u << pair.claim)) && pair.key == control.key) fired |= 1u << pair.claim;
-    }
+    for (u32 c = 0; c < registry->claim_count; ++c)
+        if (entry.claims & (1u << c)) {
+            const auto chords = registry->claim_chords[c];
+            if ((!chords && control.modifier == extensions::keys::none && registry->claim_keys[c] == control.key) ||
+                (chords && control.key < 56 && control.modifier == registry->claim_keys[c] &&
+                 (chords & (1ull << control.key)))) fired |= 1u << c;
+        }
     u32 result = 0;
     for (u32 a = 0; fired && a < registry->action_count; ++a) {
+#ifndef OPXY_PLAIN_EXTENSIONS
+        if (scope(*registry, a) != ActionScope::claimed_control) continue;
+#endif
         const u32 needs = registry->action_claims[a] ? registry->action_claims[a] : entry.claims;
         if ((entry.actions & (1u << a)) && (fired & needs)) result |= 1u << a;
     }
@@ -94,7 +149,12 @@ u32 granted(const ExtensionEntry& entry, const extensions::Control& control) {
 // pattern or selection moved on since the event it acts on.
 u32 write_notes(const extensions::Context& expected, u32 track, const RecordedNote* notes, u32 count,
                 bool replace) {
+#ifdef OPXY_PLAIN_EXTENSIONS
     if (!(transaction.granted & action_edit_notes) || transaction.attempted || !notes || !count ||
+#else
+    if (transaction.scope != ActionScope::claimed_control || !(transaction.granted & action_edit_notes) ||
+        transaction.attempted || !notes || !count ||
+#endif
         count > 120 || track >= 8) return 0;
     bool playing = false;
     const RecordingContext now = extension_context(playing);
@@ -109,28 +169,33 @@ u32 write_notes(const extensions::Context& expected, u32 track, const RecordedNo
     transaction.attempted = true; // One undo transaction per callback, including failures.
     return extension_write(track, notes, count, replace);
 }
-// A popup's text: 1 to `limit` characters, copied, once per callback.
-bool take_notice(const char* text, u32 limit) {
-    if (!(transaction.granted & action_notify) || transaction.notified || !text) return false;
+void notify(const char* text) {
+#ifdef OPXY_PLAIN_EXTENSIONS
+    if (!(transaction.granted & action_notify) || transaction.notified || !text) return;
+#else
+    if (transaction.scope != ActionScope::claimed_control || !(transaction.granted & action_notify) ||
+        transaction.notified || !text) return;
+#endif
     u32 length = 0;
-    while (length <= limit && text[length]) ++length;
-    if (!length || length > limit) return false;
+    while (length < 32 && text[length]) ++length;
+    if (!length || length == 32) return;
     for (u32 i = 0; i <= length; ++i) notification[i] = text[i];
     transaction.notified = true;
-    return true;
-}
-void notify(const char* text) {
-    if (take_notice(text, 31)) extension_notify(notification);
-}
-void notify_for(const char* text, u32 milliseconds) {
-    if (milliseconds < 100 || milliseconds > 10000) return;
-    if (take_notice(text, 63)) extension_notify_for(notification, milliseconds);
+    extension_notify(notification);
 }
 u32 insert_notes(const extensions::Context& expected, u32 track, const RecordedNote* notes, u32 count) {
     return write_notes(expected, track, notes, count, false);
 }
 u32 replace_notes(const extensions::Context& expected, u32 track, const RecordedNote* notes, u32 count) {
     return write_notes(expected, track, notes, count, true);
+}
+// Loop and start actions work only in a key or sequencer_change callback.
+bool control_scope() {
+#ifdef OPXY_PLAIN_EXTENSIONS
+    return true;
+#else
+    return transaction.scope == ActionScope::claimed_control;
+#endif
 }
 // Ending a loop only gives playback back to stock, so a holder of the action
 // may do it in any queued_control callback; holding bars needs the grant, or
@@ -145,7 +210,7 @@ bool loop_fits(const extensions::Context& expected, const extensions::BarLoop& l
     const RecordingContext now = extension_context(playing);
     if (!(now == expected.recording) || playing != expected.playing ||
         !(now == current.recording) || playing != current.playing) return false;
-    extension_sequencer(sequencer);
+    read_sequencer(sequencer);
     for (u32 t = 0; t < extensions::sequencer_tracks; ++t) {
         const u8 bar = loop.bar[t];
         if (bar != extensions::no_bar && (bar >= sequencer.track[t].bars ||
@@ -154,7 +219,7 @@ bool loop_fits(const extensions::Context& expected, const extensions::BarLoop& l
     return true;
 }
 bool loop_bars(const extensions::Context& expected, const extensions::BarLoop& loop) {
-    if (!(transaction.declared & action_loop_bars) || transaction.looped) return false;
+    if (!control_scope() || !(transaction.declared & action_loop_bars) || transaction.looped) return false;
     bool any = false;
     for (u32 t = 0; t < extensions::sequencer_tracks; ++t) any |= loop.bar[t] != extensions::no_bar;
     extensions::Sequencer sequencer;
@@ -162,7 +227,8 @@ bool loop_bars(const extensions::Context& expected, const extensions::BarLoop& l
     if (any && !(transaction.granted & action_loop_bars) && !(transaction.moving && any_loop(sequencer)))
         return false;
     transaction.looped = true;  // One loop change per callback, including failures.
-    return extension_loop(loop);
+    const auto hold = extension_loop_backend().loop;
+    return hold && hold(loop);
 }
 // Both grants, while playing, once for the callback's loop change and start.
 bool loop_at_bar_end(const extensions::Context& expected, const extensions::BarLoop& loop, u32 song_tick) {
@@ -171,7 +237,8 @@ bool loop_at_bar_end(const extensions::Context& expected, const extensions::BarL
     extensions::Sequencer sequencer;
     if (!expected.playing || !loop_fits(expected, loop, sequencer)) return false;
     transaction.looped = transaction.started = true;
-    return extension_loop_at_bar_end(loop, song_tick, current.recording.track);
+    const auto later = extension_loop_backend().loop_at_bar_end;
+    return later && later(loop, song_tick, current.recording.track);
 }
 // Starting (or, playing, restarting) playback needs the grant, once per
 // callback, from a current context.
@@ -182,53 +249,91 @@ bool play_from(const extensions::Context& expected, u32 song_tick) {
     if (playing != expected.playing || !(now == expected.recording) || !(now == current.recording) ||
         playing != current.playing) return false;
     transaction.started = true;
-    return extension_play_from(song_tick);
+    const auto start = extension_loop_backend().play_from;
+    return start && start(song_tick);
 }
-const extensions::Actions actions = {insert_notes, notify, replace_notes, loop_bars, play_from, notify_for,
+extensions::CheckpointResult checkpoint(const extensions::Context& expected, extensions::CheckpointCommand command) {
+    using extensions::CheckpointResult;
+    if (!(transaction.granted & action_checkpoint) || transaction.attempted) return CheckpointResult::unavailable;
+    bool playing = false;
+    const RecordingContext now = extension_context(playing);
+    if (!(now == expected.recording) || playing != expected.playing ||
+        !(now == current.recording) || playing != current.playing) return CheckpointResult::changed;
+    transaction.attempted = true;
+    const auto& backend = extension_checkpoint_backend();
+    return backend.command ? backend.command(command) : CheckpointResult::unavailable;
+}
+const extensions::Actions actions = {insert_notes, notify, replace_notes, checkpoint, loop_bars, play_from,
                                      loop_at_bar_end};
+#ifdef OPXY_PLAIN_EXTENSIONS
 }
+#else
+bool monitor_input(bool enabled) {
+    if (!dispatching || transaction.scope != ActionScope::motion ||
+        !(transaction.granted & action_monitor_input) || transaction.attempted) return false;
+    transaction.attempted = true;
+    monitor_requested = true;
+    return extension_monitor_input(enabled);
+}
+const extensions::MotionActions motion_actions = {monitor_input};
+}
+
+static const ExtensionEntry* monitor_owner() {
+    if (!ready()) return nullptr;
+    for (u32 i = 0; i < entry_count; ++i)
+        if (entries[i].actions & action_monitor_input) return &entries[i];
+    return nullptr;
+}
+
+const char* extensions_monitor_owner() {
+    const auto* owner = monitor_owner();
+    return owner ? owner->id : nullptr;
+}
+
+const extensions::InputMonitorText* extensions_monitor_text() {
+    const auto* owner = monitor_owner();
+    return owner && owner->motion_hooks ? owner->motion_hooks->monitor_text : nullptr;
+}
+
+bool extensions_monitor_available() { return monitor_owner() != nullptr; }
+#endif
 
 void extensions_sync() {
     if (dispatching || !ready()) return;
+    if (extension_checkpoint_backend().sync) extension_checkpoint_backend().sync();
     current.recording = extension_context(current.playing);
-    extension_sequencer(current.sequencer);
+    read_sequencer(current.sequencer);
     dispatching = true;
     for (u32 i = 0; i < entry_count; ++i)
         if (entries[i].hooks->context) entries[i].hooks->context(current);
     if (reshaped(current.sequencer) && any_loop(current.sequencer)) {
         for (u32 i = 0; i < entry_count; ++i) {
             if (!entries[i].hooks->sequencer_change) continue;
-            transaction = {0, entries[i].actions, false, false, false, false, true};
+            transaction = {};
+            transaction.declared = entries[i].actions;
+            transaction.moving = true;
             entries[i].hooks->sequencer_change(current, actions);
-            transaction = {0, 0, false, false, false, false, false};
+            transaction = {};
         }
         current.recording = extension_context(current.playing);
-        extension_sequencer(current.sequencer);
+        read_sequencer(current.sequencer);
     }
     dispatching = false;
 }
-namespace {
-bool owned(u32 claim) {
+
+bool extensions_chord(u32 modifier, u32 key) {
+    if (dispatching || key >= 56 || !ready()) return false;
     for (u32 i = 0; i < entry_count; ++i)
-        if (entries[i].claims & (1u << claim)) return true;
+        for (u32 c = 0; c < registry->claim_count; ++c)
+            if ((entries[i].claims & (1u << c)) && registry->claim_keys[c] == modifier &&
+                (registry->claim_chords[c] & (1ull << key))) return true;
     return false;
 }
-}
-bool extensions_takes(u32 key, u32 screen) {
-    if (!ready() || !screen) return false;
-    for (u32 k = 0; k < registry->claim_key_count; ++k) {
-        const ClaimKey& pair = registry->claim_keys[k];
-        if (pair.key == key && pair.screen == screen && owned(pair.claim) &&
-            (pair.held == extensions::keys::none || extension_key_held(pair.held))) return true;
-    }
-    return false;
-}
-bool extensions_needs_held(u32 held, u32 screen) {
-    if (!ready() || !screen || held == extensions::keys::none) return false;
-    for (u32 k = 0; k < registry->claim_key_count; ++k) {
-        const ClaimKey& pair = registry->claim_keys[k];
-        if (pair.held == held && pair.screen == screen && owned(pair.claim)) return true;
-    }
+bool extensions_modifier(u32 key) {
+    if (dispatching || !ready()) return false;
+    for (u32 i = 0; i < entry_count; ++i)
+        for (u32 c = 0; c < registry->claim_count; ++c)
+            if ((entries[i].claims & (1u << c)) && registry->claim_keys[c] == key && registry->claim_chords[c]) return true;
     return false;
 }
 void extensions_input_activity() {
@@ -281,10 +386,50 @@ void extensions_queued_control(const extensions::Control& control) {
     if (!entries) return;
     dispatching = true;
     for (u32 i = 0; i < entry_count; ++i) {
-        transaction = {granted(entries[i], control), entries[i].actions, false, false, false, false, false};
+#ifdef OPXY_PLAIN_EXTENSIONS
+        transaction = {granted(entries[i], control), false, false, entries[i].actions};
         if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
-        transaction = {0, 0, false, false, false, false, false};
+        transaction = {0, false, false};
+#else
+        transaction = {granted(entries[i], control), false, false, ActionScope::claimed_control, entries[i].actions};
+        if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
+        transaction = {0, false, false, ActionScope::claimed_control};
+#endif
     }
+    dispatching = false;
+}
+#ifndef OPXY_PLAIN_EXTENSIONS
+
+void extensions_motion() {
+    if (dispatching || !ready()) return;
+    extensions_sync();
+    bool subscribed = false;
+    for (u32 i = 0; i < entry_count; ++i) subscribed |= entries[i].motion_hooks && entries[i].motion_hooks->motion;
+    if (!subscribed) return;
+    const extensions::Motion motion = extension_motion();
+    const extensions::InputMonitor monitor = extension_input_monitor();
+    monitor_requested = false;
+    dispatching = true;
+    for (u32 i = 0; i < entry_count; ++i) {
+        u32 granted = 0;
+        for (u32 a = 0; a < registry->action_count; ++a)
+            if (scope(*registry, a) == ActionScope::motion) granted |= entries[i].actions & (1u << a);
+        transaction = {granted, false, false, ActionScope::motion};
+        if (entries[i].motion_hooks && entries[i].motion_hooks->motion)
+            entries[i].motion_hooks->motion(motion, monitor, motion_actions);
+        transaction = {0, false, false, ActionScope::claimed_control};
+    }
+    dispatching = false;
+    // A request is a lease for one update; an omitted renewal releases it.
+    if (!monitor_requested) extension_monitor_input(false);
+}
+
+#endif
+void extensions_usb_host_ready(const usb::Registry& registry) {
+    if (dispatching || !ready()) return;
+    dispatching = true;
+    for (u32 i = 0; i < entry_count; ++i)
+        if (entries[i].hooks->usb_host_ready) entries[i].hooks->usb_host_ready(registry);
     dispatching = false;
 }
 }}

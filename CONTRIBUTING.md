@@ -76,6 +76,25 @@ permission to put private files in the checkout.
 python sdk.py check
 ```
 
+The Python checks run whole test modules in parallel, one process per CPU up
+to four (`--jobs` sets another number);
+`--jobs 1` runs them in a single process, as plain `unittest` does. In a
+container with a CPU quota, pass `--jobs` to match it.
+
+With or without `--fail-fast`, a failing module's report prints once, on
+stderr, as soon as the module fails; the summary at the end names it. Every
+parallel run records each module's time and outcome in
+`local/checks/suite-order.json`, separately for public and native runs, and
+the next run starts modules in that order: those that failed last time, then
+those not recorded yet, then the rest, longest first. Without that file they
+start in name order.
+
+`--fail-fast` stops at the first failing module: no other module starts, the
+running ones are ended with every process they started (on Windows, through a
+job object, so a program whose parent already exited is ended too), and the
+summary lists the modules that finished, failed, were ended unfinished or were
+not run. With `--jobs 1`, unittest stops at the first failing test.
+
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles
@@ -88,6 +107,16 @@ Work is tracked as issues. Each release has a milestone and a matching
 version; maintainers assign new issues to both. Pick an open issue or open one
 before larger work, and write `Closes #<issue>` in the pull request. A release merges `staging`, or a `release/<version>` branch cut from it when staging carries later work, into `main`,
 is tagged `v<milestone>` with generated release notes, and closes its milestone.
+
+The SDK version (`tooling/machines.py` `SDK_VERSION`) and the drawing ABI
+(`draw::Input`, `sdk/browser/display.mjs`) are numbered at merge: a pull request
+takes the next free number on `staging` when it lands, never one reserved for
+another open pull request, and every other open pull request that claimed the
+same number renumbers when it rebases (its author does, or the maintainers
+when they rebase it), together with its "From SDK 1.x" documentation and
+version gates. Each drawing ABI appends to `draw::Input`
+after the previous one's last field, at the previous input's size, and its
+`PreviewDisplay.tick` argument follows the previous last argument.
 
 In a PR, explain the behavior, how to try it, compatibility changes and checks
 run. For a device observation, include the exact image/asset hashes and what you

@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 from tooling.machines import LAYOUT_FORMAT
-from tooling import native
+from tooling import native, projects
 from tooling.adapters import generate_project_companion_table
 from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
@@ -94,7 +94,7 @@ class Companions(unittest.TestCase):
 
 
 
-def host_writer(folder, fixture='project_companion.cpp'):
+def host_writer(folder, fixture='project_companion.cpp', flags=()):
     """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
     from test_sample_services import HOST_CXX
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -104,17 +104,183 @@ def host_writer(folder, fixture='project_companion.cpp'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                               'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp'):
+    for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp'):
         (folder / name).write_bytes((platform / name).read_bytes())
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                             '-I' + str(ROOT / 'tests/fixtures'),
+                             '-I' + str(ROOT / 'tests/fixtures'), *flags,
                              str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
                             capture_output=True, text=True, timeout=120)
     if result.returncode:
         raise AssertionError(result.stdout + result.stderr)
     return binary
+
+
+def player_bytes(seed, count):
+    """What the fixture's player saves (tests/fixtures/player_project.cpp place)."""
+    return bytes((seed + i * 7) & 255 for i in range(4, 4 + count))
+
+
+def player_sum(data):
+    total = 0
+    for b in data:
+        total = (total * 31 + b) & 0xffffffff
+    return total
+
+
+class PlayerProjectState(unittest.TestCase):
+    """Players' project state (SDK 1.41): the real companion writer and reader with the real
+    player_project service (tests/fixtures/player_project.cpp)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='players-')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='players-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.song = Path(self.temp.name) / 'song.xy'
+
+    def save(self):
+        self.assertEqual(subprocess.run([str(self.binary), 'save', str(self.song)], timeout=30).returncode, 0)
+        return json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
+
+    def load(self, *extra):
+        result = subprocess.run([str(self.binary), 'load', str(self.song), *extra], capture_output=True, text=True,
+                                timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.splitlines()
+
+    def rewrite(self, document):
+        self.song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+
+    NONE = ['0:none', '1:none', '2:none', '3:none', '5:none', 'again:none']
+
+    def test_each_track_saves_its_players_bytes_whole_or_not_at_all(self):
+        document = self.save()
+        raw = self.song.with_suffix('.oxy').read_bytes()
+        parsed = projects.parse(raw)
+        # Track 0's 300 bytes and track 5's full 1024; track 1's answer of 2000 is too large and
+        # track 3's 0 is nothing: neither is listed, nor beta's track, which keeps none.
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
+                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        self.assertEqual(sorted(document['sections']), ['open-xy.machines', 'open-xy.players'])
+        self.assertEqual(document['sections']['open-xy.players']['version'], 1)
+        # The canonical form: sorted keys, two-space indentation, a final newline.
+        self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
+
+    def run_fixture(self, *args):
+        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def test_a_player_inside_a_change_of_its_state_keeps_the_bytes_last_saved(self):
+        # Track 0's writing count stays odd through the second save (the sequencer inside a
+        # change the GUI waits on in vain) after its State changed: the first save's bytes
+        # stay, never a half-changed copy; gamma's are saved again.
+        self.run_fixture('save', str(self.song), 'busy')
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()),
+                         {0: ('alpha', player_bytes(1, 300)), 5: ('gamma', player_bytes(5, 1024))})
+        # With nothing saved before, the track is left out.
+        self.run_fixture('save', str(self.song), 'busy-first')
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {5: ('gamma', player_bytes(5, 1024))})
+
+    def test_the_copy_is_whole_whatever_the_sequencer_does_in_its_middle(self):
+        # One core, as on the device: the sequencer runs whole at a chosen point of the copy.
+        # A copy kept is one whole State, the latest; a rebuild (even one whose factory writes
+        # the count back) is seen, and another player on the track refuses the copy.
+        self.assertEqual(self.run_fixture('copies'), [
+            'still:kept:7',
+            'change0:kept:8', 'change1:kept:8', 'change2:kept:8', 'change3:kept:8',
+            'changing:refused',
+            'odd:refused',
+            'rebuild:kept:8', 'rebuild0:kept:8', 'rebuilt:kept:8',
+            'swap:refused', 'swapped:refused',
+        ])
+
+    def test_size_covers_the_longest_section(self):
+        # Eight tracks, the longest ID, the full size: size() is exactly what is written.
+        out = Path(self.temp.name) / 'section.txt'
+        line, = self.run_fixture('full', str(out))
+        written, size = (int(part.split(':')[1]) for part in line.split())
+        self.assertEqual(written, out.stat().st_size)
+        self.assertLessEqual(written, size)
+        self.assertEqual(size, 77 + 8 * 1455)
+        self.assertEqual(written, size)
+
+    def test_a_refused_load_does_not_reach_the_next_project_in_its_buffer(self):
+        # Stock refused the load after reading it, and the buffer holds another project when
+        # it is published: nothing is restored.
+        self.save()
+        self.assertEqual(self.load('moved'), self.NONE)
+
+    def test_a_load_gives_the_saved_bytes_to_each_tracks_next_build_once(self):
+        self.save()
+        self.assertEqual(self.load(), ['0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',
+                                       '3:none', '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
+
+    def test_another_project_published_gets_nothing(self):
+        self.save()
+        self.assertEqual(self.load('other'), self.NONE)
+
+    def test_a_project_without_the_section_or_whose_companion_does_not_match_gets_nothing(self):
+        document = self.save()
+        del document['sections']['open-xy.players']
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
+        document = self.save()
+        with self.song.open('ab') as f:
+            f.write(b'\0')  # saved since by stock: the companion no longer describes it
+        self.assertEqual(self.load(), self.NONE)
+
+    def test_entries_beyond_the_limit_or_invalid_are_dropped_and_the_rest_kept(self):
+        document = self.save()
+        tracks = document['sections']['open-xy.players']['tracks']
+        full = tracks['5']
+        tracks['0'] = {'player': 'alpha', 'state': base64.b64encode(bytes(1025)).decode()}  # one byte over
+        tracks['1'] = {'player': 'alpha', 'state': 'not base64!'}
+        tracks['2'] = {'player': 'unknown', 'state': base64.b64encode(b'x').decode()}
+        tracks['3'] = {'player': 'alpha', 'state': ''}
+        tracks['9'] = full
+        self.rewrite(document)
+        self.assertEqual(self.load(), ['0:none', '1:none', '2:none', '3:none',
+                                       '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
+        self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
+                                                self.song.read_bytes()),
+                         {2: ('unknown', b'x'), 5: ('gamma', player_bytes(5, 1024))})
+        document['sections']['open-xy.players']['version'] = 2  # a newer version: nothing
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
+
+    def test_the_reader_takes_what_the_firmware_takes(self):
+        # Data after '=' padding is refused by both; a section without a version gives nothing.
+        document = self.save()
+        tracks = document['sections']['open-xy.players']['tracks']
+        tracks['0'] = {'player': 'alpha', 'state': 'AA==AAAA'}
+        tracks['1'] = {'player': 'alpha', 'state': 'AAA='}
+        self.rewrite(document)
+        self.assertEqual(self.load()[:2], ['0:none', '1:alpha:2:0'])
+        states = projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()), self.song.read_bytes())
+        self.assertNotIn(0, states)
+        self.assertEqual(states[1], ('alpha', bytes(2)))
+        parsed = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        del document['sections']['open-xy.players']['version']
+        self.rewrite(document)
+        self.assertEqual(self.load(), self.NONE)
+        # parse() refuses such a section; given one anyway, the reader keeps nothing.
+        del parsed['sections']['open-xy.players']['version']
+        self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {})
 
 
 class FirmwareWriter(unittest.TestCase):
@@ -212,12 +378,12 @@ class FirmwareWriter(unittest.TestCase):
         table = ''.join(f'    {{"{name}", number({n["engine"]}), number({n["page"]}), false}},\n'
                         for name, n in layout.items())
         source = (ROOT / 'tests/fixtures/project_companion.cpp').read_text(encoding='utf-8')
-        start = source.index('const opxy::platform::CompanionMachine sdk_companion_machines[] = {\n')
+        start = source.index('static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {\n')
         end = source.index('    {nullptr, nullptr, nullptr, false}', start)
         with tempfile.TemporaryDirectory(prefix='companion-') as directory:
             folder = Path(directory)
             many = folder / 'project_companion_many.cpp'
-            many.write_text(source[:start] + 'const opxy::platform::CompanionMachine sdk_companion_machines[] = {\n' +
+            many.write_text(source[:start] + 'static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {\n' +
                             table + source[end:], encoding='utf-8')
             writer, project = host_writer(folder, many), folder / 'song.xy'
             self.assertEqual(subprocess.run([str(writer), str(project), '1'], timeout=30).returncode, 0)
@@ -502,6 +668,67 @@ class FirmwareReader(unittest.TestCase):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_project_load']
         self.assertEqual([(p['address'], p['file_offset'], p['before'], p['call']) for p in hooks],
                          [('0x8d58913e', '0x1c039a', '00e3e984', True)])
+
+
+class EffectNumbersGivenUp(unittest.TestCase):
+    """Earlier SDKs gave engines effect numbers; a layout now lets those go (tooling.machines
+    number_layout). A project an earlier firmware saved reopens with its machines on the
+    firmware built from that firmware's layout, through the companion the earlier one wrote."""
+
+    def test_a_project_saved_before_the_move_opens_with_the_same_machines(self):
+        from test_sample_services import HOST_CXX
+        from tooling.machines import FIXED_NUMBERS, number_layout
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        rules = config()['identities']
+        fixed = [(name, None, identity) for name, identity in FIXED_NUMBERS.items()]
+        # The earlier firmware's layout.json, and the machines its companion lists: two synths
+        # and a sample engine at effect numbers, one since dropped, and others outside them.
+        earlier = {'bells': {'engine': 52, 'page': 130}, 'drone': {'engine': 40, 'page': 120},
+                   'echo': {'effect': 23, 'page': 21}, 'fm2op': {'engine': 34, 'page': 82},
+                   'gone': {'engine': 41, 'page': 140}, 'keys': {'engine': 45, 'page': 2},
+                   'pad': {'engine': 98, 'page': 248}}
+        # This build: the same machines less the dropped one, and an effect asking for drone's old
+        # number, as an SDK 1.4 effect may.
+        machines = [('bells', 'synth', {'engine': None, 'page': None}), ('drone', 'synth', {'engine': None, 'page': None}),
+                    ('echo', 'effect', {'effect': None, 'page': 21}), ('fm2op', 'synth', {'engine': None, 'page': None}),
+                    ('keys', 'sample', {'engine': None, 'page': 2}), ('pad', 'synth', {'engine': None, 'page': None}),
+                    ('shimmer', 'effect', {'effect': 40, 'page': 21})]
+        now = number_layout(rules, fixed, earlier, machines)
+        for name in ('bells', 'drone', 'keys', 'gone'):
+            self.assertEqual(now[name]['page'], earlier[name]['page'], name)
+            self.assertNotIn(now[name]['engine'], rules['effects'], name)
+        for name in ('echo', 'fm2op', 'pad'):
+            self.assertEqual(now[name], earlier[name], name)
+        self.assertEqual(now['shimmer'], {'effect': 40, 'page': 21})
+        here = {name: now[name] for name, _kind, _requested in machines}
+        rows = ''.join('{"%s", number(%d), number(%d), %s},\n' % (name, n.get('engine', n.get('effect')), n['page'],
+                                                                  'true' if 'effect' in n else 'false')
+                       for name, n in sorted(here.items()))
+        # Instrument tracks and the CV track hold engines, sends effects (FirmwareReader).
+        tracks = {0: [52, 40, 98, 34, 45, 41], 11: [40, 18], 14: [23, 40]}
+        expected = {0: [here['bells']['engine'], here['drone']['engine'], 98, 34, here['keys']['engine'], PRISM],
+                    11: [here['drone']['engine'], 18],
+                    # Effect 40 was no machine's on the earlier firmware: a send never held it.
+                    14: [23, 40]}
+        with tempfile.TemporaryDirectory(prefix='companion-moved-') as directory:
+            folder = Path(directory)
+            (folder / 'rows.hpp').write_text(rows, encoding='utf-8')
+            reader = host_writer(folder, 'project_load.cpp', ['-DCOMPANION_ROWS=<rows.hpp>'])
+            song = folder / 'song.xy'
+            song.write_bytes(PROJECT)
+            (folder / 'song.oxy').write_bytes(companion(PROJECT, earlier))
+            run = subprocess.run([str(reader), str(song), '1', *[f"{t}:{','.join(map(str, n))}" for t, n in tracks.items()]],
+                                 capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        loaded = {int(t): [int(n) for n in numbers.split(',')]
+                  for t, numbers in (line.split(':') for line in run.stdout.split())}
+        self.assertEqual(loaded, expected)
+        # tooling/projects.py, the reference reader, agrees.
+        table = translation(earlier, here)
+        slot = lambda track: 'engine' if track < 14 else 'effect'
+        self.assertEqual({t: [n if (slot(t), n) not in table else FALLBACK[slot(t)] if table[(slot(t), n)] is None
+                              else table[(slot(t), n)] for n in numbers] for t, numbers in tracks.items()}, expected)
 
 
 if __name__ == '__main__':
