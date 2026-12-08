@@ -1,0 +1,126 @@
+{
+ "description": "An unlock's help both tooling/site_bundle.py help_steps() and builder/site-bundle.mjs validHelp() take or refuse; null stands for a help that is present but null.",
+ "cases": [
+  {
+   "help": [
+    "Download your license file from your account page."
+   ],
+   "ok": true
+  },
+  {
+   "help": [
+    "Sign in at https://example.com/account.",
+    "Choose Downloads, then the license file.",
+    "Save it anywhere on this computer."
+   ],
+   "ok": true
+  },
+  {
+   "help": [
+    "Plain <b>bold</b> & <script>alert(1)</script> stays text"
+   ],
+   "ok": true
+  },
+  {
+   "help": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "ok": true
+  },
+  {
+   "help": [
+    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step"
+   ],
+   "ok": true
+  },
+  {
+   "help": [
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step",
+    "step"
+   ],
+   "ok": false
+  },
+  {
+   "help": [],
+   "ok": false
+  },
+  {
+   "help": [
+    ""
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    "line\nbreak"
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    "tab\there"
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    "emoji \ud83d\ude00"
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    7
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    null
+   ],
+   "ok": false
+  },
+  {
+   "help": [
+    [
+     "nested"
+    ]
+   ],
+   "ok": false
+  },
+  {
+   "help": "Not a list",
+   "ok": false
+  },
+  {
+   "help": {
+    "0": "Not a list"
+   },
+   "ok": false
+  },
+  {
+   "help": null,
+   "ok": false
+  }
+ ]
+}

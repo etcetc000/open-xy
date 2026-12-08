@@ -25,7 +25,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
 
     def test_sdk_1_25_machines_export_beside_older_ones(self):
         # A player reading Controls.instrument and a modelEdit kit, beside an older player and kit:
-        # the kit's subset check links every selection of them (tools/check_browser_kit.mjs), so
+        # the kit's check links each alone and all together (tools/check_browser_kit.mjs), so
         # the builder builds each alone or with the others from the one set of objects.
         with tempfile.TemporaryDirectory(prefix='kit-src-') as folder:
             player = Path(folder) / 'probeplayer'

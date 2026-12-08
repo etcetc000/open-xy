@@ -12,66 +12,64 @@ from off_path_code import FIXTURES
 @needs_tools
 class BrowserKitExport(KitExport, unittest.TestCase):
     def test_the_site_builds_hot_code_as_sdk_py_build(self):
-        # A kit exported with hot_code at 0 and the collection's plan offers 1: the builder places the audio code
-        # and runs the step as sdk.py build does, profiling on and off, and at 0 links sdk.py build's image at 0.
+        # A kit exported from a collection that declares hot_code and names its plan: selecting the extension, the
+        # builder places the audio code and runs the step as sdk.py build does, profiling on and off. hot_code has no
+        # setting, so the kit's row carries none.
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
-        kit_dir = self.export(collection=self.hot_collection(0, *machines))
+        collection = self.hot_collection(*machines)
+        kit_dir = self.export(collection=collection)
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
         entry = next(e for e in kit['extensions'] if e['id'] == 'hot_test')
-        self.assertEqual(entry['settings']['hot_code']['value'], 0)
+        self.assertNotIn('settings', entry)
         self.assertEqual(kit['hotCode']['regions'][0]['entry'], '0x8d51c480')
-        # The export's own check linked selections at 1 in the browser and with GNU ld and the placed script, and
-        # their modules were the same: a placed link orders every group's objects as GNU ld reads the script.
+        # The export's own check linked the selections with the extension (the step on) in the browser and with GNU
+        # ld and the placed script, and their modules were the same: a placed link orders every group's objects as
+        # GNU ld reads the script. It linked them with hot_code 0 too, as only recovery of an earlier OS does.
         checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
-        self.assertTrue(any(r.get('settings', {}).get('hot_code') == 1 for r in checked), 'no selection checked at 1')
-        self.assertTrue(any('hot_test' in r['extensions'] and 'hot_code' not in r.get('settings', {}) for r in checked),
-                        'no selection checked at 0')
-        off = self.build(collection=self.hot_collection(0, *machines))
-        module, firmware = self.link(kit_dir, off, ['hot_test'], {'hot_code': 0})
-        self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())
-        self.assertEqual(firmware, (off / 'candidate/os.ldr').read_bytes())
+        self.assertTrue(any('hot_test' in r['extensions'] and 'settings' not in r for r in checked),
+                        'no selection checked with the extension')
+        self.assertTrue(any(r.get('settings', {}).get('hot_code') == 0 for r in checked), 'no recovery link checked')
         for profiling in ('on', 'off'):
             with self.subTest(profiling=profiling):
-                on = self.build(collection=self.hot_collection(1, *machines), profiling=profiling)
+                on = self.build(collection=collection, profiling=profiling)
                 self.assertGreater(json.loads((on / 'analysis/compile-report.json').read_text(
                     encoding='utf-8'))['code_placement']['sections'], 0)
-                module, firmware = self.link(kit_dir, on, ['hot_test'], {'hot_code': 1}, profiling)
+                module, firmware = self.link(kit_dir, on, ['hot_test'], {}, profiling)
                 self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
                 self.assertNotEqual(firmware, (on / 'analysis/linked-os.ldr').read_bytes())
 
     def test_hot_code_and_on_chip_l2_together_build_as_sdk_py_build(self):
-        # A site offering hot_code with On-chip L2 declared: with both at 1 the builder places the audio code first and
+        # A site offering hot_code with On-chip L2 declared: with both on the builder places the audio code first and
         # runs the loader's two links over that placed order, as sdk.py build's links reuse the placed script, and the
-        # moved log ring is a free-tail claim on both sides (Drumline's home goes below it). Each alone too.
+        # moved log ring is a free-tail claim on both sides (Drumline's home goes below it). hot_code alone too, as
+        # recovery links it (On-chip L2 0) and sdk.py build builds an extension declaring hot_code without the loader.
         from tooling import l2_loader
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
-        kit_dir = self.export(collection=self.hot_collection(0, *machines, also={'l2_loader': 0}))
+        kit_dir = self.export(collection=self.hot_collection(*machines, also=['l2_loader']))
         kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
         self.assertEqual(sorted(kit['l2']['plans']), ['probefx', 'probesynth'])
         self.assertEqual(kit['tailClaims']['l2_loader'],
                          [[l2_loader.RING_HOME, l2_loader.RING_HOME + l2_loader.RING_BYTES]])
-        for hot, loader in ((1, 1), (1, 0), (0, 1)):
-            with self.subTest(hot_code=hot, l2_loader=loader):
-                built = self.build(collection=self.hot_collection(hot, *machines, also={'l2_loader': loader}),
+        for loader in (True, False):
+            with self.subTest(l2_loader=loader):
+                built = self.build(collection=self.hot_collection(*machines, also=['l2_loader'] if loader else []),
                                    profiling='off')
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))
-                self.assertEqual('code_placement' in report, bool(hot))
-                self.assertEqual('l2_loader' in report, bool(loader))
-                if hot and loader:
+                self.assertIn('code_placement', report)
+                self.assertEqual('l2_loader' in report, loader)
+                if loader:
                     record = json.loads((built / 'analysis/hot-code.json').read_text(encoding='utf-8'))
                     home = int(record['report']['drumline']['moved_to'], 16)
                     self.assertLessEqual(home + record['report']['drumline']['bytes'], l2_loader.RING_HOME)
-                module, firmware = self.link(kit_dir, built, ['hot_test'], {'hot_code': hot, 'l2_loader': loader},
-                                             'off')
+                module, firmware = self.link(kit_dir, built, ['hot_test'], {} if loader else {'l2_loader': 0}, 'off')
                 self.assertEqual(module, (built / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (built / 'candidate/os.ldr').read_bytes())
 
-    def test_an_offering_site_with_a_drumline_page_builds_as_sdk_py_build_at_0_and_1(self):
+    def test_an_offering_site_with_a_drumline_page_builds_as_sdk_py_build(self):
         # A collection offering hot_code (every SDK unit with OPXY_HOT_CODE) with a kit, a Drumline page extension and
-        # a master processor: its kit, exported at 0, carries those objects, and
-        # the builder's OS at 0 and at 1 is sdk.py build's, the page's whole loads of stock's render pointed at the
-        # render's new place at 1 as the native step points them.
+        # a master processor: its kit carries those objects, and the builder's OS is sdk.py build's, the page's whole
+        # loads of stock's render pointed at the render's new place as the native step points them.
         import off_path_code
         from tooling import native
         work = self.work()
@@ -81,16 +79,13 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         off_path_code.master_folder(master)
         machines, extensions = (FIXTURES / 'probesynth', FIXTURES / 'probefx', kit), (page, master)
         selected = ['hot_test', 'probepage', 'probemaster']
-        kit_dir = self.export(collection=self.hot_collection(0, *machines, extensions=extensions))
-        off = self.build(collection=self.hot_collection(0, *machines, extensions=extensions), profiling='off')
-        module, firmware = self.link(kit_dir, off, selected, {'hot_code': 0}, 'off')
-        self.assertEqual(module, (off / 'analysis/module.bin').read_bytes())
-        self.assertEqual(firmware, (off / 'candidate/os.ldr').read_bytes())
-        on = self.build(collection=self.hot_collection(1, *machines, extensions=extensions), profiling='off')
+        collection = self.hot_collection(*machines, extensions=extensions)
+        kit_dir = self.export(collection=collection)
+        on = self.build(collection=collection, profiling='off')
         record = json.loads((on / 'analysis/hot-code.json').read_text(encoding='utf-8'))
         self.assertTrue(record['report']['drumline']['module_loads'], 'no whole load of the render was pointed')
         self.assertTrue((on / native.HOT_CODE_PLAN).is_file())
-        module, firmware = self.link(kit_dir, on, selected, {'hot_code': 1}, 'off')
+        module, firmware = self.link(kit_dir, on, selected, {}, 'off')
         self.assertEqual(module, (on / 'analysis/module.bin').read_bytes())
         self.assertEqual(firmware, (on / 'candidate/os.ldr').read_bytes())
 

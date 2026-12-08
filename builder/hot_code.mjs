@@ -316,8 +316,12 @@ export function constants(read, start, span = 0x4000) {
       else if (!(hws[0] & 0x40)) lows.push([pc, hws[0] & 0x1f, hws[1]]);
     } else if (['imm64', 'jumpa', 'calla', 'jumpl', 'call', 'jumps'].includes(k) && a !== null) out.add(a);
   }
+  // A half pairs only with one of the other kind that no load of the same half of that register overwrites
+  // between them (tooling/l1_decode.py constants).
+  const between = (loads, reg, a, b) => loads.some(([pc, r]) => r === reg && Math.min(a, b) < pc && pc < Math.max(a, b));
   for (const [ph, reg, hi] of highs) for (const [pl, r, lo] of lows)
-    if (r === reg && Math.abs(pl - ph) <= 16) out.add(hi * 65536 + lo);
+    if (r === reg && Math.abs(pl - ph) <= 16 && !between(lows, reg, pl, ph) && !between(highs, reg, pl, ph))
+      out.add(hi * 65536 + lo);
   return out;
 }
 

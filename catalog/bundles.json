@@ -28,7 +28,10 @@
     {"machine": "24345ba4026d9c1c", "numbers": {"engine": 239, "page": 210}},
     {"machine": "c5978be663d9bb09", "numbers": {"effect": 49, "page": 209}},
     {"machine": "6e1157883ed22d40", "numbers": {"player": 19, "page": 205}},
-    {"machine": "c63d5c826b1c8043", "numbers": {"engine": 238, "page": 204}}
+    {"machine": "c63d5c826b1c8043", "numbers": {"engine": 238, "page": 204}},
+    {"machine": "abccf76fd92e892a", "numbers": {"effect": 48, "page": 203}}
   ],
-  "bundles": []
+  "bundles": [
+    {"url": "bundles/field.json", "sha256": "0f06fac86b4e5b362cddd1c0793d6b4d6582e5abac3846e00736949395e9654a", "release": "0.0.8"}
+  ]
 }
