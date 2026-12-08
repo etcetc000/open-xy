@@ -62,6 +62,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked only when an extension is selected |
+| Bar loops | 9 | Holds tracks in one bar each, starts or restarts play from a bar, and shows the playing and looped bars in the bar menu ([bar loops](#bar-loops)); linked only with an extension declaring `loop_bars` or `play_from` |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
@@ -602,9 +603,9 @@ they do not establish device scheduling or timing.
 
 ### Bar loops
 
-`loop_bars` ([`extension_loop.cpp`](../sdk/platform/opxy-1.2.1/extension_loop.cpp))
-uses six more hooks of the `extensions` service, and `play_from` two, tagged with the action instead
-of events. The sequencer's 16 track objects sit at `0x860c6adc + 0x108 + track *
+`loop_bars` and `play_from` ([`extension_loop.cpp`](../sdk/platform/opxy-1.2.1/extension_loop.cpp))
+use nine hooks of their own `bar_loop` service, which a build links only when an extension declares
+one of them. The sequencer's 16 track objects sit at `0x860c6adc + 0x108 + track *
 0x290`; each keeps its time (`+0x198`, 1680 units per pattern tick), the last
 time whose events it played (`+0x19c`) and its step (`+0x1a0`). Every playhead
 move goes through `0x8d5ac4d8(track, time, events, steps, edit)`, which plays
