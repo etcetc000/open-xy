@@ -73,6 +73,74 @@ class Extensions(unittest.TestCase):
             (folder.root / 'extension.cpp').write_text('#ifdef X\n#endif\n', encoding='utf-8')
             extensions.extension_at(folder.root)
 
+    def test_a_settings_page_is_a_short_title_and_rows_of_values(self):
+        probe = extensions.extension_at(PROBE)
+        self.assertEqual(probe.settings_page['title'], 'probe')
+        self.assertEqual([r['label'] for r in probe.settings_page['rows']], ['mode', 'echo'])
+        row = lambda **changes: dict(dict(label='mode', values=['off', 'on'], default='on'), **changes)
+        for page in (
+            [], dict(title='probe'), dict(rows=[row()]), dict(title='probe', rows=[row()], extra=1),
+            dict(title='', rows=[row()]), dict(title='x' * 13, rows=[row()]), dict(title='Probe', rows=[row()]),
+            dict(title='pro"be', rows=[row()]), dict(title='probe', rows=[]), dict(title='probe', rows=[row()] * 13),
+            dict(title='probe', rows=[row(label='')]), dict(title='probe', rows=[row(label='x' * 17)]),
+            dict(title='probe', rows=[row(label='a\\b')]), dict(title='probe', rows=[row(values=['on'], default='on')]),
+            dict(title='probe', rows=[dict(label=' mode', text='on')]), dict(title='probe', rows=[dict(label='mode', text='x' * 17)]),
+            dict(title='probe', rows=[dict(label='mode', text='on', values=['on'])]),
+            dict(title='probe', rows=[row(values=['on', 'on'])]), dict(title='probe', rows=[row(values=[str(i) for i in range(9)], default='0')]),
+            dict(title='probe', rows=[row(values=['off', 'x' * 9])]), dict(title='probe', rows=[row(default='2')]),
+            dict(title='probe', rows=[row(default=1)]), dict(title='probe', rows=[dict(label='mode', values=['off', 'on'])]),
+        ):
+            with self.subTest(page=str(page)), Folder() as folder, self.assertRaises(ValueError):
+                extensions.extension_at(folder.declare(settings_page=page))
+        with Folder() as folder:
+            plain = extensions.extension_at(folder.declare(settings_page=None))
+            self.assertIsNone(plain.settings_page)
+        with Folder() as folder:
+            info = extensions.extension_at(folder.declare(settings_page=dict(title='probe', rows=[
+                row(), dict(label='bar+shift+play', text='play+loop bar')])))
+            self.assertEqual(info.settings_page['rows'][1], {'label': 'bar+shift+play', 'values': ['play+loop bar'],
+                                                        'default': 'play+loop bar'})
+            separator = extensions.extension_at(folder.declare(settings_page=dict(title='probe', rows=[
+                row(), dict(label='--', text='')])))
+            self.assertEqual(separator.settings_page['rows'][1]['values'], [''])
+            # Rows are saved by label: two edited rows can't share a key; info rows aren't saved.
+            for labels in (('mode', 'mode'), ('a b', 'a+b')):
+                with self.subTest(labels=labels), self.assertRaisesRegex(ValueError, 'save under'):
+                    extensions.extension_at(folder.declare(settings_page=dict(title='probe', rows=[
+                        row(label=labels[0]), row(label=labels[1])])))
+            extensions.extension_at(folder.declare(settings_page=dict(title='probe', rows=[
+                row(), dict(label='--', text=''), dict(label='--', text=''), dict(label='mode', text='x')])))
+        others = [extensions.Extension('e%d' % i, PROBE, (), (), {}, settings_page=probe.settings_page) for i in range(5)]
+        extensions.check_collection(others[:4])
+        with self.assertRaisesRegex(ValueError, 'At most 4 extensions with a settings_page'):
+            extensions.check_collection(others)
+
+    def test_a_settings_page_generates_its_rows_and_keys(self):
+        probe = extensions.extension_at(PROBE)
+        with tempfile.TemporaryDirectory() as folder:
+            text = extensions.generate_collection(Path(folder), [probe]).read_text(encoding='utf-8')
+        self.assertIn('const char* const probe_values_0[] = {"off", "1", "2"};', text)
+        self.assertIn('{"mode", probe_values_0, 3, 2, "ext_probe_mode"},', text)
+        self.assertIn('{"echo", probe_values_1, 2, 0, "ext_probe_echo"},', text)
+        self.assertIn('const ExtensionSettings probe_settings = {"probe", probe_rows, 2};', text)
+        self.assertIn('hooks, &probe_settings};', text)
+
+
+    def test_a_settings_page_is_its_own_field_beside_capability_settings(self):
+        with Folder() as folder:
+            both = extensions.extension_at(folder.declare(capabilities=['release_floor'], settings={'release_floor': -40}))
+            self.assertEqual(both.settings, {'release_floor': -40})
+            self.assertEqual(both.settings_page['title'], 'probe')
+        with Folder() as folder, self.assertRaises(ValueError):
+            # The old place of the page is the capability map's: a page there is refused.
+            extensions.extension_at(folder.declare(settings_page=None, settings=extensions.extension_at(PROBE).settings_page))
+        with Folder() as folder:
+            # A page's values reach extension.cpp: an extension without code can't declare one.
+            (folder.root / 'extension.cpp').unlink()
+            with self.assertRaisesRegex(ValueError, 'capabilities only'):
+                extensions.extension_at(folder.declare(claims=[], actions=[], capabilities=['release_floor']))
+            self.assertFalse(extensions.extension_at(folder.declare(settings_page=None)).linked)
+
     def test_a_collection_holds_each_extension_and_claim_once(self):
         probe = extensions.extension_at(PROBE)
         with self.assertRaisesRegex(ValueError, 'Duplicate'):
@@ -122,14 +190,14 @@ class Extensions(unittest.TestCase):
             for input_features in (False, True):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
-                self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
+                self.assertIn('{"probe", 0x2u, 0x8u, hooks, &probe_settings}', source)
                 self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
         extensions.check_profile(profile)
         self.assertEqual(extensions.events(), ['context', 'recordable_note_on', 'selected_note_off',
-                                               'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'motion'])
+                                               'recording_tick', 'input_activity', 'queued_control', 'usb_host_ready', 'setting', 'motion'])
         hook = lambda p: next(x for x in p['patches'] if x.get('events'))
         for mutate in (
             lambda p: hook(p).pop('events'),

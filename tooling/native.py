@@ -713,7 +713,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'stock_browser',
-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
+             'extension_runtime', 'extension_collection', 'extension_stock', 'extension_settings', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
@@ -746,7 +746,8 @@ UNIT_HOST = {'sample_kernel': 'sdk/host/sample_kernel.cpp'}
 # includes its header (opxy/<header>.hpp): sample_kernel links a unit, control_interaction
 # compiles synth_controls with the last control touched (control_interaction_unit).
 SHARED_HEADERS = tuple(sorted({*UNIT_HEADERS.values(), 'control_interaction'}))
-UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'usb_host'), 'extensions'))
+UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'extension_settings',
+                                   'usb_host'), 'extensions'))
 UNIT_SERVICES['input_monitor_stock'] = 'input_monitor'
 UNIT_SERVICES['input_monitor_absent'] = 'motion_runtime'
 UNIT_SERVICES.update(dict.fromkeys(('live_input_stock', 'live_input_menu', 'live_input_hooks'), 'live_input'))

@@ -73,14 +73,14 @@ filters to that track for it.
 | --- | --- | --- |
 | Events | Something happened | The `Hooks` callbacks |
 | Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input` |
-| Surfaces | Add to the screen | None for extensions yet: menu rows, pages, overlays |
+| Surfaces | Add to the screen | A page in stock's settings screen ([`settings_page`](#settings-page-in-com)); Drumline's second page ([`drumline_page`](#drumline-page)); none yet for other pages or overlays |
 | Saved state | Data kept with a project | None for extensions yet |
 
 An event says something happened; an action asks stock to do something. Sending
 a note to a track, clearing a pattern or changing a parameter is an action, not
-an event. A feature that needs a kind with nothing here yet (a setting the user
-chooses, saved state, note input for effect machines) starts with an SDK pull
-request for that interface, which the feature then uses.
+an event. A feature that needs a kind with nothing here yet (saved project
+state, note input for effect machines) starts with an SDK pull request for that
+interface, which the feature then uses.
 
 ## Events
 
@@ -98,6 +98,7 @@ only for the callback. The SDK does not sandbox native code.
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
+| `setting` | A row of the extension's [settings page](#settings-page-in-com) and its value, an index into the row's `values`: every row once its saved value is read, then each edit once, before the other events of the next update | Settings screen |
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
 scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
@@ -276,7 +277,8 @@ An extension is a folder in a repository of its own, beside this SDK checkout:
    at most, and optionally a `note` for its one limit, 100), and the `claims`
    and `actions` it uses from the registry, and optionally its `capabilities`
    ([settings extensions](#settings-extensions)). People scan this; put the full
-   behavior in your repository's README.
+   behavior in your repository's README. Optionally a `settings_page`, its own
+   [page in COM](#settings-page-in-com).
 2. `extension.cpp`, exporting `opxy::extensions::<id>::hooks`, naming only the
    events it takes:
    `extern constexpr Hooks hooks = Hooks().with_context(context).with_queued_control(queued_control);`
@@ -445,6 +447,35 @@ The callback runs before the monitored input is mixed into the dry and send
 buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
+
+## Settings page in COM
+
+An extension can declare a page in stock's settings screen (COM) as
+`settings_page` in `extension.json`. After stock's own pages, an **open-xy**
+page lists the extensions that have one, by title; click knob 2 on one to open
+its page there, and M1 ("back") or knob 1 to go back:
+
+`"settings_page": {"title": "bar tools", "rows": [{"label": "loop keys", "values": ["off", "1", "2"], "default": "2"}]}`
+
+A title of 12 characters at most, 1–12 rows, each a label of 16 at most and
+either 2–8 values of 8 at most and a default among them, or a `text` of 16 at
+most that is shown and never edited (an info row, for example a shortcut; empty
+for a separator or a heading), all lowercase letters, digits, spaces and
+`. + / -`, not starting with a space. The extension needs `extension.cpp`: it
+gets each row's value through the `setting` event. At most four extensions with
+a settings page per build.
+
+Stock saves each row like its own settings, under `ext_<id>_<label>` (other
+characters than letters and digits as `_`; two rows can't share one), so a
+value lasts across projects and power cycles, and rows can move. Renaming a row
+starts it again at its default. The value saved is its place in `values`: add
+values at the end and never reorder them (a saved value a row no longer has is
+shown, and taken, as its default). Info rows aren't saved. Saved values stay in
+stock's settings after a row or an extension is removed, unused; going back to
+an older firmware isn't tested.
+
+A settings page is separate from [`settings`](#settings-extensions), which
+chooses capability values at build time; an extension can declare both.
 
 ## Drumline page
 

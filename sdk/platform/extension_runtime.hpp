@@ -14,16 +14,35 @@ enum class ActionScope : u32 { claimed_control, motion };
 #endif
 const u32 action_checkpoint = 1u << 3;
 
+// An extension's settings page (extension.json "settings_page"): a title and rows,
+// each a label and the text of its values, the value it starts at, and the key
+// stock saves it under (ext_<id>_<label>, the label's other characters than letters
+// and digits as _). A row with one value is an info row: its text is shown and
+// never edited, it raises no event, and it has no key (null): nothing is saved.
+const u32 kSettingPages = 4, kSettingRows = 12, kSettingValues = 8;
+struct SettingRow {
+    const char* label;
+    const char* const* values;
+    u32 value_count, initial;
+    const char* key;
+};
+struct ExtensionSettings {
+    const char* title;
+    const SettingRow* rows;
+    u32 row_count;
+};
+
 struct ExtensionEntry {
     const char* id;
     u32 claims, actions;  // Bits in registry order.
     const extensions::Hooks* hooks;
+    const ExtensionSettings* settings;  // Null: no settings page.
 #ifndef OPXY_PLAIN_EXTENSIONS
     const extensions::MotionHooks* motion_hooks;
     constexpr ExtensionEntry(const char* id = nullptr, u32 claims = 0, u32 actions = 0,
-                             const extensions::Hooks* hooks = nullptr,
+                             const extensions::Hooks* hooks = nullptr, const ExtensionSettings* settings = nullptr,
                              const extensions::MotionHooks* motion_hooks = nullptr)
-        : id(id), claims(claims), actions(actions), hooks(hooks), motion_hooks(motion_hooks) {}
+        : id(id), claims(claims), actions(actions), hooks(hooks), settings(settings), motion_hooks(motion_hooks) {}
 #endif
 };
 struct ExtensionRegistry {
@@ -73,6 +92,12 @@ void extensions_usb_host_ready(const usb::Registry& registry);
 // The 1.2.1 adapter's USB host glue (opxy-1.2.1/usb_host.cpp): the stack's startup hook
 // calls usb_host_start each time the host starts.
 void usb_host_start();
+// The collection's settings pages, in order, once the collection checks out;
+// null past the last. `entry` receives the page's collection index.
+const ExtensionSettings* extensions_settings_page(u32 page, u32& entry);
+// A settings row's value is known (restored) or was edited: delivered as the
+// setting event at the next update, once per change.
+void extensions_setting(u32 entry, u32 row, u32 value);
 
 // An instrument track's pattern, as notes are written to it.
 struct TrackPattern { u32 pattern, length, scale; bool editable; };
@@ -89,4 +114,11 @@ extensions::Motion extension_motion();
 extensions::InputMonitor extension_input_monitor();
 bool extension_monitor_input(bool enabled);
 #endif
+// Read the settings rows' saved values into extensions_setting; once, on the
+// controller path, before the first event.
+void extension_settings_load();
+// A queued key, before stock's: knob clicks open and leave an extension's
+// settings page from the open-xy list, and M1 leaves it; true for a press the
+// adapter only records as held (stock's action never runs).
+bool extension_settings_key(const u32* event);
 }}

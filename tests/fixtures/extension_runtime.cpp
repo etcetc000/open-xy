@@ -66,9 +66,9 @@ u32 claim_keys[] = {50, 51}, action_claims[] = {1u, 0, 0};
 const ActionScope action_scopes[] = {ActionScope::claimed_control, ActionScope::claimed_control, ActionScope::motion};
 const __UINT64_TYPE__ claim_chords[] = {0, 0};
 const ExtensionRegistry tables = {claim_keys, 2, action_claims, 3, claim_chords, action_scopes};
-ExtensionEntry collection[] = {{"observer", 0, 0, &first, &reader_motion},
+ExtensionEntry collection[] = {{"observer", 0, 0, &first, nullptr, &reader_motion},
                                {"writer", 1u, action_edit_notes | action_notify, &second},
-                               {"motion_writer", 0, action_monitor_input, &motion_owner_hooks, &writer_motion}};
+                               {"motion_writer", 0, action_monitor_input, &motion_owner_hooks, nullptr, &writer_motion}};
 }
 namespace opxy { namespace platform {
 const ExtensionEntry* extension_collection(u32& count) { count = 3; return collection; }
@@ -89,6 +89,7 @@ void extension_notify(const char*) { ++notices; }
 extensions::Motion extension_motion() { return {100, 200, 300, 500, true}; }
 extensions::InputMonitor extension_input_monitor() { return {false, false, true}; }
 bool extension_monitor_input(bool) { ++monitor_calls; return true; }
+void extension_settings_load() {}
 }}
 void control(u32 key, bool accepted) {
     const extensions::Control event = {key, false, accepted, true, 100};

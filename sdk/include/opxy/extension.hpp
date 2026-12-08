@@ -82,6 +82,7 @@ using OnRecordingTick = void (*)(const Context&, const Tick&);
 using OnInputActivity = void (*)();
 using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&);
 using OnUsbHostReady = usb::OnUsbHostReady;
+using OnSetting = void (*)(u32 row, u32 value);
 
 // One callback per event, named for what it delivers. Each event lists its
 // firmware sites in the profile ("events"); docs/extensions.md says how to
@@ -114,35 +115,49 @@ struct Hooks {
     // Unlike the others this event is not on the controller path, and its
     // drivers' probe and remove run on the host stack's task.
     OnUsbHostReady usb_host_ready;
+    // A row of the extension's settings page (extension.json "settings_page") and
+    // its value, an index into the row's values: each row once its saved value
+    // is known, then after every edit. Before any other event in the same update.
+    OnSetting setting;
 
-    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
+    constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
     // Every callback in order; prefer the with_ builders below.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
-                    OnInputActivity e, OnQueuedControl f, OnUsbHostReady g)
+                    OnInputActivity e, OnQueuedControl f, OnUsbHostReady g, OnSetting h)
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), queued_control(f), usb_host_ready(g) {}
+          input_activity(e), queued_control(f), usb_host_ready(g), setting(h) {}
 
     constexpr Hooks with_context(OnContext f) const {
         return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
-                     usb_host_ready);
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const {
-        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready);
+        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const {
-        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready);
+        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control,
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_recording_tick(OnRecordingTick f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready);
+        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control,
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_input_activity(OnInputActivity f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control,
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_queued_control(OnQueuedControl f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f,
+                     usb_host_ready, setting);
     }
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
+                     f, setting);
+    }
+    constexpr Hooks with_setting(OnSetting f) const {
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control,
+                     usb_host_ready, f);
     }
 };
 

@@ -147,6 +147,7 @@ void extension_notify(const char*) {}
 extensions::Motion extension_motion() { return {}; }
 extensions::InputMonitor extension_input_monitor() { return {}; }
 bool extension_monitor_input(bool) { return false; }
+void extension_settings_load() {}
 const CheckpointBackend& extension_checkpoint_backend() {
     static const CheckpointBackend backend = {};
     return backend;

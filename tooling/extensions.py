@@ -31,6 +31,10 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 # The site's row and details: one line saying what it does and how, and an
 # optional note for its one limit. Short on purpose: people scan, not read.
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
+# A settings page in stock's settings screen (COM, extension.json "settings_page"): a title and 1-12 rows, each
+# a label and 2-8 values, or a label and a text shown beside it (an info row). Stock's own text is short and lowercase.
+SETTING_TEXT = re.compile(r'[a-z0-9.+/-][a-z0-9 .+/-]*')
+SETTING_LIMITS = {'title': 12, 'label': 16, 'value': 8, 'text': 16, 'rows': 12, 'values': 8, 'pages': 4}
 MAX_EXTENSIONS = 16
 HEADER = 'sdk/include/opxy/extension.hpp'
 DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
@@ -227,6 +231,7 @@ class Extension:
     live_input: bool = False
     live_input_controls: bool = False
     motion: bool = False
+    settings_page: dict = None  # its page in COM: {'title': str, 'rows': [{'label', 'values', 'default'}]}
 
     @property
     def master_filter(self):
@@ -253,9 +258,9 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion'},
+                                    'settings', 'settings_page', 'live_input', 'motion'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, settings_page, live_input and motion')
     name = data['id']
     input_spec = data.get('live_input')
     input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
@@ -336,7 +341,7 @@ def extension_at(folder):
         sources = [p for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts and
                    p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE')]
         require(declared and not data['claims'] and not data['actions'] and master_filter is None and
-                drumline_page is None and input_spec is None and not sources,
+                drumline_page is None and input_spec is None and 'settings_page' not in data and not sources,
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
                 'and no other files than README.md and LICENSE')
     for path in root.rglob('*'):
@@ -347,10 +352,55 @@ def extension_at(folder):
             require(not DEVICE_IDENTITY_INCLUDE.search(text),
                     f'{name}/{path.relative_to(root).as_posix()}: an extension cannot read the device identity '
                     '(opxy/device_identity.hpp); only a machine declaring deviceIdentity can')
+    settings_page = check_settings_page(name, data['settings_page']) if 'settings_page' in data else None
+    require(settings_page is None or linked, f'{name}: a settings_page extension receives its values in extension.cpp')
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion)
+                     input_spec is True or input_controls, input_controls, motion, settings_page)
+
+
+def check_settings_page(name, page):
+    """A settings page in COM (settings_page): {"title", "rows": [{"label", "values", "default"} or
+    {"label", "text"}]}, its text short lowercase (letters, digits, spaces,
+    . + / -, not starting with a space), the default one of the values. An info
+    row shows its text (empty for a separator or a heading) and is never edited;
+    it is kept as a row with that one value."""
+    def text(value, limit):
+        return isinstance(value, str) and len(value) <= limit and SETTING_TEXT.fullmatch(value) is not None
+    require(isinstance(page, dict) and set(page) == {'title', 'rows'} and
+            text(page['title'], SETTING_LIMITS['title']),
+            f'{name}: settings_page is a title (1-{SETTING_LIMITS["title"]} characters) and rows')
+    rows = page['rows']
+    require(isinstance(rows, list) and 0 < len(rows) <= SETTING_LIMITS['rows'],
+            f'{name}: settings_page has 1-{SETTING_LIMITS["rows"]} rows')
+    kept = []
+    for row in rows:
+        require(isinstance(row, dict) and set(row) in ({'label', 'values', 'default'}, {'label', 'text'}) and
+                text(row['label'], SETTING_LIMITS['label']),
+                f'{name}: a settings_page row is a label (1-{SETTING_LIMITS["label"]} characters) and values and a '
+                'default, or a text')
+        if 'text' in row:
+            require(row['text'] == '' or text(row['text'], SETTING_LIMITS['text']),
+                    f'{name}: {row["label"]} shows 0-{SETTING_LIMITS["text"]} characters')
+            kept.append({'label': row['label'], 'values': [row['text']], 'default': row['text']})
+            continue
+        values = row['values']
+        require(isinstance(values, list) and 2 <= len(values) <= SETTING_LIMITS['values'] and
+                len(set(values)) == len(values) and all(text(v, SETTING_LIMITS['value']) for v in values),
+                f'{name}: {row["label"]} has 2-{SETTING_LIMITS["values"]} distinct values of '
+                f'1-{SETTING_LIMITS["value"]} characters')
+        require(row['default'] in values, f'{name}: {row["label"]} defaults to one of its values')
+        require(all(setting_key(r['label']) != setting_key(row['label']) for r in kept if len(r['values']) > 1),
+                f'{name}: two rows save under {setting_key(row["label"])}; give them different labels')
+        kept.append(dict(row, values=list(values)))
+    return {'title': page['title'], 'rows': kept}
+
+
+def setting_key(label):
+    """A row's saved key after ext_<id>_: its label, other characters than
+    letters and digits as _, so reordering rows keeps their values."""
+    return re.sub(r'[^a-z0-9]', '_', label)
 
 
 def drumline_page_of(name, value):
@@ -427,6 +477,8 @@ def check_collection(extensions):
     """A build's extensions: distinct, within the limit, no claim held twice and no
     capability with a setting declared twice (both would write one site)."""
     require(len(extensions) <= MAX_EXTENSIONS, f'At most {MAX_EXTENSIONS} extensions')
+    require(sum(e.settings_page is not None for e in extensions) <= SETTING_LIMITS['pages'],
+            f'At most {SETTING_LIMITS["pages"]} extensions with a settings_page')
     ids, owners = set(), {}
     claims, actions = registry()
     action_owners = {}
@@ -525,8 +577,22 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
             if e.motion:
                 symbol = 'sdk_extension_' + e.id + '_motion'
                 lines.append(f'extern "C" const opxy::extensions::MotionHooks* {symbol}() __asm__("{symbol}");')
+    quote = lambda text: '"' + text + '"'  # Settings page text is checked: no quotes or escapes.
     lines += ['namespace opxy { namespace platform {', 'namespace {',
-              'ExtensionEntry collection_entries[' + str(max(1, len(extensions))) + '];',
+              'ExtensionEntry collection_entries[' + str(max(1, len(extensions))) + '];']
+    for e in extensions:
+        if e.settings_page is None: continue
+        rows = e.settings_page['rows']
+        for r, row in enumerate(rows):
+            lines.append('const char* const %s_values_%d[] = {%s};' % (e.id, r, ', '.join(map(quote, row['values']))))
+        lines += ['const SettingRow %s_rows[] = {' % e.id] + [
+            '    {%s, %s_values_%d, %d, %d, %s},' % (
+                quote(row['label']), e.id, r, len(row['values']), row['values'].index(row['default']),
+                quote('ext_%s_%s' % (e.id, setting_key(row['label']))) if len(row['values']) > 1 else 'nullptr')
+            for r, row in enumerate(rows)] + [
+            '};', 'const ExtensionSettings %s_settings = {%s, %s_rows, %d};' % (
+                e.id, quote(e.settings_page['title']), e.id, len(rows))]
+    lines += [
               '// ' + ', '.join(claims) if claims else '// no claims',
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
               'const __UINT64_TYPE__ claim_chords[] = {' + table([
@@ -549,8 +615,9 @@ def generate_collection(folder, extensions, control=False, samples=False, *, inp
     for e in extensions:
         motion = f', sdk_extension_{e.id}_motion()' if e.motion and input_features else ''
         lines += ['    if (const auto* hooks = sdk_extension_' + e.id + '_hooks())',
-                  '        collection_entries[count++] = {"%s", %s, %s, hooks%s};' % (
-                      e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions), motion)]
+                  '        collection_entries[count++] = {"%s", %s, %s, hooks, %s%s};' % (
+                      e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions),
+                      'nullptr' if e.settings_page is None else '&' + e.id + '_settings', motion)]
     lines += ['    return collection_entries;', '}', '}}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')

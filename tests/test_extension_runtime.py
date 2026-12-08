@@ -55,6 +55,11 @@ class KeyQueueHook(unittest.TestCase):
             hook_instruction(dict(patch, call=False), target)
 
 
+def local_includes(text):
+    """A platform unit copied beside the test, including the SDK's shared headers by path."""
+    return text.replace('#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>')
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class Runtime(unittest.TestCase):
     def run_fixture(self, name, prepare=None):
@@ -91,6 +96,15 @@ class Runtime(unittest.TestCase):
 
     def test_extension_observers_order_and_write_ownership(self):
         self.run_fixture('extension_runtime')
+
+    def test_settings_rows_reach_their_extension_once_per_change(self):
+        self.run_fixture('extension_settings_runtime')
+
+    def test_settings_pages_follow_stocks_with_their_rows_and_saved_values(self):
+        def prepare(folder):
+            map_stock(folder)
+            (folder / 'extension_settings.cpp').write_text(local_includes((PLATFORM / 'extension_settings.cpp').read_text()))
+        self.run_fixture('extension_settings', prepare)
 
     def test_input_monitor_envelope_and_audio_scratch(self):
         def prepare(folder):
@@ -147,8 +161,8 @@ class Runtime(unittest.TestCase):
             (folder / 'stock_browser.hpp').write_text((PLATFORM / 'stock_browser.hpp').read_text())
             (folder / 'input_monitor_stock.cpp').write_text((PLATFORM / 'input_monitor_stock.cpp').read_text().replace(
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
-            (folder / 'extension_stock.cpp').write_text((PLATFORM / 'extension_stock.cpp').read_text().replace(
-                '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
+            for unit in ('extension_stock.cpp', 'extension_settings.cpp'):
+                (folder / unit).write_text(local_includes((PLATFORM / unit).read_text()))
             probe = replace(extension_at(PROBE), motion=True)
             generate_collection(folder, [probe])
             generate_extension(folder, probe)
