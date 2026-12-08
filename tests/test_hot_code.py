@@ -453,6 +453,27 @@ class Decoder(unittest.TestCase):
         self.assertEqual(l1_decode.kind(0, (0xda00, 0x84ca, 0x9ba4, 0)), ('imm64', 0x84ca9ba4, None))
         self.assertEqual(l1_decode.jump_absolute(0x11a04748), bytes.fromhex('00dca01148470000'))
 
+    # The idle tape hook's stock path (sdk_tape_play): it clears its SDK flag through P2, then loads stock's
+    # resume into P2 16 bytes after the flag's low half. Its pairs are the flag and the resume only, never stock's
+    # high half with the flag's low one, which with the flag's low half at 0x389c (as a build with an effect and a
+    # sampler places it) named a resume mid-instruction inside a planned region and stopped the build.
+    HOOK = struct.pack('<11H', 0xe10a, 0x389c, 0xe14a, 0x1190, 0x6003, 0x0000, 0xe10a, 0x3548, 0xe14a, 0x8d50, 0x0052)
+    HOOK_NAMES = [0x11903548, 0x1190389c, 0x8d503548]
+
+    def test_a_half_load_overwritten_before_its_pair_names_nothing(self):
+        read = lambda a, n: (self.HOOK + bytes(16))[a:a + n]
+        self.assertEqual(sorted(l1_decode.constants(read, 0)), self.HOOK_NAMES)
+
+    def test_the_builder_pairs_half_loads_the_same_way(self):
+        script = ("import {constants} from './builder/hot_code.mjs';\n"
+                  "const code = Buffer.from(process.argv[1], 'hex');\n"
+                  "const read = (a, n) => { const out = new Uint8Array(n); out.set(code.subarray(a, a + n)); return out; };\n"
+                  "console.log(JSON.stringify([...constants(read, 0)].sort((x, y) => x - y)));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script, self.HOOK.hex()], cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(json.loads(result.stdout), self.HOOK_NAMES)
+
     def test_every_loop_setup_form(self):
         kind = lambda pc, h0, h1: l1_decode.kind(pc, (h0, h1, 0, 0))
         self.assertEqual(kind(0x100, 0xe082, 0x0005), ('lsetup', 0x104, 0x10a))
@@ -626,6 +647,15 @@ class Build(unittest.TestCase):
         for name in ('candidate/os.ldr', 'analysis/module.bin'):
             self.assertEqual((default / name).read_bytes(), (named / name).read_bytes(), name)
         self.assertNotEqual((default / 'candidate/os.ldr').read_bytes(), (default / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_an_effect_and_a_sampler_with_the_cpu_extension_build(self):
+        # A synth, an effect and a sampler with the cpu extension and the shipped plan: their layout put the idle
+        # tape hook's flag where the step once paired its low half with stock's resume and stopped the build
+        # (Decoder.HOOK). The step runs and verifies.
+        self.machines, self.extensions = ('probesynth', 'probefx', 'probesample'), ()
+        out = self.build(list(extension_at(ROOT / 'extensions/cpu').capabilities))
+        record = json.loads((out / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        self.assertEqual(record['verification']['checks'], 'all passed')
 
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))
