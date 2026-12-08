@@ -2645,5 +2645,11 @@
         "peak_percent": 6.953536
       }
     }
+    ,{
+      "id": "sebastian",
+      "kind": "synth",
+      "maintainer": "Choom-engineering",
+      "status": "reserved"
+    }
   ]
 }
