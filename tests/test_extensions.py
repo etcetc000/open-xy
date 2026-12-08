@@ -176,6 +176,26 @@ class Extensions(unittest.TestCase):
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
         self.assertNotIn('live_input', native.object_services(ordinary).values())
 
+    def test_fit_link_uses_input_objects_for_the_selected_extensions(self):
+        plain = extensions.extension_at(PROBE)
+        monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
+        observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
+        collection = native.Collection([], [plain, monitor, observer])
+        runtime = 'sdk/extension_runtime.o'
+        plain_runtime = 'sdk/plain/extension_runtime.o'
+        stock_monitor = 'sdk/input_monitor_stock.o'
+        absent_monitor = 'sdk/input_monitor_absent.o'
+        for selected, expected in (
+            (plain, {plain_runtime}),
+            (observer, {runtime, absent_monitor}),
+            (monitor, {runtime, stock_monitor}),
+        ):
+            with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output') as link:
+                    native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
+                command = link.call_args.args[0]
+                self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
+
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:
             listing = Path(folder) / 'collection.json'
