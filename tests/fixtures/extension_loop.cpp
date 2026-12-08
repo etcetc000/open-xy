@@ -513,6 +513,29 @@ int main() {
         extension_sequencer(s);
         CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
     }
+    // Waiting, the scene clock is held short of the scene's end as a loop
+    // holds it, so the request takes over at the scene's last bar line before
+    // stock can move a song on to its next scene. Track 2 (64 steps, the
+    // longest) asks in its last bar for its third bar.
+    CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
+    field_of(2, 0x198) = 60 * st;
+    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    CHECK(transport_words[1] == 64 * 480 - 240 - 1);
+    sdk_extensions_loop_advance(object(2), 3, 1, 1, 0);
+    extension_sequencer(s); CHECK(s.track[2].loop == 2 && transport_words[1] == 2 * 7680);
+    CHECK(extension_loop(loop_of(2, extensions::no_bar)));
+    // Dropped while held short, the clock goes back in step with the track.
+    CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
+    field_of(2, 0x198) = 60 * st;
+    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    CHECK(transport_words[1] == 64 * 480 - 240 - 1);
+    ++track5_pattern;
+    sdk_extensions_loop_advance(object(2), 64 * st - 50, 1, 1, 0);
+    CHECK(transport_words[1] == (64 * st - 50) / 1680);
+    --track5_pattern;
+    transport_words[1] = 7;
+    sdk_extensions_loop_advance(object(2), 3, 1, 1, 0);
+    extension_sequencer(s); CHECK(s.track[2].loop == extensions::no_bar && transport_words[1] == 7);
     // Unchanged, it still applies.
     CHECK(extension_loop_at_bar_end(loop_of(2, 3), 3 * 7680, 2));
     field_of(2, 0x198) = 20 * st;

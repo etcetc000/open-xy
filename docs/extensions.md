@@ -292,7 +292,9 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
     project, the song and every track's pattern and length it was made
     against: once any of them differs, at any step before the bar line, it is
     dropped for good (changing it back does not bring the request back), and
-    the bar line is stock's.
+    the bar line is stock's. While it waits, a song stays in the current scene as
+    it does while bars loop, so a request made in the scene's last bar takes
+    over there instead of being dropped by the next scene's patterns.
 
 
 - **An event action** declares its callback with `event` in the registry;

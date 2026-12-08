@@ -215,6 +215,7 @@ bool extension_play_from(u32 song_tick) {
 // top, where stock's play starts.
 bool extension_loop(const extensions::BarLoop& loop) {
     using namespace loop_stock;
+    if (at_bar_end.active) resync_clock = true;  // The clock may be held short of the scene's end.
     at_bar_end.active = false;
     const bool stopped = !byte(kSequencer + 0x305d) && !byte(kSequencer + 0x305e);
     bool was[extensions::sequencer_tracks];
@@ -256,17 +257,21 @@ namespace opxy { namespace platform { namespace loop_stock {
 // in the scene's last bar it is held half a step short of the scene's end,
 // since the transport adds a tick's time before the track wraps back, so the
 // clock never reaches the end (where stock moves a song on). After the loop,
-// the next scene end comes when the tracks reach it.
+// the next scene end comes when the tracks reach it. A loop_at_bar_end request
+// waiting is held the same way: at the scene's last bar line the request takes
+// over before stock can move a song on to its next scene (whose patterns would
+// drop the request). Dropped, the clock goes back in step with the tracks.
 const u32 kSceneEndMargin = bar_loop::step_time / 2;  // in track time; song ticks below
 void follow(u32 track) {
-    if (track != clock_track.track || !clock_track.factor || (!held.any && !resync_clock)) return;
+    const bool hold = held.any || at_bar_end.active;
+    if (track != clock_track.track || !clock_track.factor || (!hold && !resync_clock)) return;
     u32 place = field(object_of(track), kTime) / clock_track.factor;
     if (place >= clock_track.length) place = 0;
     const u32 margin = kSceneEndMargin / clock_track.factor;
-    if (held.any && place + margin >= clock_track.length)
+    if (hold && place + margin >= clock_track.length)
         place = clock_track.length > margin ? clock_track.length - margin - 1 : 0;
     *at<volatile u32>(kTransport + 4) = place;
-    if (!held.any) resync_clock = false;
+    if (!hold) resync_clock = false;
 }
 void advance(u32 object, u32 time, u32 events, u32 steps_on, u32 edit);
 }}}
@@ -305,7 +310,10 @@ void sdk_extensions_loop_advance(u32 object, u32 time, u32 events, u32 steps_on,
     // waiting track about to cross a bar line (or wrap its looped bar): the
     // loop and the place take over from here, as a start there would.
     if (at_bar_end.active && track == at_bar_end.track) {
-        if (!request_current(at_bar_end)) at_bar_end.active = false;
+        if (!request_current(at_bar_end)) {
+            at_bar_end.active = false;
+            resync_clock = true;
+        }
         const u32 now = field(object, kTime);
         if (at_bar_end.active && (time < now || time / bar_loop::bar_time != now / bar_loop::bar_time)) {
             const AtBarEnd request = at_bar_end;
