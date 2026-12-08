@@ -179,6 +179,11 @@ host does fast and the Blackfin does not:
 - **Dispatch per sample** through a chain of sections or modes (`switch` on
   an order, an on/off test) costs branches on every sample. Run each section
   over the whole block in turn instead.
+- **Reads scattered over a large state** (long delay lines read at moving
+  positions) miss the 32-byte data cache lines and stall.
+  [`cache.hpp`](../sdk/include/opxy/cache.hpp)'s `prefetch` asks for a line one
+  loop ahead of its use without changing any value; only a device measurement
+  shows whether it pays, as host estimates and the simulator have no cache.
 - **A hot loop the compiler schedules poorly** can become a machine's own
   hand-written [native routine](#native-routines), once the C++ is as lean as
   it gets.
