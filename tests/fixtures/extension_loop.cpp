@@ -513,21 +513,40 @@ int main() {
         extension_sequencer(s);
         CHECK(s.track[2].loop == extensions::no_bar && field_of(2, 0x198) == 32 * st && call_count == 1);
     }
-    // Waiting, the scene clock is held short of the scene's end as a loop
-    // holds it, so the request takes over at the scene's last bar line before
-    // stock can move a song on to its next scene. Track 2 (64 steps, the
-    // longest) asks in its last bar for its third bar.
+    // Waiting, stock's scene clock runs on; only in the scene's last half step
+    // is it held short of the end, as a loop holds it, so the request takes
+    // over at the scene's last bar line before stock can move a song on to its
+    // next scene. Track 2 (64 steps, the longest) asks in its last bar for its
+    // third bar.
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     field_of(2, 0x198) = 60 * st;
+    transport_words[1] = 61 * 480;
+    sdk_extensions_loop_advance(object(2), 61 * st, 1, 1, 0);
+    CHECK(transport_words[1] == 61 * 480);
+    transport_words[1] = 64 * 480 - 100;
     sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
     CHECK(transport_words[1] == 64 * 480 - 240 - 1);
     sdk_extensions_loop_advance(object(2), 3, 1, 1, 0);
     extension_sequencer(s); CHECK(s.track[2].loop == 2 && transport_words[1] == 2 * 7680);
     CHECK(extension_loop(loop_of(2, extensions::no_bar)));
-    // Dropped while held short, the clock goes back in step with the track.
+    sdk_extensions_loop_advance(object(2), 4, 1, 1, 0);
+    // Dropped before the clock was held (a pattern changed and back): stock's
+    // clock is left as it is, the tracks where stock put them.
+    CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
+    field_of(2, 0x198) = 50 * st;
+    transport_words[1] = 50 * 480 + 7;
+    ++track5_pattern;
+    sdk_extensions_loop_advance(object(2), 51 * st, 1, 1, 0);
+    --track5_pattern;
+    CHECK(transport_words[1] == 50 * 480 + 7);
+    transport_words[1] = 64 * 480 - 100;
+    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    CHECK(transport_words[1] == 64 * 480 - 100);
+    // Dropped once held: the clock goes back in step with the track.
     CHECK(extension_loop_at_bar_end(loop_of(2, 2), 2 * 7680, 2));
     field_of(2, 0x198) = 60 * st;
-    sdk_extensions_loop_advance(object(2), 64 * st - 100, 1, 1, 0);
+    transport_words[1] = 64 * 480 - 200;
+    sdk_extensions_loop_advance(object(2), 64 * st - 200, 1, 1, 0);
     CHECK(transport_words[1] == 64 * 480 - 240 - 1);
     ++track5_pattern;
     sdk_extensions_loop_advance(object(2), 64 * st - 50, 1, 1, 0);

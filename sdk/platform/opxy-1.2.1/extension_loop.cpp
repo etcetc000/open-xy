@@ -81,6 +81,7 @@ struct AtBarEnd {
     u32 project, song; u8 pattern[extensions::sequencer_tracks]; u16 steps[extensions::sequencer_tracks];
 };
 AtBarEnd at_bar_end;
+void drop_waiting();  // below, with the scene clock
 // The scene's length in song ticks: its longest track.
 u32 scene_ticks() {
     u32 longest = 0;
@@ -215,8 +216,7 @@ bool extension_play_from(u32 song_tick) {
 // top, where stock's play starts.
 bool extension_loop(const extensions::BarLoop& loop) {
     using namespace loop_stock;
-    if (at_bar_end.active) resync_clock = true;  // The clock may be held short of the scene's end.
-    at_bar_end.active = false;
+    drop_waiting();
     const bool stopped = !byte(kSequencer + 0x305d) && !byte(kSequencer + 0x305e);
     bool was[extensions::sequencer_tracks];
     for (u32 t = 0; t < extensions::sequencer_tracks; ++t) {
@@ -257,21 +257,41 @@ namespace opxy { namespace platform { namespace loop_stock {
 // in the scene's last bar it is held half a step short of the scene's end,
 // since the transport adds a tick's time before the track wraps back, so the
 // clock never reaches the end (where stock moves a song on). After the loop,
-// the next scene end comes when the tracks reach it. A loop_at_bar_end request
-// waiting is held the same way: at the scene's last bar line the request takes
-// over before stock can move a song on to its next scene (whose patterns would
-// drop the request). Dropped, the clock goes back in step with the tracks.
+// the next scene end comes when the tracks reach it.
+//
+// A loop_at_bar_end request waiting (no bars looping) leaves stock's clock
+// alone, except in the scene's last half step: there it is held short of the
+// end the same way, so at the scene's last bar line the request takes over
+// before stock can move a song on to its next scene (whose patterns would drop
+// it). Dropped once the clock was held, the clock goes back in step with the
+// tracks; dropped before, stock's clock never stopped.
 const u32 kSceneEndMargin = bar_loop::step_time / 2;  // in track time; song ticks below
+bool waiting_held;  // a waiting request held the clock short of the scene's end
 void follow(u32 track) {
-    const bool hold = held.any || at_bar_end.active;
-    if (track != clock_track.track || !clock_track.factor || (!hold && !resync_clock)) return;
+    if (track != clock_track.track || !clock_track.factor) return;
+    const u32 margin = kSceneEndMargin / clock_track.factor;
+    volatile u32& clock = *at<volatile u32>(kTransport + 4);
+    if (!held.any && !resync_clock) {
+        if (at_bar_end.active && clock_track.length > margin && clock < clock_track.length &&
+            clock + margin >= clock_track.length) {
+            clock = clock_track.length - margin - 1;
+            waiting_held = true;
+        }
+        return;
+    }
     u32 place = field(object_of(track), kTime) / clock_track.factor;
     if (place >= clock_track.length) place = 0;
-    const u32 margin = kSceneEndMargin / clock_track.factor;
-    if (hold && place + margin >= clock_track.length)
+    if (held.any && place + margin >= clock_track.length)
         place = clock_track.length > margin ? clock_track.length - margin - 1 : 0;
-    *at<volatile u32>(kTransport + 4) = place;
-    if (!hold) resync_clock = false;
+    clock = place;
+    if (!held.any) resync_clock = false;
+}
+// A waiting request is gone without taking over: if it held the clock, the
+// clock is put back in step with the tracks.
+void drop_waiting() {
+    if (at_bar_end.active && waiting_held) resync_clock = true;
+    at_bar_end.active = false;
+    waiting_held = false;
 }
 void advance(u32 object, u32 time, u32 events, u32 steps_on, u32 edit);
 }}}
@@ -282,6 +302,7 @@ bool opxy::platform::extension_loop_at_bar_end(const extensions::BarLoop& loop, 
     if (!playing || !word(kProjectWord) || track >= extensions::sequencer_tracks || !steps(track) ||
         song_tick >= scene_ticks()) return false;
     const u32 project = word(kProjectWord);
+    drop_waiting();
     at_bar_end = {true, track, song_tick, loop, project, song(project), {}, {}};
     for (u32 t = 0; t < extensions::sequencer_tracks; ++t) {
         at_bar_end.pattern[t] = static_cast<u8>(pattern_index(project, t));
@@ -310,14 +331,12 @@ void sdk_extensions_loop_advance(u32 object, u32 time, u32 events, u32 steps_on,
     // waiting track about to cross a bar line (or wrap its looped bar): the
     // loop and the place take over from here, as a start there would.
     if (at_bar_end.active && track == at_bar_end.track) {
-        if (!request_current(at_bar_end)) {
-            at_bar_end.active = false;
-            resync_clock = true;
-        }
+        if (!request_current(at_bar_end)) drop_waiting();
         const u32 now = field(object, kTime);
         if (at_bar_end.active && (time < now || time / bar_loop::bar_time != now / bar_loop::bar_time)) {
             const AtBarEnd request = at_bar_end;
             at_bar_end.active = false;
+            waiting_held = false;
             extension_loop(request.loop);
             start.tick = request.tick;
             place(kTransport, false);
