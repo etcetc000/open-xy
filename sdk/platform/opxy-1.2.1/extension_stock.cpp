@@ -32,6 +32,9 @@ const u32 kInputEnabled = 0x08023c48;
 #ifndef OPXY_PLAIN_EXTENSIONS
 const u32 kMotion = 0x08037ba0;
 #endif
+// The page each controller update publishes (8c093f50): the top controller's;
+// the song page is 48.
+const u32 kSelectedPage = 0x84039230;
 using Wide = __UINT64_TYPE__;
 // Only the normal live-input call establishes this scope. Sequencer playback
 // calls the broad dispatcher directly and cannot become a history event.
@@ -135,9 +138,12 @@ u32 extension_write(u32 track, const RecordedNote* notes, u32 count, bool replac
     if (written || replace) stock<void(u32)>(0x8d587668)(track);  // A cleared pattern is a change too.
     return written;
 }
-void extension_notify(const char* text) {
-    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, 0x3f000000u);
+// Stock's message popup: its fourth argument is the display time in seconds as
+// binary32 bits (stock's own messages pass 2.0).
+void extension_notify(const char* text, u32 seconds_bits) {
+    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, seconds_bits);
 }
+u32 extension_page() { return word(kSelectedPage); }
 }}
 
 using namespace opxy;
@@ -188,24 +194,93 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
 }
 namespace {
 ControlRouter control_router;
+// BAR as a claim's "bar" condition reads it: in stock's held-key list.
+bool bar_held() { return stock<u32(u32)>(0x8d5b7d7c)(extensions::keys::bar) != 0; }
+
+// The locked bar menu. Shift + BAR locks stock's bar menu open (the lock byte);
+// a BAR press there closes it (8c09291c; with Shift, it locks it again), so a
+// claim that needs BAR held could never fire there. While such a claim has an
+// owner, a BAR press on the locked menu is held back until BAR's release: it is
+// only recorded as held (8d5b8100), so BAR counts as held and BAR + Play keeps
+// the menu open. Released with no other key pressed meanwhile, BAR alone shows
+// the next bar, as a BAR tap does on the unlocked menu, and Shift + BAR gets
+// stock's BAR press, which unlocks and closes the menu. Stock's BAR release
+// leaves the locked menu alone (8c093030).
+const u32 kBarMenuLocked = 0x0801ebec + 0x1d;  // byte: global controller's bar menu lock
+const u32 kBarMenu = 0x23;                     // kScreen: BAR's menu
+struct HeldBar { bool active, shift, other; u32 event[4]; };
+HeldBar held_bar;
+// The selected track's next bar shown, wrapping, as a BAR tap on the unlocked
+// menu shows it (stock's bar menu key handler, 8c0845e0-8c08464c, which skips
+// it while locked): 8d585fb4 the shown bar, 8d585fe4 the bar count, 8d587458
+// shows one; playing, it clears the byte at kPlaying + 0x17 as stock does, and
+// 8d54addc refreshes the view (8d54b438's object, the bar).
+void show_next_bar() {
+    const u32 track = byte(kSelectedTrack);
+    const u32 bars = stock<u32(u32)>(0x8d585fe4)(track);
+    if (!bars) return;
+    const u32 shown = stock<u32(u32)>(0x8d585fb4)(track) + 1;
+    const u32 next = shown < bars ? shown : 0;
+    stock<void(u32, u32)>(0x8d587458)(track, next);
+    if (byte(kPlaying) || byte(kPlaying + 1)) *at<volatile unsigned char>(kPlaying + 0x17) = 0;
+    stock<void(Address, u32)>(0x8d54addc)(stock<Address()>(0x8d54b438)(), next);
+}
+// True for the BAR press held back on the locked menu: stock must not get it now.
+bool hold_bar(const u32* event, bool enabled) {
+    if (event[1] && held_bar.active && event[0] != extensions::keys::bar) held_bar.other = true;
+    if (event[1] && enabled && event[0] == extensions::keys::bar && byte(kBarMenuLocked) &&
+        word(kScreen) == kBarMenu && extensions_bar_claimed()) {
+        held_bar = {true, shift_held(), false, {event[0], event[1], event[2], event[3]}};
+        stock<void(const u32*)>(0x8d5b8100)(event);
+        return true;
+    }
+    if (!event[1] && event[0] == extensions::keys::bar && held_bar.active) {
+        held_bar.active = false;
+        if (!held_bar.other && enabled && byte(kBarMenuLocked) && word(kScreen) == kBarMenu) {
+            if (held_bar.shift) stock<void(const u32*)>(0x8c0b5b10)(held_bar.event);
+            else show_next_bar();
+        }
+    }
+    return false;
+}
 void forward_control(const u32* event) {
     extensions_sync();
-    extensions::Control control = {event[0], event[1] != 0, false, unmodified(event[0]), 0};
+    extensions::Control control(event[0], event[1] != 0, false, unmodified(event[0]));
+    control.shift = shift_held();
     const bool was_held = extension_record_held();
     const bool enabled = byte(kInputEnabled) != 0;
+    // Claim conditions as the key arrives, before stock's dispatch moves a page or
+    // Record's held byte.
+    const ClaimState state = {extension_page(), control.shift, was_held, bar_held()};
+    if (hold_bar(event, enabled)) {
+        control.accepted = enabled;
+        stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+        extensions_queued_control(control, state);
+        return;
+    }
     // The clock writes a full 64-bit microsecond value through its argument.
     stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+    // A withholding claim's owner may keep a press from stock, and with it any
+    // repeat and the release: none reaches stock's key dispatch, so the key
+    // neither enters nor leaves its held-key list. The router forwards every
+    // event bound for stock through here, its replays included.
+    if (extensions_key_withheld(control, state, enabled)) {
+        extensions_queued_control(control, state);
+        return;
+    }
     stock<void(const u32*)>(0x8c0b5d58)(event);
     // Stock records Record's held state; other keys are accepted while input is enabled.
     control.accepted = enabled && (control.key != extensions::keys::record ||
         (control.pressed ? extension_record_held() : was_held && !extension_record_held()));
-    extensions_queued_control(control);
+    extensions_queued_control(control, state);
 }
 void claimed_control(const u32* event, u32 modifier, bool enabled) {
     extensions_sync();
     extensions::Control control(event[0], event[1] != 0, enabled, false, 0, modifier);
+    control.shift = shift_held();
+    const ClaimState state = {extension_page(), control.shift, extension_record_held(), bar_held()};
     stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
-    extensions_queued_control(control);
+    extensions_queued_control(control, state);
 }
 bool normal_controls() {
     switch (word(kScreen)) {

@@ -713,7 +713,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'stock_browser',
-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
+             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'extension_loop', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
@@ -756,6 +756,8 @@ UNIT_SERVICES['input_monitor_ui'] = 'input_overlay'
 UNIT_SERVICES.update(dict.fromkeys(('aux_menu', 'aux_menu_hooks'), 'input_overlay'))
 
 UNIT_SERVICES['checkpoint'] = 'checkpoint'
+# Bar loops and play-from: the sequencer hooks, only for an extension declaring loop_bars or play_from.
+UNIT_SERVICES['extension_loop'] = 'bar_loop'
 UNIT_SERVICES['checkpoint_control'] = 'checkpoint_control'
 UNIT_SERVICES['drum_hooks'] = 'drums'
 UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
@@ -875,6 +877,7 @@ def service_users(machines):
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
+            (['barLoop'] if any(set(e.actions) & set(extensions.LOOP_ACTIONS) for e in extensions_of(machines)) else []) +
             (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +

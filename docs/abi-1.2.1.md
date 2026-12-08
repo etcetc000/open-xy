@@ -62,6 +62,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
 | Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked only when an extension is selected |
+| Bar loops | 9 | Holds tracks in one bar each, starts or restarts play from a bar, and shows the playing and looped bars in the bar menu ([bar loops](#bar-loops)); linked only with an extension declaring `loop_bars` or `play_from` |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
@@ -506,6 +507,77 @@ null to clear that pattern's kept controls without discarding another pattern's.
 Browser service fallbacks
 omit checkpoint storage and optional support when their owners are unselected.
 
+**Claim conditions.** `Context::page` and a claim's `pages` read the word
+`0x84039230`, which each controller update sets from the top of stock's
+controller stack (`8c093f50` reads the top controller's page method, `+0x2c`).
+The song page is controller 0x29, page 48. A claim's `shift` reads stock's
+Shift query `8d51f184` (nonzero while Shift is held), as `Control::unmodified`
+does. A claim's `record` reads the byte `C+0x3060` (`C` = `0x860c6adc`, the
+sequencer controller; `0x860c9b3c`, Record held):
+Record's press handler sets it (`8c092964` → `8d597a50(C, 1)`) and its release
+clears it (`8c092f22`); it is a hold, not the armed byte `+0x305f`, and it is
+the byte stock's own Stop press tests. The key hook reads all three before
+stock's key dispatch, so a claim's conditions are those the key arrived under:
+the dispatch itself may change the page or Record's byte. The key queue hands
+events over one at a time, so a Record press queued before Stop has already
+been handled when Stop arrives (inferred from the pump, `8c0b60ec`).
+
+**Withheld keys.** A withholding claim needs no new site. At the key hook
+(`0x8c0b6184`) an event goes first to the players' Shift buttons where a build
+links them ([Players: Shift buttons](#players-shift-buttons)), then to the
+extensions' router; the router's path to stock skips stock's key dispatch
+(`8c0b5d58`) for a withheld press and its release, and still reports both to
+`queued_control`. M keys are always
+queued (only keyboard keys can dispatch at once), so that dispatch is the single
+way stock reaches the song page's Shift + M1-M4: the Shift press dispatcher
+`8c0b5b80` asks the top controller's Shift press method (`+0x10`, the song
+page's `8c0afe3c`), which hands keys 6-9 to `8c0afcd4`. It returns 1 for them on
+every path, so the global Shift table never sees them. Its jump table runs clear
+all for M1 (`8c0afdb6`: `8d5859f8` deletes each entry, then the cursor goes to
+the end) and delete for M4 (`8c0afe00`: the entry before the cursor), only while
+song playback is on and no white key is held. The same dispatch keeps stock's
+held-key list (`0x86bda0d4`): `8d5b8100` adds the key after its press handler,
+`8d5b8030` removes it first on release. Skipping both events together leaves the
+list consistent; a key absent from it reads as not held. The M key release does
+nothing on the song page (its release method `8c0af79c` returns 0; the global
+release for keys 6-9 is read up to a table whose entries for them were not
+extracted, inferred to return at once), and nothing set by the press needs it.
+Checked on hardware in development builds: Shift + M1 and Shift + M4 withheld on
+the song page leave the song as it was.
+
+**Rec + Stop.** Stop (key 52) with Record held reaches the global press table
+only (`0x8400b824[52]` = `8c092a50`; the song page's press method takes keys 6-9
+alone; other pages' press methods were not swept for key 52). With `C+0x3060`
+set, `8c092a50` only sets the byte `G+0x12` (`G` = `0x0801ebec`, the global
+controller) and returns: nothing is cleared and the transport is not stopped.
+The global periodic `8c0911c8` is the only reader of `G+0x12`: with keys 50 and
+52 both in the held-key list and the shorter of their held times at least 800
+(`8c0915c4`; milliseconds inferred), it clears the selected track's current
+pattern (`8d5940a4` → `8d593db0` over the selected track, then `8d593484`, which
+zeroes that track's pattern areas; which bytes are notes and which locks was not
+traced), then clears `G+0x12`. Both calls set `C+0x4610` to -1, the state in
+which stock's undo (`8d5929f0`, Shift + Record) returns at once, so the clear is
+beyond undo (checked on hardware). Stop's release (`8c092f12`) only clears `G+0x12`.
+Withholding the Stop press and its release leaves 52 out of the held-key list
+and `G+0x12` clear, so nothing is armed; Record's byte and the armed byte are
+untouched, and the next Rec + Stop press stock gets starts its own 800 ms
+(read). Shift + Stop is the Shift table's `8c0925f8`, another gesture. The same
+code runs playing or stopped; what the clear does to notes already sounding was
+not traced. Checked on hardware: a withheld first press clears nothing, a second
+press held clears the pattern, playing carries on, and Shift + Record does not
+restore it.
+
+**Popup time.** `Actions::notify` and `notify_for` call stock's message popup
+`8d549168(text, 1, 0, seconds)`. The fourth argument is the display time in
+seconds as binary32 bits: stock scales it by 1024.0 (ROM calls inferred to be a
+float multiply and conversion) into an integer countdown at `0x84eb5ba0`, which
+the popup's per-frame update (slot 3 of its method table `0x840579e8`,
+`8d5494e4`) lowers by the elapsed time; the message stays up while it is
+positive. A 2 s `notify_for` was checked on hardware in a development build. Every stock caller passes 2.0 (`0x40000000`);
+`notify` passes 0.5, and `notify_for` builds the bits with integer arithmetic
+from milliseconds. A later message, stock's or an extension's, replaces the text
+and the countdown.
+
 History uses the same position getter, pickup convention and scaled Q8 duration
 deltas as stock recording. Pattern quantization remains stock playback behavior.
 Completed notes do not expire with elapsed time. New onsets replace same-pitch
@@ -528,6 +600,122 @@ retains at most 120 notes and 20 simultaneously held notes; it is cleared
 after a successful insertion, on track/context changes and on a new playback
 start. Stop preserves the partial take. Host adapter tests use stock doubles;
 they do not establish device scheduling or timing.
+
+### Bar loops
+
+`loop_bars` and `play_from` ([`extension_loop.cpp`](../sdk/platform/opxy-1.2.1/extension_loop.cpp))
+use nine hooks of their own `bar_loop` service, which a build links only when an extension declares
+one of them. The sequencer's 16 track objects sit at `0x860c6adc + 0x108 + track *
+0x290`; each keeps its time (`+0x198`, 1680 units per pattern tick), the last
+time whose events it played (`+0x19c`) and its step (`+0x1a0`). Every playhead
+move goes through `0x8d5ac4d8(track, time, events, steps, edit)`, which plays
+the events after `+0x19c` up to the new time, applies step components on
+entering a step, and takes a move behind `+0x19c` for a pattern wrap. Its three
+callers are replaced: advance by a tick (`0x8d5ab84c`), set position
+(`0x8d5ab7d0`, step jumps and play start) and resync from the song clock
+(`0x8d5ac000`). The step components' go-to target is written by `0x8d583e44`,
+called at `0x8d5ac76e`.
+
+A looped track's moves stay in its bar. A move past the bar's end plays to the
+end, restarts the pass as stock's pattern wrap does (`0x8d5accf8` copies the
+saved parameters over the live ones), jumps to the bar's start without events,
+restores the step it left so the first step's components run, and plays on. A
+jump elsewhere lands at the same offset within the bar; one behind `+0x19c` is
+first reached without events. A go-to target lands on the same step of the bar.
+A component on the bar's last step that jumps keeps its jump. Loops end when the
+project word, the selected song (the low four bits of `g_project + 7`; bit 4 is
+a flag that a scene picked by hand or the song screen changes) or a looped track's playing
+pattern (`g_project + 0x98 + scene * 33 + track`, the scene at `g_project + 6`)
+changes. The scene index alone is not checked: a song changes it at its scene
+ends; a track whose looped bar
+no longer exists lets go of that track only. Tracks driven by another
+caller of `0x8d5ac4d8` are not held.
+
+The step display follows the playhead: a move with steps on that enters
+another bar shows it (`0x8d587458(track, bar)` at `0x8d5ac6ce`). Play start
+(`0x8d597f7c`) positions every track, then shows bar 1 of each; that call
+(`0x8d598038`) is replaced so a looped track shows its looped bar, which it
+never leaves; another bar can still be shown and edited.
+
+A scene ends when the transport's scene clock (`+4`) reaches the scene's
+length, its longest track. Its tick (`11a0a8a4`) reports that to the sequencer
+tick (`0x8d5986b8`), whose handler (`0x8d598040`) then moves a song (one with
+scenes) to its next entry, or switches to a scene change queued for the scene
+end (`0x8d597e10`, at `0x8d598548`; `seq + 0x8434`). While bars loop, the
+advance hook sets the scene clock from the longest track right after that track
+advances (its time / `factor[scale]`), so the clock stays inside the looped bar
+and never reaches the scene's end: the song stays in its scene. In the scene's
+last bar it is held half a step short of the end, because each tick the
+transport adds its time before the track wraps back. Once more after
+a loop ends (by the holder, or because the pattern, song or project changed),
+the same keeps the next scene end in step with the tracks.
+
+The bar menu's refresh (`0x8d547474`) colours each of its 4 bar boxes with
+`0x8d520608(screen, node, rgba)` (at `0x8d5474ee`; node ids at `screen + 0x38`):
+black for the shown bar, the theme colour (`0x84eb3ad8`) for the others, for
+the track `0x8d4d6f14` returns. That call is replaced so the looped bar's box
+is half the theme colour's brightness, shown or not. Each bar is a group
+`barN` in `bar.svg` with a `rect` (the box), a `frame` (hidden for bars that
+don't exist, `screen + 0x40 + 4N`) and a `val` text node (its number, `screen +
+0x50 + 4N`, stock's text kind, set like its other texts with `0x8d6011f0(node,
+text)`); the replacement also gives the number of the bar that track is playing
+a dot ("3."), set only when it changes.
+
+The transport (`0x86bd0064`) keeps the scene clock at `+4` (song ticks into the
+scene, wrapping at the longest pattern, which ends the scene) and a total count
+at `+8` (the metronome's). A track takes its place from the scene clock at play
+start and at each pattern end (`0x8d5abf80(track, 0)`: the clock times
+`factor[scale]`, mod the track's length; a second argument of 1 asserts the two
+agree instead). The Play key (51)
+asks the transport to start (`0x8d5aa9ee(transport, 1)`, after copying the
+count-in setting `seq + 0x305f` to `seq + 0x3061`), stopped or playing (a
+restart from the top); it calls `0x8d592998` instead when `seq + 0x3060` is
+set, or when playing with the count-in on (pressed during a count-in, it turns
+recording off and plays on). Play start (`0x8d597f7c`)
+then resets the transport (`0x8d5aaa38(transport, count_in)`). `play_from` asks
+the same way, and that reset (`0x8d597ffc`) is replaced by
+`sdk_extensions_play_reset`: after stock's reset it sets the scene clock, places
+each track with `0x8d5abf80`, and shows the bar each starts in. A count-in
+(`transport + 0x31`) resets the transport again when it ends, from the
+transport tick (`0x8d5aaa38(transport, 0)` at `0x11a0aa80`, after which the
+tick re-reads the scene clock); that call is replaced by
+`sdk_extensions_count_in_end`, which sets the clock for a start that counted
+in. With Record held (`seq + 0x3060`), Play arms recording instead
+(`0x8d592998(seq, 1)`: `seq + 0x305f`); once armed, Play counts in and a note
+played while stopped starts the transport at once (`0x8d5aa9ee` from the live
+note path, `0x8d594464`), both through play start. `play_from` arms the same
+way and places the tracks at once; the start that follows takes the place,
+unless recording was disarmed first. Such a start places its tracks already at play start, with the clock put
+back to zero for the count-in, so a note played just before the count-in ends
+is picked up on the start's bar.
+
+Stock's key dispatch (`0x8c0b5d58`) sends a press to the screen's controller
+and the global handler (`0x8c0b5b10`; with Shift `0x8c0b5b80`), then records
+the key as held (`0x8d5b8100`).
+A claim's `bar` reads that held-key list for BAR (`0x8d5b7d7c(25)`, nonzero
+while held), before the dispatch, as `shift` and `record` are read. Shift + BAR
+locks the bar menu open (byte `0x0801ebec + 0x1d`, the global controller's;
+`0x8c09257a`); a BAR press with the lock set closes it (`0x8c09291c`), and a
+BAR release with the lock set leaves it open (`0x8c093030`). While a claim
+with `"bar": "held"` has an owner, the adapter
+([`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp))
+only records a BAR press there as held, and acts
+at BAR's release unless another key was pressed meanwhile. With Shift held at
+the press, it dispatches the press without Shift (`0x8c0b5b10`), which unlocks
+and closes the menu. Without, it shows the selected track's next bar, as a BAR
+tap does on the unlocked menu (the bar menu's key handler,
+`0x8c0845e0`–`0x8c08464c`, skipped while locked): the shown bar (`0x8d585fb4`)
+plus one, wrapping at the bar count (`0x8d585fe4`), shown with
+`0x8d587458(track, bar)`; playing, the byte at `0x860c9b39 + 0x17` cleared;
+then `0x8d54addc(0x8d54b438(), bar)`. Each sequencer track's
+bar length in song ticks is `16 * 480 * 1680 / factor[scale]`, with the factors
+at `0x840aa47c`.
+
+The bar menu builds its M-key labels once (`0x8d546de8`) through its label
+object (`0x8d56a758(labels, slot, text, shown, enabled)`), M1's first
+(`0x8d546fca`). That call goes to `sdk_extensions_bar_menu_built`
+([`extension_loop.cpp`](../sdk/platform/opxy-1.2.1/extension_loop.cpp)), which
+passes it on and redraws the bar numbers (the playing bar's dot) from scratch.
 
 ## Startup
 
@@ -2887,7 +3075,8 @@ same path. A taken press whose release never reaches this site (one dispatched
 through the other caller below, or a flushed queue) leaves its route taken: the
 next event of that button, pressed or not, is then neither counted nor given to
 stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
-router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
+router, which forwards to `8c0b5d58` itself, except a press a withholding claim
+keeps and its release: [Withheld keys](#extension-events)) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
 `kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
 recognises by address.
