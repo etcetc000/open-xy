@@ -1,6 +1,6 @@
 """The hot_code build capability (docs/cpu-capabilities.md#hot_code): the registry entry, which has no setting, that
-it is on wherever an extension declares it and the collection names its plan (without a plan the build warns and
-runs without it), the audio code placement that rides with it, the browser kit, and the step's checks on synthetic
+it is on wherever an extension declares it, with the collection's plan or, when it names none, the SDK's shipped plan
+for the firmware, the audio code placement that rides with it, the browser kit, and the step's checks on synthetic
 code. With the pinned Blackfin tools and the stock OS, a fixture collection is built without it and with it, end to
 end, through sdk.py build's own verification.
 
@@ -26,7 +26,7 @@ from unittest import mock
 import off_path_code
 from off_path_code import FIXTURES, toolchain
 import test_stock_l1_loads
-from tooling import browser_kit, extensions, hot_code, l1_decode, native, settings as image_settings
+from tooling import browser_kit, catalog, extensions, hot_code, l1_decode, native, settings as image_settings
 from tooling.extensions import extension_at
 from tooling.formats import header, ldr
 from tooling.machines import read_collection
@@ -119,16 +119,60 @@ class OnWhenDeclaredWithAPlan(unittest.TestCase):
         self.warnings = err.getvalue()
         return result
 
-    def test_off_without_the_capability_or_without_a_plan(self):
-        for capabilities in ([], ['load_governor'], ['hot_code']):
+    def test_off_without_the_capability(self):
+        for capabilities in ([], ['load_governor']):
             with self.subTest(capabilities=capabilities):
                 profile, machines, _defs = self.configure(capabilities)
                 self.assertFalse(native.hot_code_on(machines, profile))
                 self.assertFalse(native.hot_code_offered(machines, profile))
                 self.assertEqual(native.hot_code_step('unused', b'stock', b'linked', profile, profile, machines),
                                  (b'linked', {}))
-                # Declared without a plan, the build says it runs without hot code; never silent, never refused.
-                self.assertEqual('names no hot-code plan' in self.warnings, capabilities == ['hot_code'])
+                self.assertEqual(machines.inputs, {})
+                self.assertNotIn('hot-code plan', self.warnings)
+
+    def test_declared_without_a_plan_it_takes_the_shipped_one(self):
+        # A collection that selects hot_code and names no plan builds with the SDK's plan for its firmware (the one a
+        # fetched catalog names), and says so.
+        shipped = native.shipped_hot_code_plan(config())
+        self.assertEqual(shipped, catalog.HOT_CODE_PLAN)
+        profile, machines, _defs = self.configure(['hot_code'])
+        self.assertEqual(machines.inputs, {'hot_code': str(shipped)})
+        self.assertTrue(native.hot_code_on(machines, profile))
+        self.assertIn("INFO: hot_code runs with the SDK plan, profiles/opxy-1.2.1-hot-code.json", self.warnings)
+        # Never a build without the step: with no plan anywhere for the firmware, the build stops.
+        with mock.patch.object(native, 'shipped_hot_code_plan', lambda profile: None),                 self.assertRaisesRegex(ValueError, 'ships no hot-code plan for opxy-1.2.1.*the build stops'):
+            self.configure(['hot_code'])
+
+    def test_the_cpu_extension_always_runs_the_shipped_plan(self):
+        # The SDK's cpu extension takes no plan from the collection: one that differs is ignored, said on stderr; the
+        # shipped one (as a fetched catalog names it) is taken silently; and without a shipped plan the build stops,
+        # whatever the collection names.
+        cpu = (ROOT / 'extensions/cpu',)
+        shipped = native.shipped_hot_code_plan(config())
+        for plan, warned in ((None, False), (PLAN, True), (json.loads(shipped.read_text(encoding='utf-8')), False)):
+            with self.subTest(plan=None if plan is None else plan is PLAN):
+                profile, machines, _defs = self.configure([], None, plan, extensions_=cpu)
+                self.assertEqual(machines.inputs, {'hot_code': str(shipped)})
+                self.assertTrue(native.hot_code_on(machines, profile))
+                self.assertEqual('ignoring the collection plan' in self.warnings, warned)
+        with mock.patch.object(native, 'shipped_hot_code_plan', lambda profile: None),                 self.assertRaisesRegex(ValueError, 'ships no hot-code plan for opxy-1.2.1 .*: the build stops'):
+            self.configure([], None, PLAN, extensions_=cpu)
+
+    @unittest.skipUnless(stock_os(), 'needs the stock OS (OPXY_TEST_STOCK_OS)')
+    def test_a_plan_that_does_not_match_the_stock_firmware_stops_the_step(self):
+        # A shipped plan whose region hash is not stock's (tampered, or for another build of the firmware) is refused
+        # by the step, so the build stops instead of running without hot code.
+        profile = config()
+        plan = json.loads(native.shipped_hot_code_plan(profile).read_text(encoding='utf-8'))
+        plan['regions'][0]['stock_sha256'] = '0' * 64
+        view = l1_decode.View(stock_os().read_bytes(), ldr)
+        with self.assertRaisesRegex(ValueError, "stock does not hold the plan's bytes"):
+            hot_code.pin(plan, view, view, hot_code.Facts(profile), profile, {}, {})
+        with self.assertRaisesRegex(ValueError, 'a plan for opxy-0.0.0, not opxy-1.2.1'):
+            path = Path(tempfile.mkdtemp()) / 'plan.json'
+            self.addCleanup(shutil.rmtree, path.parent)
+            path.write_text(json.dumps({**plan, 'firmware': 'opxy-0.0.0'}), encoding='utf-8')
+            hot_code.read_plan(path, profile)
 
     def test_on_when_declared_with_its_plan(self):
         # Declared with the collection's plan it is on, even from an extension.json that still sets it to 0 (an
@@ -139,7 +183,8 @@ class OnWhenDeclaredWithAPlan(unittest.TestCase):
                 self.assertTrue(native.hot_code_on(machines, profile))
                 self.assertTrue(native.hot_code_offered(machines, profile))
                 self.assertEqual('ignoring settings for hot_code' in self.warnings, settings is not None)
-                self.assertNotIn('names no hot-code plan', self.warnings)
+                self.assertNotIn('SDK plan', self.warnings)   # another extension's collection plan is kept
+                self.assertNotEqual(machines.inputs['hot_code'], str(native.shipped_hot_code_plan(profile)))
         self.assertEqual(set(machines.inputs), {'hot_code'})
         self.assertEqual(set(native.subset(machines, machines[:1]).inputs), {'hot_code'})
         # A plan without an extension selecting hot_code is unused: nothing is offered or compiled for it.
@@ -211,8 +256,9 @@ class Home(unittest.TestCase):
         self.assertFalse(hasattr(browser_kit, 'refuse_hot_code_plan'))
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'], None, PLAN)))
         self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
+        # Declared without a plan it takes the SDK's shipped one, so it is offered all the same.
         profile, machines, _defs = native.configuration(read_collection(collection_file(self, ['hot_code'])))
-        self.assertNotIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
+        self.assertIn(native.HOT_CODE_DEFINE, native.sdk_unit_defines(profile, machines))
 
 
 class Placement(unittest.TestCase):
@@ -407,6 +453,27 @@ class Decoder(unittest.TestCase):
         self.assertEqual(l1_decode.kind(0, (0xda00, 0x84ca, 0x9ba4, 0)), ('imm64', 0x84ca9ba4, None))
         self.assertEqual(l1_decode.jump_absolute(0x11a04748), bytes.fromhex('00dca01148470000'))
 
+    # The idle tape hook's stock path (sdk_tape_play): it clears its SDK flag through P2, then loads stock's
+    # resume into P2 16 bytes after the flag's low half. Its pairs are the flag and the resume only, never stock's
+    # high half with the flag's low one, which with the flag's low half at 0x389c (as a build with an effect and a
+    # sampler places it) named a resume mid-instruction inside a planned region and stopped the build.
+    HOOK = struct.pack('<11H', 0xe10a, 0x389c, 0xe14a, 0x1190, 0x6003, 0x0000, 0xe10a, 0x3548, 0xe14a, 0x8d50, 0x0052)
+    HOOK_NAMES = [0x11903548, 0x1190389c, 0x8d503548]
+
+    def test_a_half_load_overwritten_before_its_pair_names_nothing(self):
+        read = lambda a, n: (self.HOOK + bytes(16))[a:a + n]
+        self.assertEqual(sorted(l1_decode.constants(read, 0)), self.HOOK_NAMES)
+
+    def test_the_builder_pairs_half_loads_the_same_way(self):
+        script = ("import {constants} from './builder/hot_code.mjs';\n"
+                  "const code = Buffer.from(process.argv[1], 'hex');\n"
+                  "const read = (a, n) => { const out = new Uint8Array(n); out.set(code.subarray(a, a + n)); return out; };\n"
+                  "console.log(JSON.stringify([...constants(read, 0)].sort((x, y) => x - y)));")
+        result = subprocess.run(['node', '--input-type=module', '-e', script, self.HOOK.hex()], cwd=ROOT,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertEqual(json.loads(result.stdout), self.HOOK_NAMES)
+
     def test_every_loop_setup_form(self):
         kind = lambda pc, h0, h1: l1_decode.kind(pc, (h0, h1, 0, 0))
         self.assertEqual(kind(0x100, 0xe082, 0x0005), ('lsetup', 0x104, 0x10a))
@@ -564,6 +631,31 @@ class Build(unittest.TestCase):
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=1800)
         self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
         return out
+
+    def test_without_a_plan_it_builds_with_the_shipped_one(self):
+        # The cpu extension in a collection that names no plan: the build takes the SDK's shipped plan, so its image
+        # has hot code and is byte for byte the build of the same collection naming that plan itself.
+        # Every capability the cpu extension names, as it ships: the shipped plan's regions hold block_trims' sites.
+        shipped = json.loads(native.shipped_hot_code_plan(config()).read_text(encoding='utf-8'))
+        cpu = list(extension_at(ROOT / 'extensions/cpu').capabilities)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(self.build, cpu), pool.submit(self.build, cpu, None, shipped)]
+            default, named = (job.result() for job in jobs)
+        record = json.loads((default / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        self.assertEqual(record['verification']['checks'], 'all passed')
+        self.assertEqual(json.loads((default / native.HOT_CODE_PLAN).read_text(encoding='utf-8')), shipped)
+        for name in ('candidate/os.ldr', 'analysis/module.bin'):
+            self.assertEqual((default / name).read_bytes(), (named / name).read_bytes(), name)
+        self.assertNotEqual((default / 'candidate/os.ldr').read_bytes(), (default / 'analysis/linked-os.ldr').read_bytes())
+
+    def test_an_effect_and_a_sampler_with_the_cpu_extension_build(self):
+        # A synth, an effect and a sampler with the cpu extension and the shipped plan: their layout put the idle
+        # tape hook's flag where the step once paired its low half with stock's resume and stopped the build
+        # (Decoder.HOOK). The step runs and verifies.
+        self.machines, self.extensions = ('probesynth', 'probefx', 'probesample'), ()
+        out = self.build(list(extension_at(ROOT / 'extensions/cpu').capabilities))
+        record = json.loads((out / 'analysis/hot-code.json').read_text(encoding='utf-8'))
+        self.assertEqual(record['verification']['checks'], 'all passed')
 
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))

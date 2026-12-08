@@ -10,6 +10,7 @@ import unittest
 
 from browser_kit_export_support import RECOVER_L2, KitExport, needs_tools, stock_os
 from off_path_code import FIXTURES
+from tooling import catalog
 from tooling.pipeline import ROOT
 
 
@@ -41,19 +42,14 @@ class BrowserKitExport(KitExport, unittest.TestCase):
         # The kit's own copies of those units are the plain ones, though its package links the fast ones.
         plain_units = {o['name']: o['sha256'] for o in kit['unitSources']['fast_helpers']['0']}
         self.assertEqual({o['name']: o['sha256'] for o in kit['objects'] if o['name'] in plain_units}, plain_units)
-        # cpu declares hot_code, but this collection names no hot-code plan, so the kit has none and builds without
-        # the step, as sdk.py build of the collection does: the export's own check never linked a hot_code value.
-        self.assertNotIn('hotCode', kit)
+        # cpu declares hot_code and this collection names no hot-code plan, so the export's build took the SDK's
+        # shipped plan and the kit carries it: the builder runs the step with cpu, as sdk.py build does. The kit's
+        # objects are compiled for hot code (native.hot_code_offered), so its build without cpu is not sdk.py build of
+        # the machines alone, as for every kit that offers hot code (the release's site kit included).
+        self.assertEqual(kit['hotCode'], json.loads(catalog.HOT_CODE_PLAN.read_text(encoding='utf-8')))
         checked = json.loads((kit_dir / 'reference/selections.json').read_text(encoding='utf-8'))
-        self.assertTrue(any('cpu' in r['extensions'] for r in checked), 'cpu never checked')
-        self.assertFalse(any('hot_code' in r.get('settings', {}) for r in checked), 'hot_code checked without a plan')
-
-        # Without the extension: the same OS as sdk.py build of the machines alone, so a kit that offers
-        # cpu costs a build that leaves it out nothing.
-        plain = self.build(*machines)
-        module, firmware = self.link(kit_dir, plain, [], {})
-        self.assertEqual(module, (plain / 'analysis/module.bin').read_bytes())
-        self.assertEqual(firmware, (plain / 'candidate/os.ldr').read_bytes())
+        self.assertTrue(any('cpu' in r['extensions'] and 'settings' not in r for r in checked), 'cpu never checked')
+        self.assertTrue(any(r.get('settings', {}).get('hot_code') == 0 for r in checked), 'no recovery link checked')
 
         # With it, selected as the builder selects it (no settings), profiling on and off: the same OS as sdk.py
         # build with the cpu extension, every capability it names on: the fast helpers' units, fast_memory's moves,

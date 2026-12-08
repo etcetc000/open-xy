@@ -1462,6 +1462,12 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
   // A switch (l2_loader) is on when a selected extension declares it (chosenSettings; recovery may rebuild it off).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
+  // hot_code never builds without its step (tooling/native.py configuration): a kit whose extension declares it
+  // carries the plan its export used, or the selection is refused rather than built without hot code (only
+  // recovery, rebuilding an OS made when hot_code had a setting, passes its value).
+  check(settings.hot_code !== undefined || !(kit.extensions ?? []).some(e => extensions.has(e.id) && (e.capabilities ?? []).includes('hot_code')) ||
+    kit.profile.hot_code === undefined || Boolean(kit.hotCode),
+    'This kit has no hot-code plan for an extension that declares hot_code. Export it again with this SDK.');
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap

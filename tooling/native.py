@@ -137,6 +137,18 @@ def hot_code_on(machines, profile):
     return hot_code_offered(machines, profile)
 
 
+# The SDK's own CPU extension (extensions/cpu): it always builds hot code with the SDK's shipped plan (configuration).
+CPU_EXTENSION = 'cpu'
+
+
+def shipped_hot_code_plan(profile):
+    """The SDK's own hot-code plan for this firmware (profiles/<firmware>-hot-code.json, as tooling/catalog.py
+    HOT_CODE_PLAN names it for 1.2.1), or None when the SDK ships none for it: the cpu extension, and a collection
+    that selects hot_code and names no plan, build with it (configuration)."""
+    path = ROOT / 'profiles' / (profile['id'] + '-hot-code.json')
+    return path if path.is_file() else None
+
+
 def hot_code_offered(machines, profile):
     """Whether a collection offers hot_code: an extension selects the capability and the collection names its
     plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM, -ffunction-sections for
@@ -280,13 +292,27 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')
-    # hot_code runs with the collection's plan. A plan offers hot_code only with an extension that selects it
-    # (hot_code_offered); without one it is unused, so a fetched catalog (which names the SDK's plan) builds
-    # without the cpu extension as before. Selected without a plan, the step cannot run: said, never silent.
-    selected = hot_code.SERVICE in active_services(profile, service_users(machines))
-    if selected and hot_code.SERVICE not in machines.inputs:
-        print('WARNING: hot_code is selected but the collection names no hot-code plan ({"hot_code": "<plan>"}), '
-              'so this build runs without hot code (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+    # hot_code never builds without its step: selected, it runs with a plan or the build stops (the step itself stops
+    # on a plan that does not match the stock firmware). The SDK's cpu extension always runs with the SDK's shipped
+    # plan for the firmware (shipped_hot_code_plan): a plan the collection names is ignored, said on stderr when it
+    # differs (a fetched catalog names the shipped one). Another extension selecting hot_code runs with the
+    # collection's plan, else the shipped one. A plan offers hot_code only with an extension that selects it
+    # (hot_code_offered); without one it is unused, so a fetched catalog builds without the cpu extension as before.
+    if hot_code.SERVICE in active_services(profile, service_users(machines)):
+        shipped, named = shipped_hot_code_plan(profile), machines.inputs.get(hot_code.SERVICE)
+        cpu = any(e.id == CPU_EXTENSION for e in machines.extensions if hot_code.SERVICE in e.capabilities)
+        require(shipped is not None or (named is not None and not cpu),
+                f'hot_code is selected but the SDK ships no hot-code plan for {profile["id"]} '
+                f'(profiles/{profile["id"]}-hot-code.json){"" if cpu else " and the collection names none"}: '
+                'the build stops rather than run without hot code (docs/cpu-capabilities.md#hot_code)')
+        if cpu or named is None:
+            if named is not None and document(Path(named)) != document(shipped):  # same plan, any spelling
+                print(f'WARNING: the cpu extension always builds hot code with the SDK plan: ignoring the '
+                      f'collection plan {named} (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            elif named is None:
+                print(f'INFO: hot_code runs with the SDK plan, {shipped.relative_to(ROOT).as_posix()} '
+                      '(docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            machines.inputs[hot_code.SERVICE] = str(shipped)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
@@ -408,6 +434,10 @@ L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
 LATE_BLOCKS = 'late_blocks'
 LATE_BLOCKS_USER = 'lateBlocks'
 LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
+# The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
+# (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
+# build compiles the loader without them.
+L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
 
 
 # Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
@@ -1345,11 +1375,15 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
-                       sweep=False):
+                       sweep=False, mix=False):
     """Compile every machine and link those that fit (linked_machines), labelled with the
-    release version; return the module bytes, report and patched profile."""
-    require(type(profiling) is bool and type(sweep) is bool, 'Profiling and sweep must be booleans')
+    release version; return the module bytes, report and patched profile. With `mix` the
+    diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
+    it the runner is compiled as before."""
+    require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
+            'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
+    require(profiling or not mix, 'The mixed workload needs a profiling build')
     directory = Path(directory)
     for m in machines:
         if m.display != 'stock':
@@ -1384,7 +1418,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
     sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
-                               active_services(profile, service_users(machines)), version, chosen_sources)
+                               active_services(profile, service_users(machines)), version, chosen_sources, mix=mix)
     sdk_asm = sdk_assembler_flags(defines)
 
     # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
@@ -1406,7 +1440,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
                                      shared_headers(machines),
-                                     services, version, chosen_sources, input_features=False)
+                                     services, version, chosen_sources, input_features=False, mix=mix)
 
     def build_plain_aux(step, obj):
         obj.parent.mkdir(parents=True, exist_ok=True)
@@ -1494,8 +1528,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(provenance(machines) == before, 'Sources changed during compilation')
     report = dict(schema=1, target=TARGET, status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
-                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep),
-                  **({'benchmark_sweep': True} if sweep else {}),
+                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
+                  **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
@@ -1732,12 +1766,13 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
 
-def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None):
+def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
+                    mix=False):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
     (SHARED_HEADERS), `services` those it links and `chosen_sources` a unit capability's sources
-    (unit_sources)."""
+    (unit_sources); with `mix`, the diagnostic runner has the mixed workload (benchmark.mix_unit)."""
     chosen_sources = chosen_sources or {}
     # A build offering hot_code (its SDK units take HOT_CODE_DEFINE, sdk_unit_defines) compiles the audio snapshot
     # transport's units one section per function, whatever its machines list, so the audio code placement takes only
@@ -1761,6 +1796,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
+        if step == 'benchmark' and mix:
+            return cxx(benchmark.mix_unit(folder, l2_loader.SERVICE in services))
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -1801,8 +1838,10 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         checkpoint='checkpoint' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
-        if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
-            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
+        if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
+            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
+                *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
+                *((L2_PLACEMENT_DEFINE,) if mix else ()))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'
@@ -2559,6 +2598,8 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     require(type(profiling) is bool, 'Manifest profiling must be a boolean')
     sweep = manifest.get('benchmark_sweep', False)
     require(sweep is True or 'benchmark_sweep' not in manifest, 'Manifest benchmark_sweep must be true when present')
+    mix = manifest.get('benchmark_mix', False)
+    require(mix is True or 'benchmark_mix' not in manifest, 'Manifest benchmark_mix must be true when present')
     memory = package_memory(package)
     late = manifest.get('late_blocks', False)
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
@@ -2566,7 +2607,8 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
-                                                           definitions, package_version(package), profiling, sweep)
+                                                           definitions, package_version(package), profiling, sweep,
+                                                           mix)
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
@@ -2605,7 +2647,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False, memory=STANDARD, late=False):
+          overwrite=False, memory=STANDARD, late=False, mix=False):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard, or the builder's experimental larger memory, which the manifest and
@@ -2613,7 +2655,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
     never check the sweep override. `late`: with profiling, the late-block counter
-    (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling."""
+    (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling.
+    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md)."""
     require(type(profiling) is bool, 'Profiling must be a boolean')
     require(profiling or not late, 'The late-block counter needs a profiling build')
     entries = [] if entries is None else entries
@@ -2628,7 +2671,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     analysis.mkdir()
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
-                                                       definitions, version, profiling, sweep)
+                                                       definitions, version, profiling, sweep, mix)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
@@ -2647,6 +2690,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **({'benchmark_sweep': True} if sweep else {}),
                                              **({'late_blocks': True} if late else {}),
+                                             **({'benchmark_mix': True} if mix else {}),
                                              **({'layout': layout} if layout else {}),
                                              **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
                                                 if memory == EXPANDED else {}),
@@ -2699,6 +2743,9 @@ def main(argv=None, command=None):
         parser.add_argument('--sweep', choices=('on', 'off'),
                             help='time each synth control through its positions on the device '
                                  '(docs/profiling.md; default: on with profiling)')
+        parser.add_argument('--mix', choices=('on', 'off'),
+                            help='end the diagnostic with several synths rendering together, and each alone '
+                                 '(docs/profiling.md; default: on with profiling)')
         add_collection_arguments(parser)
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
@@ -2713,6 +2760,8 @@ def main(argv=None, command=None):
         if command != 'verify':
             sweep = (args.sweep or args.profiling) == 'on'
             require(args.profiling == 'on' or not sweep, 'A control sweep needs --profiling on')
+            mix = (args.mix or args.profiling) == 'on'
+            require(args.profiling == 'on' or not mix, 'The mixed workload needs --profiling on')
         if command == 'verify':
             require_release_host()  # only its tools reproduce published package bytes
         if command != 'compile':
@@ -2740,7 +2789,7 @@ def main(argv=None, command=None):
             output = fresh_output(args.out, args.overwrite, [*tools, *(m.root for m in machines)])
             _module, report, _patches = compile_collection(output, *tools, profile, machines, definitions,
                                                            startup_label.release_version(), args.profiling == 'on',
-                                                           sweep)
+                                                           sweep, mix)
             print(json.dumps(report['sizes'], indent=2))
             print('Memory ' + memory_summary(report['memory'], report['sizes']['allocated_span_bytes'],
                                             report['module_bytes']))
@@ -2757,7 +2806,7 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite, memory, late)
+                                   args.profiling == 'on', sweep, args.overwrite, memory, late, mix)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'
