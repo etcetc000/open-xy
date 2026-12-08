@@ -912,13 +912,14 @@ def object_memory(data):
     return initialized, state
 
 
-def memory_by_owner(directory, machines, profile=None, runtime_members=()):
+def memory_by_owner(directory, machines, profile=None, runtime_members=(), *, variants=None):
     """Bytes each machine (and 'sdk' for shared code, the selection's records object included)
     places in the module, before alignment."""
     usage = {}
+    variants = variants or {}
     loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active_services(profile or config(), service_users(machines)) else {}
     for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader}.items():
-        initialized, state = object_memory(read(Path(directory) / name))
+        initialized, state = object_memory(read(Path(directory) / variants.get(name, name)))
         share = usage.setdefault(owner or 'sdk', dict(initialized_bytes=0, state_bytes=0))
         share['initialized_bytes'] += initialized
         share['state_bytes'] += state
@@ -951,6 +952,16 @@ def plain_extension_variants(services):
     if 'motion_runtime' in services:
         variants.update({f'sdk/{name}.o': 'motion_runtime' for name in
                          ('extension_runtime', 'extension_collection', 'extension_stock')})
+    return variants
+
+
+def selection_variants(services, selected_services):
+    """Object paths for a selection that drops input services the collection compiled."""
+    variants = {name: 'sdk/plain/' + Path(name).name
+                for name, service in plain_extension_variants(services).items()
+                if service not in selected_services}
+    if {'aux', 'input_overlay'} <= services and 'input_overlay' not in selected_services:
+        variants.update({f'sdk/{step}.o': f'sdk/{step}_plain.o' for step in ('aux_tracks', 'aux_hooks')})
     return variants
 
 
@@ -1140,8 +1151,9 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # Entry points of services the whole collection's shared objects (startup's
     # included) call into but this selection doesn't link, as the builder resolves them.
     used = active_services(profile, service_users(chosen))
-    for service, fallbacks in service_fallbacks(active_services(profile, service_users(machines)),
-                                                master_shared(machines)).items():
+    services = active_services(profile, service_users(machines))
+    variants = selection_variants(services, used)
+    for service, fallbacks in service_fallbacks(services, master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
     # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
@@ -1155,7 +1167,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
-               *(object_name for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
+               *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
                *(runtime.object_name(member) for member in runtime_members), *loader]
     try:
         subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120)
@@ -1164,7 +1176,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
         overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
         if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
             raise
-        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members), module_bytes(profile)
+        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
         total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
         return memory_summary(usage, total, limit)
     return None
