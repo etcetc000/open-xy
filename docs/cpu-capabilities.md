@@ -2,8 +2,7 @@
 
 Build capabilities ([settings extensions](extensions.md#settings-extensions),
 `"build": true` in [`profiles/extensions.json`](../profiles/extensions.json)) that
-cut the stock firmware's audio work, or change how it sheds load, and
-one image capability, `boot_log_fix`, kept with them because the `cpu` extension selects it. All of them are
+cut the stock firmware's audio work, or change how it sheds load. All of them are
 **experimental**. Each is a named group of SDK-owned edits, off unless a settings
 extension in the collection names it. Off, every one of its sites holds stock's
 bytes and its SDK units are not linked. Every edit carries
@@ -11,32 +10,34 @@ the stock bytes it replaces (`before`), and the build refuses an image whose sit
 differs (`tooling/firmware.py` `assemble`). `fast_helpers` is the exception: it
 has no site and no unit of its own, and its two units are linked either way, from
 the plain sources when it is off ([below](#fast_helpers)). So is `hot_code`, a step
-of `sdk.py build` on the built image with a setting of its own, 0 (off) or 1
-([below](#hot_code)).
+of `sdk.py build` on the built image ([below](#hot_code)). No build capability has a
+setting: declared by a selected extension, it is on. An `extension.json` that still
+gives one a value (`"settings": {"fast_helpers": 0}`, as `cpu`'s once did) loads with
+a warning, and the value is ignored.
 
 The build capabilities are chosen when the firmware is built, by `sdk.py build` or the
 builder: `sdk.py settings apply` refuses them. The builder offers every one but `idle`
 ([deprecated](#idle)), which changes every machine's generated voice and effect code
 (`"adapters": true` in the registry), so a kit, whose objects serve every selection, refuses
 it ([builder](builder.md#capabilities)).
-`boot_log_fix`, one fixed data byte, is an image
-capability: `sdk.py settings apply` can write it into an existing image.
 `sdk.py settings show --image os.ldr` reports
 whether an image was built with each, except `fast_helpers`, which has no site in
 the image: a build's `analysis/compile-report.json` names the sources it chose
-under `unit_sources` when the setting is 1 (the key is absent at 0).
+under `unit_sources` when it is on (the key is absent when it is off).
 
 Firmware coverage: every capability below has addresses for **OP-XY OS 1.2.1 only**
 (`profiles/opxy-1.2.1.json`). A build whose profile lacks a selected capability's
 service fails with "the <name> capability has no firmware sites for OP-XY OS
 <version>".
 
-The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects ten:
-`boot_log_fix`, `block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
-`fast_helpers`, `hot_code`, `l2_loader` and `l2_wide`, the last four at their setting 0, off, and `fast_memory`. It does not select
+The SDK's one CPU extension, `extensions/cpu` ("CPU (experimental)"), selects nine:
+`block_trims`, `output_slack`, `load_governor`, `pitch_constants`,
+`fast_helpers`, `hot_code`, `l2_loader`, `l2_wide` and `fast_memory`, every one on: it has no settings, so
+ticking it is the one switch. It does not select
 `idle`, which is [deprecated](#idle), or `release_floor`. The builder offers it: a build of a kit's whole
 collection there is byte for byte `sdk.py build` of that collection with `cpu` at the
-same fast helpers and on-chip L2 settings and profiling. A collection that wants only some of the
+same profiling. `hot_code` always runs with the SDK's shipped plan for the
+firmware ([below](#hot_code)), so `cpu` is always fully on. A collection that wants only some of the
 capabilities selects them with a settings extension of its own that names just those,
 in place of `cpu` (`sdk.py build` takes a settings extension from any folder the
 collection names).
@@ -48,16 +49,15 @@ without it has byte for byte ([Off means off](#off-means-off)).
 
 | Capability | Edits | Units linked when on |
 | --- | --- | --- |
-| `boot_log_fix` (an image capability) | limit `8400ea65` (one data byte) | none |
 | `idle` | hooks `sdk_send_fx` at `8d5116a0` and `8d511908`, `sdk_idle_render` at `8d51c7a6` | `send_fx`, `idle_cut` |
 | `block_trims` | hooks `sdk_track_mix` at `8d511014` and (without profiling) `8d510f04`, `sdk_lfo_pass` at `11a044e6`, `sdk_tape_play` at `8d503878`, `sdk_tape_tail` at `8d50fac4` | `track_hooks`, `floor_hooks` |
 | `output_slack` | hook `sdk_dsp_block_audio` at `8c0c6ffe` (and, once armed, a run-time swap of the audio task's block pointer `11b008cc`) | `dsp_block`, `dsp_block_hooks`, `output_slack`, `output_slack_hooks` |
 | `load_governor` (fixed bytes, no code) | limits `8d51c430`, `8d51c48c`, `8d51c492`, `8d51c49a`, `8d51e4f0`, `8d51e4fe` | none |
-| `fast_helpers` (a setting, 0 off or 1 on; default 0) | none: it chooses the source of two units every build links | at 1, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; at 0, the plain `divide.s` and `memory.cpp` |
+| `fast_helpers` | none: it chooses the source of two units every build links | on, `divide` from `divide_fast.s` and `memory` from `memory_fast.cpp`; off, the plain `divide.s` and `memory.cpp` |
 | `pitch_constants` (fixed bytes, no code) | limits `8d5c0a1e`, `8d5c0a2c` (12 bytes each) | none |
-| `hot_code` (a setting, 0 off or 1 on; default 0) | none in the profile: at 1 a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
-| `l2_loader` (setting 1 only) | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
-| `l2_wide` (setting 1 only, with `l2_loader`) | four 8-byte entries of stock's page tables (`840af328`, `840af330`, `840af3a8`, `840af3b0`): the boot ROM as one 1 MB page, L2 `08040000`..`08080000` as a 256 KB page ([below](#l2_wide)) | none: the `l2_loader` unit compiled with its second range |
+| `hot_code` (with the collection's plan) | none in the profile: on, a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
+| `l2_loader` | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
+| `l2_wide` (with `l2_loader`) | four 8-byte entries of stock's page tables (`840af328`, `840af330`, `840af3a8`, `840af3b0`): the boot ROM as one 1 MB page, L2 `08040000`..`08080000` as a 256 KB page ([below](#l2_wide)) | none: the `l2_loader` unit compiled with its second range |
 | `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records | none |
 
 ## Budgets
@@ -75,7 +75,6 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 
 | Capability | Runs in the audio callback | Cycles of a 580,352-cycle block | Module bytes |
 | --- | --- | --- | --- |
-| `boot_log_fix` | nothing | 0 | 0 |
 | `idle` | per send per block: `sdk_send_fx` (a scan of 384 words while the send is quiet, then the effect's call is skipped once idle); per sounding voice per block: `sdk_idle_render` (stock's chooser plus a check) | a quiet send: its scans, one hardware loop of two instructions a word over 384 words (about 770 instructions; counted from the built code, not timed); a sounding send: a scan of its 128-word bus before the effect's call, one hardware loop of two instructions a word (about 260 instructions), and about 90 more of checks (counted from the built code, not timed); with `release_floor`, the drum sampler's tables scan up to 1,024 samples a block in all (not counted); without `release_floor`, an SDK voice whose engine defines `settled()` still takes its block's peak and asks `settled()` every block, though nothing is cut (no catalog engine defines `settled()`, so nothing for the catalog; not counted). Saves an idle send's whole effect call and a cut voice's remaining blocks; not measured in this repository | 3,476; RAM 36,704 zeroed and 8 initialised (33,472 of sample tables, 504 of send state) |
 | `block_trims` | per sounding track per block: `sdk_track_mix`; per LFO pass: `sdk_lfo_pass`; per block: `sdk_tape_play`, `sdk_tape_tail` | Functional-Sim, from this repository's tests ([block_trims](#block_trims)): a silent sounding track's mixes 402 against stock's 1,704; an LFO pass check 45 against 58 (up to 72 calls a block); an idle tape about 2,610 a block | 1,268; RAM 4 zeroed |
 | `output_slack` | per block: `sdk_dsp_block_audio`; until armed, a quiet check of the newest block (256 words, more with USB multichannel); once armed, each period a copy of one block (1,024 words) out of a 4 KB queue | the copy about 2,050 instructions a period (counted from the built code: a hardware loop of two instructions a word over 1,024 words; not timed) | 436; RAM 4,144 zeroed (the 4 KB queue) |
@@ -100,26 +99,6 @@ without the toolchain. Nothing is stored, so a change elsewhere in the SDK canno
 a change to a capability that the copy no longer matches fails, naming the step. By hand:
 `python tests/off_path_code.py` (needs the pinned Blackfin tools). Each capability's own tests
 below show its sites stock and its units absent with it off.
-
-## boot_log_fix
-
-Not a CPU change: a fix for a boot crash, kept with the CPU work because the `cpu`
-extension selects it. It is an image capability (one fixed data byte), so `sdk.py settings
-apply` can also write it into an existing image, and a browser kit can carry it.
-
-What it changes in stock: the GUI board's log-sink switch (`8400ea65`, a data
-byte) goes from 1 to 0, so the GUI board's log lines are not forwarded over the
-SPI bridge to the audio board. The reason is the author's observation on one OP-XY,
-which this repository cannot reproduce: a boot crash in the SPI bridge's code while the
-log was forwarded.
-
-Off: the byte stays 1.
-
-What it risks: GUI board log lines are no longer seen on the audio board's side
-(a diagnostic loss, no sound change).
-
-Not verified: that it prevents the crash. Host tests show it is its own edit, apart
-from `idle`.
 
 ## idle
 
@@ -415,7 +394,7 @@ repository.
 What it changes: no stock byte. Every native build links two SDK units that
 compiled machine code calls: `memory` (`memset`, `memcpy`: struct initialization
 and copies) and `divide` (`___udivsi3`, `___umodsi3`, `___divsi3`, `___modsi3`:
-GCC's names for integer division and modulo). With its setting at 1 a build
+GCC's names for integer division and modulo). With it on a build
 compiles them from `sdk/platform/blackfin/memory_fast.cpp` (hand-written: whole
 words when source and destination agree mod 4, half-words when they agree mod 2,
 the byte loop under 16 bytes or when the ranges overlap) and `divide_fast.s`
@@ -425,8 +404,7 @@ shift/subtract loop). The objects keep their names and their place in the link
 order. `divide_fast.s` differs from `divide.s` only in `___udivsi3`; its three
 wrappers are `divide.s`'s text, and a test fails if they ever differ.
 
-Off (setting 0: the default, the `cpu` extension's value, and every build without
-the capability): the plain `divide.s` and `memory.cpp`, byte for byte, as in a
+Off (every build without the capability): the plain `divide.s` and `memory.cpp`, byte for byte, as in a
 build that selects no capability. Host and browser-preview builds always compile
 `memory.cpp`'s C and never link either fast file.
 
@@ -450,15 +428,15 @@ C uses LC1, so hand assembly that calls them inside an LC0 hardware loop must sa
 no SDK assembly does, and no catalog machine's hand assembly calls anything (the
 catalog's pinned commits when this was written; a machine added later is not
 checked). `sdk.py settings show` cannot tell whether an image has them; the build's
-compile report can, and a builder download's `build.json` records the setting when it was
-chosen in the builder or recovered from a loaded OS.
+compile report can. A builder build has them exactly when an extension it selects declares
+`fast_helpers`.
 
 Tests: host only. The instruction model runs both fast files' own text:
 quotients, remainders and the signed wrappers against C over edge and random
 operands, `memset` and `memcpy` against byte loops at every alignment and overlap
 in a window, and a register check that refuses a helper which changes a
-callee-saved register. A link test shows a build at 0 links the plain objects and
-one at 1 the fast ones, with the sizes above.
+callee-saved register. A link test shows a build without it links the plain objects and
+one with it the fast ones, with the sizes above.
 
 ## fast_memory
 
@@ -528,15 +506,15 @@ selection from such an image.
 
 With `hot_code`: the two work together. The step takes a move inside a region as fixed bytes of
 the build (the clone keeps the moved address), adds its record beside the moves' fills, and
-leaves every move as it is; `hot_code` at 0 beside it leaves `fast_memory`'s image byte for byte.
-`tests/test_hot_code.py` builds each alone, both, and `hot_code` at 0 with `fast_memory`; its plan has a region
+leaves every move as it is; `hot_code` off beside it leaves `fast_memory`'s image byte for byte.
+`tests/test_hot_code.py` builds each alone and both; its plan has a region
 holding six move sites, and `tests/test_browser_kit_export_hot_code_recovery.py` builds that in the builder as
 `sdk.py build` does.
 
 With `l2_loader`: no shared stock site and no shared memory (the moves' blocks go to L1 data bank B; the loader's
 ring to the module reservation's top, its arena to on-chip L2). The loader reads stock's voice wrappers, which are
 in `engine_state`, through the data symbol `stock_voice_wrappers`, so with both it reads them where the move puts
-them. `tests/test_hot_code.py` builds each alone, both, and the loader at 0 beside `fast_memory`.
+them. `tests/test_hot_code.py` builds each alone and both.
 
 ## pitch_constants
 
@@ -599,18 +577,25 @@ figures: `python tests/sim_cycles.py`.
 ## hot_code
 
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
-(`tooling/hot_code.py`), run when a settings extension selects `hot_code` with its setting at 1 (the `cpu`
-extension ships it at 0). The collection names its plan beside it: `{"hot_code": "<plan.json>"}` in the
-collection file. At 1 without a plan, or with a plan and no extension selecting `hot_code`, the build stops.
+(`tooling/hot_code.py`), run when a selected extension declares `hot_code`. It has no setting, and it never builds
+without its step: if it cannot be applied the build stops with an error. The `cpu` extension always runs with the
+SDK's shipped plan for the firmware (`profiles/<firmware>-hot-code.json`): a `{"hot_code": "<plan.json>"}` the
+collection names is ignored (with a warning when it differs from the shipped one; a fetched catalog names the
+shipped one). Another extension declaring `hot_code` runs with the collection's plan, else the shipped one (said on
+an `INFO:` line). No plan for the firmware, a plan for another firmware, or a region whose stock bytes differ from
+the plan's hash stops the build; the builder likewise refuses a kit without the plan its extension needs. A plan
+with no extension selecting `hot_code` is unused, and the collection builds as without it.
+The SDK ships the plan for OS 1.2.1, `profiles/opxy-1.2.1-hot-code.json` (stock regions only: addresses and the
+SHA-256 of their stock bytes), and `sdk.py catalog fetch` names it in `local/catalog/collection.json`, so a
+build or kit of the fetched catalog, the release's site kit included, offers `hot_code`.
 
-A collection that names a plan and selects `hot_code`, at 0 or 1, **offers** it: every SDK unit compiles with
+A collection that names a plan and selects `hot_code` **offers** it: every SDK unit compiles with
 `OPXY_HOT_CODE`, every machine C++ unit with `-ffunction-sections` and the SDK's audio snapshot transport one
-section per function, at 0 as at 1, so one set of objects serves both settings (`tests/test_hot_code.py` compiles
-both and compares every object). Only the relink that places audio code and the step run at 1. Its image at 0
-therefore differs from the one without the capability (whole loads in place of halves, one function per section); a
+section per function, so one set of objects serves the builds with and without the step (a browser kit links
+both: with the extension and without it). Only the relink that places audio code and the step run with it; a
 collection without a plan compiles exactly as without it. A browser kit of an offering collection carries those
-objects, and the builder offers 1 from them: it runs the same placement and step (`builder/hot_code.mjs`), so its OS file at 0
-and at 1 is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
+objects, and the builder runs the same placement and step (`builder/hot_code.mjs`) whenever a selected extension
+declares `hot_code`, so its OS file is `sdk.py build`'s byte for byte ([builder](builder.md#capabilities)).
 
 What it changes in stock: stock fills all 48 KB of L1 code memory (`l1_code` in the profile). The step
 - moves stock Drumline's synthesis (12,288 bytes of L1 code, the profile's `hot_code` facts: `slot`) to a new
@@ -664,7 +649,7 @@ byte (`analysis/hot-code-plan.json`), and the pinned plan, report and verificati
 `sdk.py verify` rebuilds from the package's copy of the plan, so the collection's file may move or change after
 the build. `sdk.py settings show` does not read it from an image (as `fast_helpers`).
 
-Off (not selected, or at 0 in a collection without a plan): no step runs, every unit compiles as without it (no
+Off (not selected, or selected for a firmware with no plan at all): no step runs, every unit compiles as without it (no
 `OPXY_HOT_CODE`: stock L1 addresses are built as before, in halves), the module links with the reviewed script, and
 the image is byte for byte the one without the capability, and the one the SDK built before this capability (`tests/test_hot_code.py`
 builds them; `tests/test_stock_l1_loads.py` compiles every fixed SDK unit both ways).
@@ -691,27 +676,27 @@ What it risks, bluntly:
   that load at the render's new place, so it follows the move.
 - The 64-bit immediate load has run in module code only in builds outside this repository.
 
-Tests: `tests/test_hot_code.py` (registry, off unless set to 1, the plan, placement, pin, the decoder, the entry-window
+Tests: `tests/test_hot_code.py` (registry, off unless selected with a plan, the plan, placement, pin, the decoder, the entry-window
 checks, and with the Blackfin tools and a stock OS a fixture build with a Drumline page and a master processor, off
 and on: without it byte-identical to the branch's base tree, off byte-identical to without it, on placing a
 one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
 pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
-gone, and a collection offering it compiled at 0 and at 1 to the same objects), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
+gone), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
 compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export_hot_code.py` (an
-offering site's kit at 0 and at 1, profiling on and off, against `sdk.py build`).
+offering site's kit with and without the step, profiling on and off, against `sdk.py build`).
 
 ### Hot functions
 
 A machine may list the functions of its own C++ units that run while it plays, in `hot-functions.json` in its
 folder: `{"schema": 1, "functions": ["<symbol>", ...]}`, each the function's symbol as the compiler writes it (C++
 names mangled), without the leading underscore the C ABI adds. The list takes effect only in a collection that offers
-`hot_code`: an extension selecting it and the collection naming its plan, at 0 or at 1 alike (a site kit exported at
-0 offers 1 with the same objects). There, where every machine C++ unit compiles one code section per function, each
+`hot_code`: an extension selecting it and the collection naming its plan (a site kit links the same objects with
+and without the step). There, where every machine C++ unit compiles one code section per function, each
 listed function's section (of the machine's own units: its sources and its generated adapter units; never the SDK's,
 never its native routines) is named `.text.hotlist.<symbol>`. Then:
 
-- with `hot_code` at 1, the audio code placement also takes every listed section, after or between the reached ones
+- with `hot_code` on, the audio code placement also takes every listed section, after or between the reached ones
   in link order (their own calls are not followed), so the machine's start, stop and render path sit together at
   the head of the module's code instead of spread through whole units;
 - such a collection also compiles the SDK's audio snapshot transport (`telemetry_protocol`, `telemetry_native`,
@@ -729,15 +714,19 @@ sections. A collection without a plan compiles, links and places exactly as if n
 
 ## l2_loader
 
-**In the `cpu` extension at setting 0, off.** It is a switch (`"switch": true` in the
-registry): its edits, units and records are the build's only at setting 1
-(`tooling/extensions.py` `active_capabilities`); at 0 the image is byte for byte the one
-without it. The builder offers it with the same image as `sdk.py build`: a kit carries its
+**In the `cpu` extension, on.** It is a switch (`"switch": true` in the
+registry): a kit carries its units beside the build without it (`kit.switches`). It has no
+setting: its edits, units and records are the build's exactly when a selected extension
+declares it; without it the image is byte for byte the one without the capability. The builder offers it with the same image as `sdk.py build`: a kit carries its
 two units, every served machine's plan and the verdicts on its table addresses
 (`kit.l2`, from the export's own link), and the builder's linker finalizes each selected
 machine's blob from them and its own link exactly as `tooling/l2_loader.py` `finalize`
 does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with the
-records last.
+records last. A verdict's key names the object it was proven on by name and content hash
+(`object@sha256|section|offset`), so it never stands for another build of that name: a
+heap synth's units for the 4 MiB layout (`kit.layoutObjects`) carry verdicts of their own,
+from the export's links of that layout. The kit links the loader's units where
+`sdk.py build` does: after every SDK unit, before the linked extensions' objects.
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
 (`8d4bc354`..`8d4cc364`), and the module must end below it. The ring is the loader's claim
@@ -775,7 +764,10 @@ What it changes in stock:
 
 How a switch stays safe (`l2_loader.hpp`): a load copies the segments, writes its patches
 and table addresses, flushes every line it wrote (data lines written back and
-invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), and only then
+invalidated, then instruction lines invalidated, then `SSYNC; CSYNC`), clears the
+Blackfin+ branch predictor (its table keeps predictions by address, so code loaded where
+another machine's code ran would otherwise follow the old code's branches; cleared as the
+vendor's run-time library does after changing code, about 200 cycles), and only then
 stores the vtable words, one aligned store each. So a call reads either the DDR original
 or a complete, flushed copy. An eviction stores the DDR originals first and waits for two
 flips of the audio task's block flag before anything writes the freed space, so no block
@@ -832,7 +824,7 @@ hooks and 4,008 bytes of records, 32-bit offsets; the module total is re-measure
 of zeroed RAM, and the top 64 KiB of the module reservation, where the
 log ring now lives: a collection within 64 KiB of the limit no longer fits with it on. On that build five machines
 get a blob (fm2op 7,616 bytes, timestretch 40,576, ringmod 2,592, karplus 7,040, pingpong 2,240, with 14 tables
-copied and none kept in DDR; `sdk.py compile` of the seven with an extension setting `l2_loader` to 1). macroosc is
+copied and none kept in DDR; `sdk.py compile` of the seven with an extension declaring `l2_loader`). macroosc is
 planned (its render's dispatch holds a jump table, and a call out sits inside a loop) but its blob, 65,504 bytes, is
 larger than the 64,512-byte arena: it gets one with `l2_wide`. chords, a note player, is not
 served. In the background task, a switch costs a copy of the new blob.
@@ -859,11 +851,12 @@ removes it with the others.
 
 ### l2_wide
 
-**In the `cpu` extension at setting 0, off; needs `l2_loader` at 1.** A switch like `l2_loader`: at 0 the image is byte
+**In the `cpu` extension, on; needs `l2_loader`.** A switch like `l2_loader`, with no setting: an extension that
+declares it declares `l2_loader` too, and without it the image is byte
 for byte the one without it. The builder offers it with the same image as `sdk.py build`: a kit declaring it carries
-the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L2_WIDE`), which the builder links at 1
-in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
-(`tests/test_browser_kit_export_cpu.py`); a kit exported before this SDK refuses 1. At 1 the loader gets a
+the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L2_WIDE`), which the builder links when
+it is on in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
+(`tests/test_browser_kit_export_cpu.py`); a kit exported before this SDK refuses it. On, the loader gets a
 second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
 maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
 
@@ -904,7 +897,7 @@ repository.**
 Each works alone, and the two together, from the same profile: neither edits a site the other edits
 (`hot_code` has no profile edit; its step reads the build's own edits, `l2_loader`'s among them, as it reads any
 other). They share three things, each settled one way:
-- The module's link. With both at 1, `hot_code`'s placement relinks the module with its placed script first; the
+- The module's link. With both on, `hot_code`'s placement relinks the module with its placed script first; the
   loader's two links (empty records, then the records last) then use that script, so the blobs name the code where
   the placed link put it and the second link still leaves code where the first did (`tooling/native.py`
   `l2_loader_step`, `script`). The builder does the same: `linkKit` orders the objects as the placed script does

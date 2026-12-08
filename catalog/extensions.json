@@ -22,6 +22,16 @@
       "path": "extensions/long_samples"
     },
     {
+      "id": "aux_brain",
+      "kind": "extension",
+      "maintainer": "etcetc000",
+      "status": "published",
+      "repository": "https://github.com/etcetc000/open-xy-core-machines",
+      "tag": "v1.13.0",
+      "commit": "e9500940d8321a005d18e51d2398113e21f38cdf",
+      "path": "extensions/aux_brain"
+    },
+    {
       "id": "master_dj_filter",
       "kind": "extension",
       "maintainer": "V714",

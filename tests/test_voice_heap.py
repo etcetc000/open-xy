@@ -604,7 +604,7 @@ class NativeLink(unittest.TestCase):
         from tooling.pipeline import tool_paths
         data = {'schema': 1, 'machines': [{'path': str(m)} for m in (FOLDER / 'probesynth', *machines_)]}
         if hot_plan is not None:
-            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code'], {'hot_code': 0}))}]
+            data['extensions'] = [{'path': str(settings_extension(self, ['hot_code']))}]
             (Path(folder) / 'plan.json').write_text(json.dumps(hot_plan), encoding='utf-8')
             data['hot_code'] = 'plan.json'
         collection = Path(folder) / 'collection.json'

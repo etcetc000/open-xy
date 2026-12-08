@@ -29,7 +29,13 @@ const void* stock_address(u32 address) {
     require(address==kMaestroRelease); return reinterpret_cast<const void*>(&release_stock);
 }
 namespace opxy { namespace platform {
-void* player_state(void* object) { return static_cast<char*>(object)+0x800; }
+void* player_state(void* object) {
+#if defined(TEST_TIMED_TAP) && OPXY_PLAYER_PROJECT_STATE
+    // Project saves may only copy a settled State, including during a timed step.
+    require(player_life(object)->writing & 1);
+#endif
+    return static_cast<char*>(object)+0x800;
+}
 player::Controls player_controls(void*) { return controls; }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
@@ -55,6 +61,40 @@ int main() {
 #else
     require(vt[11]==reinterpret_cast<const void*>(0x8d57d464));
 #endif
+#ifdef TEST_TIMED_TAP
+    auto release=reinterpret_cast<void(*)(void*,u32)>(const_cast<void*>(vt[6]));
+    require(on(slot,60,0,0,97)==1 && holds==0 && s.elapsed==0);
+    for (u32 t=1;t<=67;++t) {
+        require(active(slot)==1);
+        controls.value[0]=t;
+        if(t==8) release(slot,60);
+        step(slot);
+#if OPXY_PLAYER_PROJECT_STATE
+        require(!(life->writing & 1));
+#endif
+#if OPXY_PLAYER_TIMED_STEP
+        require(s.elapsed==t && s.attack==(t>=60) && s.off==(t>=67));
+#else
+        require(s.elapsed==0 && !s.attack && !s.off);
+#endif
+    }
+#if OPXY_PLAYER_TIMED_STEP
+    require(active(slot)==0);
+    // Quiet from a reset or an all-notes-off until the next press: a step from stock then
+    // leaves State alone, even a State whose step() would advance.
+    require(on(slot,60,0,0,97)==1 && life->quiet==0);
+    step(slot); require(s.elapsed==1);
+    reset(slot); require(life->quiet==1 && s.elapsed==0);
+    s.run=1; s.elapsed=5; step(slot); require(s.elapsed==5);
+    require(on(slot,60,0,0,97)==1 && life->quiet==0 && s.elapsed==0);
+    step(slot); require(s.elapsed==1);
+    alloff(slot); require(life->quiet==1 && s.elapsed==0);
+    s.run=1; s.elapsed=5; step(slot); require(s.elapsed==5);
+    // The next press ends the quiet.
+    require(on(slot,60,0,0,97)==1); step(slot); require(s.elapsed==1);
+#endif
+    return 0;
+#endif
 #if OPXY_PLAYER_CONTROL_UPDATES
     // Stock asks +0x2c once a tick: the first ask after the build drains update() once,
     // with nothing held and nothing changed, and answers stock's (no record: 0).
@@ -67,8 +107,9 @@ int main() {
     controls.shift_turns[3]=-2; require(active(slot)==0 && s.updates==4);
     controls.shift_value[3]=7; require(active(slot)==0 && s.updates==5);
     require(active(slot)==0 && s.updates==5 && steps==0);
-    // Never from the GUI: the next sequencer ask reads it.
-    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==5);
+    // The device's clock asks on the GUI processor (its sequencer thread runs there): the
+    // ask drains whatever the role flag says.
+    fake_gui=true; controls.clicks[0]=1; require(active(slot)==0 && s.updates==6);
     fake_gui=false; require(active(slot)==0 && s.updates==6);
     // While stock steps the player (a record held) the ask never drains: an update then could
     // release tones off the step. step_player drains right before the step, as without the option.

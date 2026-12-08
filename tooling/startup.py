@@ -24,6 +24,42 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
               ('void', 'frame', (), ''))
 
 
+# Every call into players' project state (player_project.cpp, the player_project service) from
+# units every build links: the companion's open-xy.players (size, write, begin, entry, id,
+# state, byte, end, loaded) and the player_lifecycle service's publication and builds (publish,
+# restore). startup.cpp calls the service's entry points in every build, so it is the same
+# object whether or not a machine declares projectState; a selection without the service
+# resolves them to kit_absent at link time (native.py service_fallbacks), which answers 0.
+PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
+                ('void', 'write', ('void*',), ''),
+                ('void', 'begin', (), ''),
+                ('void', 'entry', ('u32',), ''),
+                ('void', 'id', ('const char*', 'u32'), ''),
+                ('void', 'state', (), ''),
+                ('void', 'byte', ('u32',), ''),
+                ('void', 'end', ('u32',), ''),
+                ('void', 'loaded', ('void*', 'u32'), ''),
+                ('void', 'publish', ('u32',), ''),
+                ('void', 'restore', ('u32', 'u32', 'void*'), ''))
+
+
+def calls(table, wrapper, service, linked):
+    """startup.cpp's wrappers `wrapper`<name> of a service's calls `service`<name>: each calls the
+    service's when the build links it (`linked`), else answers what the table gives."""
+    declarations, text = [], ''
+    for result, name, types, empty in table:
+        arguments = ', '.join(f'a{i}' for i in range(len(types)))
+        declarations.append(f'{result} {wrapper}{name}({", ".join(types)}) __asm__("{wrapper}{name}");')
+        if linked:
+            declarations.append(f'{result} {service}{name}({", ".join(types)}) __asm__("{service}{name}");')
+            parameters = ', '.join(f'{t} a{i}' for i, t in enumerate(types))
+            body = ' ' + ('return ' if result != 'void' else '') + f'{service}{name}({arguments}); '
+        else:
+            parameters, body = ', '.join(types), f' {empty} ' if empty else ''
+        text += f'\n{result} {wrapper}{name}({parameters}) {{{body}}}'
+    return declarations, text
+
+
 def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (machine_record.hpp) at run time: only the services a build links
@@ -60,6 +96,10 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         else:
             parameters, body = ', '.join(types), f' {empty} ' if empty else ''
         kept += f'\n{result} sdk_project_locks_{name}({parameters}) {{{body}}}'
+    # Always the service's: a declared opt-in, stubbed at link time (PLAYER_CALLS).
+    player_declarations, player_calls = calls(PLAYER_CALLS, 'sdk_project_players_', 'sdk_player_project_', True)
+    declarations += player_declarations
+    kept += player_calls
     if aux:
         require(control, 'The aux service needs the control service')
         declarations.append('void sdk_aux_startup() __asm__("sdk_aux_startup");')
