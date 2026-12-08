@@ -179,7 +179,7 @@ int main() {
     const MenuRow& entry = open.menu->begin[0];
     CHECK(same(entry.label, "tools") && same(open.menu->begin[1].label, "more"));
     CHECK(static_cast<const Setting*>(entry.setting)->max == 0);
-    entry.display(shown, 0); CHECK(same(shown, "press k2 to open"));
+    entry.display(shown, 0); CHECK(same(shown, "press enc 2 to open"));
     // Its methods are stock's but activate (+0x10), and the two words before them.
     CHECK(open.methods != &stock_methods[2] && open.methods[-2] == stock_methods[0] && open.methods[-1] == stock_methods[1]);
     for (u32 i = 0; i < 9; ++i) CHECK((open.methods[i] == stock_methods[2 + i]) == (i != 4));

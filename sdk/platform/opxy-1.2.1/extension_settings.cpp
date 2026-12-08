@@ -7,7 +7,7 @@
 // stock pages, then one "open-xy" page, go to the same call.
 //
 // The open-xy page lists the extensions declaring settings, one row each
-// ("press k2 to open" beside it). Clicking knob 2 on one shows its page in
+// ("press enc 2 to open" beside it). Clicking knob 2 on one shows its page in
 // place (title and menu swapped, as stock draws both from the page each
 // frame); M1 ("back" in stock's labels) or a knob 1 click there goes back to
 // the list, on the row it came from. M1 keeps stock's action on the list. A page shown again (activate, vt+0x10)
@@ -105,7 +105,7 @@ static_assert(sizeof(setters) / sizeof(setters[0]) == kSlots && sizeof(displays)
               "one setter and one display per slot");
 
 void nothing(i32) {}
-void hint(void* text, i32) { stock<void(void*, const char*)>(0x8c041788)(text, "press k2 to open"); }
+void hint(void* text, i32) { stock<void(void*, const char*)>(0x8c041788)(text, "press enc 2 to open"); }
 void activate(Page* page) { stock<void(Page*)>(0x8c097cc4)(page); }
 // The list, on `row`; or extension page `p`, on its first row.
 void show_list(Page* page, u32 row) {
