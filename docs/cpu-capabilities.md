@@ -892,6 +892,57 @@ What it risks: a page-table entry stock never had. If the boot ROM ever reads pa
 faulting. A board whose chip lacks the memory keeps the entry mapped but unused. **Never run on a device from this
 repository.**
 
+### l2_data
+
+**Experimental, not in the `cpu` extension: off unless an extension declares it; needs `l2_loader` and `l2_wide`.**
+Send effects' buffers (`bufferBytes`) in the on-chip L2 that stock neither uses nor maps, placed at run time when a
+send selects the effect, largest first, cached; an effect whose buffer does not fit keeps stock's per-send scratch, as
+without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a candidate
+(the loader unit's generated table, `tooling/native.py` `l2_data_unit`). Step 1 of the data loader: synth voices and
+track states stay in DDR. Without it the image is byte for byte the one without it (its units, adapters and edits
+are taken only with it); the builder does not offer it.
+
+What it changes in stock: six 8-byte entries of the data page table (`840af338`..`840af360`): DDR's four 64 MB pages
+(`80000000`..`8FFFFFFF`) become one 256 MB page with the same attributes, and two freed entries map L2 `08080000` and
+`080C0000` as 256 KB write-back L1-cacheable data pages; stock's last two entries move up one place with the end marker
+(14 entries; `cplb_init` clears all 16 registers before it installs the table). The instruction table is untouched:
+no code runs there (`tooling/l2_loader.py` `DATA_EDITS`, `tests/test_l2_data.py` against a stock image). These edits
+booted on an OP-XY in six local test images (2026-12-08). Nothing is copied or zeroed at boot.
+
+Memory: the spare L2 is `08040000`..`080FFFFF` (768 KB). Code has the first claim: it runs only in the loader's wide
+range (`08040000`..`0807FFFF`), placed from the bottom; data is placed from the top (`08100000` down) and never below
+the floor, the wide range's bottom plus the bytes the selected machines' code needs beyond the loader's first range
+(`l2_loader.hpp` `data_floor`). So data uses the code range only when the data-only pages are full and the selection's
+code leaves room, and code placement steps over data regions (`data_clash`). A code blob selected after data took the
+room it would have used runs from DDR until the effect changes.
+
+Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's engine-change function, on the DSP board,
+offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
+effect), with interrupts masked: bookkeeping only. Offers no init has taken yet are placed again with a new one,
+largest first; a taken region never moves. Each region's start goes at the line phase modulo 8 KB (the data cache:
+16 KB, 2-way, 32-byte lines, set = address bits 5..12) farthest from every placed region's start (two buffers: 4 KB
+apart), else the highest free line (counted). The effect's `init` (audio task) takes the region offered to its send
+for its number, a lookup of four records, else stock's scratch (`sdk_l2_data_buffer`, one call in place of
+stock's scratch call). The background tick offers a
+selection the hook did not see and frees a region whose send selected something else once stock's words show the
+effect neither requested nor current on that track (its fade is over) on two ticks with a block boundary between
+(`data_release`); selected again before that, it is taken back. Nothing is allocated, copied or zeroed on the audio
+task; a buffer's contents are whatever L2 held, as the API allows (an effect reads only what it has written).
+
+The chip check (`l2_loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
+both data pages present and cached, the L2 controller reporting banks 4-7 powered, writable and initialised, and a
+word written at each bank's start and 8 KB in leaving stock's boot scratch at `08000000` unchanged. Refused: no data
+placement; every effect keeps stock's scratch.
+
+The benchmark: an effect's run borrows its buffer from the same planner (`sdk_l2_data_borrow`; the heap block only if
+none) and gives it back after; its report carries where it was (metric 19: 1 on-chip L2, 3 DDR did not fit, 6 DDR
+refused on this board, 7 DDR no free region; 18 its KB above `08040000` + 1; 17 its line phase / 32 + 1), which
+`tools/benchmark.py` prints under the table. The diagnostic runs on the GUI board, so it shows that board's check and
+placement; the sends' placement on the DSP board is not reported.
+
+What it risks: page-table entries stock never had (booted, not otherwise proven), and data in L2 on a board whose
+chip lacks it (refused by the check). **Gains not measured beyond the link-time test images.**
+
 ### hot_code and l2_loader together
 
 Each works alone, and the two together, from the same profile: neither edits a site the other edits

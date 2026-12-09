@@ -92,6 +92,27 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
               (0x840af3a8, (0x04000000, 0x00043005), (0x04000000, 0x00053005)),
               (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
 
+# The l2_data capability (docs/cpu-capabilities.md#l2_data; l2_data.hpp): send effects' buffers placed at run time in
+# the spare L2, from the top of DATA_END down; code keeps the first claim (data_floor). Its six edits merge the data
+# page table's four 64 MB DDR pages (0x80000000-0x8FFFFFFF, same attributes) into one 256 MB page and give two freed
+# entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
+# stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16
+# registers before it installs the table). The instruction table is untouched: no code runs there. Booted on an OP-XY
+# in six local test images on 2026-12-08 (builds/l2-data-ab).
+DATA_SERVICE = 'l2_data'
+DATA_START, DATA_END = 0x08080000, 0x08100000
+DATA_EDITS = ((0x840af338, (0x80000000, 0x0008109d), (0x80000000, 0x0009109d)),
+              (0x840af340, (0x84000000, 0x0008109d), (DATA_START, 0x0004109d)),
+              (0x840af348, (0x88000000, 0x0008109d), (DATA_START + 0x40000, 0x0004109d)),
+              (0x840af350, (0x8c000000, 0x0008109d), (0x70000000, 0x0001009d)),
+              (0x840af358, (0x70000000, 0x0001009d), (0x38000000, 0x0001009d)),
+              (0x840af360, (0x38000000, 0x0001009d), (0xffffffff, 0x00000000)))
+
+
+def data_edits():
+    """The l2_data capability's edits (for the profile): [(address, stock bytes, edited bytes)]."""
+    return [(at, struct.pack('<II', *before), struct.pack('<II', *after)) for at, before, after in DATA_EDITS]
+
 
 def arena(wide=False):
     """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
@@ -144,6 +165,10 @@ def check_profile(profile):
     require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in wide] == wide_edits() and
             all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in wide),
             'Unexpected l2_wide page-table edits')
+    data = [p for p in profile['patches'] if p.get('service') == DATA_SERVICE]
+    require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in data] in
+            ([], data_edits()) and all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in data),
+            'Unexpected l2_data page-table edits')
     hooks = sorted((p['address'], p['symbol']) for p in edits if p['kind'] == 'hook')
     require(hooks == [('0x8d50e740', 'sdk_l2_change_hook'), ('0x8d57c9ea', 'sdk_l2_note_hook')] and
             len(edits) == len(moves) + 2, 'Unexpected l2_loader hooks')

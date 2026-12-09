@@ -387,6 +387,9 @@
     ],
     "fast_memory": [
       "fast_memory"
+    ],
+    "l2_data": [
+      "l2_data"
     ]
   },
   "patches": [
@@ -3305,6 +3308,72 @@
       "before": "0000040485000400",
       "after": "000004089d100400",
       "service": "l2_wide",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: DDR 0x80000000-0x8FFFFFFF as one 256 MB page, same attributes (was four 64 MB pages)",
+      "address": "0x840af338",
+      "file_offset": "0x5d894",
+      "length": 8,
+      "before": "000000809d100800",
+      "after": "000000809d100900",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: L2 0x08080000-0x080BFFFF, 256 KB, write-back L1 (a freed entry)",
+      "address": "0x840af340",
+      "file_offset": "0x5d89c",
+      "length": 8,
+      "before": "000000849d100800",
+      "after": "000008089d100400",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: L2 0x080C0000-0x080FFFFF, 256 KB, write-back L1 (a freed entry)",
+      "address": "0x840af348",
+      "file_offset": "0x5d8a4",
+      "length": 8,
+      "before": "000000889d100800",
+      "after": "00000c089d100400",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: stock entry 0x70000000 (4 KB), one place up",
+      "address": "0x840af350",
+      "file_offset": "0x5d8ac",
+      "length": 8,
+      "before": "0000008c9d100800",
+      "after": "000000709d000100",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: stock entry 0x38000000 (4 KB), one place up",
+      "address": "0x840af358",
+      "file_offset": "0x5d8b4",
+      "length": 8,
+      "before": "000000709d000100",
+      "after": "000000389d000100",
+      "service": "l2_data",
+      "build": true
+    },
+    {
+      "kind": "limit",
+      "name": "Machine data in spare L2: data page table: end marker, one place up (14 entries; cplb_init clears all 16 first)",
+      "address": "0x840af360",
+      "file_offset": "0x5d8bc",
+      "length": 8,
+      "before": "000000389d000100",
+      "after": "ffffffff00000000",
+      "service": "l2_data",
       "build": true
     },
     {

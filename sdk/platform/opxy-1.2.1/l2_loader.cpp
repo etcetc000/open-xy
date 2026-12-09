@@ -29,6 +29,12 @@
 // checks for a busy job and gives up if there is one (the case then measures the machine from DDR).
 //
 // Status: each benchmark case's report carries the loader's state for that case (case_status). Stock's own log (8c042efc) stays on the processor that writes it.
+//
+// l2_data (OPXY_L2_DATA; l2_data.hpp): send effects' buffers in the spare L2. The hook offers the send a region for the
+// effect it selects (DSP board only; data_offer, masked, bookkeeping only), the tick offers a selection the hook did
+// not see and frees regions whose effect is gone (data_release, masked); the effect's init takes its region
+// (sdk_l2_data_buffer, audio task: a lookup, else stock's scratch). The benchmark's effect runs borrow a region the same way
+// (sdk_l2_data_borrow / sdk_l2_data_return, on the board that runs the diagnostic). Nothing is copied or zeroed.
 #include "l2_loader.hpp"
 
 namespace ll = opxy::platform::l2_loader;
@@ -42,6 +48,14 @@ u32 sdk_l2_step() __asm__("sdk_l2_step");
 void sdk_l2_note() __asm__("sdk_l2_note");
 void sdk_l2_tick() __asm__("sdk_l2_tick");
 extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
+#ifdef OPXY_L2_DATA
+extern const ll::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");   // generated (tooling/native.py l2_data_unit)
+int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) __asm__("sdk_l2_data_buffer");
+u32 sdk_l2_data_borrow(u32 bytes, u32* status) __asm__("sdk_l2_data_borrow");
+void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
+// The last borrow's status, address and bytes, for the benchmark's report (benchmark.cpp callback_report).
+u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
+#endif
 ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
 // Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
 u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
@@ -118,7 +132,17 @@ bool in_use(const ll::Blob& b) {
             if (word(kRequested + 4 * t) == b.number || word(kCurrent + 4 * t) == b.number) return true;
     return false;
 }
+#ifdef OPXY_L2_DATA
+u32 mask() {
+    u32 m;
+    __asm__ __volatile__("CLI %0;" : "=d"(m) : : "memory");
+    return m;
+}
+void unmask(u32 m) { __asm__ __volatile__("STI %0;" : : "d"(m) : "memory"); }
+const ll::Platform platform = {flag, store, copy, half, flush, in_use, mask, unmask};
+#else
 const ll::Platform platform = {flag, store, copy, half, flush, in_use};
+#endif
 
 #ifdef OPXY_L2_WIDE
 // l2_wide: the second range (0x08040000, 256 KB, banks 2 and 3 of L2) is used only after this board shows it is there.
@@ -174,6 +198,60 @@ struct Masked {
     Masked() { __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory"); }
     ~Masked() { __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory"); }
 };
+#ifdef OPXY_L2_DATA
+// l2_data: the spare L2 above the wide range (banks 4-7, 0x08080000-0x080FFFFF) is used only after this board shows it
+// is there, as wide_check shows banks 2-3: the wide range checked usable; the data page table holding the two cached
+// (write-back or write-through L1) 256 KB entries the l2_data edits add; the L2 controller reporting banks 4-7 powered,
+// writable and initialised; and a word written at each bank's start and 8 KB in changing nothing at the same offset of
+// stock's boot scratch at 0x08000000 (no alias: a part with less L2 wraps there). Refused (ready 2): no data
+// placement; the code loader is unaffected and every effect keeps stock's scratch. Once per board, interrupts masked.
+const u32 kUpperBanks = 0xf0, kBank = 0x20000;
+bool cached_page(u32 start) {
+    for (u32 i = 0; i < 16; ++i) {
+        const u32 d = word(kDcplbData + 4 * i);
+        if ((d & 1) && (word(kDcplbAddr + 4 * i) & ~0x3ffu) == start && ((d >> 16) & 15) == 4 && ((d >> 12) & 1))
+            return true;
+    }
+    return false;
+}
+void data_check() {
+    ll::data::Data& d = sdk_l2_state.data;
+    if (d.ready) return;
+    wide_check();
+    const u32 pctl = word(kL2Pctl);
+    bool ok = sdk_l2_state.wide == 1 && cached_page(ll::data::kUpper) && cached_page(ll::data::kUpper + 0x40000) &&
+              !(((pctl >> 16) | pctl) & kUpperBanks) && !(word(kL2Actl) & kUpperBanks) &&
+              (word(kL2Istat) & kUpperBanks) == kUpperBanks;
+    static const u32 offsets[2] = {0, 0x1ffc};
+    for (u32 b = 0; ok && b < 4; ++b)
+        for (u32 k = 0; ok && k < 2; ++k) {
+            const u32 low = kScratch + offsets[k], high = ll::data::kUpper + b * kBank + offsets[k];
+            line(low);
+            const u32 before = word(low), kept = word(high);
+            word(high) = before ^ 0x5a5aa5a5u;
+            line(high);
+            line(low);
+            ok = word(low) == before && word(high) == (before ^ 0x5a5aa5a5u);
+            word(high) = kept;
+            line(high);
+            if (word(low) != before) { word(low) = before; line(low); }
+        }
+    d.ready = ok ? 1 : 2;
+}
+// A send's selection (hook or tick), masked: the board's check first, then the offer.
+void data_select(u32 track, u32 number) {
+    Masked m;
+    data_check();
+    ll::data_offer(sdk_l2_state, sdk_l2_table, sdk_l2_effects, track, number);
+}
+// Stock's words: the effect requested or current (still fading out) on the track.
+bool effect_alive(u32 track, u32 number) {
+    return word(kRequested + 4 * track) == number || word(kCurrent + 4 * track) == number;
+}
+// A leaving region is freed after a block flag change, or this many cycles (8 blocks), without its effect.
+const u32 kSettle = 8 * 580352;
+#endif
+
 void post_job() { reinterpret_cast<void (*)(void*, u32, void (*)(void*), u32)>(sdk_l2_post)(nullptr, 0, sdk_l2_job, 0); }
 
 // The benchmark case's loader status in its own report. Benchmark-one resets every timing record
@@ -201,7 +279,9 @@ void case_status(u32 slot, u32 number, bool skipped) {
     kept.set = 1;
 }
 void run(bool sync) {
-#ifdef OPXY_L2_WIDE
+#ifdef OPXY_L2_DATA
+    { Masked m; wide_check(); }   // the hook's data_check may run it too
+#elif defined(OPXY_L2_WIDE)
     wide_check();
 #endif
     ++sdk_l2_state.count.jobs;
@@ -276,8 +356,36 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
         if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }
     }
     if (post && gui) { sdk_l2_state.pending = 0; post = false; }
+#ifdef OPXY_L2_DATA
+    // A send's new selection on the board that plays: offer its buffer a region before the audio task builds it.
+    if (!gui && from != kBenchmarkCall && (track == 14 || track == 15) && sdk_l2_state.data.asked[track - 14] != number)
+        data_select(track, number);
+#endif
     if (post) post_job();
 }
+
+#ifdef OPXY_L2_DATA
+// The effect's init on send `track` (audio task; fx_object's l2_data INIT): the region offered to this send for the
+// effect whose number is `id`, else stock's per-send scratch (8d50e048), as an effect without the capability gets.
+int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) {
+    if (const u32 at = ll::data_take(sdk_l2_state, track, reinterpret_cast<u32>(id))) return reinterpret_cast<int*>(at);
+    return reinterpret_cast<int* (*)(u32, u32)>(0x8d50e048)(track, bytes);
+}
+u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
+    u32 at;
+    {
+        Masked m;
+        data_check();
+        at = ll::data_borrow(sdk_l2_state, sdk_l2_table, bytes, status);
+    }
+    sdk_l2_data_case[0] = *status; sdk_l2_data_case[1] = at; sdk_l2_data_case[2] = bytes;
+    return at;
+}
+void sdk_l2_data_return(u32 base) {
+    Masked m;
+    ll::data_give_back(sdk_l2_state, base);
+}
+#endif
 
 #ifdef OPXY_L2_PLACEMENT
 // The mixed workload's loads (benchmark_mix.hpp; a profiling build with the mixed workload compiles this, every other
@@ -338,5 +446,16 @@ void sdk_l2_tick() {
         post = ll::reconcile(sdk_l2_state, sdk_l2_table, stock);
         if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state, sdk_l2_table, platform);
     }
+#ifdef OPXY_L2_DATA
+    // The sends' selections the hook did not see (the loader's own, after reconcile), then the leaving regions.
+    for (u32 track = 14; track < 16; ++track) {
+        const u32 number = sdk_l2_state.wanted[ll::slot_of(track)];
+        if (number != ll::kNone && sdk_l2_state.data.asked[track - 14] != number) data_select(track, number);
+    }
+    {
+        Masked m;
+        ll::data_release(sdk_l2_state, effect_alive, flag(), cycles(), kSettle);
+    }
+#endif
     if (post) post_job();
 }

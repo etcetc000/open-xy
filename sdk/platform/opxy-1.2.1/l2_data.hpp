@@ -1,0 +1,70 @@
+// The l2_data capability (experimental; docs/cpu-capabilities.md#l2_data): machine data in the spare on-chip L2 that
+// stock leaves unmapped, placed at run time. Step 1: send effects' buffers only. Its types; the planner is the end of
+// l2_loader.hpp (it shares the loader's state, so code and data never take the same bytes), the device side
+// l2_loader.cpp. Free of stock addresses so a host test drives it (tests/fixtures/l2_data.cpp).
+//
+// Memory. The spare L2 is 0x08040000-0x080FFFFF (768 KB, banks 2-7). Code may only run where the instruction page
+// table maps L2: the loader's wide range 0x08040000-0x0807FFFF (l2_wide). Data may use all of it: the l2_data page
+// edits map 0x08080000-0x080FFFFF as two cached 256 KB data pages (DDR's four 64 MB data pages merged into one 256 MB
+// page free the entries). Code is placed from the bottom (the loader's first fit), data from the top. Code has the
+// first claim: a data region never starts below the floor, the wide range's bottom plus what the selected machines'
+// code needs beyond the loader's first range (data_floor), so data dips into the code range only when the
+// data-only pages are full and the selection's code leaves room. Code placement treats data regions as taken.
+//
+// A send's buffer. The hook on stock's engine-change function (message thread, before stock stores the number, so
+// before the audio task builds the effect) offers the send a region for the selected effect's declared bufferBytes:
+// bookkeeping only, no copy, no zeroing (an effect buffer is never cleared by contract: docs/api.md Effect buffers).
+// The effect's init (audio task) takes the region when one is offered to its send for its number (a lookup of a few
+// words), else stock's per-send scratch as without the capability. An offer not yet taken may be placed again when
+// the other send asks (largest first); a taken region never moves. When the send selects something else, the region
+// leaves: it is freed only once stock's words show the effect neither requested nor current on that track (its fade
+// is over) and a block boundary has passed since (no process call that read the old buffer is still running);
+// selected again before that, it is taken back. Every decision runs with interrupts masked, in the hook or the
+// background tick, never in the audio task.
+//
+// Cache. The data cache is 16 KB, 2-way, 32-byte lines: an address's set is its bits 5..12 (its place modulo
+// 8 KB). A new region's start goes at the line phase modulo 8 KB farthest from every placed region's start (two
+// buffers: 4 KB apart), so their heads do not share sets; a region that does not fit so is placed at the highest free
+// line instead (counted: fallbacks).
+#pragma once
+
+namespace opxy { namespace platform { namespace l2_loader { namespace data {
+
+typedef unsigned u32;
+
+const u32 kBottom = 0x08040000;   // the spare L2's start (= the loader's wide range, tooling/l2_loader.py WIDE_START)
+const u32 kUpper = 0x08080000;    // the data-only pages' start (tooling/l2_loader.py DATA_START)
+const u32 kTop = 0x08100000;      // the spare L2's end (tooling/l2_loader.py DATA_END)
+const u32 kWay = 8192;            // one data-cache way: a set is an address's bits 5..12
+const u32 kRegions = 4;           // the two sends' offered regions and up to two leaving
+const u32 kBench = 0xfe;          // the track of the benchmark's borrowed region (never a stock track)
+
+enum : u32 { kFree = 0, kOffered = 1, kLeaving = 2, kBorrowed = 3 };
+
+// A region: its state, the send track (14, 15; kBench) and effect number it is for, where, how big; taken: the
+// effect's init took it (it never moves again); seen/flag/since: a leaving region's release (see release).
+struct Region { u32 state, track, number, base, bytes, taken, seen, flag, since; };
+
+// The generated table (tooling/native.py l2_data_unit): each linked effect that declares bufferBytes, by its number
+// (its `<prefix>_fx_id` symbol's address; weak, 0 when the effect is not linked).
+struct Effect { const void* id; u32 bytes; };
+struct Effects { u32 count; const Effect* effect; };
+
+// Diagnostics. offers: hook/tick requests for a send; placed: regions placed; misses: an effect's buffer that did not
+// fit (it uses stock's scratch); full: no free region record; no_buffer: a selection without a declared buffer;
+// refused: requests while the spare L2 is refused on this board; taken: inits that took a region; scratch: send inits
+// that found none; released, readopted: leaving regions freed, taken back; fallbacks: placements that lost the cache
+// phase; lowest: the lowest address any region took (0: none yet).
+struct Counters { u32 offers, placed, misses, full, no_buffer, refused, taken, scratch, released, readopted, fallbacks,
+                  lowest; };
+
+// ready: 0 not checked yet, 1 usable on this board, 2 refused (l2_loader.cpp data_check: banks 4-7 and the wide range).
+// asked[k]: the number last offered for send k (track 14 + k), so the tick offers a selection the hook missed once.
+struct Data {
+    u32 ready;
+    Region region[kRegions];
+    u32 asked[2];
+    Counters count;
+};
+
+}}}}
