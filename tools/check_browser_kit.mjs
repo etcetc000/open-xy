@@ -44,7 +44,7 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
     // Only a standard-memory overflow is an expected negative case. The same
     // selection must still link in the reviewed larger layout and match GNU there.
     if (error.capacity !== true || memory.suffix || layouts.length !== 2) throw error;
-    // The standard objects, laid out in the larger region so that they link: the 4 MiB layout's
+    // The standard objects, laid out in the larger region so that they link: the larger layout's
     // own units for a heap synth (memoryKit) keep its voices in module memory, which the standard
     // build keeps in the stock heap, so GNU must reject what the standard build links.
     const expanded = linkKit({...kit, profile: layouts[1].kit.profile}, selected, numbering, extensions, settings);

@@ -227,7 +227,7 @@ from files in it. The payload then holds the code that makes those parts, not
 the parts. Two kinds of part can be left out:
 
 - **data symbols**: the bytes of named data symbols (`OBJECT` symbols of
-  read-only or initialized data) in the machines' objects and 4 MiB layout
+  read-only or initialized data) in the machines' objects and larger-memory layout
   units. They are zeroed in the payload; the same bytes found in a machine's
   preview Wasm (symbols of at least 8 bytes) are zeroed there too. A symbol a
   relocation writes into cannot be left out;
@@ -390,7 +390,7 @@ refuses earlier formats):
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, and `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for. Bundles without `help` or `folder` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
 The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
 the salt, and `opxy-site-bundle/1` as info (unchanged in the second format, so

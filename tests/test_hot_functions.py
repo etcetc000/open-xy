@@ -107,7 +107,7 @@ class Compile(unittest.TestCase):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
         self.assertIn("offered = hot_code_offered(machines, profile)", source)
         self.assertIn("(hot_functions(m) or ()) if offered else None)", source)
-        # Every build of a machine unit takes that form: the native build's and the 4 MiB layout's rebuild.
+        # Every build of a machine unit takes that form: the native build's and the larger layout's rebuild.
         self.assertIn("found = compile_machine_cxx(gcc, tools, m, source, obj, offered)", source)
         self.assertIn("compile_machine_cxx(gcc, tools, m, str(source), obj, offered)", source)
         self.assertEqual(source.count('includes(m), own_unit_defines(m)'), 1)

@@ -37,8 +37,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
-firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+firmware reserves from its heap, minus 16 KiB of relocated stock tables (3872 KiB
+with the builder's [experimental 3.8 MiB option](builder.md#capacity-and-machine-numbers), which
 `sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
@@ -66,7 +66,7 @@ memory. The 1 MiB is checked over the whole collection a build or browser kit
 is made from, not each selection. Should the heap refuse at boot, that synth
 plays silence.
 
-The builder's experimental 4 MiB option shrinks the stock heap to make room in
+The builder's experimental 3.8 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
 the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
@@ -83,7 +83,7 @@ selection that doesn't fit.
 | Limit | Value | Why |
 | --- | --- | --- |
 | Module memory | 2032 KiB for the selected machines | Firmware heap reservation minus the relocated tables |
-| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 4 MiB option | Stock heap held from boot; its headroom is unmeasured |
+| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 3.8 MiB option | Stock heap held from boot; its headroom is unmeasured |
 | Voices | 1..256 per machine | Stock voice indices |
 | Effect state | 476 bytes | The 480-byte stock FX slot minus its object header |
 | Synth controls | 4 positions, at most 8 parameters, and a Shift row of at most 8 (SDK 1.13) | The stock four-knob page and eight-word parameter vector; the row takes two spare track words |

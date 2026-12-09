@@ -19,6 +19,7 @@ from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
+from .memory import LAYOUT_STEP, mib_name
 from . import track_stage, voice_heap
 from .pipeline import config
 
@@ -1105,7 +1106,7 @@ def read_layout(path):
     # Earlier profiles with the same identity rules number machines the same way.
     require(value.get('profile') in (profile['id'], *profile.get('layout_profiles', ())),
             f"{path} is a layout for {value.get('profile')}, not {profile['id']}")
-    # The builder's and sdk.py build's experimental 4 MiB memory (profile experimental_memory).
+    # The builder's and sdk.py build's experimental larger memory (profile experimental_memory).
     # The same shape the builder accepts (builder/core.mjs readLayout): neither member, or both,
     # reserved_bytes read as JavaScript's JSON.parse reads it (a double, e.g. 4194304.0).
     reserved = value.get('reserved_bytes')
@@ -1115,7 +1116,7 @@ def read_layout(path):
         reserved = None  # JavaScript reads it as Infinity
     require(('memory' not in value and 'reserved_bytes' not in value) or
             (value.get('memory') == 'expanded' and reserved is not None and reserved.is_integer() and
-             reserved > 0 and reserved % (1024 * 1024) == 0),
+             reserved > 0 and reserved % LAYOUT_STEP == 0),
             f'{path} has an invalid memory choice')
     return check_layout_numbers(value['machines'], 'the layout')
 
@@ -1130,7 +1131,7 @@ def layout_memory(path):
         return 'standard'
     offered = config().get('experimental_memory', {}).get('reserved_bytes')
     require(offered is not None and value['reserved_bytes'] == offered,
-            f"{path} is from a build with {value['reserved_bytes'] / (1024 * 1024):g} MiB experimental memory, which this SDK "
+            f"{path} is from a build with {mib_name(value['reserved_bytes'])} experimental memory, which this SDK "
             'does not offer: pass --memory standard or --memory expanded to choose one')
     return 'expanded'
 
