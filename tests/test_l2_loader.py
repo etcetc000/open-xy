@@ -250,8 +250,8 @@ class Records(unittest.TestCase):
         out = subprocess.run(['node', '--input-type=module', '-e', script], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr[-2000:])
         self.assertEqual(json.loads(out.stdout), [l2_loader.ARENA_START, l2_loader.ARENA_END, l2_loader.WIDE_START,
-                                                  l2_loader.CODE_END, l2_loader.TABLE_CAP, l2_hot.TABLE_LIMIT])
-        self.assertEqual(l2_loader.CODE_END - l2_loader.WIDE_START, l2_loader.BLOB_LIMIT)
+                                                  l2_loader.WIDE_END, l2_loader.TABLE_CAP, l2_hot.TABLE_LIMIT])
+        self.assertEqual(l2_loader.WIDE_END - l2_loader.WIDE_START, l2_loader.BLOB_LIMIT)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_the_table_limit_with_wide_is_the_same_in_both_builders(self):
@@ -367,12 +367,12 @@ class Records(unittest.TestCase):
         self.assertIn('const u32 kRanges = 2;', header)
         # With l2_wide: a second range, the page above stock's L2, in the table and its size.
         self.assertEqual(l2_loader.records_bytes([], True), 4 + 16)
-        self.assertIn(f'    .long {l2_loader.WIDE_START:#x}, {l2_loader.CODE_END - l2_loader.WIDE_START}',
+        self.assertIn(f'    .long {l2_loader.WIDE_START:#x}, {l2_loader.WIDE_END - l2_loader.WIDE_START}',
                       l2_loader.records_text([], True))
         self.assertNotIn(f'{l2_loader.WIDE_START:#x}', l2_loader.records_text([]))
         self.assertEqual(l2_loader.records_data(blobs, 0x8d400000, True)[:20],
                          struct.pack('<5I', 2, l2_loader.ARENA_START, l2_loader.ARENA_END - l2_loader.ARENA_START,
-                                     l2_loader.WIDE_START, l2_loader.CODE_END - l2_loader.WIDE_START))
+                                     l2_loader.WIDE_START, l2_loader.WIDE_END - l2_loader.WIDE_START))
         # A segment past 64 KiB has a record; one past the largest blob (l2_wide's range) has none.
         self.assertIn('.long 0x8d000100, 70000, 0', l2_loader.records_text([dict(blobs[1], segments=[(0x8d000100, 70000, 0)])]))
         with self.assertRaises(ValueError):

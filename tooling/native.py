@@ -1603,8 +1603,12 @@ def check_l2_services(services):
 
 
 def l2_wide_on(profile, machines):
-    """Whether a build of `machines` has the l2_wide capability (the loader's second range)."""
-    return l2_loader.WIDE_SERVICE in active_services(profile, service_users(machines))
+    """A build of `machines`'s loader range (tooling/l2_loader.py arena): False without l2_wide, True with it (the
+    whole wide page, as before l2_data), l2_loader.DATA with l2_data too (the wide page up to CODE_END)."""
+    services = active_services(profile, service_users(machines))
+    if l2_loader.WIDE_SERVICE not in services:
+        return False
+    return l2_loader.DATA if l2_loader.DATA_SERVICE in services else True
 
 
 def write_l2_records(directory, tools, blobs, wide=False):

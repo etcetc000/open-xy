@@ -81,14 +81,28 @@ ARENA = ((ARENA_START, ARENA_END),)
 # only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
-# The fixed split of the spare L2 (docs/cpu-capabilities.md#l2_data): code gets 256 KiB in all, less 1 KiB so the
-# boundary sits on an 8 KB cache way: the arena's 63 KiB and the wide page's first 192 KiB, WIDE_START..CODE_END. The
-# rest of the wide page and the l2_data pages above it are one data range, CODE_END..DATA_END (576 KiB). The page
-# mapping is unchanged (WIDE_END): only the loader's code range ends lower.
+# With l2_data, the fixed split of the spare L2 (docs/cpu-capabilities.md#l2_data): code gets 256 KiB in all, less
+# 1 KiB so the boundary sits on an 8 KB cache way: the arena's 63 KiB and the wide page's first 192 KiB,
+# WIDE_START..CODE_END. The rest of the wide page and the l2_data pages above it are one data range,
+# CODE_END..DATA_END (576 KiB). The page mapping is unchanged (WIDE_END): only the loader's code range ends lower.
+# Without l2_data the wide range is the whole page, as before (the builder's kits never carry l2_data).
 CODE_END = 0x08070000
+# A build's loader range: False (the arena alone), True (l2_wide: the whole wide page), DATA (l2_wide with l2_data:
+# the wide page up to CODE_END). Every function below that takes `wide` takes one of these.
+DATA = 'l2_data'
 # The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (l2_loader.hpp Segment, Patch,
 # Address), so a blob may pass 64 KiB.
-BLOB_LIMIT = CODE_END - WIDE_START
+BLOB_LIMIT = WIDE_END - WIDE_START
+
+
+def code_end(wide):
+    """The end of the loader's second range for `wide` (True or DATA)."""
+    return CODE_END if wide == DATA else WIDE_END
+
+
+def blob_limit(wide):
+    """The largest blob a build with `wide` serves."""
+    return code_end(wide) - WIDE_START if wide else ARENA_END - ARENA_START
 # The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
 TABLE_CAP = 16384
 # (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
@@ -121,7 +135,7 @@ def data_edits():
 
 def arena(wide=False):
     """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
-    return ARENA + (((WIDE_START, CODE_END),) if wide else ())
+    return ARENA + (((WIDE_START, code_end(wide)),) if wide else ())
 
 
 def wide_edits():
@@ -760,7 +774,7 @@ def finalize_all(found, left, proven, link, order, wide=False):
     for owner in order:
         if owner not in found:
             continue
-        record, reason = (finalize(found[owner], proven, link, BLOB_LIMIT, l2_hot.TABLE_LIMIT) if wide else
+        record, reason = (finalize(found[owner], proven, link, blob_limit(wide), l2_hot.TABLE_LIMIT) if wide else
                           finalize(found[owner], proven, link, ARENA_END - ARENA_START))
         if reason:
             left.append(dict(owner=owner, reason=reason))
@@ -827,8 +841,8 @@ def records_text(blobs, wide=False):
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
                   f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
-        require(all(0 <= off and off + n <= BLOB_LIMIT for _s, n, off in b['segments']),
-                f"{b['owner']}: a segment ends past the largest blob ({BLOB_LIMIT} bytes)")
+        require(all(0 <= off and off + n <= (blob_limit(wide) if wide else BLOB_LIMIT) for _s, n, off in b['segments']),
+                f"{b['owner']}: a segment ends past the largest blob ({blob_limit(wide) if wide else BLOB_LIMIT} bytes)")
         lines += [f'    .long {s:#x}, {n}, {off}' for s, n, off in b['segments']]
         lines.append(f'.Lent{k}:')
         lines += [f'    .long {w:#x}, {o:#x}, {off}' for w, o, off in b['entries']]

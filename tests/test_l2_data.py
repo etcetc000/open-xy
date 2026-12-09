@@ -82,10 +82,10 @@ class Planner(unittest.TestCase):
     def test_the_ranges_meet_only_at_the_boundary(self):
         # The loader's ranges (generated from tooling/l2_loader.py) end at the data range's start (CODE_END), inside
         # the wide page; the data range runs from there to the end of the l2_data pages.
-        self.assertTrue(all(end <= l2_loader.CODE_END for _start, end in l2_loader.arena(wide=True)))
-        self.assertEqual(max(end for _start, end in l2_loader.arena(wide=True)), l2_loader.CODE_END)
+        self.assertTrue(all(end <= l2_loader.CODE_END for _start, end in l2_loader.arena(l2_loader.DATA)))
+        self.assertEqual(max(end for _start, end in l2_loader.arena(l2_loader.DATA)), l2_loader.CODE_END)
         # 256 KiB of code in all, less 1 KiB for a boundary on an 8 KB cache way; the rest of the spare L2 is data's.
-        code = sum(end - start for start, end in l2_loader.arena(wide=True))
+        code = sum(end - start for start, end in l2_loader.arena(l2_loader.DATA))
         self.assertEqual((code, l2_loader.CODE_END % 8192), (255 * 1024, 0))
         self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 576 * 1024)
         self.assertTrue(l2_loader.WIDE_START < l2_loader.CODE_END < l2_loader.WIDE_END)
@@ -110,6 +110,30 @@ class Planner(unittest.TestCase):
     def test_an_untaken_offer_kept_forever_is_caught(self):
         self.mutant('        const bool orphan = r.state == data::kOffered && !r.taken;\n',
                     '        const bool orphan = false;\n', 'never took was kept|freed room')
+
+    def test_without_it_the_code_range_is_staging_s(self):
+        # Only l2_data moves the boundary: a build with l2_wide alone keeps the whole wide page and the largest blob,
+        # and its records are the ones before l2_data, byte for byte; with l2_data the range ends at CODE_END.
+        self.assertEqual(l2_loader.arena(True), ((0x08025000, 0x08034c00), (0x08040000, 0x08080000)))
+        self.assertEqual((l2_loader.BLOB_LIMIT, l2_loader.blob_limit(True)), (0x40000, 0x40000))
+        self.assertEqual(l2_loader.blob_limit(l2_loader.DATA), 0x30000)
+        self.assertEqual(l2_loader.arena(l2_loader.DATA)[1], (0x08040000, 0x08070000))
+        import struct
+        self.assertEqual(l2_loader.records_data([], 0x8d400000, True),
+                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x40000))
+        self.assertEqual(l2_loader.records_data([], 0x8d400000, l2_loader.DATA),
+                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x30000))
+        self.assertIn('.long 0x8040000, 262144', l2_loader.records_text([], True))
+        self.assertIn('.long 0x8040000, 196608', l2_loader.records_text([], l2_loader.DATA))
+        # The build's choice follows its services.
+        from unittest import mock
+        from tooling import native
+        cases = (({'l2_loader'}, False), ({'l2_loader', 'l2_wide'}, True),
+                 ({'l2_loader', 'l2_wide', 'l2_data'}, l2_loader.DATA))
+        for services, expected in cases:
+            with self.subTest(services=sorted(services)), mock.patch.object(native, 'active_services', return_value=services), \
+                    mock.patch.object(native, 'service_users', return_value={}):
+                self.assertIs(native.l2_wide_on({}, []), expected)
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',

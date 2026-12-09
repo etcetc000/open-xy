@@ -1132,11 +1132,11 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
 // the export from its native link) and this link. tests/test_browser_kit_export_cpu.py builds both and compares.
 // With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
-// wideEnd, the code's part of that page: l2_loader.py CODE_END): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
+// wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
 // l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
 export const L2 = {arenaStart: 0x08025000, arenaEnd: 0x08034c00, align: 32, mergeGap: 64, veneerBytes: 10,
   veneer: [0xe14a, null, 0xe10a, null, 0x0052], calls: [9, 10, 13, 14], short: [1, 3, 4, 8, 19],
-  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08070000,
+  records: 'sdk/l2_loader_records.o', table: 'sdk_l2_table', wideStart: 0x08040000, wideEnd: 0x08080000,
   tableCap: 16384, tableLimit: 49152};
 const ceilTo = (n, a) => Math.ceil(n / a) * a;
 const tupleCompare = (a, b) => {
