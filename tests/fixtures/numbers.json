@@ -182,6 +182,21 @@
      "reserved": [{"machine": "687f2181e010409a", "numbers": {"engine": 250, "page": 250}}, {"machine": "00cf4f1616c9a31c", "numbers": {"effect": 62, "page": 21}}],
      "layout": {"wisp": {"engine": 251, "page": 250}},
      "machines": [["wisp", "synth", {"engine": null, "page": null}]],
-     "error": "the layout gives it others"}
+     "error": "the layout gives it others"},
+    {"name": "an engine number among the effect numbers is let go when the site reserves it for an effect being built",
+     "reserved": [{"machine": "00cf4f1616c9a31c", "numbers": {"effect": 50, "page": 21}}, {"machine": "7cadc15d609c4ae9", "numbers": {"effect": 49, "page": 21}}],
+     "layout": {"drone": {"engine": 50, "page": 120}},
+     "machines": [["drone", "synth", {"engine": null, "page": null}], ["glint", "effect", {"effect": null, "page": 21}]],
+     "numbers": {"drone": {"engine": 229, "page": 120}, "glint": {"effect": 50, "page": 21}}},
+    {"name": "an engine number among the effect numbers is let go when the site reserves it for an absent effect",
+     "reserved": [{"machine": "00cf4f1616c9a31c", "numbers": {"effect": 50, "page": 21}}, {"machine": "7cadc15d609c4ae9", "numbers": {"effect": 49, "page": 21}}],
+     "layout": {"pad": {"engine": 49, "page": 121}},
+     "machines": [["pad", "synth", {"engine": null, "page": null}]],
+     "numbers": {"pad": {"engine": 98, "page": 121}}},
+    {"name": "an engine number among the effect numbers that the layout also gives a reserved effect is refused",
+     "reserved": [{"machine": "00cf4f1616c9a31c", "numbers": {"effect": 50, "page": 21}}, {"machine": "7cadc15d609c4ae9", "numbers": {"effect": 49, "page": 21}}],
+     "layout": {"drone": {"engine": 50, "page": 120}, "glint": {"effect": 50, "page": 21}},
+     "machines": [],
+     "error": "drone and glint both hold engine 50"}
   ]
 }
