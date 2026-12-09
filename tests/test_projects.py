@@ -299,6 +299,11 @@ class PlayerProjectState(unittest.TestCase):
         kept['9'] = {'gamma': {'words': words}}
         kept['0']['longest-machine'] = {}
         self.rewrite(document)
+        # An ID given twice counts once, its last value deciding (as Python's json reads it).
+        text = self.song.with_suffix('.oxy').read_text(encoding='utf-8')
+        twice = text.replace('"4": {', '"4": {"gamma": {"state": "%s"},' % base64.b64encode(b'old').decode(), 1)
+        self.assertNotEqual(twice, text)
+        self.song.with_suffix('.oxy').write_text(twice, encoding='utf-8')
         self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), ['4:gamma:words:' + self.kept_words()])
         # The reference reader still reads the tracks' entries beside the kept object.
         self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),

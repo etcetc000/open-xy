@@ -384,10 +384,14 @@ int main(int argc, char** argv) {
     const opxy::platform::Player* built[opxy::platform::kTracks] = {&alpha, &alpha, &beta, &alpha, nullptr, &gamma_player, nullptr, nullptr};
     for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
         if (!built[track]) continue;
-        std::memset(state_of(track), 0, opxy::player::state_bytes);
+        // What a kept copy restored first may leave: load still gets a zeroed State.
+        std::memset(state_of(track), 0xab, opxy::player::state_bytes);
         loaded_by = nullptr;
         sdk_player_project_restore(track, built[track]->type(), slots[track]);
-        if (loaded_by) std::printf("%u:%s:%u:%u\n", track, loaded_by, loaded_count, loaded_sum);
+        bool zeroed = true;
+        for (u32 i = 4 + loaded_count; loaded_by && i < opxy::player::state_bytes; ++i) zeroed = zeroed && !state_of(track)[i];
+        if (loaded_by && !zeroed) std::printf("%u:dirty\n", track);
+        else if (loaded_by) std::printf("%u:%s:%u:%u\n", track, loaded_by, loaded_count, loaded_sum);
         else std::printf("%u:none\n", track);
     }
     // A second build on a track gets nothing: the bytes went to the first.

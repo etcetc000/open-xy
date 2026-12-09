@@ -2864,7 +2864,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build
-  drops it too, as it does the last saved bytes of another type. A `load`
+  drops it too, as it does the last saved bytes of another type. `State` is
+  zeroed before `load`, even after a kept copy of that type was restored. A `load`
   answering false leaves `State` zeroed; one answering true makes the bytes the
   track's last saved ones.
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
@@ -2880,7 +2881,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a
   companion is read, valid copies are staged in the track's slot past the kept
   copies (`+0xec60` to the slot's end, 5024 bytes: a 44-byte header and the
-  bytes, 4-aligned, each); one that does not fit is dropped. Publication makes
+  bytes, 4-aligned, each); one that does not fit is dropped, and an ID given
+  twice in a track keeps its last value. Publication makes
   them pending only for the project they were loaded for, and
   `sdk_life_project`, after forgetting every copy, installs them
   (`sdk_project_players_install`): each copy's area is zeroed, its input set as

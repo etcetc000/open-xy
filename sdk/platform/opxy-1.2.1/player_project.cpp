@@ -555,7 +555,19 @@ void sdk_player_project_end(u32 ok) {
         const u32 bytes = sizeof(pp::KeptRecord) + ((count + 3) & ~3u);
         u32 size;
         opxy::u8* pool = opxy::platform::player_kept_pool(track, size);
-        if (!pool || pp::pool_used[track] + bytes > size) return;  // no room: left out whole
+        if (!pool) return;
+        // An ID given twice in a track counts once, its last value deciding: the earlier
+        // record is dropped (type 0, which install skips).
+        for (u32 at = 0; at + sizeof(pp::KeptRecord) <= pp::pool_used[track];) {
+            pp::KeptRecord earlier;
+            __builtin_memcpy(&earlier, pool + at, sizeof earlier);
+            if (earlier.type == pp::kept_type) {
+                earlier.type = 0;
+                __builtin_memcpy(pool + at, &earlier, sizeof earlier);
+            }
+            at += sizeof earlier + ((earlier.count + 3) & ~3u);
+        }
+        if (pp::pool_used[track] + bytes > size) return;  // no room: left out whole
         pp::KeptRecord record;
         record.type = pp::kept_type;
         record.count = count;
@@ -646,6 +658,9 @@ void sdk_player_project_restore(u32 track, u32 type, void* object) {
     if (e.type != type || !object) return;
     const Player* p = player_owned(type);
     if (!p || !p->saved) return;
+    // On a zeroed State, as load is promised, even when the build just restored a kept copy of
+    // this type (one a project's kept object listed for the track's own player).
+    __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
     if (p->saved->load(player_state(object), e.bytes, e.count)) e.stage = pp::kSaved;
     else __builtin_memset(player_state(object), 0, opxy::player::state_bytes);
 }
