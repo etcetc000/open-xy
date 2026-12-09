@@ -3107,8 +3107,15 @@ B3 virtual IDs 128–137, and in a build with the [device identity](#device-iden
 `8d50eb8c`, including malformed values. ID 128 begins a parameter transaction:
 selection in bits 0–4 (0 is EQ, 1–16 are registered processors), count in bits
 5–8, explicit audio reset in bit 9, and a 21-bit sequence in bits 10–30.
-IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits the sequence
-only if every declared slot has arrived. Incomplete/mismatched transactions leave
+IDs 129–136 stage full nonnegative Q31 slot values. ID 137 commits: its bits
+0–9 are the sequence's low ten bits and bits 10–30 the shift row's choices as one
+mixed-radix index, the first control most significant (as an effect's shift-row
+word orders them; tooling keeps the product of choice counts within 2^21). The
+receiver applies it only if the low bits match the staged sequence, every
+declared slot has arrived and the index names a combination of the staged
+processor's row; it then stages each choice's stepped word in slots 8–11, which
+`prepare` reads after the eight parameters. A processor without a row commits
+index 0. Incomplete/mismatched transactions leave
 the previous audio snapshot intact; no virtual ID reaches a stock array index. Audio state is private to the audio
 role; processing is 64 stereo Q31 samples at 44.1 kHz. A committed reset request
 advances an audio epoch so a later parameter update cannot erase it. Audio block

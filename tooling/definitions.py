@@ -236,6 +236,10 @@ SYNTH_POSITIONS = 4
 # An effect's shift row (SDK 1.7) packs its choices into one Q31 word; this many
 # combinations keep each one's bucket over a thousand codes wide.
 SHIFT_STATES = 1 << 20
+# A master processor's shift row crosses the B3 transport as one mixed-radix index in
+# the 21 bits of its commit word above the sequence (sdk/platform/opxy-1.2.1/
+# master_processor.hpp shift_index_bits, docs/abi-1.2.1.md#master-processor-capability).
+MASTER_SHIFT_STATES = 1 << 21
 # A synth's Shift row (SDK 1.13): up to eight controls, entry i under the engine
 # page's page i // 4 at position i % 4, packed four to a track word in 7-bit
 # fields (sdk/platform/opxy-1.2.1/synth_shift.hpp). A continuous entry steps
@@ -463,10 +467,13 @@ def validate_shift(shift, kind, names, definition=None):
     # A player's (SDK 1.16): one to four enums of 2..255 choices, each kept in its
     # own word beside the player's State (players.cpp), so no packing limit. As in
     # a synth's Shift row, entry i sits under page i / 4, encoder i % 4, so a paged
-    # player's ("press": "page") holds up to eight.
+    # player's ("press": "page") holds up to eight. A master processor's: one to four
+    # enums, as an effect's, packed into its transport's commit word
+    # (master_filter_stock.cpp publish), so at most MASTER_SHIFT_STATES combinations.
     most = 2 * SYNTH_POSITIONS if kind == 'player' and paged(definition or {}) else SYNTH_POSITIONS
-    require(kind in ('effect', 'player') and isinstance(shift, list) and 1 <= len(shift) <= most,
-            'An effect\'s or player\'s shift row holds one to four controls, a paged player\'s one to eight')
+    require(kind in ('effect', 'player', 'master') and isinstance(shift, list) and 1 <= len(shift) <= most,
+            'An effect\'s, player\'s or master processor\'s shift row holds one to four controls, '
+            'a paged player\'s one to eight')
     count = 1
     for parameter in shift:
         validate_parameter(parameter)
@@ -476,8 +483,9 @@ def validate_shift(shift, kind, names, definition=None):
         require(parameter['id'] not in names, 'Duplicate parameter identity')
         names.add(parameter['id'])
         count *= len(parameter['mapping']['labels'])
-    require(kind == 'player' or count <= SHIFT_STATES,
-            'A shift row holds at most %d combinations of its choices' % SHIFT_STATES)
+    states = MASTER_SHIFT_STATES if kind == 'master' else SHIFT_STATES
+    require(kind == 'player' or count <= states,
+            'A shift row holds at most %d combinations of its choices' % states)
 
 
 def validate_synth_shift(shift, names, definition):

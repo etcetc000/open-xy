@@ -3,6 +3,7 @@
 // control machine keeps a few bytes.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <project_companion.cpp>
 #include "project_master.hpp"
@@ -147,6 +148,12 @@ int main(int argc, char** argv) {
         if(!master)return 2;
         opxy::platform::master_filter::test_parameter_count=5;
         for(unsigned i=1;i<5;++i)opxy::platform::master_filter::menu.values[i]=static_cast<int>(i*1234567);
+        // "shift": the probe's shift row too, at choices 4 and 7.
+        if(std::strcmp(argv[4],"shift")==0) {
+            opxy::platform::master_filter::test_shift=true;
+            opxy::platform::master_filter::menu.values[8]=opxy::platform::master_filter::shift_word(4,6);
+            opxy::platform::master_filter::menu.values[9]=opxy::platform::master_filter::shift_word(7,8);
+        }
     }
     saving = argv[1];
     save_result = static_cast<unsigned>(std::atoi(argv[2]));
