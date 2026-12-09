@@ -251,7 +251,7 @@ def loader_position(objects):
 
 def refuse_adapter_capabilities(extensions_):
     """A browser kit's objects are compiled once for every selection, so it cannot carry a capability
-    that changes every machine's generated code (extensions.adapter_capabilities: idle). Every other
+    that changes every machine's generated code (extensions.adapter_capabilities: idle, l2_data). Every other
     capability it carries: image edits, and SDK units it links with the capability
     (docs/builder.md#capabilities)."""
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))

@@ -438,6 +438,28 @@ LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
 # build compiles the loader without them.
 L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
+# The l2_loader and benchmark units of a build with l2_data (l2_data.hpp): the loader's data placement and the
+# benchmark's report of where an effect run's buffer was. Every other build compiles them without it.
+L2_DATA_DEFINE = '-DOPXY_L2_DATA=1'
+
+
+def l2_data_unit(folder, machines):
+    """A build with l2_data: its loader unit, the effects' buffer table (each effect declaring bufferBytes, by its
+    number: its `<prefix>_fx_id` symbol, weak so an effect a link leaves out names 0) and then l2_loader.cpp."""
+    effects = [m for m in machines if m.kind == 'effect' and m.definition['resources'].get('bufferBytes')]
+    lines = ['// Generated: the l2_data capability\'s effect buffers, then the on-chip loader (tooling/native.py l2_data_unit).',
+             '#include "l2_loader.hpp"', 'extern "C" {']
+    lines += [f'extern const char {m.prefix}_fx_id[] __asm__("{m.prefix}_fx_id") __attribute__((weak));' for m in effects]
+    lines += ['}', 'namespace {',
+              'const opxy::platform::l2_loader::data::Effect sdk_l2_effect_list[] = {']
+    lines += [f'    {{{m.prefix}_fx_id, {m.definition["resources"]["bufferBytes"]}u}},   // {m.id}' for m in effects]
+    lines += ['    {nullptr, 0u}', '};', '}',
+              'extern "C" const opxy::platform::l2_loader::data::Effects sdk_l2_effects __asm__("sdk_l2_effects") = '
+              f'{{{len(effects)}u, sdk_l2_effect_list}};',
+              '#include "l2_loader.cpp"']
+    path = Path(folder) / 'l2_loader_data.cpp'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    return path
 
 
 # Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
@@ -1378,7 +1400,8 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
         return folder / 'display_binding.cpp'
     return {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
-            'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services),
+            'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
+                                                    l2_data=l2_loader.DATA_SERVICE in services),
             'registration': lambda: generate_registration(folder, m, memory),
             'control': lambda: generate_control(folder, m),
             'sample_voice': lambda: generate_sample_voice(folder, m, benchmark=True),
@@ -1575,11 +1598,17 @@ def check_l2_services(services):
     nothing (docs/cpu-capabilities.md#l2_wide), so such a build is refused before anything compiles."""
     require(l2_loader.SERVICE in services or l2_loader.WIDE_SERVICE not in services,
             'l2_wide needs l2_loader: an extension that declares l2_wide declares l2_loader too')
+    require(l2_loader.DATA_SERVICE not in services or {l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= services,
+            'l2_data needs l2_loader and l2_wide: an extension that declares l2_data declares both too')
 
 
 def l2_wide_on(profile, machines):
-    """Whether a build of `machines` has the l2_wide capability (the loader's second range)."""
-    return l2_loader.WIDE_SERVICE in active_services(profile, service_users(machines))
+    """A build of `machines`'s loader range (tooling/l2_loader.py arena): False without l2_wide, True with it (the
+    whole wide page, as before l2_data), l2_loader.DATA with l2_data too (the wide page up to CODE_END)."""
+    services = active_services(profile, service_users(machines))
+    if l2_loader.WIDE_SERVICE not in services:
+        return False
+    return l2_loader.DATA if l2_loader.DATA_SERVICE in services else True
 
 
 def write_l2_records(directory, tools, blobs, wide=False):
@@ -1808,8 +1837,11 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
+        data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         if step == 'benchmark' and mix:
-            return cxx(benchmark.mix_unit(folder, l2_loader.SERVICE in services))
+            return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
+        if step == 'benchmark' and data:
+            return 'cxx', TEMPLATES + 'benchmark.cpp', includes(), (*defines, *data)
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -1850,6 +1882,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         checkpoint='checkpoint' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
+        if step == 'l2_loader' and data:
+            return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
+                *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
         if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
             return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
                 *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),

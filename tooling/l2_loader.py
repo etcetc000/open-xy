@@ -81,9 +81,28 @@ ARENA = ((ARENA_START, ARENA_END),)
 # only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
+# With l2_data, the fixed split of the spare L2 (docs/cpu-capabilities.md#l2_data): code gets 256 KiB in all, less
+# 1 KiB so the boundary sits on an 8 KB cache way: the arena's 63 KiB and the wide page's first 192 KiB,
+# WIDE_START..CODE_END. The rest of the wide page and the l2_data pages above it are one data range,
+# CODE_END..DATA_END (576 KiB). The page mapping is unchanged (WIDE_END): only the loader's code range ends lower.
+# Without l2_data the wide range is the whole page, as before (the builder's kits never carry l2_data).
+CODE_END = 0x08070000
+# A build's loader range: False (the arena alone), True (l2_wide: the whole wide page), DATA (l2_wide with l2_data:
+# the wide page up to CODE_END). Every function below that takes `wide` takes one of these.
+DATA = 'l2_data'
 # The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (l2_loader.hpp Segment, Patch,
 # Address), so a blob may pass 64 KiB.
 BLOB_LIMIT = WIDE_END - WIDE_START
+
+
+def code_end(wide):
+    """The end of the loader's second range for `wide` (True or DATA)."""
+    return CODE_END if wide == DATA else WIDE_END
+
+
+def blob_limit(wide):
+    """The largest blob a build with `wide` serves."""
+    return code_end(wide) - WIDE_START if wide else ARENA_END - ARENA_START
 # The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
 TABLE_CAP = 16384
 # (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
@@ -92,10 +111,31 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
               (0x840af3a8, (0x04000000, 0x00043005), (0x04000000, 0x00053005)),
               (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
 
+# The l2_data capability (docs/cpu-capabilities.md#l2_data; l2_data.hpp): send effects' buffers placed at run time in
+# the spare L2's data range (CODE_END..DATA_END, never code), from the top down. Its six edits merge the data
+# page table's four 64 MB DDR pages (0x80000000-0x8FFFFFFF, same attributes) into one 256 MB page and give two freed
+# entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
+# stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16
+# registers before it installs the table). The instruction table is untouched: no code runs there. Booted on an OP-XY
+# in six local test images on 2026-12-08 (local time).
+DATA_SERVICE = 'l2_data'
+DATA_START, DATA_END = 0x08080000, 0x08100000
+DATA_EDITS = ((0x840af338, (0x80000000, 0x0008109d), (0x80000000, 0x0009109d)),
+              (0x840af340, (0x84000000, 0x0008109d), (DATA_START, 0x0004109d)),
+              (0x840af348, (0x88000000, 0x0008109d), (DATA_START + 0x40000, 0x0004109d)),
+              (0x840af350, (0x8c000000, 0x0008109d), (0x70000000, 0x0001009d)),
+              (0x840af358, (0x70000000, 0x0001009d), (0x38000000, 0x0001009d)),
+              (0x840af360, (0x38000000, 0x0001009d), (0xffffffff, 0x00000000)))
+
+
+def data_edits():
+    """The l2_data capability's edits (for the profile): [(address, stock bytes, edited bytes)]."""
+    return [(at, struct.pack('<II', *before), struct.pack('<II', *after)) for at, before, after in DATA_EDITS]
+
 
 def arena(wide=False):
     """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
-    return ARENA + (((WIDE_START, WIDE_END),) if wide else ())
+    return ARENA + (((WIDE_START, code_end(wide)),) if wide else ())
 
 
 def wide_edits():
@@ -144,6 +184,10 @@ def check_profile(profile):
     require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in wide] == wide_edits() and
             all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in wide),
             'Unexpected l2_wide page-table edits')
+    data = [p for p in profile['patches'] if p.get('service') == DATA_SERVICE]
+    require([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in data] in
+            ([], data_edits()) and all(p['kind'] == 'limit' and p.get('build') is True and p['length'] == 8 for p in data),
+            'Unexpected l2_data page-table edits')
     hooks = sorted((p['address'], p['symbol']) for p in edits if p['kind'] == 'hook')
     require(hooks == [('0x8d50e740', 'sdk_l2_change_hook'), ('0x8d57c9ea', 'sdk_l2_note_hook')] and
             len(edits) == len(moves) + 2, 'Unexpected l2_loader hooks')
@@ -730,7 +774,7 @@ def finalize_all(found, left, proven, link, order, wide=False):
     for owner in order:
         if owner not in found:
             continue
-        record, reason = (finalize(found[owner], proven, link, BLOB_LIMIT, l2_hot.TABLE_LIMIT) if wide else
+        record, reason = (finalize(found[owner], proven, link, blob_limit(wide), l2_hot.TABLE_LIMIT) if wide else
                           finalize(found[owner], proven, link, ARENA_END - ARENA_START))
         if reason:
             left.append(dict(owner=owner, reason=reason))
@@ -745,6 +789,7 @@ def finalize_all(found, left, proven, link, order, wide=False):
 def records_data(blobs, at, wide=False):
     """The records as the bytes the link places at `at` (records_text, assembled and relocated): the browser
     builder writes the same bytes (builder/core.mjs l2Records)."""
+    check_split(wide)
     out = bytearray()
     put = lambda fmt, *v: out.extend(struct.pack('<' + fmt, *v))
     put('I', len(blobs))
@@ -783,8 +828,16 @@ def records_bytes(blobs, wide=False):
                       12 * len(b['addresses']) for b in blobs)
 
 
+def check_split(wide):
+    """An l2_data build's code ranges end at or below CODE_END, where its buffers start (l2_data.hpp kFloor; the
+    device refuses data placement otherwise, l2_loader.hpp data_split_ok)."""
+    require(wide != DATA or all(end <= CODE_END for _start, end in arena(wide)),
+            f'l2_data: the loader\'s code range passes {CODE_END:#x}, where the effect buffers start')
+
+
 def records_text(blobs, wide=False):
     """The records unit: the table the loader reads (l2_loader.hpp Table, Blob, Segment, Entry, Patch, Address)."""
+    check_split(wide)
     nl = chr(10)
     lines = [f"/* Generated by tooling/l2_loader.py: the l2_loader capability's records ({len(blobs)} blobs). */",
              f'.section {RECORDS_SECTION},"aw",@progbits', '.align 4', f'.global {TABLE}', f'.type {TABLE}, STT_OBJECT',
@@ -797,8 +850,11 @@ def records_text(blobs, wide=False):
                   f'    .long {b["number"]}, {b["cls"]}, {b["bytes"]}, {len(b["segments"])}, .Lseg{k}, '
                   f'{len(b["entries"])}, .Lent{k}, {len(b["patches"])}, .Lpat{k}, {len(b["addresses"])}, .Ladr{k}']
         lines.append(f'.Lseg{k}:')
-        require(all(0 <= off and off + n <= BLOB_LIMIT for _s, n, off in b['segments']),
-                f"{b['owner']}: a segment ends past the largest blob ({BLOB_LIMIT} bytes)")
+        # The records' own bound: the build's range with l2_wide; without it the format's (BLOB_LIMIT, as before
+        # l2_data), since finalize already capped such a blob at the arena.
+        limit = blob_limit(wide) if wide else BLOB_LIMIT
+        require(all(0 <= off and off + n <= limit for _s, n, off in b['segments']),
+                f"{b['owner']}: a segment ends past the largest blob ({limit} bytes)")
         lines += [f'    .long {s:#x}, {n}, {off}' for s, n, off in b['segments']]
         lines.append(f'.Lent{k}:')
         lines += [f'    .long {w:#x}, {o:#x}, {off}' for w, o, off in b['entries']]

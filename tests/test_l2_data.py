@@ -1,0 +1,312 @@
+"""The l2_data capability (docs/cpu-capabilities.md#l2_data): send effects' buffers placed at run time in the spare
+on-chip L2. Its planner on the host (tests/fixtures/l2_data.cpp), mutants of it the fixture must catch, its page-table
+edits (against stock when OPXY_TEST_STOCK_OS names an image), and what a build with it generates and compiles
+differently (and a build without it does not)."""
+import copy
+from dataclasses import replace
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from machine_fixtures import fixture
+from test_sample_services import HOST_CXX
+from tooling import l2_loader
+from tooling.formats import ldr
+from tooling.pipeline import config
+
+ROOT = Path(__file__).resolve().parents[1]
+PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
+HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+DEFINES = ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_DATA=1')
+
+
+def run_fixture(header_dir, wide_bytes=None):
+    # The fixture's code range: tooling's, an l2_data build's second range (blob_limit(DATA)), unless a test stretches it.
+    wide_bytes = l2_loader.blob_limit(l2_loader.DATA) if wide_bytes is None else wide_bytes
+    with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
+        binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
+        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
+                   '-I' + str(header_dir),
+                   '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
+        built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
+        if built.returncode:
+            return built
+        return subprocess.run([str(binary)], capture_output=True, text=True, timeout=600, **HIDDEN)
+
+
+class Planner(unittest.TestCase):
+    def test_planner(self):
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX (the l2_data planner test '
+                                  'cannot run, and must not be reported as passed)')
+        result = run_fixture(PLATFORM)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'switch ok', 'late offer ok',
+                     'records ok', 'glue ok', 'reset ok', 'random ok:'):
+            self.assertIn(line, result.stdout)
+        self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
+
+    def mutant(self, old, new, expect):
+        """The fixture fails against l2_loader.hpp with `old` replaced by `new`, naming `expect`."""
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
+        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        self.assertEqual(source.count(old), 1, old)
+        with tempfile.TemporaryDirectory(prefix='l2-data-mutant-') as folder:
+            (Path(folder) / 'l2_loader.hpp').write_text(source.replace(old, new), encoding='utf-8')
+            (Path(folder) / 'l2_data.hpp').write_text((PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8'),
+                                                      encoding='utf-8')
+            result = run_fixture(folder)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stderr, expect)
+
+    def test_data_below_the_data_pages_is_caught(self):
+        # The fixed split: data never enters the code's ranges, however much room they have.
+        self.mutant('    const u32 floor = data::kFloor;\n', '    const u32 floor = data::kFloor - 0x1000;\n',
+                    'outside the data range|do not fit|overlaps code')
+
+    def test_code_in_the_data_pages_is_caught(self):
+        # The code's range stretched over the wide page's data part (the whole page, as before the split): refused.
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
+        result = run_fixture(PLATFORM, l2_loader.WIDE_END - l2_loader.WIDE_START)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stderr, 'code in the data range|written into the data range|overlaps code')
+
+    def test_the_code_loader_is_the_one_without_it(self):
+        # Code placement neither reads data regions nor waits for them: the loader's code path has no l2_data branch
+        # before the data planner, which comes after every code function.
+        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        code = source.split('namespace opxy { namespace platform { namespace l2_loader {', 1)[1]
+        code = code.split('// ------------------------------------------------------------------------------------------------ l2_data', 1)[0]
+        self.assertEqual(code.count('OPXY_L2_DATA'), 2)    # the state's region records and the planner's own #ifdef
+        self.assertNotIn('s.data', code)
+        self.assertNotIn('mask', code)
+
+    def test_the_ranges_meet_only_at_the_boundary(self):
+        # The loader's ranges (generated from tooling/l2_loader.py) end at the data range's start (CODE_END), inside
+        # the wide page; the data range runs from there to the end of the l2_data pages.
+        self.assertTrue(all(end <= l2_loader.CODE_END for _start, end in l2_loader.arena(l2_loader.DATA)))
+        self.assertEqual(max(end for _start, end in l2_loader.arena(l2_loader.DATA)), l2_loader.CODE_END)
+        # 256 KiB of code in all, less 1 KiB for a boundary on an 8 KB cache way; the rest of the spare L2 is data's.
+        code = sum(end - start for start, end in l2_loader.arena(l2_loader.DATA))
+        self.assertEqual((code, l2_loader.CODE_END % 8192), (255 * 1024, 0))
+        self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 576 * 1024)
+        self.assertTrue(l2_loader.WIDE_START < l2_loader.CODE_END < l2_loader.WIDE_END)
+        header = (PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8')
+        self.assertIn(f'kFloor = {l2_loader.CODE_END:#010x};', header)
+        self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
+        self.assertIn(f'kTop = {l2_loader.DATA_END:#010x};', header)
+
+    def test_a_switch_that_waits_for_its_own_old_region_is_caught(self):
+        # Without the one-object-per-send rule, a send switching between large buffers misses while the old one fades.
+        self.mutant('|| r.track == mine) continue;\n            if (r.base < at + bytes',
+                    '|| (mine && false)) continue;\n            if (r.base < at + bytes', 'missed while the old one faded')
+
+    def test_placing_over_the_other_send_is_caught(self):
+        self.mutant('|| r.track == mine) continue;\n            if (r.base < at + bytes',
+                    '|| (mine || true)) continue;\n            if (r.base < at + bytes', "sends' data regions overlap|over a live buffer|not below the first")
+
+    def test_an_offer_for_a_built_effect_is_caught(self):
+        self.mutant('    if (current == number) { ++d.count.built; return; }\n', '',
+                    'an offer for an effect already built')
+
+    def test_an_untaken_offer_kept_forever_is_caught(self):
+        self.mutant('        const bool orphan = r.state == data::kOffered && !r.taken;\n',
+                    '        const bool orphan = false;\n', 'never took was kept|freed room')
+
+    def test_without_it_the_code_range_is_staging_s(self):
+        # Only l2_data moves the boundary: a build with l2_wide alone keeps the whole wide page and the largest blob,
+        # and its records are the ones before l2_data, byte for byte; with l2_data the range ends at CODE_END.
+        self.assertEqual(l2_loader.arena(True), ((0x08025000, 0x08034c00), (0x08040000, 0x08080000)))
+        self.assertEqual((l2_loader.BLOB_LIMIT, l2_loader.blob_limit(True)), (0x40000, 0x40000))
+        self.assertEqual(l2_loader.blob_limit(l2_loader.DATA), 0x30000)
+        self.assertEqual(l2_loader.arena(l2_loader.DATA)[1], (0x08040000, 0x08070000))
+        import struct
+        self.assertEqual(l2_loader.records_data([], 0x8d400000, True),
+                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x40000))
+        self.assertEqual(l2_loader.records_data([], 0x8d400000, l2_loader.DATA),
+                         struct.pack('<5I', 0, 0x08025000, 0xfc00, 0x08040000, 0x30000))
+        self.assertIn('.long 0x8040000, 262144', l2_loader.records_text([], True))
+        self.assertIn('.long 0x8040000, 196608', l2_loader.records_text([], l2_loader.DATA))
+        # The build's choice follows its services.
+        from unittest import mock
+        from tooling import native
+        cases = (({'l2_loader'}, False), ({'l2_loader', 'l2_wide'}, True),
+                 ({'l2_loader', 'l2_wide', 'l2_data'}, l2_loader.DATA))
+        for services, expected in cases:
+            with self.subTest(services=sorted(services)), mock.patch.object(native, 'active_services', return_value=services), \
+                    mock.patch.object(native, 'service_users', return_value={}):
+                self.assertIs(native.l2_wide_on({}, []), expected)
+
+    def test_a_split_check_that_accepts_any_records_is_caught(self):
+        self.mutant('        if (t.range[r].bytes && t.range[r].start + t.range[r].bytes > data::kFloor) return false;\n',
+                    '        if (t.range[r].bytes && false) return false;\n', 'loaded split|past kFloor')
+
+    def test_tooling_refuses_l2_data_records_past_the_split(self):
+        # The tooling guard: an l2_data build whose code range would pass CODE_END writes no records.
+        from unittest import mock
+        l2_loader.check_split(l2_loader.DATA)
+        l2_loader.check_split(True)
+        l2_loader.records_text([], l2_loader.DATA)
+        with mock.patch.object(l2_loader, 'code_end', return_value=l2_loader.WIDE_END):
+            with self.assertRaisesRegex(ValueError, 'l2_data'):
+                l2_loader.records_text([], l2_loader.DATA)
+            with self.assertRaisesRegex(ValueError, 'l2_data'):
+                l2_loader.records_data([], 0x8d400000, l2_loader.DATA)
+            l2_loader.records_text([], True)              # without l2_data nothing is checked
+
+    def test_the_device_check_refuses_records_past_the_split(self):
+        source = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        check = source.split('void data_check() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('ll::data_split_ok(sdk_l2_table)', check)
+
+    def test_a_release_that_does_not_wait_is_caught(self):
+        self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',
+                    'no region for the effect|before a block boundary|freed or moved')
+
+    def test_moving_a_taken_region_is_caught(self):
+        self.mutant('!(r.state == data::kOffered && !r.taken)', '!(r.state == data::kOffered)', 'moved|not below the first')
+
+    def test_the_audio_side_is_a_lookup(self):
+        # The init's call takes no lock, loops over the four region records only and writes nothing but the flag
+        # and a counter: no allocation, copy or zero fill on the audio task.
+        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        take = source.split('inline u32 data_take(', 1)[1].split('\n}\n', 1)[0]
+        self.assertNotIn('data_put', take)
+        self.assertNotIn('mask', take)
+        self.assertIn('for (u32 k = 0; k < data::kRegions; ++k)', take)
+
+
+class Profile(unittest.TestCase):
+    def test_the_profile_carries_the_booted_edits(self):
+        profile = config()
+        edits = [p for p in profile['patches'] if p.get('service') == l2_loader.DATA_SERVICE]
+        self.assertEqual([(int(p['address'], 16), bytes.fromhex(p['before']), bytes.fromhex(p['after'])) for p in edits],
+                         l2_loader.data_edits())
+        self.assertEqual(profile['services'][l2_loader.DATA_SERVICE], [l2_loader.DATA_SERVICE])
+        l2_loader.check_profile(profile)
+        # Edits that differ from the booted ones are refused.
+        changed = copy.deepcopy(profile)
+        next(p for p in changed['patches'] if p.get('service') == l2_loader.DATA_SERVICE)['after'] = '00' * 8
+        with self.assertRaisesRegex(ValueError, 'l2_data'):
+            l2_loader.check_profile(changed)
+
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS image not supplied')
+    def test_the_edits_leave_a_whole_table_with_cached_data_pages(self):
+        image = bytearray(Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes())
+        blocks = ldr(bytes(image))
+        for at, before, after in l2_loader.wide_edits() + l2_loader.data_edits():
+            offset = next(b['offset'] + 16 + at - b['target'] for b in blocks
+                          if b['count'] and not b['fill'] and b['target'] <= at and at + 8 <= b['target'] + b['count'])
+            self.assertEqual(bytes(image[offset:offset + 8]), before, hex(at))
+            image[offset:offset + 8] = after
+        entries = l2_loader.page_table(bytes(image), ldr(bytes(image)), l2_loader.DCPLB_TABLE)
+        self.assertEqual(len(entries), 14)
+        spans = sorted((s, s + n) for s, n, _w in entries)
+        self.assertTrue(all(spans[k][1] <= spans[k + 1][0] for k in range(len(spans) - 1)), 'overlapping data pages')
+        def page(address):
+            hit = [e for e in entries if e[0] <= address < e[0] + e[1]]
+            self.assertEqual(len(hit), 1, hex(address))
+            return hit[0]
+        for address in range(l2_loader.WIDE_START, l2_loader.DATA_END, 0x1000):
+            _start, _size, word = page(address)
+            self.assertTrue(word & 1 and word & 4 and ((word >> 12) & 7) in (1, 3, 5, 7), hex(address))
+        ddr = page(0x80000000)
+        self.assertEqual((ddr[0], ddr[1], ddr[2] & ~0xf0000), (0x80000000, 256 << 20, 0x0000109d))
+        # Stock's two small entries kept.
+        self.assertEqual({e[0] for e in entries} >= {0x70000000, 0x38000000}, True)
+
+
+class Build(unittest.TestCase):
+    def effect(self, bytes_=271128):
+        m = fixture('probefx')
+        definition = copy.deepcopy(m.definition)
+        definition['resources']['bufferBytes'] = bytes_
+        return replace(m, definition=definition)
+
+    def test_it_needs_the_loader_and_its_wide_range(self):
+        from tooling import native
+        native.check_l2_services({'l2_loader', 'l2_wide', 'l2_data'})
+        native.check_l2_services({'l2_loader', 'l2_wide'})
+        for services in ({'l2_data'}, {'l2_loader', 'l2_data'}):
+            with self.assertRaisesRegex(ValueError, 'l2_data needs'):
+                native.check_l2_services(services)
+
+    def test_only_a_build_with_it_compiles_the_units_with_it(self):
+        from tooling import native
+        m = self.effect()
+        wide = {'l2_loader', 'l2_wide'}
+        with tempfile.TemporaryDirectory() as folder:
+            for mix in (False, True):
+                plain = native.sdk_unit_source([m], (), (), wide, '0.0.0', mix=mix)
+                self.assertNotIn(native.L2_DATA_DEFINE, plain(folder, 'l2_loader')[3])
+                benchmark = plain(folder, 'benchmark')
+                self.assertNotIn(native.L2_DATA_DEFINE, benchmark[3] if len(benchmark) > 3 else ())
+                on = native.sdk_unit_source([m], (), (), wide | {'l2_data'}, '0.0.0', mix=mix)
+                loader = on(folder, 'l2_loader')
+                self.assertIn(native.L2_DATA_DEFINE, loader[3])
+                self.assertIn(native.L2_WIDE_DEFINE, loader[3])
+                self.assertEqual(native.L2_PLACEMENT_DEFINE in loader[3], mix)
+                self.assertIn(native.L2_DATA_DEFINE, on(folder, 'benchmark')[3])
+                text = Path(loader[1]).read_text(encoding='utf-8')
+                self.assertIn(f'extern const char {m.prefix}_fx_id[] __asm__("{m.prefix}_fx_id") __attribute__((weak));', text)
+                self.assertIn(f'{{{m.prefix}_fx_id, 271128u}}', text)
+                self.assertIn('sdk_l2_effects __asm__("sdk_l2_effects") = {1u, sdk_l2_effect_list};', text)
+                self.assertTrue(text.endswith('#include "l2_loader.cpp"\n'))
+            # An effect without a buffer, or a synth, is not listed.
+            text = Path(native.l2_data_unit(folder, [fixture('probefx'), fixture('probesynth')])).read_text(encoding='utf-8')
+            self.assertIn('= {0u, sdk_l2_effect_list};', text)
+
+    def test_the_effect_takes_its_region_only_with_it(self):
+        from tooling.adapters import generate_fx_object
+        m = self.effect()
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b, tempfile.TemporaryDirectory() as c:
+            default = Path(generate_fx_object(a, m, benchmark=True)).read_text(encoding='utf-8')
+            off = Path(generate_fx_object(b, m, benchmark=True, l2_data=False)).read_text(encoding='utf-8')
+            on = Path(generate_fx_object(c, m, benchmark=True, l2_data=True)).read_text(encoding='utf-8')
+        self.assertEqual(default, off)
+        self.assertNotIn('sdk_l2_data', off)
+        self.assertIn(f'? sdk_l2_data_buffer(slot, {m.prefix}_fx_id, 271128u) : nullptr;', on)
+        init = on.split('static void init(', 1)[1].split('static void process(', 1)[0]
+        self.assertNotIn('0x8d50e048', init)       # stock's scratch only through the loader's fallback
+        # Only the init and its declarations differ: the effect's own code and its benchmark run are compiled from
+        # the same text (the run's buffer comes from benchmark.cpp's allocate, which borrows it).
+        self.assertEqual(off.split('static void init(', 1)[1].split('\n}\n', 1)[1],
+                         on.split('static void init(', 1)[1].split('\n}\n', 1)[1])
+        self.assertNotIn('sdk_l2_data_borrow', on)
+        # An effect without a buffer: nothing changes.
+        plain = fixture('probefx')
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            self.assertEqual(Path(generate_fx_object(a, plain, benchmark=True)).read_text(encoding='utf-8'),
+                             Path(generate_fx_object(b, plain, benchmark=True, l2_data=True)).read_text(encoding='utf-8'))
+
+    def test_the_report_says_where_the_buffer_was(self):
+        from tooling.benchmark import data_status
+        def item(kind, status, kb, phase):
+            metrics = [dict(encoded_maximum=0, encoded_average=100, encoded_accumulated=100, maximum_clipped=False,
+                            maximum_budget_percent=1.0, average_budget_percent=1.0) for _ in range(20)]
+            metrics[19]['encoded_maximum'], metrics[18]['encoded_maximum'], metrics[17]['encoded_maximum'] = status, kb, phase
+            return dict(machine=dict(name='x', kind=kind), metrics=metrics)
+        self.assertIsNone(data_status(item('effect', 0, 0, 0)))
+        self.assertIsNone(data_status(item('synth', 1, 5, 1)))
+        where = data_status(item('effect', 1, (0x080bc000 - 0x08040000) // 1024 + 1, 0x1000 // 32 + 1))
+        self.assertEqual(where, dict(where='on-chip L2', address_kb=0x080bc000 // 1024,
+                                     address='0x080bc000 (to the KB)', line_phase=0x1000))
+        self.assertEqual(data_status(item('effect', 3, 0, 0)), dict(where='DDR (did not fit)'))
+        from tools.benchmark import readout
+        lines = readout([dict(item('effect', 1, 1, 1), insufficient_voice_activity=False,
+                              machine=dict(name='fx', kind='effect', metric=7, source='sdk'))])
+        self.assertIn('- fx: effect buffer in on-chip L2 at 0x08040000 (to the KB), line phase 0 modulo 8 KB.', lines)
+
+    def test_the_benchmark_unit_reports_only_with_it(self):
+        source = (PLATFORM / 'benchmark.cpp').read_text(encoding='utf-8')
+        self.assertEqual(source.count('#ifdef OPXY_L2_DATA'), 7)
+        # Armed only for an effect the loader's table lists, for its one allocation of exactly its buffer's bytes.
+        self.assertIn('if (l2_armed && bytes == l2_armed) {', source)
+        self.assertIn('l2_armed = sdk_l2_effects.effect[k].bytes;', source)
+        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        self.assertIn('ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);', loader)
+
+
+if __name__ == '__main__':
+    unittest.main()

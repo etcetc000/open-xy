@@ -249,9 +249,10 @@ class Switches(unittest.TestCase):
 
     def test_a_browser_kit_refuses_only_what_changes_machines_code(self):
         # A kit's objects serve every selection, so it cannot carry a capability that changes every
-        # machine's generated code: the registry marks those (`"adapters": true`, idle alone).
+        # machine's generated code: the registry marks those (`"adapters": true`: idle, and l2_data, whose effect
+        # adapters take their buffer from the on-chip loader).
         from tooling import browser_kit
-        self.assertEqual(extensions.adapter_capabilities(), ('idle',))
+        self.assertEqual(extensions.adapter_capabilities(), ('idle', 'l2_data'))
         for shape in ({'adapters': True}, {'build': True, 'adapters': False}, {'build': True, 'units': ['divide'],
                       'adapters': True}):
             with self.subTest(shape=shape), registry_with(fast_helpers=shape, idle=shape), self.assertRaises(ValueError):
@@ -259,6 +260,8 @@ class Switches(unittest.TestCase):
         browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['long_samples', 'block_trims', 'fast_helpers']))])
         with self.assertRaisesRegex(ValueError, "change every machine's generated code.*sdk.py build.*: idle"):
             browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['idle', 'block_trims']))])
+        with self.assertRaisesRegex(ValueError, "change every machine's generated code.*: l2_data"):
+            browser_kit.refuse_adapter_capabilities([extension_at(folder(self, ['l2_loader', 'l2_wide', 'l2_data']))])
         # The SDK's cpu extension declares none of them, so a kit carries it whole.
         browser_kit.refuse_adapter_capabilities([extension_at(ROOT / 'extensions' / 'cpu')])
 
@@ -292,10 +295,17 @@ class Switches(unittest.TestCase):
     def test_only_the_registry_mark_changes_generated_adapters(self):
         # For every fixture machine, the generated adapter sources with a build capability's service
         # differ from those without it exactly when the registry marks it `adapters` (idle): the mark
-        # that keeps it out of browser kits is the code generation's own behavior.
+        # that keeps it out of browser kits is the code generation's own behavior. The effect declares a buffer
+        # (l2_data changes only a buffered effect's init).
+        from dataclasses import replace
         entries = [{'path': str(FIXTURES / name)} for name in
                    ('probesynth', 'probefx', 'probesample', 'probeshift', 'probesources', 'probekit21', 'probecanvas')]
         profile, machines, _definitions = native.configuration(entries)
+        def buffered(m):
+            definition = copy.deepcopy(m.definition)
+            definition['resources']['bufferBytes'] = 65536
+            return replace(m, definition=definition)
+        machines = [buffered(m) if m.kind == 'effect' else m for m in machines]
         base = native.selected_services(profile, machines)
 
         def sources(services):

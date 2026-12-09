@@ -17,9 +17,9 @@ a warning, and the value is ignored.
 
 The build capabilities are chosen when the firmware is built, by `sdk.py build` or the
 builder: `sdk.py settings apply` refuses them. The builder offers every one but `idle`
-([deprecated](#idle)), which changes every machine's generated voice and effect code
+([deprecated](#idle)) and [`l2_data`](#l2_data), which change every machine's generated voice or effect code
 (`"adapters": true` in the registry), so a kit, whose objects serve every selection, refuses
-it ([builder](builder.md#capabilities)).
+them ([builder](builder.md#capabilities)).
 `sdk.py settings show --image os.ldr` reports
 whether an image was built with each, except `fast_helpers`, which has no site in
 the image: a build's `analysis/compile-report.json` names the sources it chose
@@ -58,6 +58,7 @@ without it has byte for byte ([Off means off](#off-means-off)).
 | `hot_code` (with the collection's plan) | none in the profile: on, a step after the build copies the stock code regions of the collection's plan into L1 code memory, moves stock Drumline's synthesis out of it, and links each machine's audio code first ([below](#hot_code)) | none |
 | `l2_loader` | limits at the eight sites that name stock's debug-log ring (`8c0ba0e8`, `8c0ba1b8`, `8c0ba90c`, `8c0ba992`, `8c0ba9a6`, `8c0cdc1a`, `8c0cdc40`, `8d5aed16`; 8 bytes each, the immediate only); hooks `sdk_l2_change_hook` at `8d50e740`, `sdk_l2_note_hook` at `8d57c9ea`; `sdk_l2_tick_hook` at the background service's site `8c0ba4f4`, shared with the audio transport (service `audio_tick`) | `l2_loader`, `l2_loader_hooks`, and the generated records unit |
 | `l2_wide` (with `l2_loader`) | four 8-byte entries of stock's page tables (`840af328`, `840af330`, `840af3a8`, `840af3b0`): the boot ROM as one 1 MB page, L2 `08040000`..`08080000` as a 256 KB page ([below](#l2_wide)) | none: the `l2_loader` unit compiled with its second range |
+| `l2_data` (with `l2_loader` and `l2_wide`) | six 8-byte entries of the data page table (`840af338`..`840af360`): DDR's four 64 MB pages as one 256 MB page, L2 `08080000` and `080C0000` as two cached 256 KB data pages ([below](#l2_data)) | none: the `l2_loader` unit compiled with its data placement and the build's table of buffered effects; each buffered effect's `init` asks it for its buffer |
 | `fast_memory` (data moves) | 193 `move` edits (blocks `mix_buses`, `engine_state`), two loader zero-fill records | none |
 
 ## Budgets
@@ -875,7 +876,8 @@ the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L
 it is on in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
 (`tests/test_browser_kit_export_cpu.py`); a kit exported before this SDK refuses it. On, the loader gets a
 second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
-maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
+maps. With [`l2_data`](#l2_data) as well, the range is only its first 192 KiB (`08040000`..`08070000`) and the rest
+is the buffers'. Only parts with 1 MB of L2 (BF706/BF707) have it.
 
 What it changes in stock: its two page tables (data `840af2f0`, instruction `840af370`) have no free entry, and the
 chip's page sizes go from 256 KB to 1 MB, so no page above stock's L2 fits beside its own. Each table's two 256 KB
@@ -896,7 +898,7 @@ works in the first range's 64 KB arena alone, as without `l2_wide`; a part witho
 loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
 
 What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it
-(`TABLE_CAP`), and a blob may take up to the second range's 256 KiB (its records' offsets are 32-bit: 12 bytes a
+(`TABLE_CAP`), and a blob may take up to the second range's 256 KiB (192 KiB with `l2_data`) (its records' offsets are 32-bit: 12 bytes a
 segment, 8 a patch, 12 an address record, 4 more each than 16-bit offsets took, with or without `l2_wide`). Tables the address proof keeps in DDR stay there:
 more space does not change that.
 
@@ -908,6 +910,126 @@ evicted while it plays: the benchmark's eviction count (metric 16) shows it.
 What it risks: a page-table entry stock never had. If the boot ROM ever reads past `0407FFFF`, it now reads instead of
 faulting. A board whose chip lacks the memory keeps the entry mapped but unused. **Never run on a device from this
 repository.**
+
+### l2_data
+
+**Experimental, not in the `cpu` extension; needs `l2_loader` and `l2_wide`.** Off unless an extension declares it.
+Send effects' buffers ([`bufferBytes`](api.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
+placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
+scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
+candidate (the loader unit's generated table, `tooling/native.py` `l2_data_unit`), and an effect needs nothing new.
+Step 1 of the data loader: synth voices and track states stay in DDR. Without it the image is byte for byte the one
+without it (its units, adapters and edits are taken only with it).
+
+Why it is not in `cpu`: each buffered effect's generated `init` asks the loader for its buffer, so it changes machine
+code (`"adapters": true` in the registry), and a builder kit, whose objects serve every selection, cannot carry that.
+With it in `cpu` the site's kit of the `cpu` extension could not be exported. `sdk.py build` takes it from any
+extension that declares it beside `l2_loader` and `l2_wide`.
+
+What it changes in stock: six 8-byte entries of the data page table (`840af338`..`840af360`). DDR's four 64 MB pages
+(`80000000`..`8FFFFFFF`) become one 256 MB page with the same attributes; two freed entries map L2 `08080000` and
+`080C0000` as 256 KB write-back L1-cacheable data pages; stock's last two entries move up one place with the end
+marker (14 entries; `cplb_init` clears all 16 registers before it installs the table). The instruction table is
+untouched: no code runs there (`tooling/l2_loader.py` `DATA_EDITS`, `tests/test_l2_data.py` against a stock image).
+Nothing is copied or zeroed at boot. The pages must be cached: the same buffers in uncached L2 measured far slower
+than DDR through the cache.
+
+Memory: a fixed split of the spare L2 (`08040000`..`080FFFFF`, 768 KB) at `08070000`, the same for every build with
+`l2_data` and every selection (a build without `l2_data` keeps the whole wide page for code, exactly as before). Code gets 256 KiB in all, less 1 KiB so the boundary sits on an 8 KB cache way: the loader's 63 KiB arena
+inside stock's 256 KB and the first 192 KiB of the wide page, `08040000`..`0806FFFF`. No buffer ever goes there. Data
+gets one range of 576 KiB, `08070000`..`080FFFFF`: the rest of the wide page (mapped cached by `l2_wide`, unchanged)
+and the 512 KB the six edits map, placed from the top. Code never goes there. The two placements never read each
+other's records, so a machine's size cannot move the boundary and neither waits for the other (`l2_loader.hpp`
+`data_place`; `tooling/l2_loader.py` `CODE_END`, `l2_data.hpp` `kFloor`).
+
+What this costs code, only in a build with `l2_data`: the loader has 255 KiB instead of about 319 KiB (the arena and
+the whole wide page). A scan of the catalog's machines finds random 8-track projects fully in L2 88% of the time,
+against 95%; a machine that does not fit runs from DDR, as today.
+
+What fits: any single buffer up to the API's limit of 512 KiB fits alone. Two sends' buffers fit together when their
+sizes add up to 576 KiB, less the alignment their cache phases cost (under 8 KB each): 265 + 265 KiB and
+265 + 256 KiB fit; 265 + 345 KiB and 265 + 396 KiB do not, and the smaller of a pair that does not fit (or the later
+one, if the first's `init` already took its region) stays on stock's scratch, however empty the code range is.
+
+Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's engine-change function, on the DSP board,
+offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
+effect), with interrupts masked: bookkeeping only. Offers no init has taken yet are placed again with a new one,
+largest first; a taken region never moves. Each region's start goes at the line phase modulo 8 KB (the data cache:
+16 KB, 2-way, 32-byte lines, set = address bits 5..12) farthest from the other send's region starts (two buffers: 4 KB
+apart), else the highest free line (counted). The effect's `init` (audio task) takes the region offered to its send
+for its number, a lookup of four records, else stock's scratch (`sdk_l2_data_buffer`, one call in place of stock's
+scratch call). The background tick offers a selection the hook did not see and frees a region whose send selected
+something else once stock's words show the effect neither requested nor current on that track (its fade is over) on
+two ticks with a block boundary between (`data_release`); selected again before that, it is taken back. Nothing is
+allocated, copied or zeroed on the audio task; a buffer's contents are whatever L2 held, as the API allows (an effect
+reads only what it has written).
+
+Switching a send: stock keeps one effect object per send and builds the newly selected effect in that slot only once
+the old one has faded out, so the new effect's `init` runs after the old object's last `process`. Traced on the 1.2.1
+image: the audio mixer (`8d510760`, called only from the L1 audio callback) first walks the tracks and, for a send
+whose requested effect (`84042700` + 4t) is set and not the current one (`8404cb38` + 4t), builds it only when the
+send's fade gain (`8404caf8` + 4t) is at most `0x346dc` (about -80 dB). The build (`create_send_fx`, `8d506f10`, no
+other caller) runs the effect's factory in the track's one 480-byte slot (`84c66b9c` + 480t, over the old object),
+stores it in the send's object pointer (`11b01d88` + 4t), calls its `init` and sets current to requested. Only after
+that loop does the same mixer call process the sends (`8d50f594`) through that pointer, so the old object never runs
+again. The new region may
+therefore overlap the send's own leaving region: switching a send from one large buffer to another (271 KB to 271 KB
+or to 353 KB, say) gets L2 at once, while the old effect still fades. The leaving region keeps only the other send out
+until it is freed. If the records are all in use (each send switched twice within a fade), the new effect keeps
+stock's scratch (counted: `full`). Stock's engine reset re-inits every object, including one still fading out whose
+region is leaving: that `init` gets scratch, so the region is marked untaken, and if the effect is selected again
+before its fade ends, the region taken back is freed as an untaken offer (below) instead of being held until the send
+changes. An earlier offer that loses its place when a larger one is placed with it is counted apart (`displaced`).
+
+An offer nothing will take: a selection that is already the send's object (stock's current word is its number: no
+`init` follows) is not offered. An offer made after its effect was built (the tick's late offer, when the `init` ran
+before it and took scratch) is freed once stock's current word has shown that effect on two ticks with a block
+boundary between (counted: `orphaned`), so it does not keep the other send out.
+
+Time with interrupts masked, per selection (`data_offer`): at most two regions are placed (the new one and the other
+send's untaken offer). Each placement picks its cache phase from at most three other starts (sorted, the middle of the
+widest gap) and tries at most four places, twice, over the four records, so about 100 record checks plus one pass over
+the build's table of buffered effects: on the order of a thousand to two thousand cycles (a few microseconds at
+400 MHz), counted from the loops, not measured. The first version scanned 256 phases per placement (tens of thousands
+of cycles). The one-time board check (`data_check`) runs masked too.
+
+The chip check (`l2_loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
+both data pages present and cached, the L2 controller reporting banks 4-7 powered, writable and initialised, and a
+word written at each bank's start and 8 KB in leaving stock's boot scratch at `08000000` unchanged, and the build's
+records' code ranges ending at or below `08070000` (`data_split_ok`; the tooling also refuses to write an `l2_data`
+build's records past it, `check_split`). Refused: no data placement; every effect keeps stock's scratch. Not probed:
+the part of bank 3 that data now uses above `08070000` (`wide_check` probes the wide page's start only, as before).
+
+The benchmark: an effect's run borrows its buffer from the same planner (`sdk_l2_data_borrow`; the heap block only if
+none) and gives it back after; its report carries where it was (metric 19: 1 on-chip L2, 3 DDR did not fit, 6 DDR
+refused on this board, 7 DDR no free region; 18 its KB above `08040000` + 1; 17 its line phase / 32 + 1), which
+`tools/benchmark.py` prints under the table. The diagnostic runs on the GUI board, so it shows that board's check and
+placement; the sends' placement on the DSP board is not reported.
+
+Measured on an OP-XY (2026-12-08 local time, 2026-12-09 UTC; a local build with the earlier planner described below, with every `cpu` capability
+on as well, against the same build without `l2_data`; a 34-machine collection; every buffered effect's benchmark run
+had its buffer in L2). Worst block of each buffered send effect's callback, % of a block:
+
+| Effect | Without | With |
+| --- | ---: | ---: |
+| a large delay-style effect (271 KB) | 5.93 (mean 4.91) | 4.32 (mean 3.68) |
+| an effect with a 406 KB buffer | 3.02 | 2.18 |
+| an effect with a 60 KB buffer | 4.54 | 3.75 |
+| a 353 KB stereo delay | 3.83 | 3.73 |
+| an effect with a 177 KB buffer | 1.70 | 1.59 |
+| an effect with an 81 KB buffer | 2.70 | 2.48 |
+| an effect with a 262 KB buffer | 3.69 | 3.63 |
+
+The image booted, and a project with two buffered effects on the sends played without audible faults; six earlier
+local images with the same page-table edits booted too. Those runs used an earlier planner that let data go below
+`08080000` when the data pages were full; the fixed split (now at `08070000`) came after. It changes only where a second buffer may go
+(above), not the benchmark's single-effect placements: each buffer above is under 512 KiB, so it lands in the data
+pages alone, at the same address, as it did then. The switch and late-offer handling came later too; neither is in
+those figures or that listening test.
+
+What it risks: page-table entries stock never had (booted, not otherwise proven), and data in L2 on a board whose
+chip lacks it (refused by the check). An effect that kept a buffer pointer across another effect's `init` on its send
+would read memory it no longer owns; the API gives it a fresh buffer each block, so none needs to.
 
 ### hot_code and l2_loader together
 

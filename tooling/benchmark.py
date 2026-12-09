@@ -383,6 +383,30 @@ def decode(capture, expected):
     return result
 
 
+# Where an effect run's buffer was (benchmark.cpp data_status): each its record's encoded maximum.
+DATA_STATUS_METRIC, DATA_KB_METRIC, DATA_PHASE_METRIC = 19, 18, 17
+DATA_WHERE = {1: 'on-chip L2', 3: 'DDR (did not fit)', 6: 'DDR (spare L2 refused on this board)', 7: 'DDR (no free region)'}
+
+
+def data_status(item):
+    """A decoded effect report's l2_data figures, or None (a build without it, or an effect without a buffer):
+    where its buffer was, its address and its data-cache line phase (modulo 8 KB)."""
+    case, metrics = item['machine'], item['metrics']
+    if case.get('kind') != 'effect':
+        return None
+    status = metrics[DATA_STATUS_METRIC]['encoded_maximum']
+    if not status:
+        return None
+    kb, phase = metrics[DATA_KB_METRIC]['encoded_maximum'], metrics[DATA_PHASE_METRIC]['encoded_maximum']
+    out = dict(where=DATA_WHERE.get(status, f'unknown ({status})'))
+    if kb:
+        out['address_kb'] = 0x08040000 // 1024 + kb - 1
+        out['address'] = f'{0x08040000 + (kb - 1) * 1024:#010x} (to the KB)'
+    if phase:
+        out['line_phase'] = (phase - 1) * 32
+    return out
+
+
 def append_callback(path, m):
     """Compile the diagnostic beside the real callback, without duplicating author code."""
     resources = m.definition['resources']

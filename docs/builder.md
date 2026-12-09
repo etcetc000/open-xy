@@ -452,8 +452,9 @@ fast helpers at 0) are not carried, so the next build has everything on.
   overlay units. A new alternate-object need should use one of these three, not
   add a fourth.
 - **machine code**: a capability marked `"adapters": true` in the registry
-  (`idle`, [deprecated](cpu-capabilities.md#idle)) changes the code generated
-  for every machine. A kit's objects serve every selection, so `sdk.py kit`
+  (`idle`, [deprecated](cpu-capabilities.md#idle), and
+  [`l2_data`](cpu-capabilities.md#l2_data), whose effect adapters take their
+  buffer from the on-chip loader) changes the code generated for every machine. A kit's objects serve every selection, so `sdk.py kit`
   refuses an extension that names one, before it builds anything; `sdk.py
   build` still takes it.
 - **a step after the link**: `hot_code` ([CPU capabilities](cpu-capabilities.md#hot_code))
