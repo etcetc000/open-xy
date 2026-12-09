@@ -2653,8 +2653,8 @@
       "maintainer": "yfukami",
       "status": "published",
       "repository": "https://github.com/yfukami/op-xy-euclidean-arp",
-      "tag": "v1.1.1",
-      "commit": "1e9d2afe9ef3b74135c28d9eaffceb6554263586",
+      "tag": "v1.1.2",
+      "commit": "b93dfa8ad047705143fdeba83c145d31b524d8f0",
       "path": "machines/euclidean_arp",
       "keywords": [
         "experimental"
