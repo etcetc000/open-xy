@@ -231,7 +231,7 @@ export async function openBundle(bundle, keyBytes) {
 }
 
 // The site kit (as served, before openKit) with a bundle's machines added after its own, as
-// tooling.site_bundle.splice adds them: their objects before the SDK's, their 4 MiB layout units, on-chip loader
+// tooling.site_bundle.splice adds them: their objects before the SDK's, their larger layout units, on-chip loader
 // plans and verdicts, and notices. Nothing of the site's is replaced; openKit then checks the whole as any kit.
 export function spliceBundle(kit, payload) {
   check(payload.generated === undefined, 'This bundle’s generated content has not been made: unlock it with its folder.');

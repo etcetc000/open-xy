@@ -9,11 +9,11 @@ module memory. Every other synth, and every synth that declares an older SDK,
 keeps its voices in module memory as before. Both places are DDR cached alike
 (abi-1.2.1.md, "Synth voices").
 
-The builder's experimental 4 MiB layout (profile experimental_memory) takes 2 MiB more
+The builder's experimental larger layout (profile experimental_memory) takes 1840 KiB more
 of the stock heap for module memory, so there every synth keeps its voices in module
 memory, a large pool included: the module's memory check counts them, and a selection
 they do not fit is refused like any other. This module decides placement for both
-layouts; a browser kit carries the units placement shapes, built for the 4 MiB layout
+layouts; a browser kit carries the units placement shapes, built for the larger layout
 (native.layout_objects), which the builder links in place of the standard ones
 (builder/core.mjs memoryKit), and `sdk.py build --memory expanded` builds them the same way.
 """
@@ -42,7 +42,7 @@ def pool_bytes(resources):
 
 
 # The module memory layouts a build may use (tooling/memory.py): the standard 2 MiB
-# reservation, and the experimental 4 MiB that the builder (builder/core.mjs memoryKit) and
+# reservation, and the experimental 3.8 MiB that the builder (builder/core.mjs memoryKit) and
 # `sdk.py build --memory expanded` (native.compile_collection) both link.
 from .memory import EXPANDED, STANDARD  # noqa: E402
 # The generated units of a synth whose text placement shapes (adapters.generate_voice,
@@ -52,7 +52,7 @@ PLACED_STEPS = ('voice', 'registration')
 
 def on_heap(m, memory=STANDARD):
     """Whether a synth's voices go to a heap arena: with the standard layout, when its pool
-    exceeds the static limit and it declares SDK 1.19 or later. With the 4 MiB layout,
+    exceeds the static limit and it declares SDK 1.19 or later. With the larger layout,
     never: its smaller stock heap holds no voices, and its module memory has room."""
     require(memory in (STANDARD, EXPANDED), 'Unknown memory layout: %s' % memory)
     return (memory == STANDARD and m.kind == 'synth' and
@@ -61,7 +61,7 @@ def on_heap(m, memory=STANDARD):
 
 def moves(m):
     """Whether a synth's voices are placed differently in the two layouts, so that a browser kit
-    carries its PLACED_STEPS built for the 4 MiB layout too."""
+    carries its PLACED_STEPS built for the larger layout too."""
     return on_heap(m, STANDARD) != on_heap(m, EXPANDED)
 
 

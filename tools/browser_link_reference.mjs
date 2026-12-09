@@ -77,7 +77,7 @@ export async function inPool(tasks, limit) {
 }
 
 // The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
-// share a claim), the same in both memory layouts: the 4 MiB one links its own objects for heap voices
+// share a claim), the same in both memory layouts: the larger one links its own objects for heap voices
 // (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
 // choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
 // and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension

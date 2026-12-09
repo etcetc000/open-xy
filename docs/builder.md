@@ -229,13 +229,17 @@ selected machine shares for code, data and state, and 16 KiB for relocated stock
 tables. The memory meter shows each machine's share; see
 [memory and limits](api.md#memory-and-limits). CPU headroom is not measured.
 
-Below the meter, **Use 4 MiB for machines** is an experimental option, on by
+Below the meter, **Use 3.8 MiB for machines** is an experimental option, on by
 default in a browser with no saved selection; a saved selection keeps its own
-choice. It grows the reservation to 4 MiB (4080 KiB for machines) by
-shortening the application heap from 18 MiB to 16 MiB, using the profile's
-reviewed `experimental_memory` layout: the module starts 2 MiB lower and the two
-heap edits write the smaller size, while the tables, hooks and every other edit
-are unchanged. The stock OS needs that heap for its interface, projects,
+choice. It grows the reservation to 3888 KiB, about 3.8 MiB (3872 KiB for
+machines), by shortening the application heap from 18 MiB to 16592 KiB (about
+16.2 MiB), using the profile's reviewed `experimental_memory` layout: the module
+starts 1840 KiB lower and the two heap edits write the smaller size, while the
+tables, hooks and every other edit are unchanged. Every layout size is a whole
+number of 16 KiB, so the module's start keeps its place within 16 KiB and its
+sections pad and cache alike in both layouts. The option was 4 MiB at first
+(4080 KiB for machines, a 16 MiB heap); it gave 208 KiB back to the heap after
+the stock heap ran out once at that size. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
@@ -244,13 +248,15 @@ The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
 `"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
-that lists machines. A layout from an experimental size this site doesn't offer
-keeps the current choice; machines that need more than the memory chosen use
+that lists machines. An OS built at the earlier 4 MiB is recovered as stock OS
+1.2.1 with its machines to choose again, keeping the current choice. A layout
+from an experimental size this site doesn't offer, such as 4 MiB, keeps the
+current choice; machines that need more than the memory chosen use
 this site's option when it is on, and otherwise the builder says to turn it on.
 `sdk.py build` and `sdk.py compile` offer the same option as `--memory expanded`
 ([build](build.md#3-add-your-machine)): the same module and OS as this site for the same
-selection, with profiling on or off, a large voice pool kept in module memory as here. A 4 MiB
-`layout.json` turns it on there too;
+selection, with profiling on or off, a large voice pool kept in module memory as here. A 3.8 MiB
+`layout.json` turns it on there too (one from 4 MiB is refused there: pass `--memory`);
 `sdk.py project write` accepts it.
 
 Projects save each track's machine by number, so a machine keeps its numbers

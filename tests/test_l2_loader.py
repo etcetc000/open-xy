@@ -123,7 +123,7 @@ class Records(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_verdict_stands_only_for_the_bytes_it_was_proven_on(self):
-        # One object name may stand for two builds of it (a heap synth's units for the 4 MiB layout,
+        # One object name may stand for two builds of it (a heap synth's units for the larger layout,
         # native.layout_objects, which the builder links in place of the standard ones). A verdict's key names the
         # object's bytes (Link.identity), so the standard unit's proofs never copy a table for the other build's
         # address pairs at the same offsets: that table stays in DDR, in both builders, until its own proofs come.

@@ -742,7 +742,7 @@ machine's blob from them and its own link exactly as `tooling/l2_loader.py` `fin
 does (`builder/core.mjs` `l2Finalize`, `l2RecordsData`), then links again with the
 records last. A verdict's key names the object it was proven on by name and content hash
 (`object@sha256|section|offset`), so it never stands for another build of that name: a
-heap synth's units for the 4 MiB layout (`kit.layoutObjects`) carry verdicts of their own,
+heap synth's units for the larger-memory layout (`kit.layoutObjects`) carry verdicts of their own,
 from the export's links of that layout. The kit links the loader's units where
 `sdk.py build` does: after every SDK unit, before the linked extensions' objects.
 
