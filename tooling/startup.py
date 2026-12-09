@@ -40,7 +40,13 @@ PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
                 ('void', 'end', ('u32',), ''),
                 ('void', 'loaded', ('void*', 'u32'), ''),
                 ('void', 'publish', ('u32',), ''),
-                ('void', 'restore', ('u32', 'u32', 'void*'), ''))
+                ('void', 'restore', ('u32', 'u32', 'void*'), ''),
+                # The tracks' kept copies of other players (room, part, kept, words, install).
+                ('u32', 'room', ('u32',), 'return 0;'),
+                ('void', 'part', ('u32',), ''),
+                ('void', 'kept', ('u32', 'const char*', 'u32'), ''),
+                ('void', 'words', (), ''),
+                ('void', 'install', (), ''))
 
 
 def calls(table, wrapper, service, linked):

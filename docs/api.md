@@ -1842,8 +1842,12 @@ bool load(State& state, const u8* in, u32 size);
   `opxy::player::project_state_bytes`, 1024. The bytes go into the project's
   [companion](projects.md#open-xyplayers). A track whose `save` answers 0, or
   more than the capacity, is saved without state: its bytes are never cut
-  short. Only the player on the track is saved, not the copies `lifecycle` keeps
-  for other players.
+  short. The copies `lifecycle` keeps of other declaring players
+  the menu switched away from on the track are saved too (their `save` on the
+  kept `State`, and their eight words), in the room the companion has left
+  ([kept copies](projects.md#open-xyplayers)), and a load makes them the
+  project's kept copies again: switching back after a reopen or a project
+  change restores them as a switch within the session does.
 - **Loading.** When a project whose companion matches it becomes active, the
   first build of each track's player (the SDK rebuilds every SDK player for the
   new project, [lifecycle](#a-players-lifecycle-sdk-138)) calls `load` with the

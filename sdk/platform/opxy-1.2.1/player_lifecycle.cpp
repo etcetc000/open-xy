@@ -50,6 +50,8 @@ opxy::u32 sdk_life_project() __asm__("sdk_life_project");
 // in a build without a player declaring projectState.
 void sdk_project_players_publish(opxy::u32 project) __asm__("sdk_project_players_publish");
 void sdk_project_players_restore(opxy::u32 track, opxy::u32 type, void* object) __asm__("sdk_project_players_restore");
+// The published project's kept copies, installed once the old ones are forgotten.
+void sdk_project_players_install() __asm__("sdk_project_players_install");
 }
 
 namespace opxy { namespace platform {
@@ -86,6 +88,11 @@ void* slot_of[kPlayerSlots];
 // that inner build (type 4, no flag) enters sdk_life_build again from inside the outer
 // one; it must leave the outer build's notes, count and restores alone.
 u8 building[kPlayerSlots];
+// Each track's slot: stock's factory builds every player of the track at this address.
+const u32 kSlotBase = 0x84efc7a8;
+char* slot_base(u32 track) { return stock<char>(kSlotBase + (track << 16)); }
+const u32 kPoolOffset = kKeptOffset + kOwnedTypes * kKeptStride;
+static_assert(kPoolOffset <= 0x10000 && (kPoolOffset & 3) == 0, "No room for a project's copies past the kept ones");
 
 bool keepable(u32 track, u32 type) {
     return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;
@@ -104,6 +111,46 @@ const Player* owned(u32 type) {
     }
     return nullptr;
 }
+}
+
+bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
+    *state = nullptr;
+    *words = nullptr;
+    if (!keepable(track, type)) return false;
+    char* slot = slot_base(track);
+    if (kept[track] >> (type - kFirstOwned) & 1) *state = kept_area(slot, type);
+    if (kept_words[track] >> (type - kFirstOwned) & 1) *words = kept_word(slot, type, 0);
+    return *state || *words;
+}
+
+void* player_kept_install(u32 track, u32 type) {
+    const Player* p = owned(type);
+    if (!keepable(track, type) || !p) return nullptr;
+    char* slot = slot_base(track);
+    char* area = kept_area(slot, type);
+    __builtin_memset(area, 0, opxy::player::state_bytes);
+    PlayerInput input;
+    __builtin_memset(&input, 0, sizeof input);
+    for (u32 i = 0; i < 8; ++i) input.shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
+    __builtin_memcpy(area + opxy::player::state_bytes, &input, sizeof input);
+    kept[track] |= 1u << (type - kFirstOwned);
+    slot_of[track] = slot;
+    return area;
+}
+
+void player_kept_install_words(u32 track, u32 type, const i32* words) {
+    if (!keepable(track, type)) return;
+    char* slot = slot_base(track);
+    for (u32 k = 0; k < kWords; ++k) *kept_word(slot, type, k) = words[k];
+    kept_words[track] |= 1u << (type - kFirstOwned);
+    slot_of[track] = slot;
+}
+
+void* player_track_slot(u32 track) { return track < kTracks ? slot_base(track) : nullptr; }
+
+u8* player_kept_pool(u32 track, u32& size) {
+    size = track < kTracks ? 0x10000 - kPoolOffset : 0;
+    return size ? reinterpret_cast<u8*>(slot_base(track) + kPoolOffset) : nullptr;
 }
 
 void player_keep_state(void* object, u32 type) {
@@ -201,6 +248,8 @@ u32 sdk_life_project() {
         kept[track] = kept_words[track] = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
+    // The project's own copies of the players its tracks had (player_project.cpp), if any.
+    sdk_project_players_install();
     return project;
 }
 

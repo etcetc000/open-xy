@@ -18,6 +18,14 @@
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
 //   "<track>:<player>:<bytes>:<sum>" or "<track>:none".
+// player_project kept save <song.xy>: Kept copies of other players: track 0 has alpha, keeping
+//   gamma (40 bytes and words 1..8) and delta (its words only); track 4 has beta, keeping
+//   alpha (1024 bytes, no words) and gamma (an answer of 2000, too large: its words only).
+// player_project kept load <song.xy> [other]: loads, publishes and installs the copies,
+//   printing each installed one: "<track>:<id>:state:<bytes>:<sum>" and
+//   "<track>:<id>:words:<w0>..<w7>".
+// player_project kept room <room>: the same copies, saved with the kept object given <room>
+//   bytes: prints "room:<answer> written:<section bytes> size:<size()>".
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +54,10 @@ extern "C" void sdk_project_players_state() { sdk_player_project_state(); }
 extern "C" void sdk_project_players_byte(opxy::u32 b) { sdk_player_project_byte(b); }
 extern "C" void sdk_project_players_end(opxy::u32 ok) { sdk_player_project_end(ok); }
 extern "C" void sdk_project_players_loaded(void* p, opxy::u32 v) { sdk_player_project_loaded(p, v); }
+extern "C" opxy::u32 sdk_project_players_room(opxy::u32 r) { return sdk_player_project_room(r); }
+extern "C" void sdk_project_players_part(opxy::u32 n) { sdk_player_project_part(n); }
+extern "C" void sdk_project_players_kept(opxy::u32 t, const char* i, opxy::u32 n) { sdk_player_project_kept(t, i, n); }
+extern "C" void sdk_project_players_words() { sdk_player_project_words(); }
 
 using opxy::platform::Address;
 using opxy::u32;
@@ -76,6 +88,14 @@ const void* const* live[opxy::platform::kTracks];
 // Each track's 64 KiB slot, State at 0x800 and the lifecycle words at 0x1080, as players.cpp lays it out.
 alignas(16) u8 slots[opxy::platform::kTracks][0x10000];
 u8* state_of(u32 track) { return slots[track] + 0x800; }
+// Kept copies of other players, as player_lifecycle.cpp lays them out in the slot.
+u32 kept_bits[opxy::platform::kTracks], kept_word_bits[opxy::platform::kTracks];
+const u32 kKeptOffset = 0x1100,
+          kKeptStride = (opxy::player::state_bytes + sizeof(opxy::platform::PlayerInput) + 32 + 15) & ~15u;
+u8* kept_area(u32 track, u32 type) { return slots[track] + kKeptOffset + (type - 6) * kKeptStride; }
+opxy::i32* kept_words_of(u32 track, u32 type) {
+    return reinterpret_cast<opxy::i32*>(kept_area(track, type) + opxy::player::state_bytes + sizeof(opxy::platform::PlayerInput));
+}
 const char* loaded_by = nullptr;
 u32 loaded_count = 0, loaded_sum = 0;
 
@@ -93,6 +113,7 @@ bool load_named(const char* name, void* state, const u8* in, u32 size) {
     loaded_sum = 0;
     for (u32 i = 0; i < size; ++i) loaded_sum = loaded_sum * 31 + in[i];
     std::memcpy(static_cast<u8*>(state) + 4, in, size);
+    std::memcpy(state, &size, 4);  // what its save answers again
     return true;
 }
 bool load_alpha(void* state, const u8* in, u32 size) { return load_named("alpha", state, in, size); }
@@ -137,6 +158,26 @@ const Player* player_owned(u32 type) {
         if (sdk_players[i].player()->type() == type) return sdk_players[i].player();
     return nullptr;
 }
+bool player_kept(u32 track, u32 type, const void** state, const i32** words) {
+    *state = track < kTracks && kept_bits[track] >> type & 1 ? kept_area(track, type) : nullptr;
+    *words = track < kTracks && kept_word_bits[track] >> type & 1 ? kept_words_of(track, type) : nullptr;
+    return *state || *words;
+}
+void* player_kept_install(u32 track, u32 type) {
+    std::memset(kept_area(track, type), 0, opxy::player::state_bytes);
+    kept_bits[track] |= 1u << type;
+    return kept_area(track, type);
+}
+void player_kept_install_words(u32 track, u32 type, const i32* words) {
+    std::memcpy(kept_words_of(track, type), words, 32);
+    kept_word_bits[track] |= 1u << type;
+}
+u8* player_kept_pool(u32 track, u32& size) {
+    const u32 offset = kKeptOffset + 26 * kKeptStride;
+    size = track < kTracks ? 0x10000 - offset : 0;
+    return size ? slots[track] + offset : nullptr;
+}
+void* player_track_slot(u32 track) { return track < kTracks ? slots[track] : nullptr; }
 }}
 
 Address opxy::platform::host_stock_address(Address address) {
@@ -238,6 +279,77 @@ int full(const char* path) {
     return 0;
 }
 
+// Track 0's and 4's kept copies (the kept modes above).
+void keep(u32 track, const opxy::platform::Player& p, u32 want, u8 seed, bool state, bool words) {
+    if (state) {
+        u8* area = kept_area(track, p.type());
+        std::memcpy(area, &want, 4);
+        for (u32 i = 4; i < opxy::player::state_bytes; ++i) area[i] = static_cast<u8>(seed + i * 7);
+        kept_bits[track] |= 1u << p.type();
+    }
+    if (words) {
+        for (u32 k = 0; k < 8; ++k) kept_words_of(track, p.type())[k] = static_cast<opxy::i32>((k + 1) << 16);
+        kept_word_bits[track] |= 1u << p.type();
+    }
+}
+void keep_all() {
+    place(0, alpha, 300, 1);
+    place(4, beta, 50, 3);
+    keep(0, gamma_player, 40, 9, true, true);
+    keep(0, delta, 0, 0, false, true);
+    keep(4, alpha, opxy::player::project_state_bytes, 11, true, false);
+    keep(4, gamma_player, 2000, 12, true, true);
+}
+int kept(int argc, char** argv, u8* project) {
+    if (argc < 4) return 2;
+    if (!std::strcmp(argv[2], "save")) {
+        keep_all();
+        return sdk_project_save(project, argv[3]) ? 0 : 1;
+    }
+    if (!std::strcmp(argv[2], "room")) {
+        keep_all();
+        std::FILE* file = std::fopen("kept-room.txt", "wb");
+        if (!file) return 2;
+        const u32 size = sdk_player_project_size();
+        const u32 room = sdk_player_project_room(static_cast<u32>(std::strtoul(argv[3], nullptr, 10)));
+        sdk_player_project_write(file);
+        const long written = std::ftell(file);
+        std::fclose(file);
+        std::printf("room:%u written:%ld size:%u\n", room, written, size);
+        return 0;
+    }
+    if (std::strcmp(argv[2], "load")) return 2;
+    std::memset(kept_bits, 0, sizeof kept_bits);
+    std::memset(kept_word_bits, 0, sizeof kept_word_bits);
+    if (!sdk_project_load(project, argv[3])) return 1;
+    static u8 other[16];
+    const bool elsewhere = argc > 4 && !std::strcmp(argv[4], "other");
+    sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(elsewhere ? other : project)));
+    sdk_player_project_install();
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track)
+        for (u32 i = 0; i < sdk_player_count; ++i) {
+            const opxy::platform::Player* p = sdk_players[i].player();
+            if (!p->saved) continue;
+            const void* state;
+            const opxy::i32* words;
+            loaded_by = nullptr;
+            if (!opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+            if (state) {
+                const u8* bytes = static_cast<const u8*>(state);
+                u32 count, sum = 0;
+                std::memcpy(&count, bytes, 4);
+                for (u32 b = 0; b < count && b + 4 < opxy::player::state_bytes; ++b) sum = sum * 31 + bytes[4 + b];
+                std::printf("%u:%s:state:%u:%u\n", track, p->saved->id, count, sum);
+            }
+            if (words) {
+                std::printf("%u:%s:words", track, p->saved->id);
+                for (u32 k = 0; k < 8; ++k) std::printf(":%d", static_cast<int>(words[k]));
+                std::printf("\n");
+            }
+        }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
     // A buffer of stock's project size: the reader maps machine numbers in its patterns.
@@ -258,6 +370,7 @@ int main(int argc, char** argv) {
         return sdk_project_save(project, argv[2]) ? 0 : 1;
     }
     if (!std::strcmp(argv[1], "copies")) return copies();
+    if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
     if (!std::strcmp(argv[1], "full") && argc > 2) return full(argv[2]);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;

@@ -263,6 +263,74 @@ class PlayerProjectState(unittest.TestCase):
         self.rewrite(document)
         self.assertEqual(self.load(), self.NONE)
 
+    def kept_words(self):
+        return ':'.join(str((k + 1) << 16) for k in range(8))
+
+    def test_kept_copies_of_other_players_go_with_the_project_and_come_back(self):
+        # Kept copies: track 0 keeps gamma (state and words) and delta (words); track 4, alpha
+        # (state at full size) and gamma (an answer too large: only its words).
+        self.run_fixture('kept', 'save', str(self.song))
+        raw = self.song.with_suffix('.oxy').read_bytes()
+        document = json.loads(raw)
+        self.assertEqual(raw.decode('utf-8'), json.dumps(document, indent=2, sort_keys=True) + '\n')
+        section = document['sections']['open-xy.players']
+        words = base64.b64encode(b''.join(((k + 1) << 16).to_bytes(4, 'little') for k in range(8))).decode()
+        self.assertEqual(section['kept'], {
+            '0': {'gamma': {'state': base64.b64encode(player_bytes(9, 40)).decode(), 'words': words},
+                  'longest-machine': {'words': words}},
+            '4': {'alpha': {'state': base64.b64encode(player_bytes(11, 1024)).decode()},
+                  'gamma': {'words': words}},
+        })
+        self.assertEqual(section['tracks'], {'0': {'player': 'alpha', 'state': base64.b64encode(player_bytes(1, 300)).decode()}})
+        self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), [
+            '0:gamma:state:40:%d' % player_sum(player_bytes(9, 40)),
+            '0:gamma:words:' + self.kept_words(),
+            # delta's ID has a hyphen, which no machine ID has: the reader leaves it out.
+            '4:alpha:state:1024:%d' % player_sum(player_bytes(11, 1024)),
+            '4:gamma:words:' + self.kept_words(),
+        ])
+        # Published for another project: nothing installed.
+        self.assertEqual(self.run_fixture('kept', 'load', str(self.song), 'other'), [])
+        # Invalid copies are left out whole, the rest installed.
+        kept = section['kept']
+        kept['0']['gamma']['words'] = base64.b64encode(bytes(31)).decode()  # not eight words
+        kept['4']['alpha']['state'] = base64.b64encode(bytes(1025)).decode()  # over the limit
+        kept['4']['unknown'] = {'words': words}
+        kept['9'] = {'gamma': {'words': words}}
+        kept['0']['longest-machine'] = {}
+        self.rewrite(document)
+        self.assertEqual(self.run_fixture('kept', 'load', str(self.song)), ['4:gamma:words:' + self.kept_words()])
+        # The reference reader still reads the tracks' entries beside the kept object.
+        self.assertEqual(projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
+                                                self.song.read_bytes()), {0: ('alpha', player_bytes(1, 300))})
+
+    def test_kept_copies_take_only_the_room_given(self):
+        # room() measures exactly what write() then puts; a copy that does not fit is left out
+        # whole, and with no room none is written, the section then the tracks' alone.
+        cwd = self.temp.name
+        def run(room):
+            result = subprocess.run([str(self.binary), 'kept', 'room', str(room)], capture_output=True, text=True,
+                                    timeout=30, cwd=cwd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            parts = dict(part.split(':') for part in result.stdout.split())
+            return int(parts['room']), int(parts['written']), int(parts['size'])
+        room, written, size = run(100000)
+        whole = room
+        self.assertGreater(room, 1500)
+        self.assertLessEqual(written, size + room)
+        self.assertEqual(json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']['kept'].keys(), {'0', '4'})
+        room, written, size = run(whole - 1)  # track 4's gamma, the last, no longer fits
+        self.assertLess(room, whole - 1)
+        self.assertLessEqual(written, size + room)
+        section = json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']
+        self.assertEqual(sorted(section['kept']['4']), ['alpha'])
+        self.assertEqual(sorted(section['kept']['0']), ['gamma', 'longest-machine'])
+        room, written, size = run(0)
+        self.assertEqual(room, 0)
+        section = json.loads('{' + (Path(cwd) / 'kept-room.txt').read_text()[1:] + '}')['open-xy.players']
+        self.assertNotIn('kept', section)
+        self.assertLessEqual(written, size)
+
     def test_the_reader_takes_what_the_firmware_takes(self):
         # Data after '=' padding is refused by both; a section without a version gives nothing.
         document = self.save()
