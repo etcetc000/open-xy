@@ -11,7 +11,7 @@
 // Then random selections of code and effects with inits, ticks and block flips, checking after every step: data
 // regions inside the data range, line-aligned, apart from each other; code blobs inside the loader's ranges, below the
 // data range; regions never moved or freed while an effect that took one may run; no code byte ever written into the
-// data pages. FIXTURE_WIDE_BYTES (default the code's 192 KiB of the wide page) lets a test stretch the code's range
+// data pages. FIXTURE_WIDE_BYTES (the code's 192 KiB of the wide page, from tooling) lets a test stretch the code's range
 // to prove the checks catch code in the data range.
 #include <algorithm>
 #include <cstdio>
@@ -33,7 +33,7 @@ u32 rng = 4242;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 #ifndef FIXTURE_WIDE_BYTES
-#define FIXTURE_WIDE_BYTES 0x30000
+#error "FIXTURE_WIDE_BYTES: the code's part of the wide page (tests/test_l2_data.py passes tooling's blob_limit(DATA))"
 #endif
 const u32 kA0 = 0x08025000, kA0n = 0xfc00, kA1 = 0x08040000, kA1n = FIXTURE_WIDE_BYTES;
 // Effect numbers, named by buffer size (kNone: an effect without a buffer).
@@ -459,6 +459,16 @@ void fixed_cases() {
     require(s.data.count.placed == 2 && s.data.count.misses == 0 && s.data.count.displaced == 0, "re-placing counted");
     ll::data_offer(s, kEffects, 15, kMax, current[15]);                  // kMid leaves; kMax takes all, kSmall loses
     require(s.data.count.displaced == 1 && s.data.count.placed == 3, "a displaced offer not counted as such");
+    // The split as loaded: this table's code ranges end at or below kFloor, so the board may place data; a table whose
+    // wide range runs past it (records built without the split) is refused.
+    require(ll::data_split_ok(*table) == (kA1 + kA1n <= dd::kFloor), "the loaded split is not checked");
+    {
+        ll::Table wider = *table;
+        wider.range[1].bytes = 0x40000;
+        require(!ll::data_split_ok(wider), "a code range past kFloor was accepted");
+        wider.range[1].bytes = dd::kFloor - kA1;
+        require(ll::data_split_ok(wider), "a code range ending at kFloor was refused");
+    }
     std::printf("glue ok\n");
 
     // An engine reset re-inits the object still fading out while its region leaves: it moves to scratch, so taking

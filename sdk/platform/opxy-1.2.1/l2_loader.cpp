@@ -194,7 +194,8 @@ struct Masked {
 // is there, as wide_check shows banks 2-3: the wide range checked usable; the data page table holding the two cached
 // (write-back or write-through L1) 256 KB entries the l2_data edits add; the L2 controller reporting banks 4-7 powered,
 // writable and initialised; and a word written at each bank's start and 8 KB in changing nothing at the same offset of
-// stock's boot scratch at 0x08000000 (no alias: a part with less L2 wraps there). Refused (ready 2): no data
+// stock's boot scratch at 0x08000000 (no alias: a part with less L2 wraps there); and the records' code ranges ending
+// at or below kFloor (data_split_ok). Refused (ready 2): no data
 // placement; the code loader is unaffected and every effect keeps stock's scratch. Once per board, interrupts masked.
 const u32 kUpperBanks = 0xf0, kBank = 0x20000;
 bool cached_page(u32 start) {
@@ -210,7 +211,7 @@ void data_check() {
     if (d.ready) return;
     wide_check();
     const u32 pctl = word(kL2Pctl);
-    bool ok = sdk_l2_state.wide == 1 && cached_page(ll::data::kUpper) && cached_page(ll::data::kUpper + 0x40000) &&
+    bool ok = sdk_l2_state.wide == 1 && ll::data_split_ok(sdk_l2_table) && cached_page(ll::data::kUpper) && cached_page(ll::data::kUpper + 0x40000) &&
               !(((pctl >> 16) | pctl) & kUpperBanks) && !(word(kL2Actl) & kUpperBanks) &&
               (word(kL2Istat) & kUpperBanks) == kUpperBanks;
     static const u32 offsets[2] = {0, 0x1ffc};

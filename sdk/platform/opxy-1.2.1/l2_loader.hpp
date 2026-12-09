@@ -574,6 +574,15 @@ inline u32 data_put(State& s, u32 k) {
     return at;
 }
 
+// The split as loaded: every code range of the build's records ends at or below kFloor, where the buffers start
+// (tooling/l2_loader.py check_split makes it so). If not, the board refuses data placement (l2_loader.cpp data_check):
+// every buffer stays on stock's scratch and code is unaffected.
+inline bool data_split_ok(const Table& t) {
+    for (u32 r = 0; r < kRanges; ++r)
+        if (t.range[r].bytes && t.range[r].start + t.range[r].bytes > data::kFloor) return false;
+    return true;
+}
+
 // The device glue's gate (l2_loader.cpp: the hook and the tick): a send's selection not yet offered.
 inline bool data_wants(const State& s, u32 track, u32 number) {
     return (track == 14 || track == 15) && s.data.asked[track - 14] != number;

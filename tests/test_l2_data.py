@@ -22,10 +22,13 @@ HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else
 DEFINES = ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_DATA=1')
 
 
-def run_fixture(header_dir, extra=()):
+def run_fixture(header_dir, wide_bytes=None):
+    # The fixture's code range: tooling's, an l2_data build's second range (blob_limit(DATA)), unless a test stretches it.
+    wide_bytes = l2_loader.blob_limit(l2_loader.DATA) if wide_bytes is None else wide_bytes
     with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, *extra, '-I' + str(header_dir),
+        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
+                   '-I' + str(header_dir),
                    '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
         if built.returncode:
@@ -65,7 +68,7 @@ class Planner(unittest.TestCase):
     def test_code_in_the_data_pages_is_caught(self):
         # The code's range stretched over the wide page's data part (the whole page, as before the split): refused.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        result = run_fixture(PLATFORM, ('-DFIXTURE_WIDE_BYTES=0x40000',))
+        result = run_fixture(PLATFORM, l2_loader.WIDE_END - l2_loader.WIDE_START)
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stderr, 'code in the data range|written into the data range|overlaps code')
 
@@ -134,6 +137,28 @@ class Planner(unittest.TestCase):
             with self.subTest(services=sorted(services)), mock.patch.object(native, 'active_services', return_value=services), \
                     mock.patch.object(native, 'service_users', return_value={}):
                 self.assertIs(native.l2_wide_on({}, []), expected)
+
+    def test_a_split_check_that_accepts_any_records_is_caught(self):
+        self.mutant('        if (t.range[r].bytes && t.range[r].start + t.range[r].bytes > data::kFloor) return false;\n',
+                    '        if (t.range[r].bytes && false) return false;\n', 'loaded split|past kFloor')
+
+    def test_tooling_refuses_l2_data_records_past_the_split(self):
+        # The tooling guard: an l2_data build whose code range would pass CODE_END writes no records.
+        from unittest import mock
+        l2_loader.check_split(l2_loader.DATA)
+        l2_loader.check_split(True)
+        l2_loader.records_text([], l2_loader.DATA)
+        with mock.patch.object(l2_loader, 'code_end', return_value=l2_loader.WIDE_END):
+            with self.assertRaisesRegex(ValueError, 'l2_data'):
+                l2_loader.records_text([], l2_loader.DATA)
+            with self.assertRaisesRegex(ValueError, 'l2_data'):
+                l2_loader.records_data([], 0x8d400000, l2_loader.DATA)
+            l2_loader.records_text([], True)              # without l2_data nothing is checked
+
+    def test_the_device_check_refuses_records_past_the_split(self):
+        source = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        check = source.split('void data_check() {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('ll::data_split_ok(sdk_l2_table)', check)
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',

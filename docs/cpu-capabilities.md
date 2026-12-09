@@ -978,8 +978,10 @@ of cycles). The one-time board check (`data_check`) runs masked too.
 
 The chip check (`l2_loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
 both data pages present and cached, the L2 controller reporting banks 4-7 powered, writable and initialised, and a
-word written at each bank's start and 8 KB in leaving stock's boot scratch at `08000000` unchanged. Refused: no data
-placement; every effect keeps stock's scratch.
+word written at each bank's start and 8 KB in leaving stock's boot scratch at `08000000` unchanged, and the build's
+records' code ranges ending at or below `08070000` (`data_split_ok`; the tooling also refuses to write an `l2_data`
+build's records past it, `check_split`). Refused: no data placement; every effect keeps stock's scratch. Not probed:
+the part of bank 3 that data now uses above `08070000` (`wide_check` probes the wide page's start only, as before).
 
 The benchmark: an effect's run borrows its buffer from the same planner (`sdk_l2_data_borrow`; the heap block only if
 none) and gives it back after; its report carries where it was (metric 19: 1 on-chip L2, 3 DDR did not fit, 6 DDR
