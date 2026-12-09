@@ -62,7 +62,9 @@ class LockHandles(unittest.TestCase):
         address, symbol, before, target = STEP_HOOK
         patch = next(p for p in PROFILE['patches'] if p.get('symbol') == symbol)
         self.assertEqual((patch['kind'], patch['address'], patch['before'], patch['call'], patch['length'],
-                          patch['service']), ('hook', address, before, True, 4, 'drum_locks'))
+                          patch['service']), ('hook', address, before, True, 4, 'step_pass'))
+        # A site shared with players' pattern loops (SDK 1.44): the handles' entry with them linked.
+        self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
         source = (PLATFORM / 'lock_handles.cpp').read_text(encoding='utf-8')
         self.assertIn('(0x%08x)' % target, source)
