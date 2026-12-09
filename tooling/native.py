@@ -23,7 +23,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_project_state, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_project_state, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -490,7 +490,11 @@ def own_unit_defines(m):
         lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
     # projectState (SDK 1.41): its adapter marks each change of State for the project save.
     saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
-    return controls_defines(m) + lifecycle + saved
+    # patternLoop (SDK 1.44): its adapter's loop call.
+    loops = ('-DOPXY_PLAYER_LOOP=1',) if player_pattern_loop(m) else ()
+    # globalState (SDK 1.44): its adapter takes the stored device-wide bytes.
+    stored = ('-DOPXY_PLAYER_GLOBAL=1',) if player_global_state(m) else ()
+    return controls_defines(m) + lifecycle + saved + loops + stored
 
 
 def build_jobs():
@@ -747,7 +751,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
-             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project',
+             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -800,6 +804,11 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
+# A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry
+# in a build without the step-lock handles, only with a player declaring patternLoop.
+UNIT_SERVICES['player_loops'] = 'player_loops'
+# A player's device-wide state (SDK 1.44, player_global.cpp): only with a player declaring globalState.
+UNIT_SERVICES['player_global'] = 'player_global'
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -907,6 +916,8 @@ def service_users(machines):
             [k for m in machines for k in player_lifecycle(m)] +
             ['shiftButtons' for m in machines if player_buttons(m)] +
             ['projectState' for m in machines if player_project_state(m)] +
+            ['patternLoop' for m in machines if player_pattern_loop(m)] +
+            ['globalState' for m in machines if player_global_state(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +
@@ -1072,6 +1083,13 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
+        # The step-lock hook's next step (lock_handles.cpp sdk_lock_step): the players' pattern
+        # loops when the build links them; kit_absent, which does nothing, otherwise.
+        fallbacks['player_loops'] = {'sdk_player_loop_note': 'kit_absent'}
+    if 'players' in services:
+        # players.cpp's GUI frame calls the players' device-wide state (player_global.cpp);
+        # kit_absent, which does nothing, in a build without a player declaring globalState.
+        fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     if 'checkpoint' in services:

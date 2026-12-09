@@ -2701,8 +2701,8 @@ everything they add to `player_object.cpp.in` is inside those conditions, so a
 player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
-The service keeps 116 bytes of words at `+0x1080` of the track's 64 KiB slot
-(112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+The service keeps 120 bytes of words at `+0x1080` of the track's 64 KiB slot
+(116 before SDK 1.44 appended the global state's generation, 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
 `shift_presses`), and from `+0x1100` one copy of `State`, the input and the
@@ -2809,6 +2809,39 @@ constructs only that object in the slot.
   for a paged player's second page; the catalog entry's `default_params` 4..7
   are the row's defaults. The player's adapter reads `shift_value[k]` from
   `value[4 + k]`; every other turn continues to `sdk_player_turn`.
+
+### Players: pattern loop
+
+Players' pattern loops (SDK 1.44, `patternLoop`) share the sequencer's lock-pass
+call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service,
+whose users are both's, enters `lock_handles.cpp` `sdk_lock_step` in a build with
+the handles, else `player_loops.cpp` `sdk_loop_step`. Either calls the stock pass
+(`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
+position)`, which a build without a declaring player resolves to `kit_absent`.
+Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+call first, with the note's place in the track's current pattern (480 a step);
+every note start whose flags carry bit 1 (the track's player takes notes:
+`8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
+player's `+0x14` through `8d57ede0` (`8d595b6e`), so a recorded key plays back
+into the player as the key did. For each instrument track the service keeps the
+last such note's position and the song position (`86bd0080`); a note at the same
+or an earlier position at a later song position begins a new pass, and an earlier
+song position or the first note since boot a transport start. On either it calls
+the track's declaring player's `loop` (its `Player`'s last member but one).
+
+### Players: global state
+
+Players' global state (SDK 1.44, `globalState`) adds no hook site. `players.cpp`'s
+compositor substitute (once a GUI frame) calls `sdk_player_global_frame`, which a
+build without a declaring player resolves to `kit_absent`. The service
+(`player_global.cpp`) reads `user/<id>.g0` and `.g1` through stock's newlib calls
+(`8fed0348` open, `8fed05bc` read, `8fed0780` write, `8fed00ae` close) at the first
+frame: a 20-byte header (magic `OXYG`, format 1, sequence, count of at most 2048,
+FNV-1a checksum), then exactly that many bytes. It keeps two buffers per player:
+the sequencer's adapter reads the current one (its generation against the
+lifecycle words' `global_seen`, `+0x10f4`, zeroed by every build), the GUI fills
+the other and publishes it. On one core the sequencer's take runs whole between
+GUI instructions, so it never reads a buffer being filled.
 
 ### Players: project state
 

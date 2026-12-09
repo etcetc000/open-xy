@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -127,7 +127,10 @@ MACHINE_TITLE_SDK = (1, 32)
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
 # 1.43 adds Input::read_stored to the GUI track-control callback.
-SDK_VERSION = (1, 43)
+# 1.44 lets a lifecycle player define void loop(State&), run before the first sequenced note of
+# each pass through its pattern and of each transport start (resources.patternLoop; the
+# player_loops service; PLAYER_LOOP_SDK in definitions.py).
+SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -785,6 +788,12 @@ def machine_at(root, identity=None):
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
+    # A player's device-wide state (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'globalState' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
+    # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'patternLoop' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
     # A player's project state (SDK 1.41): the declaration itself, even as 0.
     if kind == 'player' and 'projectState' in definition['resources']:
         require_sdk(version, PLAYER_PROJECT_STATE_SDK, "A note player's project state (projectState)")

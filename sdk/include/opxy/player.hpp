@@ -96,6 +96,30 @@ struct Plan {
 // stays inside a change throughout the save keeps the bytes it last saved or loaded
 // (or none), never half-changed ones.
 const unsigned project_state_bytes = 1024;
+
+// SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):
+// the player defines
+//   void loop(State&);
+// which the SDK calls on the sequencer before the first sequenced note of each new pass
+// through the track's pattern and of each transport start (the first sequenced note since
+// the song position went back), as it calls press: a pass or start without notes on the
+// track is not seen. Notes played by hand never call it.
+//
+// SDK 1.44, globalState: 1 in resources, with projectState (docs/api.md#a-players-global-state-sdk-144):
+// the player keeps device-wide bytes, one set for every track and project, in user storage.
+// It defines
+//   u32 save_global(const State&, u8* out, u32 capacity);
+//   void load_global(State&, const u8* in, u32 size);
+// save_global writes the device-wide part of State, at most `capacity` (global_state_bytes)
+// bytes, and returns how many (a larger answer: it does not fit, and nothing is kept).
+// load_global replaces the device-wide part of State with them, leaving the rest; size 0
+// means none are stored yet (a first boot, or an unreadable file): the player's own
+// defaults. The SDK calls load_global on the sequencer, as it calls press, whenever the
+// stored bytes changed since the player last took them (after its build, at boot, after
+// another track's edit), and save_global on the GUI on a copy of State, every few frames:
+// bytes that differ from the stored ones, from a player that took the latest, become the
+// stored ones and are written to user storage a second after the last change.
+const unsigned global_state_bytes = 2048;
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;

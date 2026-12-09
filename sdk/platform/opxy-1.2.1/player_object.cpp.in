@@ -88,6 +88,11 @@ void note_read(void* object, const opxy::player::Controls& c) {
     life->seen = 1;
 }
 #endif
+#if OPXY_PLAYER_LOOP
+// patternLoop (SDK 1.44): loop(State&), when the player defines it.
+template<class S> auto pattern_loop(S& s, int) -> decltype(loop(s), void()) { loop(s); }
+template<class S> void pattern_loop(S&, long) {}
+#endif
 #if OPXY_PLAYER_TIMED_STEP
 template<class S> auto timed_step(S& s, int) -> decltype(step(s), void()) { step(s); }
 template<class S> void timed_step(S&, long) {}
@@ -111,7 +116,23 @@ struct Writing {
 #else
 #define OPXY_PLAYER_WRITING(object) (void)0
 #endif
+#if OPXY_PLAYER_GLOBAL
+// globalState (SDK 1.44): the stored device-wide bytes, when they changed since State took them.
+void take_global(void* object) {
+    volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
+    u32 count, generation;
+    const opxy::u8* bytes = opxy::platform::player_global_bytes(
+        static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_player_id)), count, generation);
+    if (!generation || life->global_seen == generation) return;
+    @NAMESPACE@::load_global(state(object), bytes, count);
+    life->global_seen = generation;
+}
+#define OPXY_PLAYER_TAKE_GLOBAL(object) take_global(object)
+#else
+#define OPXY_PLAYER_TAKE_GLOBAL(object) (void)0
+#endif
 void apply_updates(void* object) {
+    OPXY_PLAYER_TAKE_GLOBAL(object);
     const auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
     for (u32 i = 0; i < 8 && next_update(state(object), controls, change, 0); ++i)
@@ -135,6 +156,7 @@ static u32 routing_mode(void*) { return 0; }
 // or played back. Returning 1 takes the note; 0 lets the instrument play it.
 static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     OPXY_PLAYER_WRITING(object);
+    OPXY_PLAYER_TAKE_GLOBAL(object);
     opxy::player::Plan plan;
 #if OPXY_PLAYER_LIFECYCLE
     opxy::platform::player_life(object)->quiet = 0;
@@ -159,6 +181,14 @@ static void release(void* object, u32 note) {
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     apply_updates(object);
 }
+#if OPXY_PLAYER_LOOP
+// The player_loops service's call, on the sequencer, before the first sequenced note of a
+// new pass through the track's pattern or of a transport start (player_loops.cpp).
+static void loop_player(void* object) {
+    OPXY_PLAYER_WRITING(object);
+    pattern_loop(state(object), 0);
+}
+#endif
 static void reset_player(void* object) {
     OPXY_PLAYER_WRITING(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
@@ -250,6 +280,6 @@ const void* const @PREFIX@_player_vtable[16] = {
     reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
 };
 }
-@SHIFT_TABLE@@SAVED_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@};
+@SHIFT_TABLE@@SAVED_TABLE@@GLOBAL_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@@LOOP@@GLOBAL@};
 const opxy::platform::Player* @PREFIX@_player() { return &player; }
 @PAGE_UNIT@

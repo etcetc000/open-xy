@@ -189,7 +189,18 @@ PLAYER_PROJECT_STATE_SDK = (1, 41)
 # player_steps). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py)
 # and the "1.42" text in the docs, the headers and tests.
 PLAYER_TIMED_STEP_SDK = (1, 42)
-PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState')
+# SDK 1.44: patternLoop, 0 or 1, for a note player declaring lifecycle that defines
+# void loop(State&) in its State's namespace: run on the sequencer before the first sequenced
+# note of each new pass through its track's pattern, and of each transport start (the
+# player_loops service, docs/api.md#a-players-pattern-loop-sdk-144). A renumber changes this
+# line, SDK_VERSION and its history (tooling/machines.py) and the "1.44" text in the docs,
+# the headers and tests.
+PLAYER_LOOP_SDK = (1, 44)
+# SDK 1.44 too: globalState, 0 or 1, for a note player declaring projectState that keeps
+# device-wide bytes in user storage (its save_global and load_global, opxy/player.hpp; the
+# player_global service, docs/api.md#a-players-global-state-sdk-144).
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
+                  'globalState')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -302,6 +313,12 @@ def validate_definition(value, kind):
         require(resources.get('projectState', 0) in (0, 1), 'projectState must be 0 or 1')
         require(not resources.get('projectState') or resources.get('lifecycle') == 1,
                 'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
+        require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
+        require(resources.get('globalState', 0) in (0, 1), 'globalState must be 0 or 1')
+        require(not resources.get('globalState') or resources.get('projectState') == 1,
+                'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
+        require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,
+                'patternLoop needs lifecycle: loop() changes State as a press does')
         if resources.get('saveShift'):
             require(value.get('shift') and not paged(value),
                     'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')

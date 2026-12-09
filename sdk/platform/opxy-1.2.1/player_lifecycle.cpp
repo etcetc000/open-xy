@@ -199,6 +199,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
+    life->global_seen = 0;  // globalState: the stored bytes again (player_global.cpp)
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),
