@@ -501,9 +501,17 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 // 0x08040000-0x0807FFFF), data only in the data-only pages [kUpper, kTop) (0x08080000-0x080FFFFF). The ranges do
 // not meet, so data placement never reads the code's records and code placement never reads data's: neither waits
 // for the other, and no machine's size moves the boundary.
+//
+// One send, one object: stock keeps one effect object per send and builds a newly selected effect in that slot only
+// once the old one has faded out, so the new object's init (the only thing that takes the send's new region) runs after
+// the old object's last process call. A send's new region may therefore overlap its own leaving regions; it never
+// overlaps the other send's regions, offered, taken or leaving. So switching a send from one large buffer to another
+// gets L2 at once, the old region's fade notwithstanding.
+//
 // The highest place of `bytes` in [kUpper, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
-// every other data region; 0: none. Region `self` (kNone: none) is ignored.
+// every region of another track; 0: none. Region `self` is the one being placed (its track names its send).
 inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
+    const u32 mine = s.data.region[self].track;
     const u32 floor = data::kUpper;
     if (!bytes || bytes > data::kTop - floor) return 0;
     u32 end = data::kTop;
@@ -515,7 +523,7 @@ inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
         u32 low = kNone;                 // the lowest start of anything in the way
         for (u32 k = 0; k < data::kRegions; ++k) {
             const data::Region& r = s.data.region[k];
-            if (k == self || r.state == data::kFree) continue;
+            if (k == self || r.state == data::kFree || r.track == mine) continue;
             if (r.base < at + bytes && at < r.base + r.bytes && r.base < low) low = r.base;
         }
         if (low == kNone) return at;
@@ -523,19 +531,26 @@ inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
     }
 }
 
-// The line phase modulo kWay farthest (circularly) from every placed region's start but `self`'s; 0 with none.
+// The line phase modulo kWay farthest (circularly) from the start of every placed region of another track than
+// region `self`'s (its own send's do not run beside it); 0 with none. At most kRegions - 1 starts: sorted, then the
+// middle of the widest gap between neighbours, so a few dozen operations (the phases a line apart are not scanned).
 inline u32 data_phase(const State& s, u32 self) {
+    const u32 mine = s.data.region[self].track;
+    u32 phase[data::kRegions], n = 0;
+    for (u32 k = 0; k < data::kRegions; ++k) {
+        const data::Region& r = s.data.region[k];
+        if (k == self || r.state == data::kFree || r.track == mine) continue;
+        const u32 p = r.base & (data::kWay - 1) & ~(kLine - 1);
+        u32 j = n++;
+        while (j && phase[j - 1] > p) { phase[j] = phase[j - 1]; --j; }
+        phase[j] = p;
+    }
+    if (!n) return 0;
     u32 best = 0, distance = 0;
-    for (u32 phase = 0; phase < data::kWay; phase += kLine) {
-        u32 nearest = data::kWay;
-        for (u32 k = 0; k < data::kRegions; ++k) {
-            const data::Region& r = s.data.region[k];
-            if (k == self || r.state == data::kFree) continue;
-            u32 d = (phase - r.base) & (data::kWay - 1);
-            if (data::kWay - d < d) d = data::kWay - d;
-            if (d < nearest) nearest = d;
-        }
-        if (nearest > distance) { distance = nearest; best = phase; }
+    for (u32 i = 0; i < n; ++i) {
+        const u32 from = phase[i], gap = i + 1 < n ? phase[i + 1] - from : data::kWay - from + phase[0];
+        const u32 half = (gap / 2) & ~(kLine - 1);
+        if (half > distance || !i) { distance = half; best = (from + half) & (data::kWay - 1); }
     }
     return best;
 }
@@ -559,10 +574,13 @@ inline u32 data_bytes(const data::Effects& e, u32 number) {
     return 0;
 }
 
-// A send selects effect `number` (the hook, or the tick for a selection the hook did not see), interrupts masked:
-// what was offered to the send for another effect leaves; a leaving region for this one is taken back; else a region
-// is offered for its buffer. Offers no init has taken yet (the other send's) are placed again with it, largest first.
-inline void data_offer(State& s, const data::Effects& e, u32 track, u32 number) {
+// A send selects effect `number` (the hook, or the tick for a selection the hook did not see), interrupts masked;
+// `current` is stock's current effect on the send. What was offered to the send for another effect leaves; a leaving
+// region for this one is taken back; else, unless the effect is already the send's object (current: no init will come
+// to take a region, so none is offered), a region is offered for its buffer. Offers no init has taken yet (the other
+// send's) are placed again with it, largest first. Bounded: at most kRegions regions placed, each a fixed number of
+// passes over the kRegions records (data_place: at most kRegions tries, twice; data_phase: a sort of three).
+inline void data_offer(State& s, const data::Effects& e, u32 track, u32 number, u32 current) {
     data::Data& d = s.data;
     if (track != 14 && track != 15) return;
     d.asked[track - 14] = number;
@@ -585,6 +603,7 @@ inline void data_offer(State& s, const data::Effects& e, u32 track, u32 number) 
     const u32 bytes = data_bytes(e, number);
     if (!bytes) { if (number != kNone && number) ++d.count.no_buffer; return; }
     if (d.ready != 1) { ++d.count.refused; return; }
+    if (current == number) { ++d.count.built; return; }
     u32 slot = kNone;
     for (u32 k = 0; k < data::kRegions && slot == kNone; ++k) if (d.region[k].state == data::kFree) slot = k;
     if (slot == kNone) { ++d.count.full; return; }
@@ -626,17 +645,22 @@ inline u32 data_take(State& s, u32 track, u32 number) {
 // The tick (interrupts masked): each leaving region is freed once `alive` (stock's words: the effect requested or
 // current on its track) has been false on two calls with a block boundary between them (the audio task's block flag
 // changed, or `settle` cycles passed: a block takes far less), so no process call that read its address still runs.
-// Any sign of life starts the wait again. Returns how many it freed.
-inline u32 data_release(State& s, bool (*alive)(u32 track, u32 number), u32 flag, u32 now, u32 settle) {
+// Any sign of life starts the wait again. An offer no init took is freed the same way once `built` (stock's current
+// effect on its track is its effect) has held on two calls with a block boundary between: the object was built
+// without it (on scratch: an init that ran before the offer), so nothing will take it and it would only keep the
+// other send out. Returns how many it freed.
+inline u32 data_release(State& s, bool (*alive)(u32 track, u32 number), bool (*built)(u32 track, u32 number), u32 flag,
+                        u32 now, u32 settle) {
     u32 freed = 0;
     for (u32 k = 0; k < data::kRegions; ++k) {
         data::Region& r = s.data.region[k];
-        if (r.state != data::kLeaving) continue;
-        if (alive(r.track, r.number)) { r.seen = 0; continue; }
+        const bool orphan = r.state == data::kOffered && !r.taken;
+        if (r.state != data::kLeaving && !orphan) continue;
+        if (orphan ? !built(r.track, r.number) : alive(r.track, r.number)) { r.seen = 0; continue; }
         if (!r.seen) { r.seen = 1; r.flag = flag; r.since = now; continue; }
         if (r.flag == flag && now - r.since < settle) continue;
         r.state = data::kFree; r.base = 0; r.bytes = 0; r.taken = 0; r.seen = 0;
-        ++s.data.count.released;
+        ++(orphan ? s.data.count.orphaned : s.data.count.released);
         ++freed;
     }
     return freed;

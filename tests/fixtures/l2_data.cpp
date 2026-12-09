@@ -37,7 +37,8 @@ u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 const u32 kA0 = 0x08025000, kA0n = 0xfc00, kA1 = 0x08040000, kA1n = FIXTURE_WIDE_BYTES;
 // Effect numbers, named by buffer size (kNone: an effect without a buffer).
 const u32 kLarge = 0x8d100010, kPing = 0x8d100020, kHuge = 0x8d100030, kSquare = 0x8d100040, kMid = 0x8d100050,
-          kSmall = 0x8d100060, kTiny = 0x8d100070, kPlain = 0x8d100080, kMax = 0x8d100090;
+          kSmall = 0x8d100060, kTiny = 0x8d100070, kPlain = 0x8d100080, kMax = 0x8d100090,
+          kLarge2 = 0x8d1000a0;
 const dd::Effect kEffectList[] = {
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kLarge)), 270000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kPing)), 352800},
@@ -47,10 +48,16 @@ const dd::Effect kEffectList[] = {
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kSmall)), 80000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kTiny)), 60000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kMax)), 524288},   // the API's largest buffer
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kLarge2)), 270000}, // another effect as large as kLarge
     {nullptr, 4096},                                                    // an effect a link left out: never matched
 };
-const dd::Effects kEffects = {9, kEffectList};
-const u32 kAll[] = {kLarge, kPing, kHuge, kSquare, kMid, kSmall, kTiny, kPlain, kMax};
+const dd::Effects kEffects = {10, kEffectList};
+u32 data_bytes_of(u32 number) {
+    for (const dd::Effect& e : kEffectList)
+        if (e.id && static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(e.id)) == number) return e.bytes;
+    return 0;
+}
+const u32 kAll[] = {kLarge, kPing, kHuge, kSquare, kMid, kSmall, kTiny, kPlain, kMax, kLarge2};
 
 // Code blobs: machine numbers 1..n, class 0 (engines) and a few send effects (class 1, numbers of the effects above).
 std::vector<ll::Blob> blobs;
@@ -92,7 +99,13 @@ void make_table(u32 engines, u32 engine_bytes_max) {
     table->range[1] = ll::Range{kA1, kA1n};
     for (u32 i = 0; i < n; ++i) table->blob[i] = &blobs[i];
 }
+// Stock's words, simulated: each send's requested and current (the object in its slot, fading while not requested).
+u32 requested[16], current[16];
+bool alive(u32 track, u32 number) { return requested[track] == number || current[track] == number; }
+bool built(u32 track, u32 number) { return current[track] == number; }
+
 void reset_state(u32 ready) {
+    for (u32 t = 0; t < 16; ++t) requested[t] = current[t] = 0;
     s = ll::State();
     for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = ll::kNone;
     s.wide = 1;
@@ -144,8 +157,9 @@ void check_layout() {
         require(r.base % 32 == 0, "a data region not on a cache line");
         for (u32 j = k + 1; j < dd::kRegions; ++j) {
             const dd::Region& o = s.data.region[j];
-            if (o.state != dd::kFree)
-                require(r.base + r.bytes <= o.base || o.base + o.bytes <= r.base, "two data regions overlap");
+            // A send's regions may overlap each other (one object per send); never the other send's.
+            if (o.state != dd::kFree && o.track != r.track)
+                require(r.base + r.bytes <= o.base || o.base + o.bytes <= r.base, "two sends' data regions overlap");
         }
         for (u32 i = 0; i < n; ++i)
             if (s.at[i])
@@ -168,21 +182,18 @@ dd::Region& region_of(u32 track, u32 number) {
     return s.data.region[0];
 }
 
-// Stock's words, simulated: each send's requested and current (fading) effect.
-u32 requested[16], current[16];
-bool alive(u32 track, u32 number) { return requested[track] == number || current[track] == number; }
 
 void fixed_cases() {
     make_table(8, 6000);
     // A lone buffer: at the top, on a whole way (phase 0).
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kLarge);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
     dd::Region& m = region_of(14, kLarge);
     require(m.state == dd::kOffered && m.base % dd::kWay == 0 && m.base + m.bytes <= dd::kTop &&
             m.base + m.bytes + dd::kWay > dd::kTop, "a lone buffer is not at the top on phase 0");
     // The other send's (the first one's init has taken it): below it, 4 KB of cache phase away.
     require(ll::data_take(s, 14, kLarge) == m.base, "init did not take the offered region");
-    ll::data_offer(s, kEffects, 15, kMid);
+    ll::data_offer(s, kEffects, 15, kMid, current[15]);
     dd::Region& p = region_of(15, kMid);
     require(p.state == dd::kOffered && p.base % dd::kWay == dd::kWay / 2 && p.base + p.bytes <= m.base,
             "a second buffer is not below the first, half a way apart");
@@ -192,15 +203,15 @@ void fixed_cases() {
 
     // Offers no init has taken: placed again largest first (the larger above whichever came first).
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kMid);
-    ll::data_offer(s, kEffects, 15, kLarge);
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
+    ll::data_offer(s, kEffects, 15, kLarge, current[15]);
     require(region_of(15, kLarge).base > region_of(14, kMid).base, "not largest first");
     // A taken region never moves.
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kMid);
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
     const u32 taken = ll::data_take(s, 14, kMid);
     require(taken && taken == region_of(14, kMid).base && region_of(14, kMid).taken, "init did not take its region");
-    ll::data_offer(s, kEffects, 15, kLarge);              // larger, so it would go above the smaller if that could move
+    ll::data_offer(s, kEffects, 15, kLarge, current[15]);              // larger, so it would go above the smaller if that could move
     require(region_of(14, kMid).base == taken, "a taken region moved");
     require(ll::data_take(s, 15, kMid) == 0 && ll::data_take(s, 14, kLarge) == 0, "init took another send's region");
     check_layout();
@@ -209,9 +220,9 @@ void fixed_cases() {
     // The split: data only in the data pages, whatever code holds; code only in its ranges, whatever data holds.
     // Two 256 KiB buffers fill the data pages together (the second off the cache phase, counted).
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kSquare);
+    ll::data_offer(s, kEffects, 14, kSquare, current[14]);
     require(ll::data_take(s, 14, kSquare) == dd::kTop - 262144, "a 256 KiB buffer is not at the top");
-    ll::data_offer(s, kEffects, 15, kSquare);
+    ll::data_offer(s, kEffects, 15, kSquare, current[15]);
     require(region_of(15, kSquare).base == dd::kUpper && s.data.count.misses == 0 && s.data.count.fallbacks == 1,
             "two 256 KiB buffers do not fill the data pages");
     check_layout();
@@ -223,15 +234,15 @@ void fixed_cases() {
         require(at >= dd::kUpper && at + bytes <= dd::kTop && status == 1 && at % dd::kWay == 0, "a lone buffer did not fit");
     }
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kMax);
+    ll::data_offer(s, kEffects, 14, kMax, current[14]);
     require(ll::data_take(s, 14, kMax) == dd::kUpper && s.data.count.fallbacks == 0, "the largest buffer did not fit alone");
     // A pair over 512 KiB: the second (the smaller: placed again largest first) stays on scratch, with the wide range
     // empty: the boundary does not move.
     make_table(8, 4000);
     for (ll::Blob& b : blobs) if (b.number <= 8) b.bytes = 20000; else if (b.cls && b.number != kPlain) b.bytes = 12000;
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kHuge);
-    ll::data_offer(s, kEffects, 15, kMid);
+    ll::data_offer(s, kEffects, 14, kHuge, current[14]);
+    ll::data_offer(s, kEffects, 15, kMid, current[15]);
     require(s.data.count.misses == 1 && region_of(14, kHuge).base >= dd::kUpper && ll::data_take(s, 15, kMid) == 0,
             "a pair over 512 KiB did not leave the smaller on scratch");
     // The worst-case selection after the buffers: every machine loads into its ranges.
@@ -242,10 +253,10 @@ void fixed_cases() {
     make_table(24, 4000);
     for (ll::Blob& b : blobs) b.bytes = b.cls ? 4000 : 40000;
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kSquare);
+    ll::data_offer(s, kEffects, 14, kSquare, current[14]);
     for (u32 round = 0; round < 3; ++round)
         for (u32 k = 0; k < 8; ++k) { select_code(k, 1 + k + 8 * round); check_layout(); }
-    ll::data_offer(s, kEffects, 15, kSquare);
+    ll::data_offer(s, kEffects, 15, kSquare, current[15]);
     require(region_of(15, kSquare).state == dd::kOffered && s.data.count.misses == 0, "code kept data out of its pages");
     check_layout();
     std::printf("split ok\n");
@@ -253,128 +264,248 @@ void fixed_cases() {
     // Release: the send changes; the old region waits for stock's words and a block boundary; taken back first.
     make_table(4, 4000);
     reset_state(1);
-    requested[14] = kLarge; current[14] = kLarge;
-    ll::data_offer(s, kEffects, 14, kLarge);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
     const u32 large = ll::data_take(s, 14, kLarge);
-    ll::data_offer(s, kEffects, 14, kMid);       // the hook: before stock stores the number
+    requested[14] = kLarge; current[14] = kLarge;
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);       // the hook: before stock stores the number
     require(region_of(14, kLarge).state == dd::kLeaving, "the old region is not leaving");
-    ll::data_release(s, alive, flagv, 0, 1000);
-    ll::data_release(s, alive, flagv ^ 0x1000, 10, 1000);
+    ll::data_release(s, alive, built, flagv, 0, 1000);
+    ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000);
     require(region_of(14, kLarge).state == dd::kLeaving, "freed while its effect was requested");
     requested[14] = kMid;                                // stock stored it; the old one fades out (current)
-    ll::data_release(s, alive, flagv, 20, 1000);
-    ll::data_release(s, alive, flagv ^ 0x1000, 30, 1000);
+    ll::data_release(s, alive, built, flagv, 20, 1000);
+    ll::data_release(s, alive, built, flagv ^ 0x1000, 30, 1000);
     require(region_of(14, kLarge).state == dd::kLeaving, "freed while its effect was current");
     // Selected again before it is freed: taken back where it was.
-    ll::data_offer(s, kEffects, 14, kLarge);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
     require(region_of(14, kLarge).state == dd::kOffered && region_of(14, kLarge).base == large &&
             s.data.count.readopted == 1, "not taken back");
-    ll::data_offer(s, kEffects, 14, kMid);
-    current[14] = kMid;                                  // the fade is over
-    ll::data_release(s, alive, flagv, 40, 1000);           // first sight: not yet
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
+    ll::data_take(s, 14, kMid);                          // the fade is over: kMid built in the slot
+    current[14] = kMid;
+    ll::data_release(s, alive, built, flagv, 40, 1000);           // first sight: not yet
     require(region_of(14, kLarge).state == dd::kLeaving, "freed at first sight");
-    ll::data_release(s, alive, flagv, 50, 1000);           // no block boundary yet
+    ll::data_release(s, alive, built, flagv, 50, 1000);           // no block boundary yet
     require(region_of(14, kLarge).state == dd::kLeaving, "freed before a block boundary");
-    require(ll::data_release(s, alive, flagv ^ 0x1000, 60, 1000) == 1, "not freed after a block boundary");
+    require(ll::data_release(s, alive, built, flagv ^ 0x1000, 60, 1000) == 1, "not freed after a block boundary");
     // Or after `settle` cycles with the flag seen the same (two flips between ticks).
-    ll::data_offer(s, kEffects, 15, kSquare);
+    ll::data_offer(s, kEffects, 15, kSquare, current[15]);
+    ll::data_take(s, 15, kSquare);
     requested[15] = kSquare; current[15] = kSquare;
-    ll::data_offer(s, kEffects, 15, kSmall);
+    ll::data_offer(s, kEffects, 15, kSmall, current[15]);
+    ll::data_take(s, 15, kSmall);
     requested[15] = kSmall; current[15] = kSmall;
-    ll::data_release(s, alive, flagv, 100, 1000);
-    ll::data_release(s, alive, flagv, 600, 1000);
+    ll::data_release(s, alive, built, flagv, 100, 1000);
+    ll::data_release(s, alive, built, flagv, 600, 1000);
     require(region_of(15, kSquare).state == dd::kLeaving, "freed before settling");
-    require(ll::data_release(s, alive, flagv, 1200, 1000) == 1, "not freed after settling");
+    require(ll::data_release(s, alive, built, flagv, 1200, 1000) == 1, "not freed after settling");
     check_layout();
     std::printf("release ok\n");
 
     // A selection without a declared buffer; a refused board; the benchmark's borrow.
     reset_state(1);
-    ll::data_offer(s, kEffects, 14, kPlain);
+    ll::data_offer(s, kEffects, 14, kPlain, current[14]);
     require(s.data.count.no_buffer == 1 && ll::data_take(s, 14, kPlain) == 0, "an effect without a buffer got one");
     reset_state(2);
-    ll::data_offer(s, kEffects, 14, kLarge);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
     require(s.data.count.refused == 1 && ll::data_take(s, 14, kLarge) == 0, "a refused board placed data");
     u32 status = 0;
     require(ll::data_borrow(s, 270000, &status) == 0 && status == 6, "a refused board lent a region");
     reset_state(1);
     const u32 lent = ll::data_borrow(s, 270000, &status);
     require(lent && status == 1 && lent % dd::kWay == 0 && lent + 270000 <= dd::kTop, "the borrow is not a send's place");
-    ll::data_offer(s, kEffects, 14, kMid);
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
     require(region_of(14, kMid).base + 176000 <= lent, "borrow overlapped");
     ll::data_give_back(s, lent);
     require(ll::data_borrow(s, 900000, &status) == 0 && status == 3, "a borrow larger than the spare L2");
     // A refused board: code loads as without the capability.
     reset_state(2);
-    ll::data_offer(s, kEffects, 14, kLarge);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
     for (u32 k = 0; k < 4; ++k) select_code(k, 1 + k);
     require(s.count.misses == 0 && s.count.loads >= 4, "a refused board changed code placement");
     check_layout();
     std::printf("status ok\n");
+    // Switching one send between large buffers, the other send empty: the hook runs before stock stores the number, so
+    // the old region still leaves (its effect fades) when the new one is placed. The new one may overlap it (stock
+    // builds the new effect in the send's one slot after the old one's fade), so it is offered at once and its init
+    // takes L2. 271 KB -> 271 KB (another effect), and -> 353 KB.
+    const u32 to[2] = {kLarge2, kPing};
+    for (u32 c = 0; c < 2; ++c) {
+        make_table(4, 4000);
+        reset_state(1);
+        ll::data_offer(s, kEffects, 14, kLarge, current[14]);
+        require(ll::data_take(s, 14, kLarge) != 0, "the first buffer is not in L2");
+        requested[14] = current[14] = kLarge;
+        ll::data_offer(s, kEffects, 14, to[c], current[14]);          // the hook, old effect still current
+        require(s.data.count.misses == 0, "a switch between large buffers missed while the old one faded");
+        require(region_of(14, kLarge).state == dd::kLeaving && region_of(14, to[c]).state == dd::kOffered,
+                "a switch did not leave the old region and offer the new");
+        requested[14] = to[c];
+        ll::data_release(s, alive, built, flagv, 0, 1000);              // fading: nothing freed
+        ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000);
+        require(region_of(14, kLarge).state == dd::kLeaving, "the old region freed while its effect faded");
+        require(ll::data_take(s, 14, to[c]) == region_of(14, to[c]).base, "the new init did not take L2");
+        current[14] = to[c];                                           // built in the slot: the old object is gone
+        // The other send cannot use the old region until it is freed (the old object may still run until then).
+        ll::data_offer(s, kEffects, 15, kTiny, current[15]);
+        check_layout();
+        ll::data_release(s, alive, built, flagv, 20, 1000);
+        ll::data_release(s, alive, built, flagv ^ 0x1000, 30, 1000);
+        require(s.data.count.released == 1, "the old region was not freed after its fade");
+        check_layout();
+    }
+    std::printf("switch ok\n");
+
+    // The tick's late offer (a selection the hook did not see, e.g. a project load). Not yet built: offered, and the init
+    // takes it. Already built (stock's current word is the effect): no offer. Built on scratch between the offer and the
+    // init's lookup: the untaken offer is freed after a block boundary, and the other send can then use the room.
+    make_table(4, 4000);
+    reset_state(1);
+    requested[14] = kHuge;                                             // stored without the hook
+    ll::data_offer(s, kEffects, 14, kHuge, current[14]);
+    require(ll::data_take(s, 14, kHuge) == region_of(14, kHuge).base, "a late offer before the init was not taken");
+    current[14] = kHuge;
+    reset_state(1);
+    requested[14] = current[14] = kHuge;                               // built before the tick saw it
+    ll::data_offer(s, kEffects, 14, kHuge, current[14]);
+    require(s.data.count.built == 1 && s.data.count.placed == 0, "an offer for an effect already built");
+    reset_state(1);
+    requested[14] = kHuge;
+    ll::data_offer(s, kEffects, 14, kHuge, current[14]);               // the tick's offer...
+    current[14] = kHuge;                                               // ...but the init had already found none
+    ll::data_offer(s, kEffects, 15, kLarge, current[15]);
+    require(s.data.count.misses == 1, "the case did not starve the other send");
+    ll::data_release(s, alive, built, flagv, 0, 1000);
+    require(region_of(14, kHuge).state == dd::kOffered, "an untaken offer freed at first sight");
+    require(ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000) == 1 && s.data.count.orphaned == 1,
+            "an offer its effect's init never took was kept");
+    requested[15] = kLarge;
+    ll::data_offer(s, kEffects, 15, kMid, current[15]);
+    ll::data_offer(s, kEffects, 15, kLarge, current[15]);              // selected again: now it fits
+    require(region_of(15, kLarge).state == dd::kOffered, "the other send did not get the freed room");
+    check_layout();
+    // A region an init took is never an orphan.
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
+    ll::data_take(s, 14, kMid);
+    requested[14] = current[14] = kMid;
+    ll::data_release(s, alive, built, flagv, 0, 1000);
+    ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000);
+    require(region_of(14, kMid).state == dd::kOffered, "a taken region freed as an orphan");
+    std::printf("late offer ok\n");
+
+    // All four region records in use: both sends switch twice while their old effects fade. A fifth request is counted
+    // (full) and keeps stock's scratch; once the fades end the records come back.
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kTiny, current[14]);
+    ll::data_take(s, 14, kTiny);
+    requested[14] = current[14] = kTiny;
+    ll::data_offer(s, kEffects, 15, kSmall, current[15]);
+    ll::data_take(s, 15, kSmall);
+    requested[15] = current[15] = kSmall;
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
+    requested[14] = kMid;
+    ll::data_offer(s, kEffects, 15, kTiny, current[15]);
+    requested[15] = kTiny;
+    u32 used = 0;
+    for (u32 k = 0; k < dd::kRegions; ++k) used += s.data.region[k].state != dd::kFree;
+    require(used == dd::kRegions, "the case did not fill the records");
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);              // kMid (untaken) leaves; no record for kLarge
+    requested[14] = kLarge;
+    require(s.data.count.full == 1 && ll::data_take(s, 14, kLarge) == 0, "a fifth region without a record");
+    check_layout();
+    current[14] = kLarge; current[15] = kTiny;                         // built (kLarge on scratch, kTiny in L2)
+    ll::data_take(s, 15, kTiny);
+    ll::data_release(s, alive, built, flagv, 0, 1000);
+    ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000);
+    used = 0;
+    for (u32 k = 0; k < dd::kRegions; ++k) used += s.data.region[k].state != dd::kFree;
+    require(used == 1 && region_of(15, kTiny).state == dd::kOffered, "the records did not come back");
+    std::printf("records ok\n");
 }
 
-// Random selections, inits, ticks and flips.
-struct Object { bool live; u32 number, buffer; };
+// Random selections, fades, builds, engine resets, ticks with late offers, and flips. Stock as the planner sees it: each
+// send has one object, the effect in its slot (current). Selecting an effect stores it as requested (through the hook,
+// or now and then without it, as a project load does); the object fades for a few steps while requested is another
+// effect, then the requested effect is built in its slot (its init takes its region or scratch) and becomes current. A
+// reset re-inits the object in the slot. After every step: the layout invariants, every live object's buffer still its
+// region's (never freed or moved, whether the object is requested or fading out), and no other send's region over it.
+struct Object { u32 number, buffer, fade; };
 void random_cases() {
-    u32 placed = 0, misses = 0, released = 0, takes = 0, l2_takes = 0;
+    u32 placed = 0, misses = 0, released = 0, orphaned = 0, takes = 0, l2_takes = 0, fading = 0, full = 0, late = 0;
     for (u32 round = 0; round < 40; ++round) {
         make_table(10, round % 2 ? 40000 : 12000);
         reset_state(1);
-        for (u32 t = 0; t < 16; ++t) requested[t] = current[t] = 0;
         Object object[16] = {};
         u32 now = 0;
-        for (u32 n = 0; n < 3000; ++n) {
+        for (u32 n = 0; n < 4000; ++n) {
             now += 100 + next() % 3000;
-            const u32 what = next() % 10;
+            const u32 what = next() % 12;
+            const u32 track = 14 + next() % 2;
             if (what < 2) {
                 select_code(next() % 8, 1 + next() % 10);
             } else if (what < 4) {
-                // The user selects an effect on a send: the hook, then stock stores it; the old one fades out.
-                const u32 track = 14 + next() % 2, number = kAll[next() % 8];
-                const u32 slot = ll::slot_of(track);
+                // The user selects an effect on a send: the hook (before stock stores it), then stock stores it.
+                const u32 number = kAll[next() % 10];
                 ll::request(s, *table, track, number);
                 s.pending = 0;
-                ll::data_offer(s, kEffects, track, number);
+                if (next() % 4) ll::data_offer(s, kEffects, track, number, current[track]);
                 requested[track] = number;
-                (void)slot;
                 run_job();
-            } else if (what < 6) {
-                // The audio task builds the requested effect on a send (init): it takes its region or scratch.
-                const u32 track = 14 + next() % 2;
-                if (!requested[track]) continue;
+            } else if (what < 7) {
+                // The audio task's step on the send: the old object fades; once faded, the requested one is built.
+                if (!requested[track] || requested[track] == current[track]) continue;
+                if (object[track].fade < 2 + object[track].number % 3) { ++object[track].fade; ++fading; continue; }
                 const u32 got = ll::data_take(s, track, requested[track]);
                 ++takes;
                 if (got) ++l2_takes;
-                object[track] = Object{true, requested[track], got};
+                object[track] = Object{requested[track], got, 0};
                 current[track] = requested[track];
             } else if (what < 8) {
-                // A fade ends: the old object is gone.
-                const u32 track = 14 + next() % 2;
-                if (object[track].live && object[track].number != requested[track]) object[track].live = false;
-                current[track] = requested[track];
+                // Stock's engine reset: the object in the slot inits again.
+                if (!current[track]) continue;
+                object[track].buffer = ll::data_take(s, track, current[track]);
             } else {
+                // The tick: a selection the hook did not see, then the leaving regions and untaken offers.
+                for (u32 t = 14; t < 16; ++t)
+                    if (requested[t] && s.data.asked[t - 14] != requested[t]) {
+                        ll::data_offer(s, kEffects, t, requested[t], current[t]);
+                        ++late;
+                    }
                 if (next() % 2) flagv ^= 0x1000;
-                released += ll::data_release(s, alive, flagv, now, 20000);
+                released += ll::data_release(s, alive, built, flagv, now, 20000);
             }
             check_layout();
-            // An object that took L2 and may still run keeps its region where it was.
-            for (u32 track = 14; track < 16; ++track) {
-                const Object& o = object[track];
-                if (!o.live || !o.buffer || !alive(track, o.number)) continue;
+            for (u32 t = 14; t < 16; ++t) {
+                const Object& o = object[t];
+                if (!o.number || !o.buffer) continue;
                 bool kept = false;
                 for (u32 k = 0; k < dd::kRegions; ++k) {
                     const dd::Region& r = s.data.region[k];
-                    kept |= r.state != dd::kFree && r.track == track && r.number == o.number && r.base == o.buffer;
+                    if (r.state == dd::kFree) continue;
+                    if (r.track == t && r.number == o.number && r.base == o.buffer) kept = true;
+                    else if (r.track != t)
+                        require(o.buffer + data_bytes_of(o.number) <= r.base || r.base + r.bytes <= o.buffer,
+                                "another send's region over a live buffer");
                 }
                 require(kept, "a region freed or moved while its effect may run");
             }
+            const Object& a = object[14];
+            const Object& b = object[15];
+            if (a.buffer && b.buffer)
+                require(a.buffer + data_bytes_of(a.number) <= b.buffer || b.buffer + data_bytes_of(b.number) <= a.buffer,
+                        "the two sends' live buffers overlap");
         }
         placed += s.data.count.placed;
         misses += s.data.count.misses;
+        orphaned += s.data.count.orphaned;
+        full += s.data.count.full;
     }
-    require(l2_takes > 0 && released > 0 && placed > 0, "the random cases never exercised placement and release");
-    std::printf("random ok: placed %u, misses %u, released %u, inits %u (%u in L2), code writes %u\n", placed, misses,
-                released, takes, l2_takes, code_writes);
+    require(l2_takes > 0 && released > 0 && placed > 0 && fading > 0 && late > 0 && orphaned > 0,
+            "the random cases never exercised placement, fades, late offers and release");
+    std::printf("random ok: placed %u, misses %u, full %u, released %u, orphaned %u, late offers %u, inits %u (%u in L2), "
+                "fade steps %u, code writes %u\n", placed, misses, full, released, orphaned, late, takes, l2_takes, fading,
+                code_writes);
 }
 }
 

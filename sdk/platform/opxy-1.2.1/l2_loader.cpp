@@ -232,12 +232,14 @@ void data_check() {
 void data_select(u32 track, u32 number) {
     Masked m;
     data_check();
-    ll::data_offer(sdk_l2_state, sdk_l2_effects, track, number);
+    ll::data_offer(sdk_l2_state, sdk_l2_effects, track, number, word(kCurrent + 4 * track));
 }
 // Stock's words: the effect requested or current (still fading out) on the track.
 bool effect_alive(u32 track, u32 number) {
     return word(kRequested + 4 * track) == number || word(kCurrent + 4 * track) == number;
 }
+// Stock's words: the effect is the send's object (built).
+bool effect_built(u32 track, u32 number) { return word(kCurrent + 4 * track) == number; }
 // A leaving region is freed after a block flag change, or this many cycles (8 blocks), without its effect.
 const u32 kSettle = 8 * 580352;
 #endif
@@ -444,7 +446,7 @@ void sdk_l2_tick() {
     }
     {
         Masked m;
-        ll::data_release(sdk_l2_state, effect_alive, flag(), cycles(), kSettle);
+        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);
     }
 #endif
     if (post) post_job();

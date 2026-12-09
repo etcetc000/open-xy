@@ -17,11 +17,14 @@
 // the other send asks (largest first); a taken region never moves. When the send selects something else, the region
 // leaves: it is freed only once stock's words show the effect neither requested nor current on that track (its fade
 // is over) and a block boundary has passed since (no process call that read the old buffer is still running);
-// selected again before that, it is taken back. Every decision runs with interrupts masked, in the hook or the
-// background tick, never in the audio task.
+// selected again before that, it is taken back. The leaving region keeps only the other send out: stock builds the new
+// effect in the send's one slot after the old object's fade, so the send's new region may overlap its own leaving ones
+// (l2_loader.hpp data_place). An offer whose effect was built without it (stock's current word already its number,
+// so its init ran before the offer: the tick's late offers) is not made, or is freed after a block boundary.
+// Every decision runs with interrupts masked, in the hook or the background tick, never in the audio task.
 //
 // Cache. The data cache is 16 KB, 2-way, 32-byte lines: an address's set is its bits 5..12 (its place modulo
-// 8 KB). A new region's start goes at the line phase modulo 8 KB farthest from every placed region's start (two
+// 8 KB). A new region's start goes at the line phase modulo 8 KB farthest from the other send's regions' starts (two
 // buffers: 4 KB apart), so their heads do not share sets; a region that does not fit so is placed at the highest free
 // line instead (counted: fallbacks).
 #pragma once
@@ -51,9 +54,10 @@ struct Effects { u32 count; const Effect* effect; };
 // fit (it uses stock's scratch); full: no free region record; no_buffer: a selection without a declared buffer;
 // refused: requests while the spare L2 is refused on this board; taken: inits that took a region; scratch: send inits
 // that found none; released, readopted: leaving regions freed, taken back; fallbacks: placements that lost the cache
-// phase; lowest: the lowest address any region took (0: none yet).
+// phase; lowest: the lowest address any region took (0: none yet); built: selections already the send's object (no
+// offer); orphaned: offers freed untaken because their effect was built without them.
 struct Counters { u32 offers, placed, misses, full, no_buffer, refused, taken, scratch, released, readopted, fallbacks,
-                  lowest; };
+                  lowest, built, orphaned; };
 
 // ready: 0 not checked yet, 1 usable on this board, 2 refused (l2_loader.cpp data_check: banks 4-7 and the wide range).
 // asked[k]: the number last offered for send k (track 14 + k), so the tick offers a selection the hook missed once.

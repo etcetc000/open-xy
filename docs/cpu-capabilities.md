@@ -933,7 +933,7 @@ Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's eng
 offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
 effect), with interrupts masked: bookkeeping only. Offers no init has taken yet are placed again with a new one,
 largest first; a taken region never moves. Each region's start goes at the line phase modulo 8 KB (the data cache:
-16 KB, 2-way, 32-byte lines, set = address bits 5..12) farthest from every placed region's start (two buffers: 4 KB
+16 KB, 2-way, 32-byte lines, set = address bits 5..12) farthest from the other send's region starts (two buffers: 4 KB
 apart), else the highest free line (counted). The effect's `init` (audio task) takes the region offered to its send
 for its number, a lookup of four records, else stock's scratch (`sdk_l2_data_buffer`, one call in place of stock's
 scratch call). The background tick offers a selection the hook did not see and frees a region whose send selected
@@ -941,6 +941,25 @@ something else once stock's words show the effect neither requested nor current 
 two ticks with a block boundary between (`data_release`); selected again before that, it is taken back. Nothing is
 allocated, copied or zeroed on the audio task; a buffer's contents are whatever L2 held, as the API allows (an effect
 reads only what it has written).
+
+Switching a send: stock keeps one effect object per send and builds the newly selected effect in that slot only once
+the old one has faded out, so the new effect's `init` runs after the old object's last `process`. The new region may
+therefore overlap the send's own leaving region: switching a send from one large buffer to another (271 KB to 271 KB
+or to 353 KB, say) gets L2 at once, while the old effect still fades. The leaving region keeps only the other send out
+until it is freed. If the records are all in use (each send switched twice within a fade), the new effect keeps
+stock's scratch (counted: `full`).
+
+An offer nothing will take: a selection that is already the send's object (stock's current word is its number: no
+`init` follows) is not offered. An offer made after its effect was built (the tick's late offer, when the `init` ran
+before it and took scratch) is freed once stock's current word has shown that effect on two ticks with a block
+boundary between (counted: `orphaned`), so it does not keep the other send out.
+
+Time with interrupts masked, per selection (`data_offer`): at most two regions are placed (the new one and the other
+send's untaken offer). Each placement picks its cache phase from at most three other starts (sorted, the middle of the
+widest gap) and tries at most four places, twice, over the four records, so about 100 record checks plus one pass over
+the build's table of buffered effects: on the order of a thousand to two thousand cycles (a few microseconds at
+400 MHz), counted from the loops, not measured. The first version scanned 256 phases per placement (tens of thousands
+of cycles). The one-time board check (`data_check`) runs masked too.
 
 The chip check (`l2_loader.cpp` `data_check`, once per board, masked): the wide range checked usable (`wide_check`),
 both data pages present and cached, the L2 controller reporting banks 4-7 powered, writable and initialised, and a
@@ -953,7 +972,7 @@ refused on this board, 7 DDR no free region; 18 its KB above `08040000` + 1; 17 
 `tools/benchmark.py` prints under the table. The diagnostic runs on the GUI board, so it shows that board's check and
 placement; the sends' placement on the DSP board is not reported.
 
-Measured on an OP-XY (2026-12-09, a local build with the earlier planner described below, with every `cpu` capability
+Measured on an OP-XY (2026-12-08 local time, 2026-12-09 UTC; a local build with the earlier planner described below, with every `cpu` capability
 on as well, against the same build without `l2_data`; a 34-machine collection; every buffered effect's benchmark run
 had its buffer in L2). Worst block of each buffered send effect's callback, % of a block:
 
@@ -971,7 +990,8 @@ The image booted, and a project with two buffered effects on the sends played wi
 local images with the same page-table edits booted too. Those runs used an earlier planner that let data go below
 `08080000` when the data pages were full; the fixed split came after. It changes only where a second buffer may go
 (above), not the benchmark's single-effect placements: each buffer above is under 512 KiB, so it lands in the data
-pages alone, as it did then.
+pages alone, at the same address, as it did then. The switch and late-offer handling came later too; neither is in
+those figures or that listening test.
 
 What it risks: page-table entries stock never had (booted, not otherwise proven), and data in L2 on a board whose
 chip lacks it (refused by the check). An effect that kept a buffer pointer across another effect's `init` on its send

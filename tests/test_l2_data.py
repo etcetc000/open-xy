@@ -39,7 +39,8 @@ class Planner(unittest.TestCase):
                                   'cannot run, and must not be reported as passed)')
         result = run_fixture(PLATFORM)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'random ok:'):
+        for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'switch ok', 'late offer ok',
+                     'records ok', 'random ok:'):
             self.assertIn(line, result.stdout)
         self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
 
@@ -86,6 +87,23 @@ class Planner(unittest.TestCase):
         header = (PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8')
         self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
         self.assertIn(f'kTop = {l2_loader.DATA_END:#010x};', header)
+
+    def test_a_switch_that_waits_for_its_own_old_region_is_caught(self):
+        # Without the one-object-per-send rule, a send switching between large buffers misses while the old one fades.
+        self.mutant('|| r.track == mine) continue;\n            if (r.base < at + bytes',
+                    '|| (mine && false)) continue;\n            if (r.base < at + bytes', 'missed while the old one faded')
+
+    def test_placing_over_the_other_send_is_caught(self):
+        self.mutant('|| r.track == mine) continue;\n            if (r.base < at + bytes',
+                    '|| (mine || true)) continue;\n            if (r.base < at + bytes', "sends' data regions overlap|over a live buffer|not below the first")
+
+    def test_an_offer_for_a_built_effect_is_caught(self):
+        self.mutant('    if (current == number) { ++d.count.built; return; }\n', '',
+                    'an offer for an effect already built')
+
+    def test_an_untaken_offer_kept_forever_is_caught(self):
+        self.mutant('        const bool orphan = r.state == data::kOffered && !r.taken;\n',
+                    '        const bool orphan = false;\n', 'never took was kept|freed room')
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',
@@ -232,7 +250,7 @@ class Build(unittest.TestCase):
         self.assertIn('if (l2_armed && bytes == l2_armed) {', source)
         self.assertIn('l2_armed = sdk_l2_effects.effect[k].bytes;', source)
         loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('ll::data_release(sdk_l2_state, effect_alive, flag(), cycles(), kSettle);', loader)
+        self.assertIn('ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);', loader)
 
 
 if __name__ == '__main__':

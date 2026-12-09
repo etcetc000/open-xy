@@ -98,7 +98,7 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
 # entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
 # stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16
 # registers before it installs the table). The instruction table is untouched: no code runs there. Booted on an OP-XY
-# in six local test images on 2026-12-08.
+# in six local test images on 2026-12-08 (local time).
 DATA_SERVICE = 'l2_data'
 DATA_START, DATA_END = 0x08080000, 0x08100000
 DATA_EDITS = ((0x840af338, (0x80000000, 0x0008109d), (0x80000000, 0x0009109d)),
