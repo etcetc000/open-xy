@@ -1887,7 +1887,7 @@ A player declaring `"resources": {"lifecycle": 1, "patternLoop": 1}` (`"sdk":
 "1.44"` or later) may define
 
 ```cpp
-void loop(State& state);
+void loop(State& state, bool start);  // or void loop(State& state);
 ```
 
 The SDK calls it on the sequencer, as it calls `press`, right before the first
@@ -1897,7 +1897,7 @@ empty what earlier passes added) before that note arrives. A note begins a new
 pass when the track's previous sequenced note was at the same or a later step of
 the pattern and earlier in the song; the notes of one step (a chord) count once.
 It begins a transport start when the song position went back since that note,
-or it is the track's first sequenced note since boot. A pass or a start with no
+or it is the track's first sequenced note since boot; `start` tells the two apart. A pass or a start with no
 sequenced note on the track is not seen. Notes played by hand, from the keyboard
 or MIDI, never call it, and neither does recording them.
 

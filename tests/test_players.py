@@ -1267,8 +1267,8 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
 
 
 LOOP_PLAYER = LIFE_PLAYER.replace('bool running(const State& s) { return s.run != 0; }', r"""bool running(const State& s) { return s.run != 0; }
-// patternLoop: counts the passes it was told of.
-void loop(State& s) { ++s.updates; }""")
+// patternLoop: counts the passes it was told of, and the transport starts in run.
+void loop(State& s, bool start) { ++s.updates; s.run += start; }""")
 
 
 class PlayerLoopDeclaration(unittest.TestCase):
@@ -1333,12 +1333,12 @@ class PlayerLoopDeclaration(unittest.TestCase):
         out = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual(out.stdout.split(), [
-            '0:0:0', 'loop:0',            # the first note since boot: a start
+            '0:0:0', 'start:0',           # the first note since boot: a start
             '0:0:0', '0:960:48',          # the chord's second note and the next step: nothing
             '0:0:96', 'loop:0', '0:0:96', '0:960:144',
             '0:0:192', 'loop:0', '0:0:192', '0:960:240',
-            '0:960:48', 'loop:0',         # the song position went back: a transport start
-            '2:480:24', 'loop:2', '2:480:120', 'loop:2',  # one note a pass at the same place
+            '0:960:48', 'start:0',        # the song position went back: a transport start
+            '2:480:24', 'start:2', '2:480:120', 'loop:2',  # one note a pass at the same place
             '1:0:0', '1:0:96',            # a player without loop()
             '9:0:0',
             'passes:15'])

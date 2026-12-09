@@ -2827,7 +2827,7 @@ into the player as the key did. For each instrument track the service keeps the
 last such note's position and the song position (`86bd0080`); a note at the same
 or an earlier position at a later song position begins a new pass, and an earlier
 song position or the first note since boot a transport start. On either it calls
-the track's declaring player's `loop` (its `Player`'s last member but one).
+the track's declaring player's `loop` (its `Player`'s last member but one), with 1 for a transport start.
 
 ### Players: global state
 

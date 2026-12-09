@@ -99,11 +99,12 @@ const unsigned project_state_bytes = 1024;
 
 // SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):
 // the player defines
-//   void loop(State&);
+//   void loop(State&, bool start);   or   void loop(State&);
 // which the SDK calls on the sequencer before the first sequenced note of each new pass
 // through the track's pattern and of each transport start (the first sequenced note since
 // the song position went back), as it calls press: a pass or start without notes on the
-// track is not seen. Notes played by hand never call it.
+// track is not seen. start is true for a transport start, false for a new pass. Notes played
+// by hand never call it.
 //
 // SDK 1.44, globalState: 1 in resources, with projectState (docs/api.md#a-players-global-state-sdk-144):
 // the player keeps device-wide bytes, one set for every track and project, in user storage.

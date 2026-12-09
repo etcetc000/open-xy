@@ -2,7 +2,8 @@
 // (player_loops.cpp), the song position on a host word, stock's lock pass as a recorder, and
 // two players: alpha tells loops, beta does not. Prints, for each sequenced note it plays
 // through the service's hook entry, "<track>:<position>:<ticks>" and then "loop:<track>"
-// whenever the service called alpha's loop on that track.
+// whenever the service called alpha's loop on that track for a new pass, "start:<track>" for
+// a transport start.
 #include <cstdio>
 #include <cstdlib>
 #include <player_loops.cpp>
@@ -16,9 +17,9 @@ u32 lock_pass(u32, u32, u32) { ++passes; return 7; }
 const void* tables[2][16];
 const void* const* live[opxy::platform::kTracks];
 alignas(16) unsigned char slots[opxy::platform::kTracks][64];
-void loop_alpha(void* object) {
+void loop_alpha(void* object, u32 start) {
     for (u32 t = 0; t < opxy::platform::kTracks; ++t)
-        if (object == slots[t]) std::printf("loop:%u\n", t);
+        if (object == slots[t]) std::printf("%s:%u\n", start ? "start" : "loop", t);
 }
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
 const opxy::platform::Player alpha = {type_id(6), "Alpha", tables[0], nullptr, nullptr, {}, false, false, 0, nullptr, nullptr, &loop_alpha};

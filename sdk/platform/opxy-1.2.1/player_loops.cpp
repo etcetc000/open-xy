@@ -33,14 +33,15 @@ u32 last_position[kTracks], last_ticks[kTracks];
 bool seen[kTracks];
 }
 
-// Whether the note at `position` begins a new pass or a transport start on `track`, noting it.
-bool begins(u32 track, u32 position, u32 ticks) {
+// What the note at `position` begins on `track`, noting it: 0 nothing, 1 a new pass, 2 a
+// transport start.
+u32 begins(u32 track, u32 position, u32 ticks) {
     const bool start = !seen[track] || ticks < last_ticks[track];
     const bool wrap = ticks != last_ticks[track] && position <= last_position[track];
     seen[track] = true;
     last_position[track] = position;
     last_ticks[track] = ticks;
-    return start || wrap;
+    return start ? 2 : wrap ? 1 : 0;
 }
 }}}
 
@@ -48,12 +49,14 @@ using opxy::u32;
 using namespace opxy::platform;
 
 void sdk_player_loop_note(u32 track, u32 position) {
-    if (track >= kTracks || !player_loops::begins(track, position, word(kTicks96))) return;
+    if (track >= kTracks) return;
+    const u32 begun = player_loops::begins(track, position, word(kTicks96));
+    if (!begun) return;
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
         if (!p || !p->loop) continue;
         if (void* object = player_object(track, p->vtable)) {
-            p->loop(object);
+            p->loop(object, begun == 2);
             return;
         }
     }

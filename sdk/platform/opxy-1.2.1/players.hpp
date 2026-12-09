@@ -50,7 +50,7 @@ struct Player {
     u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
     const PlayerShift* shift;  // its shift row, or null
     const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
-    void (*loop)(void* object);  // SDK 1.44: its loop() on the object, or null
+    void (*loop)(void* object, u32 start);  // SDK 1.44: its loop() on the object (start: a transport start), or null
     const PlayerGlobal* global;  // SDK 1.44: its device-wide state's calls, or null
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };

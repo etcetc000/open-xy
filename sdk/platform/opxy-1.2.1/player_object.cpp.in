@@ -89,9 +89,10 @@ void note_read(void* object, const opxy::player::Controls& c) {
 }
 #endif
 #if OPXY_PLAYER_LOOP
-// patternLoop (SDK 1.44): loop(State&), when the player defines it.
-template<class S> auto pattern_loop(S& s, int) -> decltype(loop(s), void()) { loop(s); }
-template<class S> void pattern_loop(S&, long) {}
+// patternLoop (SDK 1.44): loop(State&, bool start) or loop(State&), whichever the player defines.
+template<class S> auto pattern_loop(S& s, bool start, int) -> decltype(loop(s, start), void()) { loop(s, start); }
+template<class S> auto pattern_loop(S& s, bool, long) -> decltype(loop(s), void()) { loop(s); }
+template<class S> void pattern_loop(S&, bool, ...) {}
 #endif
 #if OPXY_PLAYER_TIMED_STEP
 template<class S> auto timed_step(S& s, int) -> decltype(step(s), void()) { step(s); }
@@ -184,9 +185,9 @@ static void release(void* object, u32 note) {
 #if OPXY_PLAYER_LOOP
 // The player_loops service's call, on the sequencer, before the first sequenced note of a
 // new pass through the track's pattern or of a transport start (player_loops.cpp).
-static void loop_player(void* object) {
+static void loop_player(void* object, u32 start) {
     OPXY_PLAYER_WRITING(object);
-    pattern_loop(state(object), 0);
+    pattern_loop(state(object), start != 0, 0);
 }
 #endif
 static void reset_player(void* object) {
