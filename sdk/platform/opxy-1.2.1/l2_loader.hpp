@@ -535,21 +535,35 @@ namespace data {
 inline u32 round_line(u32 n) { return (n + kLine - 1) & ~(kLine - 1); }
 }
 
-// Code first: the lowest address a data region may take. The selected machines' blobs (each once, as the job serves
-// them) are what code needs now; what the first range (the moved log ring's arena) cannot hold comes from the bottom of
-// the wide range, so data starts above it. With the wide range unusable on this board, data keeps to the data-only
-// pages.
+// Code first: the bytes the loader may need for code at once, whatever the tracks and sends select. It serves at most
+// kSlots machines together, each once: an engine per track (slots 0-7, class 0) and an effect per send (slots 8-9,
+// class 1). So the worst case is the build's 8 largest engine blobs plus its 2 largest effect blobs (each rounded to a
+// line), from the generated blob records alone (no machine names). All of it is reserved in the wide range: the first
+// range (the moved log ring's arena) is not counted against it and stays slack for fragmentation.
+inline u32 code_reserve(const Table& t) {
+    const u32 kEngines = 8, kEffects = 2;
+    u32 top[kEngines + kEffects] = {};   // per class, largest first: engines [0, 8), effects [8, 10)
+    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
+    for (u32 i = 0; i < n; ++i) {
+        const u32 first = t.blob[i]->cls ? kEngines : 0, end = t.blob[i]->cls ? kEngines + kEffects : kEngines;
+        u32 v = data::round_line(t.blob[i]->bytes);
+        for (u32 j = first; j < end; ++j)
+            if (v > top[j]) { const u32 kept = top[j]; top[j] = v; v = kept; }
+    }
+    u32 sum = 0;
+    for (u32 j = 0; j < kEngines + kEffects; ++j) sum += top[j];
+    return sum;
+}
+
+// The lowest address a data region may take: the wide range's bottom plus the code reserve, the same for every
+// selection, so a machine selected after a buffer took its region still finds room for its code. A reserve as large as
+// the wide range leaves data the data-only pages; so does a wide range this board refused. A buffer that does not fit
+// above the floor keeps stock's scratch (a miss), as without the capability.
 inline u32 data_floor(const State& s, const Table& t) {
     if (s.wide != 1) return data::kUpper;
-    u32 want[kSlots], list[kSlots];
-    for (u32 k = 0; k < kSlots; ++k) want[k] = find(t, s.wanted[k], class_of(k));
-    const u32 n = order_of(want, list);
-    u32 claim = 0;
-    for (u32 k = 0; k < n; ++k) claim += data::round_line(t.blob[list[k]]->bytes);
-    const u32 low = t.range[0].bytes;
-    claim = claim > low ? claim - low : 0;
-    const u32 floor = data::round_line(t.range[1].start + claim);
-    return floor < t.range[1].start ? data::kTop : floor;   // a claim past the address space: no room
+    const u32 reserve = code_reserve(t);
+    if (reserve >= data::kUpper - t.range[1].start) return data::kUpper;
+    return data::round_line(t.range[1].start + reserve);
 }
 
 // The highest place of `bytes` in [floor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of

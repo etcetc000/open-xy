@@ -1935,6 +1935,10 @@ stock delay and reverb use the same memory. Its `State` is at most
 - **Is empty outside a send:** `buffer.words` is null and `buffer.count` 0;
   write silence then.
 - **Is per send:** an effect on both sends gets two buffers.
+- **May live in on-chip L2:** with the [`l2_data`](cpu-capabilities.md#l2_data)
+  capability a send's buffer may be placed in spare on-chip L2 instead of the
+  scratch memory. Nothing changes in the API and an effect declares nothing
+  new: assume neither its address nor the kind of memory behind it.
 
 ### Tempo
 

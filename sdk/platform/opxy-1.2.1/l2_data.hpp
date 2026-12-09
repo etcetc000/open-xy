@@ -7,9 +7,10 @@
 // table maps L2: the loader's wide range 0x08040000-0x0807FFFF (l2_wide). Data may use all of it: the l2_data page
 // edits map 0x08080000-0x080FFFFF as two cached 256 KB data pages (DDR's four 64 MB data pages merged into one 256 MB
 // page free the entries). Code is placed from the bottom (the loader's first fit), data from the top. Code has the
-// first claim: a data region never starts below the floor, the wide range's bottom plus what the selected machines'
-// code needs beyond the loader's first range (data_floor), so data dips into the code range only when the
-// data-only pages are full and the selection's code leaves room. Code placement treats data regions as taken.
+// first claim: a data region never starts below the floor, the wide range's bottom plus the code reserve, the most code
+// any selection can need at once (the build's 8 largest engine blobs and 2 largest effect blobs: code_reserve,
+// data_floor). So data dips into the code range only when the data-only pages are full and the reserve leaves room,
+// and no later selection's code is kept out by data. Code placement still treats data regions as taken.
 //
 // A send's buffer. The hook on stock's engine-change function (message thread, before stock stores the number, so
 // before the audio task builds the effect) offers the send a region for the selected effect's declared bufferBytes:

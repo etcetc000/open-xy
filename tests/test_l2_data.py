@@ -62,7 +62,13 @@ class Planner(unittest.TestCase):
 
     def test_data_that_ignores_the_codes_claim_is_caught(self):
         self.mutant('    if (s.wide != 1) return data::kUpper;\n', '    if (s.wide != 1) return data::kUpper;\n'
-                    '    if (s.wide == 1) return data::kBottom;\n', 'floor')
+                    '    if (s.wide == 1) return data::kBottom;\n', 'floor|kept a selected machine')
+
+    def test_a_floor_of_only_the_selected_code_is_caught(self):
+        # The floor of the tested images: only what the machines selected now need, so a machine selected after a
+        # buffer took the wide range ran from DDR.
+        self.mutant('    const u32 reserve = code_reserve(t);\n', '    const u32 reserve = 0;\n',
+                    'kept a selected machine|missed after data')
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',

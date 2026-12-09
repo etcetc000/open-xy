@@ -2,14 +2,17 @@
 // -DOPXY_L2_DATA=1): send effects' buffers placed in the spare L2 beside the on-chip loader's code.
 // Fixed cases: a lone buffer at the top on a whole 8 KB way; a second one 4 KB of cache phase away; offers no init
 // has taken placed again largest first; a taken region never moves; code keeps its claim (data never below the
-// floor, code placement steps over data); a leaving region freed only once its effect is gone and a block boundary
+// floor, the most code any selection can need, so a worst-case selection made after the buffers still loads whole;
+// code placement steps over data); a leaving region freed only once its effect is gone and a block boundary
 // has passed, taken back when selected again first; the benchmark's borrow; a board that refused the spare L2.
 // Then random selections of code and effects with inits, ticks and block flips, checking after every step: data
 // regions inside the spare L2, line-aligned, apart from each other and from every code blob in the arena, never below
 // the floor they were placed against, never moved or freed while an effect that took one may run, and no code byte
 // ever written into a data region.
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 #include "l2_loader.hpp"
 
@@ -26,20 +29,21 @@ u32 rng = 4242;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 const u32 kA0 = 0x08025000, kA0n = 0xfc00, kA1 = 0x08040000, kA1n = 0x40000;
-const u32 kMother = 0x8d100010, kPing = 0x8d100020, kGrid = 0x8d100030, kCwo = 0x8d100040, kDelay = 0x8d100050,
-          kPhone = 0x8d100060, kSpring = 0x8d100070, kPunch = 0x8d100080;   // effect numbers (Punch: no buffer)
+// Effect numbers, named by buffer size (kNone: an effect without a buffer).
+const u32 kLarge = 0x8d100010, kPing = 0x8d100020, kHuge = 0x8d100030, kSquare = 0x8d100040, kMid = 0x8d100050,
+          kSmall = 0x8d100060, kTiny = 0x8d100070, kPlain = 0x8d100080;
 const dd::Effect kEffectList[] = {
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kMother)), 271128},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kLarge)), 270000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kPing)), 352800},
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kGrid)), 405600},
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kCwo)), 262144},
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kDelay)), 176720},
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kPhone)), 80852},
-    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kSpring)), 60192},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kHuge)), 400000},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kSquare)), 262144},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kMid)), 176000},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kSmall)), 80000},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kTiny)), 60000},
     {nullptr, 4096},                                                    // an effect a link left out: never matched
 };
 const dd::Effects kEffects = {8, kEffectList};
-const u32 kAll[] = {kMother, kPing, kGrid, kCwo, kDelay, kPhone, kSpring, kPunch};
+const u32 kAll[] = {kLarge, kPing, kHuge, kSquare, kMid, kSmall, kTiny, kPlain};
 
 // Code blobs: machine numbers 1..n, class 0 (engines) and a few send effects (class 1, numbers of the effects above).
 std::vector<ll::Blob> blobs;
@@ -73,7 +77,7 @@ void make_table(u32 engines, u32 engine_bytes_max) {
     segs.resize(n); ents.resize(n);
     for (u32 i = 0; i < n; ++i) {
         ll::Blob b{};
-        b.number = i < engines ? i + 1 : (i == engines ? kMother : i == engines + 1 ? kPing : kPunch);
+        b.number = i < engines ? i + 1 : (i == engines ? kLarge : i == engines + 1 ? kPing : kPlain);
         b.cls = i < engines ? 0 : 1;
         b.bytes = (2048 + next() % engine_bytes_max) & ~31u;
         segs[i] = ll::Segment{0x8d200000u + i * 0x20000u, b.bytes, 0};
@@ -89,6 +93,24 @@ void make_table(u32 engines, u32 engine_bytes_max) {
     table->range[0] = ll::Range{kA0, kA0n};
     table->range[1] = ll::Range{kA1, kA1n};
     for (u32 i = 0; i < n; ++i) table->blob[i] = &blobs[i];
+}
+// More engines (numbers 100..): `count` of `bytes` each, the table rebuilt around them.
+void grow_table(u32 count, u32 bytes) {
+    for (u32 i = 0; i < count; ++i) {
+        ll::Blob b = blobs[i];
+        b.number = 100 + i;
+        b.bytes = bytes + 32 * i;
+        blobs.push_back(b);
+    }
+    static std::vector<unsigned char> storage;
+    const u32 n = blobs.size();
+    storage.assign(sizeof(ll::Table) + sizeof(const ll::Blob*) * n, 0);
+    ll::Table* grown = reinterpret_cast<ll::Table*>(storage.data());
+    grown->count = n;
+    grown->range[0] = table->range[0];
+    grown->range[1] = table->range[1];
+    for (u32 i = 0; i < n; ++i) grown->blob[i] = &blobs[i];
+    table = grown;
 }
 void reset_state(u32 ready) {
     s = ll::State();
@@ -109,6 +131,28 @@ void select_code(u32 slot, u32 number) {
     ll::request(s, *table, slot < 8 ? slot : slot + 6, number);
     s.pending = 0;
     run_job();
+}
+
+// The worst case: the 8 largest engines on the tracks and the 2 largest effects on the sends, largest first. Every one
+// loads (data never holds bytes the code reserve keeps).
+void select_worst() {
+    std::vector<std::pair<u32, u32>> order;
+    for (u32 i = 0; i < blobs.size(); ++i) order.push_back({blobs[i].bytes, i});
+    std::sort(order.rbegin(), order.rend());
+    u32 slot = 0, send = 8;
+    for (const auto& o : order) {
+        const ll::Blob& b = blobs[o.second];
+        if (!b.cls && slot < 8) select_code(slot++, b.number);
+        else if (b.cls && send < 10) select_code(send++, b.number);
+    }
+    require(slot == 8 && send == 10, "the case did not select a full worst case");
+    for (const auto& o : order) {
+        bool wanted = false;
+        for (u32 k = 0; k < ll::kSlots; ++k)
+            wanted |= s.wanted[k] == blobs[o.second].number && ll::class_of(k) == blobs[o.second].cls;
+        if (wanted) require(s.at[o.second] != 0, "data kept a selected machine's code out of L2");
+    }
+    require(s.count.misses == 0, "a selected machine missed after data took its room");
 }
 
 // The invariants every step keeps.
@@ -147,12 +191,12 @@ void fixed_cases() {
     make_table(8, 6000);
     // A lone buffer: at the top, on a whole way (phase 0).
     reset_state(1);
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    dd::Region& m = region_of(14, kMother);
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    dd::Region& m = region_of(14, kLarge);
     require(m.state == dd::kOffered && m.base % dd::kWay == 0 && m.base + m.bytes <= dd::kTop &&
             m.base + m.bytes + dd::kWay > dd::kTop, "a lone buffer is not at the top on phase 0");
     // The other send's (the first one's init has taken it): below it, 4 KB of cache phase away.
-    require(ll::data_take(s, 14, kMother) == m.base, "init did not take the offered region");
+    require(ll::data_take(s, 14, kLarge) == m.base, "init did not take the offered region");
     ll::data_offer(s, *table, kEffects, 15, kPing);
     dd::Region& p = region_of(15, kPing);
     require(p.state == dd::kOffered && p.base % dd::kWay == dd::kWay / 2 && p.base + p.bytes <= m.base,
@@ -161,92 +205,125 @@ void fixed_cases() {
     check_layout();
     std::printf("spread ok: %#x %#x\n", m.base, p.base);
 
-    // Offers no init has taken: placed again largest first (Grid above Mother whichever came first).
+    // Offers no init has taken: placed again largest first (the larger above whichever came first).
     reset_state(1);
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    ll::data_offer(s, *table, kEffects, 15, kGrid);
-    require(region_of(15, kGrid).base > region_of(14, kMother).base, "not largest first");
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    ll::data_offer(s, *table, kEffects, 15, kHuge);
+    require(region_of(15, kHuge).base > region_of(14, kLarge).base, "not largest first");
     // A taken region never moves.
     reset_state(1);
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    const u32 taken = ll::data_take(s, 14, kMother);
-    require(taken && taken == region_of(14, kMother).base && region_of(14, kMother).taken, "init did not take its region");
-    ll::data_offer(s, *table, kEffects, 15, kGrid);
-    require(region_of(14, kMother).base == taken, "a taken region moved");
-    require(ll::data_take(s, 15, kMother) == 0 && ll::data_take(s, 14, kPing) == 0, "init took another send's region");
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    const u32 taken = ll::data_take(s, 14, kLarge);
+    require(taken && taken == region_of(14, kLarge).base && region_of(14, kLarge).taken, "init did not take its region");
+    ll::data_offer(s, *table, kEffects, 15, kHuge);
+    require(region_of(14, kLarge).base == taken, "a taken region moved");
+    require(ll::data_take(s, 15, kLarge) == 0 && ll::data_take(s, 14, kPing) == 0, "init took another send's region");
     check_layout();
     std::printf("largest first ok\n");
 
-    // Code first: with the selected code beyond the first range, data stays above the floor; code loaded later steps
-    // over data.
-    make_table(8, 30000);
+    // Code first: the floor is the wide range's bottom plus the most code any selection can need at once (the 8
+    // largest engine blobs and the 2 largest effect blobs), whatever is selected now; data never goes below it.
+    // Engines of 20 KB (8 of them: 160 KB) and 4 smaller ones that do not count, effects of 12 KB (2 count).
+    make_table(8, 4000);
+    grow_table(4, 2048);
+    for (ll::Blob& b : blobs) if (b.number <= 8) b.bytes = 20000; else if (b.cls && b.number != kPlain) b.bytes = 12000;
     reset_state(1);
-    for (u32 k = 0; k < 8; ++k) select_code(k, k + 1);
+    std::vector<u32> engines, effects;
+    for (const ll::Blob& b : blobs) (b.cls ? effects : engines).push_back((b.bytes + 31) & ~31u);
+    std::sort(engines.rbegin(), engines.rend());
+    std::sort(effects.rbegin(), effects.rend());
+    u32 reserve = 0;
+    for (u32 i = 0; i < 8 && i < engines.size(); ++i) reserve += engines[i];
+    for (u32 i = 0; i < 2 && i < effects.size(); ++i) reserve += effects[i];
+    require(ll::code_reserve(*table) == reserve, "the code reserve is not the 8 largest engines and 2 largest effects");
     const u32 floor = ll::data_floor(s, *table);
-    u32 claim = 0;
-    for (u32 i = 0; i < 8; ++i) claim += (blobs[i].bytes + 31) & ~31u;
-    require(floor == ((kA1 + (claim > kA0n ? claim - kA0n : 0) + 31) & ~31u), "the floor is not the selection's claim");
-    ll::data_offer(s, *table, kEffects, 14, kGrid);
-    ll::data_offer(s, *table, kEffects, 15, kPing);
+    // Data first, on an empty arena: two buffers that would reach into the reserve, then the worst-case selection.
+    // Every selected machine finds room for its code; the buffer that does not fit above the floor keeps scratch.
+    ll::data_offer(s, *table, kEffects, 14, kHuge);
+    ll::data_offer(s, *table, kEffects, 15, kLarge);
     for (u32 k = 0; k < dd::kRegions; ++k)
         if (s.data.region[k].state != dd::kFree) require(s.data.region[k].base >= floor, "data below the code's floor");
+    select_worst();
     check_layout();
-    // Another engine selected after data took the wide range: placed clear of data, or a miss; never over it.
-    select_code(8, kMother);
-    select_code(9, kPing);
+    require(floor == ((kA1 + reserve + 31) & ~31u), "the floor is not the code reserve");
+    require(s.data.count.misses == 1, "the buffers did not leave the reserve to code");
+    // Where the reserve leaves room, data does use the wide range.
+    reset_state(1);
+    ll::data_offer(s, *table, kEffects, 14, kHuge);
+    ll::data_offer(s, *table, kEffects, 15, kMid);
+    const u32 lowest = s.data.count.lowest;
+    require(s.data.count.misses == 0 && lowest < dd::kUpper && lowest >= floor, "data did not use the wide range above the floor");
+    select_worst();
     check_layout();
-    std::printf("code first ok: floor %#x, lowest data %#x\n", floor, s.data.count.lowest);
+    // Machines selected one after another (the earlier ones linger in the arena until evicted): code that would land on
+    // data steps over it or evicts what lingers, never takes its bytes.
+    make_table(16, 4000);
+    for (ll::Blob& b : blobs) b.bytes = b.cls ? 4000 : 20000;
+    reset_state(1);
+    ll::data_offer(s, *table, kEffects, 14, kHuge);
+    ll::data_offer(s, *table, kEffects, 15, kMid);
+    require(s.data.count.lowest < dd::kUpper, "the case never put data in the wide range");
+    for (u32 round = 0; round < 2; ++round)
+        for (u32 k = 0; k < 8; ++k) { select_code(k, 1 + k + 8 * round); check_layout(); }
+    // A reserve as large as the wide range leaves data the data-only pages.
+    make_table(10, 4000);
+    for (ll::Blob& b : blobs) b.bytes = 40000;
+    reset_state(1);
+    require(ll::code_reserve(*table) >= kA1n && ll::data_floor(s, *table) == dd::kUpper, "a full reserve let data in");
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    require(region_of(14, kLarge).base >= dd::kUpper, "data under a full reserve");
+    std::printf("code first ok: floor %#x, lowest data %#x\n", floor, lowest);
 
     // Release: the send changes; the old region waits for stock's words and a block boundary; taken back first.
     make_table(4, 4000);
     reset_state(1);
-    requested[14] = kMother; current[14] = kMother;
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    const u32 mother = ll::data_take(s, 14, kMother);
-    ll::data_offer(s, *table, kEffects, 14, kDelay);       // the hook: before stock stores the number
-    require(region_of(14, kMother).state == dd::kLeaving, "the old region is not leaving");
+    requested[14] = kLarge; current[14] = kLarge;
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    const u32 large = ll::data_take(s, 14, kLarge);
+    ll::data_offer(s, *table, kEffects, 14, kMid);       // the hook: before stock stores the number
+    require(region_of(14, kLarge).state == dd::kLeaving, "the old region is not leaving");
     ll::data_release(s, alive, flagv, 0, 1000);
     ll::data_release(s, alive, flagv ^ 0x1000, 10, 1000);
-    require(region_of(14, kMother).state == dd::kLeaving, "freed while its effect was requested");
-    requested[14] = kDelay;                                // stock stored it; Mother fades out (current)
+    require(region_of(14, kLarge).state == dd::kLeaving, "freed while its effect was requested");
+    requested[14] = kMid;                                // stock stored it; the old one fades out (current)
     ll::data_release(s, alive, flagv, 20, 1000);
     ll::data_release(s, alive, flagv ^ 0x1000, 30, 1000);
-    require(region_of(14, kMother).state == dd::kLeaving, "freed while its effect was current");
+    require(region_of(14, kLarge).state == dd::kLeaving, "freed while its effect was current");
     // Selected again before it is freed: taken back where it was.
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    require(region_of(14, kMother).state == dd::kOffered && region_of(14, kMother).base == mother &&
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    require(region_of(14, kLarge).state == dd::kOffered && region_of(14, kLarge).base == large &&
             s.data.count.readopted == 1, "not taken back");
-    ll::data_offer(s, *table, kEffects, 14, kDelay);
-    current[14] = kDelay;                                  // the fade is over
+    ll::data_offer(s, *table, kEffects, 14, kMid);
+    current[14] = kMid;                                  // the fade is over
     ll::data_release(s, alive, flagv, 40, 1000);           // first sight: not yet
-    require(region_of(14, kMother).state == dd::kLeaving, "freed at first sight");
+    require(region_of(14, kLarge).state == dd::kLeaving, "freed at first sight");
     ll::data_release(s, alive, flagv, 50, 1000);           // no block boundary yet
-    require(region_of(14, kMother).state == dd::kLeaving, "freed before a block boundary");
+    require(region_of(14, kLarge).state == dd::kLeaving, "freed before a block boundary");
     require(ll::data_release(s, alive, flagv ^ 0x1000, 60, 1000) == 1, "not freed after a block boundary");
     // Or after `settle` cycles with the flag seen the same (two flips between ticks).
-    ll::data_offer(s, *table, kEffects, 15, kCwo);
-    requested[15] = kCwo; current[15] = kCwo;
-    ll::data_offer(s, *table, kEffects, 15, kPhone);
-    requested[15] = kPhone; current[15] = kPhone;
+    ll::data_offer(s, *table, kEffects, 15, kSquare);
+    requested[15] = kSquare; current[15] = kSquare;
+    ll::data_offer(s, *table, kEffects, 15, kSmall);
+    requested[15] = kSmall; current[15] = kSmall;
     ll::data_release(s, alive, flagv, 100, 1000);
     ll::data_release(s, alive, flagv, 600, 1000);
-    require(region_of(15, kCwo).state == dd::kLeaving, "freed before settling");
+    require(region_of(15, kSquare).state == dd::kLeaving, "freed before settling");
     require(ll::data_release(s, alive, flagv, 1200, 1000) == 1, "not freed after settling");
     check_layout();
     std::printf("release ok\n");
 
     // A selection without a declared buffer; a refused board; the benchmark's borrow.
     reset_state(1);
-    ll::data_offer(s, *table, kEffects, 14, kPunch);
-    require(s.data.count.no_buffer == 1 && ll::data_take(s, 14, kPunch) == 0, "an effect without a buffer got one");
+    ll::data_offer(s, *table, kEffects, 14, kPlain);
+    require(s.data.count.no_buffer == 1 && ll::data_take(s, 14, kPlain) == 0, "an effect without a buffer got one");
     reset_state(2);
-    ll::data_offer(s, *table, kEffects, 14, kMother);
-    require(s.data.count.refused == 1 && ll::data_take(s, 14, kMother) == 0, "a refused board placed data");
+    ll::data_offer(s, *table, kEffects, 14, kLarge);
+    require(s.data.count.refused == 1 && ll::data_take(s, 14, kLarge) == 0, "a refused board placed data");
     u32 status = 0;
-    require(ll::data_borrow(s, *table, 271128, &status) == 0 && status == 6, "a refused board lent a region");
+    require(ll::data_borrow(s, *table, 270000, &status) == 0 && status == 6, "a refused board lent a region");
     reset_state(1);
-    const u32 lent = ll::data_borrow(s, *table, 271128, &status);
-    require(lent && status == 1 && lent % dd::kWay == 0 && lent + 271128 <= dd::kTop, "the borrow is not a send's place");
+    const u32 lent = ll::data_borrow(s, *table, 270000, &status);
+    require(lent && status == 1 && lent % dd::kWay == 0 && lent + 270000 <= dd::kTop, "the borrow is not a send's place");
     ll::data_offer(s, *table, kEffects, 14, kPing);
     require(region_of(14, kPing).base + 352800 <= lent || region_of(14, kPing).state == dd::kFree, "borrow overlapped");
     ll::data_give_back(s, lent);
@@ -254,9 +331,9 @@ void fixed_cases() {
     // Without the wide range checked usable, data keeps to the data-only pages.
     reset_state(1);
     s.wide = 2;
-    ll::data_offer(s, *table, kEffects, 14, kGrid);
+    ll::data_offer(s, *table, kEffects, 14, kHuge);
     ll::data_offer(s, *table, kEffects, 15, kPing);
-    require(region_of(14, kGrid).base >= dd::kUpper && s.data.count.misses == 1, "data used a refused wide range");
+    require(region_of(14, kHuge).base >= dd::kUpper && s.data.count.misses == 1, "data used a refused wide range");
     check_layout();
     std::printf("status ok\n");
 }
