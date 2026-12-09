@@ -137,7 +137,8 @@ def assembly(machines):
     """machine_records.s: the selected machines' records in record order, their count and the
     space the shared tables take. builder/core.mjs recordsObject writes the same object."""
     ordered = record_order(machines)
-    require(ordered and len({m.prefix for m in ordered}) == len(ordered), 'Duplicate machine prefix or no machines')
+    require(ordered or getattr(machines, 'extensions', ()), 'No machines or extensions selected')
+    require(len({m.prefix for m in ordered}) == len(ordered), 'Duplicate machine prefix')
     # Startup registers them into the engine and effect records the firmware relocates.
     require(sum(m.kind in ('synth', 'drum', 'sample') for m in ordered) <= ENGINE_COUNT and
             sum(m.kind == 'effect' for m in ordered) <= EFFECT_COUNT, 'More machines than the firmware registers')
