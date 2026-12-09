@@ -75,6 +75,13 @@ u32 checksum(const u8* data, u32 count) {
     return sum;
 }
 
+// Whether two byte runs match (no memcmp in the module's runtime).
+bool same(const u8* a, const u8* b, u32 count) {
+    for (u32 i = 0; i < count; ++i)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+
 // user/<id>.g<n>; false for an ID too long.
 bool path_of(const Player* p, u32 n, char (&path)[5 + kIdBytes + 4]) {
     const char* id = p->global->id;
@@ -161,7 +168,7 @@ void notice(Stored& s) {
         const u32 n = s.player->global->save(snapshot, out, kBytes);
         if (n > kBytes) continue;  // does not fit: nothing kept
         const u32 now = s.count[s.current];
-        if (n == now && !__builtin_memcmp(out, s.bytes[s.current], n)) continue;
+        if (n == now && same(out, s.bytes[s.current], n)) continue;
         const u32 next = 1 - s.current;
         __builtin_memcpy(s.bytes[next], out, n);
         s.count[next] = n;
