@@ -11,7 +11,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <iterator>
 #include <map>
 #include <vector>
 #include "l2_loader.hpp"
@@ -29,15 +28,33 @@ u32 rng = 12345;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 const u32 kA0 = 0x08025000, kA0n = 0xfc00;   // tooling/l2_loader.py ARENA: one range
-#ifdef OPXY_L2_WIDE
 // With l2_wide (compiled a second time, -DOPXY_L2_WIDE): the second range, checked usable (State::wide 1).
 const u32 kA1 = 0x08040000, kA1n = 0x40000;
+#ifdef OPXY_L2_WIDE
 #define WIDE_ON() (s.wide = 1)
 #else
 #define WIDE_ON() ((void)0)
 #endif
-const u32 kDdr = 0x8d100000, kVt = 0x8d300000;
-std::map<u32, u16> mem;                // halfwords by address (DDR and arena)
+const u32 kDdr = 0x8d100000, kDdrn = 0x200000, kVt = 0x8d300000, kVtn = 0x1000;
+// Halfwords by address: flat arrays for the scenario's regions (the arenas, the blobs' DDR sources, the vtable
+// words), a map for anything else (a stray write lands there and is counted by check_write).
+struct Memory {
+    struct Region { u32 start; std::vector<u16> half; };
+    std::vector<Region> regions;
+    std::map<u32, u16> other;
+    // The arena ranges first (Dirty uses only those).
+    explicit Memory(u32 count = 4) {
+        const u32 spans[][2] = {{kA0, kA0n}, {kA1, kA1n}, {kDdr, kDdrn}, {kVt, kVtn}};
+        for (u32 r = 0; r < count; ++r) regions.push_back({spans[r][0], std::vector<u16>(spans[r][1] / 2, 0)});
+    }
+    u16& operator[](u32 a) {
+        require(!(a & 1), "an odd halfword address");   // the loader moves whole halfwords: every address is even
+        for (auto& r : regions)
+            if (a - r.start < 2 * r.half.size()) return r.half[(a - r.start) / 2];
+        return other[a];
+    }
+};
+Memory mem;
 u32 flagv = 0;
 u32 since[ll::kMaxBlobs];              // flips since the blob was re-pointed (while leaving)
 std::vector<ll::Blob> blobs;
@@ -57,14 +74,29 @@ bool in_range(u32 a, u32 bytes) {
     return a >= kA0 && a + bytes <= kA0 + kA0n;
 }
 bool in_arena(u32 a) { return in_range(a, 1); }
-std::map<u32, bool> dirty;            // arena halfwords written and not yet flushed
+// Arena halfwords written and not yet flushed: a flag per halfword of the arena ranges, and how many are set.
+struct Dirty {
+    Memory flags{2};   // the two arena ranges' layout: nonzero = dirty
+    u32 count = 0;
+    bool empty() const { return count == 0; }
+    void mark(u32 a) { u16& f = flags[a]; if (!f) { f = 1; ++count; } }
+    void clear(u32 first, u32 end) {
+        for (u32 r = 0; r < 2; ++r) {
+            auto& g = flags.regions[r];
+            const u32 lo = first > g.start ? first : g.start, top = g.start + 2 * static_cast<u32>(g.half.size());
+            const u32 hi = end < top ? end : top;
+            for (u32 a = lo & ~1u; a < hi; a += 2) { u16& f = g.half[(a - g.start) / 2]; if (f) { f = 0; --count; } }
+        }
+    }
+};
+Dirty dirty;
 u32 unflushed_stores = 0, flush_misaligned = 0;
 void check_write(u32 a) {
 #ifdef OPXY_L2_WIDE
     if (s.wide != 1 && a >= kA1 && a < kA1 + kA1n) ++refused_writes;
 #endif
     if (!in_arena(a)) { ++writes_outside; return; }
-    dirty[a] = true;
+    dirty.mark(a);
     for (u32 i = 0; i < blobs.size(); ++i)
         if (s.leaving[i] && a >= s.at[i] && a < s.at[i] + blobs[i].bytes) ++early_writes;
 }
@@ -78,8 +110,7 @@ void f_half(u32 at, u16 v) { check_write(at); mem[at] = v; }
 void f_flush(u32 first, u32 end) {
     // The platform flushes whole 32-byte lines from first's line up to end (l2_loader.cpp flush).
     if (first % 32 || end % 32) ++flush_misaligned;
-    for (auto it = dirty.begin(); it != dirty.end();)
-        it = it->first >= (first & ~31u) && it->first < end ? dirty.erase(it) : std::next(it);
+    dirty.clear(first & ~31u, end);
 }
 bool alive[256];                       // machine numbers with a voice or effect alive (stock's state, simulated)
 bool f_in_use(const ll::Blob& b) { return alive[b.number & 255]; }
@@ -92,6 +123,22 @@ u32 round_robin() { return rr++; }
 void flip() {
     flagv ^= 0x1000;
     for (u32 i = 0; i < blobs.size(); ++i) if (s.leaving[i]) ++since[i];
+}
+
+// Per blob and halfword of its copy: the DDR address it copies from, kPatch | value for a patched one, or kUnknown
+// (gaps between segments). Built once per blob: its segments and patches never change.
+const u32 kUnknown = 0xffffffffu, kPatch = 0x00010000u;   // below every address the scenario uses
+std::vector<std::vector<u32>> expected;
+std::vector<u32>& expected_from(u32 i) {
+    if (expected.size() != blobs.size()) expected.assign(blobs.size(), {});
+    std::vector<u32>& from = expected[i];
+    if (!from.empty()) return from;
+    const ll::Blob& b = blobs[i];
+    from.assign(b.bytes / 2, kUnknown);
+    for (u32 k = 0; k < b.segments; ++k)
+        for (u32 h = 0; h < b.segment[k].bytes; h += 2) from[(b.segment[k].offset + h) / 2] = b.segment[k].source + h;
+    for (u32 k = 0; k < b.patches; ++k) from[b.patch[k].offset / 2] = kPatch | b.patch[k].value;
+    return from;
 }
 
 void invariants() {
@@ -108,16 +155,14 @@ void invariants() {
         for (u32 j = i + 1; j < blobs.size(); ++j)
             if (s.at[j]) require(s.at[j] + blobs[j].bytes <= a || a + b.bytes <= s.at[j], "two blobs overlap");
         if (s.leaving[i]) continue;
-        std::vector<u16> expect(b.bytes / 2, 0xdead);
-        bool known[1 << 15] = {};
-        for (u32 k = 0; k < b.segments; ++k)
-            for (u32 h = 0; h < b.segment[k].bytes; h += 2) {
-                expect[(b.segment[k].offset + h) / 2] = mem[b.segment[k].source + h];
-                known[(b.segment[k].offset + h) / 2] = true;
-            }
-        for (u32 k = 0; k < b.patches; ++k) { expect[b.patch[k].offset / 2] = b.patch[k].value; known[b.patch[k].offset / 2] = true; }
-        for (u32 h = 0; h < b.bytes / 2; ++h)
-            if (known[h]) require(mem[a + 2 * h] == expect[h], "a loaded blob's bytes differ");
+        // Each known halfword: the segment's DDR source, or a patch (patches applied last, as the loader does).
+        std::vector<u32>& from = expected_from(i);
+        for (u32 h = 0; h < b.bytes / 2; ++h) {
+            const u32 f = from[h];
+            if (f == kUnknown) continue;
+            const u16 want = f < 0x00020000u ? static_cast<u16>(f) : mem[f];
+            require(mem[a + 2 * h] == want, "a loaded blob's bytes differ");
+        }
     }
     require(refused_writes == 0, "a write into the second range while it is refused");
     require(writes_outside == 0, "a write outside the arena");
@@ -127,6 +172,7 @@ void invariants() {
 }
 
 void build(u32 count) {
+    expected.clear();   // expected_from builds each blob's table again from the new blobs
     blobs.assign(count, ll::Blob());
     segs.assign(count, {}); ents.assign(count, {}); pats.assign(count, {});
     u32 ddr = kDdr;
@@ -195,6 +241,91 @@ void job() {
     }
     require(false, "the job did not finish");
 }
+
+#ifdef OPXY_L2_PLACEMENT
+// Cache-aware placement (OPXY_L2_PLACEMENT, a profiling build's mixed workload): with it on, the k-th of n selected
+// blobs has its entry's line at k * 4096 / n modulo 4 KiB, with less than 4 KiB left free before it; when the padded
+// layout does not fit it falls back to first fit (counted); every invariant above holds under random pressure with it
+// on; and release_all frees every loaded blob, so a fresh selection is placed together.
+void placement(const u32* tracks) {
+    // 1. The phases, for one to five small instrument blobs on slots 0.., each set alone.
+    u32 checked = 0;
+    for (u32 round = 0; round < 400; ++round) {
+        reset();
+        s.spread = 1;
+        const u32 n = 1 + next() % 5;
+        u32 chosen[5], m = 0;
+        while (m < n) {
+            const u32 i = next() % 12;
+            bool dup = blobs[i].bytes > 0x2800;
+            for (u32 j = 0; j < m; ++j) dup |= chosen[j] == i;
+            if (!dup) chosen[m++] = i;
+        }
+        for (u32 k = 0; k < n; ++k) ll::request(s, *table, tracks[k], blobs[chosen[k]].number);
+        s.pending = 0;
+        const u32 padded = s.padded, fallbacks = s.fallbacks;
+        job();
+        require(s.padded - padded < 4096 * n, "a placement left 4 KiB or more free before a blob");
+        if (s.fallbacks != fallbacks) continue;
+        for (u32 k = 0; k < n; ++k) {
+            const u32 i = chosen[k];
+            require(s.at[i] != 0, "a spread blob was not loaded");
+            require(((s.at[i] + (ents[i][0].offset & ~31u)) & 4095) == ll::phase_of(k, n), "an entry off its phase");
+        }
+        ++checked;
+    }
+    require(checked > 300, "the phases were seldom checked");
+    // 2. Fail-soft: a range just large enough for a blob at its start, its phase elsewhere: first fit, counted.
+    reset();
+    const u32 i = 0, bytes = (blobs[i].bytes + 31) & ~31u;
+    ll::Table* small = static_cast<ll::Table*>(std::malloc(sizeof(ll::Table) + 2 * sizeof(void*)));
+    small->count = 1;
+    small->range[0] = {kA0, bytes};
+#ifdef OPXY_L2_WIDE
+    small->range[1] = {kA1, 0};
+#endif
+    small->blob[0] = &blobs[i];
+    s.spread = 1;
+    require(ll::residue_of(blobs[i], ll::phase_of(1, 2)) != 0, "the fallback case needs a phase off the range's start");
+    require(ll::spread_place(s, *small, 0, 1, 2) == kA0 && s.fallbacks == 1, "a padded layout that does not fit did not fall back");
+    std::free(small);
+    // 3. Random pressure with it on: every invariant after every step, every selection loaded or missed.
+    reset();
+    s.spread = 1;
+    u32 changes = 0;
+    for (u32 round = 0; round < 1500; ++round) {
+        const u32 burst = 1 + next() % 6;
+        for (u32 b = 0; b < burst; ++b) {
+            const u32 slot = next() % ll::kSlots;
+            ll::request(s, *table, tracks[slot], slot < 8 ? 40 + next() % 13 : 72 + next() % 8);
+            ++changes;
+        }
+        s.pending = 0;
+        job();
+        for (u32 k = 0; k < ll::kSlots; ++k) {
+            const u32 j = ll::find(*table, s.wanted[k], ll::class_of(k));
+            if (j != ll::kNone) require(s.at[j] != 0 || s.missed[j] == s.generation + 1, "a spread selection neither loaded nor missed");
+        }
+    }
+    // 4. release_all: a fresh selection after it holds only its own blobs.
+    for (u32 round = 0; round < 200; ++round) {
+        for (u32 k = 0; k < 8; ++k) ll::request(s, *table, tracks[k], 40 + next() % 12);
+        s.pending = 0;
+        job();
+        const u32 a = next() % 12, b = (a + 1 + next() % 11) % 12;
+        for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = k == 0 ? blobs[a].number : k == 1 ? blobs[b].number : ll::kNone;
+        s.generation = s.generation + 1;
+        ll::release_all(s, *table, plat);
+        invariants();
+        job();
+        for (u32 j = 0; j < blobs.size(); ++j)
+            require(!s.at[j] || j == a || j == b, "a blob outside the fresh selection stayed loaded");
+    }
+    s.spread = 0;
+    std::printf("placement ok: %u phase cases, fallback, %u changes under pressure, release_all; %u bytes padded, "
+                "%u fallbacks\n", checked, changes, s.padded, s.fallbacks);
+}
+#endif
 }
 
 int main() {
@@ -255,6 +386,10 @@ int main() {
     for (u32 i = 0; i < blobs.size(); ++i) require(!s.at[i] || s.at[i] < kA1, "a blob in the refused second range");
     std::printf("wide refused ok: %u loads, %u evictions, %u misses, none in the second range\n", s.count.loads,
                 s.count.evictions, s.count.misses);
+#ifdef OPXY_L2_PLACEMENT
+    reset();
+    placement(tracks);
+#endif
     return 0;
 #endif
     require(s.count.evictions > 0 && s.count.misses > 0 && s.count.too_big > 0, "the scenario did not overflow");
@@ -687,5 +822,9 @@ int main() {
         std::printf("re-adoption ok: in use forever, selected again while lingering and after freeing, two copies, "
                     "reconcile; drain race %u in use (re-adopted), %u idle (freed)\n", race_live, race_idle);
     }
+#ifdef OPXY_L2_PLACEMENT
+    reset();
+    placement(tracks);
+#endif
     return 0;
 }

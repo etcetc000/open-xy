@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '5d05919e5c1e278876a594d7ad20200ee1d863f55461c2a337e0d026cd4d836d';
+export const PROFILE_SHA256 = '046ad5e7f644bc33b3da09976e38a337f17cf485dba3eca97d619c358497d56d';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -105,16 +105,19 @@ export function readObject(bytes) {
   return {sections, symbols, relocations};
 }
 
-// The selections the release checks link, as BigInt bit masks over kit.machines (a
-// kit holds more machines than a 32-bit mask): every combination of Open-XY's own
-// machines, each other machine with all of those, and the machines the native package
-// links (kit.linked; all of them when they fit).
+// The selections the release checks link, as BigInt bit masks over kit.machines (a kit holds more machines than a
+// 32-bit mask): the machines the native package links (kit.linked; all of them when they fit) and each machine
+// alone. With `every` (OPXY_ALL_SELECTIONS=1, for builder and linker changes), also every combination of Open-XY's
+// own machines and each other machine with all of those: that sweep doubles with each official machine.
 export const selectionBit = i => 1n << BigInt(i);
-export function checkedSelections(machines, linked = machines.map(m => m.id)) {
-  const core = machines.reduce((mask, m, i) => m.origin === 'official' ? mask | selectionBit(i) : mask, 0n);
+export function checkedSelections(machines, linked = machines.map(m => m.id), every = false) {
   const masks = new Set([machines.reduce((mask, m, i) => linked.includes(m.id) ? mask | selectionBit(i) : mask, 0n)]);
-  for (let mask = core; mask; mask = (mask - 1n) & core) masks.add(mask);
-  machines.forEach((m, i) => { if (!(core & selectionBit(i))) masks.add(core | selectionBit(i)); });
+  machines.forEach((_m, i) => masks.add(selectionBit(i)));
+  if (every) {
+    const core = machines.reduce((mask, m, i) => m.origin === 'official' ? mask | selectionBit(i) : mask, 0n);
+    for (let mask = core; mask; mask = (mask - 1n) & core) masks.add(mask);
+    machines.forEach((m, i) => { if (!(core & selectionBit(i))) masks.add(core | selectionBit(i)); });
+  }
   return [...masks].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
@@ -524,7 +527,40 @@ const SORTS = {
   author: (a, b) => machineAuthor(a.m).localeCompare(machineAuthor(b.m), undefined, {sensitivity: 'base'}) ||
     byName(a.m, b.m) || a.index - b.index,
   kind: (a, b) => KIND_ORDER.indexOf(a.m.kind) - KIND_ORDER.indexOf(b.m.kind) || byName(a.m, b.m) || a.index - b.index,
+  // The latest release first (machineUpdated); machines without a date after, each group by name.
+  updated: (a, b) => machineUpdated(b.m).localeCompare(machineUpdated(a.m)) || byName(a.m, b.m) || a.index - b.index,
 };
+// The day a catalog machine's pinned release was committed (kit `updated`, tooling.catalog.commit_date), or ''.
+export const machineUpdated = m => typeof m.updated === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.updated) ? m.updated : '';
+
+// What changed since this browser last opened the site's machines: each machine 'new' (its ID unseen) or 'updated'
+// (seen at another release), for NEWS_DAYS from when this browser first saw it so; the first visit marks nothing.
+// `seen` is what news() stored last (or anything else, read as nothing); returns {news: Map id -> status, seen} with
+// `seen` to store. A machine's release is its pinned commit; one without (a bundle's) is new once, never updated.
+// Machines no longer listed are remembered too (a bundle may be locked on a visit), the oldest dropped past NEWS_LIMIT.
+export const NEWS_DAYS = 14;
+export const NEWS_LIMIT = 1000;
+const DAY = 24 * 60 * 60 * 1000;
+export function machineNews(machines, seen, now) {
+  const before = seen?.format === 'opxy-seen/1' && seen.machines && typeof seen.machines === 'object' ? seen.machines : null;
+  const records = {};
+  for (const [id, r] of Object.entries(before ?? {})) {
+    if (MACHINE_ID.test(id) && r && typeof r === 'object' && (r.release === null || typeof r.release === 'string') &&
+        Number.isFinite(r.at) && ['base', 'new', 'updated'].includes(r.status)) records[id] = r;
+  }
+  const news = new Map();
+  for (const m of machines) {
+    const release = m.source?.commit ?? null, previous = records[m.id];
+    const r = !previous ? {release, at: now, status: before ? 'new' : 'base'}
+      : previous.release !== release && release !== null ? {release, at: now, status: previous.status === 'new' &&
+          now - previous.at < NEWS_DAYS * DAY ? 'new' : 'updated'}
+      : previous;
+    records[m.id] = r;
+    if (r.status !== 'base' && now - r.at < NEWS_DAYS * DAY) news.set(m.id, r.status);
+  }
+  const kept = Object.entries(records).sort(([, a], [, b]) => b.at - a.at).slice(0, NEWS_LIMIT);
+  return {news, seen: {format: 'opxy-seen/1', machines: Object.fromEntries(kept)}};
+}
 export const MACHINE_SORTS = Object.keys(SORTS);
 // The words people use for each kind, as the builder's filters and details name them.
 const KIND_WORDS = {synth: 'synth synths synthesizer', drum: 'drum drums drum kit', sample: 'sample sampler samplers sample engine',
@@ -827,7 +863,7 @@ export async function openKit(kit) {
     check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
     objects.push({...o, ...readObject(bytes)});
   }
-  // Each unit capability's objects for every value of its setting (tooling.browser_kit.unit_sources):
+  // Each unit capability's objects off (0) and on (1) (tooling.browser_kit.unit_sources):
   // SDK objects of the kit, by name, each value naming the same ones.
   const unitSources = {};
   check(kit.unitSources === undefined || typeof kit.unitSources === 'object' && kit.unitSources !== null &&
@@ -847,7 +883,8 @@ export async function openKit(kit) {
       for (const o of entries) {
         const bytes = decode64(o.bytes);
         check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
-        unitSources[c][value].push({name: o.name, owner: null, path: `unit-sources/${c}/${value}/${o.name}`, ...readObject(bytes)});
+        unitSources[c][value].push({name: o.name, owner: null, sha256: o.sha256, path: `unit-sources/${c}/${value}/${o.name}`,
+          ...readObject(bytes)});
       }
     }
   }
@@ -868,7 +905,7 @@ export async function openKit(kit) {
       const bytes = decode64(o.bytes);
       check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
       const base = objects.find(x => x.name === o.name);
-      switchUnits[c].push({name: o.name, owner: null, service: base.service, path: `switch-units/${c}/${o.name}`,
+      switchUnits[c].push({name: o.name, owner: null, sha256: o.sha256, service: base.service, path: `switch-units/${c}/${o.name}`,
         ...readObject(bytes)});
     }
   }
@@ -889,7 +926,8 @@ export async function openKit(kit) {
     for (const o of entries) {
       const bytes = decode64(o.bytes);
       check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
-      layoutObjects.expanded.push({name: o.name, owner: o.owner, path: `layouts/expanded/${o.name}`, ...readObject(bytes)});
+      layoutObjects.expanded.push({name: o.name, owner: o.owner, sha256: o.sha256, path: `layouts/expanded/${o.name}`,
+        ...readObject(bytes)});
     }
   }
   for (const id of extensionIds) {
@@ -941,9 +979,9 @@ function carriedCapability(kit, c) {
     : edits.some(edit => !edit.choices && edit.before !== edit.after);
 }
 
-// The value of each unit capability (fast_helpers) a build links (linkKit): the chosen one, else
-// the selected extension's own, when a selected extension carries it; 0 (off, the plain sources
-// every build without it links) otherwise.
+// The value of each unit capability (fast_helpers) a build links (linkKit): 1 when a selected extension
+// carries it (chosenSettings), 0 (off, the plain sources every build without it links) otherwise.
+
 export function unitSettings(kit, extensionIds = [], settings = {}) {
   const chosen = chosenSettings(kit, {extensions: extensionIds}, settings), carried = carriedUnits(kit, extensionIds), values = {};
   for (const c of Object.keys(kit.unitSources ?? {})) {
@@ -1092,7 +1130,7 @@ const dataFills = (profile, services) => (profile.data_moves ?? []).filter(m => 
 // settings chosen over the extensions' own; here only the unit capabilities' (unitSettings) count.
 // The l2_loader capability (docs/cpu-capabilities.md#l2_loader) in the builder: the same blobs and records as
 // tooling/l2_loader.py finalize and records_data, from the kit's machine plans and table verdicts (kit.l2, made by
-// the export from its native link) and this link. tests/test_browser_kit_export.py builds both and compares.
+// the export from its native link) and this link. tests/test_browser_kit_export_cpu.py builds both and compares.
 // With l2_wide (docs/cpu-capabilities.md#l2_wide) the loader has a second range, L2 above stock's 256 KB (wideStart,
 // wideEnd): a blob may then take all of it, and tables up to tableLimit are copied (l2_loader.py BLOB_LIMIT,
 // l2_hot.TABLE_LIMIT; tableCap without it). tests/test_l2_loader.py pins each to its Python value.
@@ -1185,9 +1223,13 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
     half: address => { check(address >= base && address + 2 <= base + module.length, 'No linked bytes'); return view(module).getUint16(address - base, true); },
     word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
     symbol: name => globals.has(name) ? globals.get(name) : null,
+    // The object's name and content hash, as a verdict's key names it (tooling/l2_loader.py Link.identity): a name may
+    // stand for several builds of it (memoryKit's 4 MiB layout units), and one's verdicts never stand for another's.
+    identity: obj => { const o = byName.get(obj); return typeof o?.sha256 === 'string' ? `${obj}@${o.sha256}` : null; },
   };
 }
-const l2Key = (obj, name, offset) => `${obj}|${name}|${offset}`;
+// A table pair's verdict key (tooling/l2_loader.py _site_key); null, so no verdict, for an object without an identity.
+const l2Key = (link, obj, name, offset) => { const id = link.identity(obj); return id === null ? null : `${id}|${name}|${offset}`; };
 // tableCap: the largest table copied (tooling/l2_loader.py TABLE_CAP; larger ones stay in DDR).
 export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap) {
   const segments = [];
@@ -1222,7 +1264,7 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap)
       if (k !== null) {
         if (over.has(k)) kept.add(k);
         else if (own.has(obj + '\u0000' + name) && (kind === 6 || kind === 7) &&
-            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(obj, name, off)]);
+            link.half(site) === (kind === 7 ? Math.floor(target / 65536) : target & 0xffff)) refs[k].push([site, kind === 7, target, l2Key(link, obj, name, off)]);
         else kept.add(k);
         continue;
       }
@@ -1246,7 +1288,7 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap)
   for (let k = 0; k < tables.length; k++) {
     if (kept.has(k) || !refs[k].length) continue;
     for (const [, , , key] of [...refs[k]].sort(tupleCompare)) {
-      const why = Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
+      const why = key !== null && Object.hasOwn(proven, key) ? proven[key] : 'no verdict for it';
       if (why) { kept.add(k); break; }
     }
   }
@@ -1360,8 +1402,8 @@ function l2RecordsObject(data) {
     {name: L2.table, value: 0, size: data.length, binding: 1, type: 1, section: 1}], relocations: []};
 }
 
-// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): an
-// extension selects the capability with its setting at 1.
+// Whether a build runs the hot_code step and places its audio code (tooling/native.py hot_code_on): a selected
+// extension declares the capability and the kit carries its plan (chosenSettings).
 function hotCodeOn(services, values) { return services.has('hot_code') && values.hot_code === 1; }
 
 // The machine's method table symbol and the offsets of its audio slots (tooling/native.py audio_slots).
@@ -1418,8 +1460,14 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
-  // A switch (l2_loader) is on only at its setting 1 (tooling/extensions.py active_capabilities).
+  // A switch (l2_loader) is on when a selected extension declares it (chosenSettings; recovery may rebuild it off).
   const switched = chosenSettings(kit, {extensions: [...extensions]}, settings);
+  // hot_code never builds without its step (tooling/native.py configuration): a kit whose extension declares it
+  // carries the plan its export used, or the selection is refused rather than built without hot code (only
+  // recovery, rebuilding an OS made when hot_code had a setting, passes its value).
+  check(settings.hot_code !== undefined || !(kit.extensions ?? []).some(e => extensions.has(e.id) && (e.capabilities ?? []).includes('hot_code')) ||
+    kit.profile.hot_code === undefined || Boolean(kit.hotCode),
+    'This kit has no hot-code plan for an extension that declares hot_code. Export it again with this SDK.');
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
   const selected = new Set(selection), limit = moduleBytes(kit.profile);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
@@ -1458,7 +1506,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
   // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
   const wide = services.has('l2_wide');
-  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: set it to 1 as well, or set On-chip L2 above 256 KB to 0.');
+  check(!wide || services.has('l2_loader'), 'On-chip L2 above 256 KB needs On-chip L2: an extension that declares l2_wide declares l2_loader too.');
   check(!wide || kit.switchUnits?.l2_wide, 'This kit has no on-chip loader unit for L2 above 256 KB. Export it again with this SDK.');
   // A unit capability's chosen value links its objects in place of the native build's, under the
   // same names and in the same place (tooling.native UNIT_SOURCES); so does a switch's at 1 (kit.switchUnits).
@@ -1691,13 +1739,23 @@ export function redirect(edit, destination) {
   after.set(words((edit.call ? 0xe300 : 0xe200) | value >>> 16, value & 0xffff));
   return after;
 }
-// Capability settings a build writes: chosen values, else each selected extension's own.
+// A build capability the kit carries with a value: a unit capability (fast_helpers: kit.unitSources), a switch
+// (l2_loader: kit.switches) or a step capability (hot_code, with the kit's plan). None has a setting: a selected
+// extension that declares one turns it on (1), as sdk.py build does (tooling/extensions.py active_capabilities).
+const switchedOn = (kit, c) => Object.hasOwn(kit.unitSources ?? {}, c) || (kit.switches ?? []).includes(c) ||
+  STEP_CAPABILITIES.includes(c) && Boolean(kit.hotCode);
+// Capability values a build writes: each build capability a selected extension declares at 1 (switchedOn), each
+// capability setting at the extension's own value. `settings` override them; the builder passes none: only
+// recovery does, to rebuild an OS made before these capabilities lost their settings (recoverFirmware).
 function chosenSettings(kit, linked, settings) {
   const chosen = {};
-  for (const e of (kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id)))
+  for (const e of (kit.extensions ?? []).filter(e => (linked.extensions ?? []).includes(e.id))) {
+    for (const c of e.capabilities ?? []) if (switchedOn(kit, c)) chosen[c] = 1;
     for (const [c, v] of Object.entries(e.settings ?? {})) chosen[c] ??= v.value;
+  }
   return {...chosen, ...settings};
 }
+
 export async function patchFirmware(kit, linked, stock, {profiling = true, settings = {}} = {}) {
   check(typeof profiling === 'boolean', 'Profiling must be a boolean');
   const values = chosenSettings(kit, linked, settings);
@@ -1768,7 +1826,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   if (!hotCodeOn(linked.services, values)) return candidate;
   // hot_code at 1: the step sdk.py build runs on the assembled image (builder/hot_code.mjs), with the plan the
   // kit's collection supplied.
-  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot_code at 1: choose 0.');
+  check(kit.hotCode, 'This builder has no hot-code plan, so it cannot build hot code.');
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
     ['__extensions_reserved_end', low + moduleBytes(p)]]);
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
@@ -1869,8 +1927,10 @@ const capabilityApplied = (p, service, input) => {
 // its reviewed bytes, including a value whose bytes equal stock's.
 export function imageSettings(kit, input) {
   const found = {};
-  // A switch is on exactly when its edits are (its hooks differ from stock's).
-  for (const c of kit.switches ?? []) if (capabilityApplied(kit.profile, c, input)) found[c] = 1;
+  // A switch is on exactly when its edits are (its hooks differ from stock's). Off is said too (0): a selected
+  // extension that declares it turns it on unless told otherwise (chosenSettings), and an OS made when it had a
+  // setting may hold it off.
+  for (const c of kit.switches ?? []) found[c] = capabilityApplied(kit.profile, c, input) ? 1 : 0;
   for (const edit of kit.profile.patches.filter(e => e.choices && e.setting)) {
     if (!capabilityApplied(kit.profile, edit.service, input)) continue;
     const value = Object.entries(edit.choices).find(([, b]) => equal(siteBytes(input, edit), unhex(b)))?.[0];
@@ -1880,7 +1940,7 @@ export function imageSettings(kit, input) {
 }
 const UPDATE = 'Update your OP–XY to OS 1.2.1 with teenage engineering’s updater, then copy its OS file (os.ldr) again; a .tfw update file will not work.';
 const UNSUPPORTED = 'Only OP–XY OS 1.2.1 is supported. This file is not OS 1.2.1 or an open-xy OS made from it. ' + UPDATE;
-// A step capability's value a build of these extensions holds (hot_code: its setting, with the kit's plan), which
+// A step capability's value a build of these extensions holds (hot_code: on when declared, with the kit's plan), which
 // no image site shows; recoverFirmware reports it beside the image's settings.
 export function stepSettings(kit, extensionIds, settings = {}) {
   const carries = kit.hotCode && (kit.extensions ?? []).some(e => extensionIds.includes(e.id) && (e.capabilities ?? []).includes('hot_code'));
@@ -1902,7 +1962,11 @@ export async function recoverFirmware(kit, input, layout = null) {
     if (last && !last.fill && last.count === slot[1] - slot[0] + 8 * p.hot_code.near_targets.length && last.target !== p.module_base) {
       check(kit.hotCode, 'This open-xy OS was built with hot code, which this builder does not offer: choose the stock ' +
         'OS file (os.ldr) instead.');
-      input = unplace(input, kit.hotCode, p, {readLdr, header});
+      // The step's facts at the layout the image loads its module at (the experimental larger memory's base and
+      // reservation differ): unplace finds the module's loads of the moved render inside that reservation.
+      const layouts = [p, ...(offersExpandedMemory(p) ? [expandedProfile(p)] : [])];
+      const at = layouts.find(q => readLdr(input).some(b => !b.fill && b.target === q.module_base)) ?? p;
+      input = unplace(input, kit.hotCode, at, {readLdr, header});
       stepped = true;
     }
   }
@@ -2097,10 +2161,11 @@ function checkPresetDefaults(value) {
 }
 
 // Every top-level key tooling/browser_kit.py export writes (and the stale sdk/build of older kits): the dev server
-// (vite.config.mjs) serves only kits made of these, and tests/test_browser_kit_export.py checks each export against it.
+// (vite.config.mjs) serves only kits made of these, and tests/browser_kit_export_support.py checks each export
+// against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
-  'sdk', 'build', 'reserved', 'site', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays

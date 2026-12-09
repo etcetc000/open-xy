@@ -6,7 +6,8 @@
 // background worker then brings the selected machines' blobs into the arena (step, until it returns kDone):
 //
 //   load:  copy the blob's DDR segments to a free place in the arena, write its patches, flush (data lines written
-//          back and invalidated, then instruction lines invalidated, as tooling/benchmark.py cold_sync), and only
+//          back and invalidated, then instruction lines invalidated, as tooling/benchmark.py cold_sync, then the
+//          branch predictor cleared), and only
 //          then store its vtable's audio words with their places in the arena.
 //   evict: when a selected machine does not fit, machines no slot selects (least recently selected first) are
 //          re-pointed to their DDR originals; once the audio task's block flag (it flips before every block) has
@@ -101,7 +102,8 @@ struct Platform {
     void (*store)(u32 word, u32 value);             // one aligned vtable-word store, then SSYNC
     void (*copy)(u32 to, u32 from, u32 bytes);      // DDR into the arena
     void (*half)(u32 at, u16 value);                // a patch
-    void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC
+    void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC; then the
+                                                    // branch predictor cleared (l2_loader.cpp clear_predictor)
     bool (*in_use)(const Blob& blob);               // stock's state shows a voice or effect of its machine alive
 };
 
@@ -135,6 +137,10 @@ struct State {
     u32 seen[kSlots], seen_ticks[kSlots];   // reconcile: the differing number last seen, and on how many ticks in a row
 #ifdef OPXY_L2_WIDE
     u32 wide;                      // the second range: 0 not checked yet, 1 usable, 2 refused (l2_loader.cpp wide_check)
+#endif
+#ifdef OPXY_L2_PLACEMENT
+    u32 spread;                    // cache-aware placement on (see spread_place); 0: first fit, as without it
+    u32 padded, fallbacks;         // bytes left free to place blobs for the cache; spread placements that fell back
 #endif
 };
 
@@ -199,6 +205,55 @@ inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
     }
     return 0;
 }
+
+#ifdef OPXY_L2_PLACEMENT
+// Cache-aware placement (a profiling build's mixed workload switches it; docs/profiling.md#synths-together). The L1
+// instruction cache is 16 KiB, 4-way, 32-byte lines: an address's set is its bits 5..11, its place modulo 4 KiB.
+// Machines that play together collide when their hot code shares sets. With n blobs selected, the k-th in slot order
+// (list position) is placed so that its entry (the audio word's function, where its render starts) sits at phase
+// k * 4096 / n modulo 4 KiB, rounded down to a line: the entries spread evenly over the 128 sets.
+const u32 kWay = 4096;
+inline u32 phase_of(u32 k, u32 n) { return n ? (k * kWay / n) & ~(kLine - 1) : 0; }
+// The blob start (a line) that puts its entry's line at `phase` modulo kWay.
+inline u32 residue_of(const Blob& b, u32 phase) {
+    const u32 anchor = b.entries ? b.entry[0].offset & ~(kLine - 1) : 0;
+    return (phase - anchor) & (kWay - 1);
+}
+// The first place of `bytes` whose address is `residue` modulo kWay: in each free gap, the first such line after its
+// start, so a blob leaves less than kWay bytes free before it (*padding). 0: none in any range.
+inline u32 place_at(const State& s, const Table& t, u32 bytes, u32 residue, u32* padding) {
+    for (u32 r = 0; r < kRanges; ++r) {
+#ifdef OPXY_L2_WIDE
+        if (!usable(s, r)) continue;
+#endif
+        u32 gap = (t.range[r].start + kLine - 1) & ~(kLine - 1);
+        for (;;) {
+            const u32 at = gap + ((residue - gap) & (kWay - 1));
+            if (at + bytes > t.range[r].start + t.range[r].bytes) break;
+            u32 clash = 0;
+            for (u32 i = 0; i < t.count && i < kMaxBlobs; ++i) {
+                if (!s.at[i]) continue;
+                const u32 a = s.at[i], b = a + t.blob[i]->bytes;
+                if (a < at + bytes && gap < b && b > clash) clash = b;
+            }
+            if (!clash) { *padding = at - gap; return at; }
+            gap = (clash + kLine - 1) & ~(kLine - 1);
+        }
+    }
+    return 0;
+}
+// Blob i, the k-th of n selected: its cache-aware place, else (fail-soft: the padded layout does not fit) first fit,
+// as without the placement, counted in fallbacks.
+inline u32 spread_place(State& s, const Table& t, u32 i, u32 k, u32 n) {
+    u32 padding = 0;
+    if (const u32 at = place_at(s, t, t.blob[i]->bytes, residue_of(*t.blob[i], phase_of(k, n)), &padding)) {
+        s.padded += padding;
+        return at;
+    }
+    ++s.fallbacks;
+    return place(s, t, t.blob[i]->bytes, 0);
+}
+#endif
 
 inline void load(State& s, const Table& t, const Platform& p, u32 i, u32 at) {
     const Blob& b = *t.blob[i];
@@ -301,7 +356,11 @@ inline Result step(State& s, const Table& t, const Platform& p) {
             return kAgain;
         }
         const u32 bytes = t.blob[i]->bytes;
+#ifdef OPXY_L2_PLACEMENT
+        const u32 at = s.spread ? spread_place(s, t, i, k, m) : place(s, t, bytes, 0);
+#else
         const u32 at = place(s, t, bytes, 0);
+#endif
         if (at) {
             load(s, t, p, i, at);
             return kAgain;
@@ -351,6 +410,29 @@ inline Result step(State& s, const Table& t, const Platform& p) {
     }
     return kDone;
 }
+
+#ifdef OPXY_L2_PLACEMENT
+// Every loaded blob re-pointed to DDR and leaving (the mixed workload's fresh start for each group, so its members are
+// placed together): its space is freed by the next step after two flips, as for an eviction. Returns how many.
+inline u32 release_all(State& s, const Table& t, const Platform& p) {
+    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
+    u32 released = 0;
+    for (u32 j = 0; j < n; ++j) {
+        if (!s.at[j] || s.leaving[j]) continue;
+        const Blob& v = *t.blob[j];
+        for (u32 e = 0; e < v.entries; ++e) p.store(v.entry[e].word, v.entry[e].original);
+        s.leaving[j] = 1;
+        ++s.count.evictions;
+        ++released;
+    }
+    if (released || s.draining) {
+        s.draining = 1;
+        s.flips = 0;
+        s.last = p.flag();
+    }
+    return released;
+}
+#endif
 
 // The slot a reconcile word belongs to: tracks 0-7, then sends 14 and 15.
 inline u32 track_of(u32 slot) { return slot < 8 ? slot : slot + 6; }

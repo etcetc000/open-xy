@@ -238,6 +238,79 @@ missing records on changed submissions. Retiring an entry does not require a new
 python sdk.py catalog check --base origin/staging
 ```
 
+## Synths together
+
+A profiling build ends its diagnostic with the mixed workload,
+`opxy-synth-mix-v1`, after every machine's runs: several of the build's synths
+play at once, so you can see whether they cost more together than alone, for
+instance by evicting each other's code from the 16 KB instruction cache.
+`--mix off` leaves it out; a build with profiling off never has it, and its image
+is the same as without this workload. Every other report keeps its place and its
+figures. The mix is for comparing builds and groups; it is not a catalog record.
+
+Its groups depend only on the build's synths in record order (by ID), the first
+24 of them; with fewer than two there is none. Each synth plays alone first, in
+the same harness, then in groups of 3 and in groups of 5 (of all the synths when
+there are fewer): each group the next synths in that order, wrapping round to
+the first, until every synth has been in a group of that size. Fourteen synths
+give 14 runs alone, 5 groups of 3 and 3 of 5: 22 reports. Each report lists its
+members in its name (`mixed: a+b+c`).
+
+Each member's factory gives two voices (indices 192 and up, which stock leaves
+alone while playback is stopped), held for 1,500 blocks at the phase increments
+of A4 and E5. Member *p* renders as a voice on track *p* does: its parameters are
+that track's record (stock's audio-side copy, from which a synth finds its
+per-track state and audio context), whose first eight words, its controls, are
+held at midpoint for the run and restored after, and stock's prepared amplitude
+is at full scale. (A synth that keeps state per track renders silence for
+parameters outside the track records, so before this every such synth measured
+nearly nothing.) Every block renders every voice once with
+interrupts masked, at most ten renders: five synths, two notes each. Report
+record 3 holds the whole block's time, records 10 onwards each member's share (its
+own renders), in its order. It includes neither stock's envelope, filter nor
+mixing, so it is not a sum of whole-voice runs: compare a member's share in a
+group with its run alone. A member that is not registered when the run starts,
+one that renders silence (state it needs was not found), or, with the on-chip
+loader, one whose code the loader could not load (a job running, or no load
+finished; such a group is not rendered at all) leaves its groups' reports empty,
+and the readout lists them as not measured.
+
+With the on-chip loader capability (`l2_loader`), each group's members are loaded
+into L2 before it runs, as a project selecting only them on tracks 0 onwards
+would load them: every loaded blob is first moved back to DDR, then the members
+are loaded in order. Every group, alone runs included, then runs twice: first
+with the loader's first-fit placement (`mixed (first-fit): ...`), then with its
+cache-aware placement (`mixed (cache-aware): ...`). The cache-aware placement
+puts the *k*-th of *n* loaded machines' entry (where its render starts) at
+*k* × 4096 / *n* bytes modulo 4 KiB, rounded down to a 32-byte line, so the
+machines' code starts in different sets of the 4-way, 128-set instruction cache;
+it leaves less than 4 KiB free before each blob, and when the padded layout does
+not fit it falls back to first fit. Only a profiling build with the mix
+compiles it in, and only the mix turns it on, for its own loads; every other
+build's loader is unchanged. Such a report also carries counts, each a record's
+encoded maximum: the pass (record 0: 1 first fit, 2 cache-aware), the bytes the
+placement left free (1), its fallbacks to first fit (2), each member's entry
+place modulo 4 KiB plus one (4 onwards; 0: not in L2) and where its code ran
+(15 onwards: 1 L2; 2 DDR, no blob; 3 DDR, it did not fit; 4 DDR, the loader was
+busy; 5 DDR, not loaded). Without the loader, members run from wherever their
+code is, and a report has none of these.
+
+`profile benchmark` writes them to `results.json` as `mixes`, one entry per
+report: its `members`, `total` and each member's `shares` (mean and worst block,
+in the same budget units), and for a group each member's run `alone` and its
+`change_percent` against it; with the loader, each group's `placement`, each
+member's `code` (where it ran and its entry's place), the `padding_bytes`, the
+`fallbacks`, each member's run alone in the same pass, and for a cache-aware
+group `versus_first_fit_percent`, its whole block against the same members
+placed first fit. `results.md` adds a section, **Synths together**,
+with the same figures. `engines` keeps every other report as before, so a
+capture of a build without the mix reads as it did. `tools/cpu_compare.py`
+prints a mix report's total and each member's share by name.
+
+Each synth renders two voices for 1,500 blocks alone and once more in each group
+size, so the workload costs about six of its stock runs' renders, plus one
+report each: with 14 synths of 1.5-3% each, its 22 reports add about ten seconds.
+
 ## What is measured
 
 All workloads run on the Blackfin handling the diagnostic USB-MIDI command.
@@ -246,6 +319,7 @@ the audio core during normal project playback. Every block is 64 samples.
 
 | Machine kind / benchmark | Scope and fixed workload |
 | --- | --- |
+| Synths together / `opxy-synth-mix-v1` | After every machine's runs ([synths together](#synths-together)): each of the build's first 24 synths alone, then groups of 3 and of 5, each through its own factory, two held notes each at the phase increments of A4 and E5, controls at midpoint, rendered together for 1,500 blocks with interrupts masked. Member *p* renders with track *p*'s record as parameters. Record 3 is the block's total, records 10 onwards each member's share; with the on-chip loader every group runs once with first-fit and once with cache-aware placement, its members loaded into L2, and records 0-2, 4-8 and 15-19 carry the loader's counts. Excludes stock's envelope, filter and mixing. |
 | Synth / `opxy-synth-c8-sweep-v1` | Stock whole-voice timer, including oscillator and filter, with the track's M3 off ([firmware](abi-1.2.1.md#what-a-build-changes)). Stock diagnostic plays note 60 at velocity 127 for 1,000 blocks and releases for 500, first with controls 0-3 at midpoint (stock's own run, `opxy-synth-c8-v1`), then once per swept setting: one control at a time through nine positions from 0 to full scale (each option of a list), the others at their defaults, as the SDK's host estimate sweeps them, then once with every control at the position that ran heaviest in that capture (the firmware picks them from stock's timing totals; the readout names them from the same capture's reports). The voice adapter renders with the swept controls while a sweep run is active. Other combinations of controls are not run. |
 | Effect / `opxy-effect-callback-v2` | One stereo `process` callback at declared defaults for 1,500 blocks. Deterministic triangle/impulse input, separate initialized state, zeroed private scratch buffer when declared, 120 BPM transport. Includes the wet algorithm, not the stock send/mix path, and not a declared `busShift`'s raise and lower ([bus shift](api.md#bus-shift)). |
 | Drum kit / `opxy-drum-callback-v3` | The kit's voices through the SDK's drum adapter (+20 start and +12 render), with a stored key's unpacking, offsets, amplitude and same-key choke, on 1,500 blocks each, a note's start timed with its block. One voice of every model with all its controls at 64, 0 and 127; the kit's own keys at `voiceCapacity` voices, saved at their defaults, as a project's are, struck every 100 blocks; two voices retriggering one key every 8 blocks with the heaviest of those; and `voiceCapacity` voices of the heaviest, each on a key of its own. Those runs have the track's M3 off. Then the last again with M3 on: stock's ladder on every voice, cutoff, resonance, envelope and key amounts at a resonant middle. Excludes stock's drum renderer, envelope and mixing, so it isn't a whole-voice figure as a synth's is. `opxy-drum-callback-v1` ran the ladder in every run; `opxy-drum-callback-v2` is this workload with interrupts enabled |
@@ -266,6 +340,48 @@ mean cost, not by peak, and the sweep does not exhaust all control combinations.
 Graphics, project scheduling, disk/USB I/O and sample preparation are excluded.
 Check demanding settings, control motion, many simultaneous voices, feedback/tails
 and normal playback separately. A successful benchmark is not full hardware acceptance.
+
+## Late blocks while you play
+
+The benchmark above times machines in isolation. To see what the CPU icon's
+late colour means while your own project plays, a build made with
+`sdk.py build --profiling on` also counts, on the audio processor, every block
+the stock OS flags as late and what it cost. Install it as above, boot
+normally, connect USB, start your project, then:
+
+```sh
+python sdk.py profile late --watch 300
+```
+
+It subscribes to the audio processor's live stage report (USB reaches the
+other processor, which passes the subscription on), prints one line a second
+for the given number of seconds, and unsubscribes. Each line starts with the
+board the counts come from, always `DSP board`: counts from any other are
+refused. It plays nothing and changes no
+setting, so you can play while it runs. The counts start over when it begins
+(`--no-reset` keeps the device's counts since boot or the last reset; the
+lines still count from the start of the watch). `--out <fresh folder>` also
+saves every reading as `late.jsonl`. A build without the counter (any
+`--profiling off` build, a builder or website build) sends stage reports but
+no counts, and the command says so.
+
+| Shown | Meaning |
+| --- | --- |
+| `late` | Blocks whose run reached a whole block period (580,498 cycles at 400 MHz): the OS's own late flag, the condition that turns the CPU icon to its late colour for about a quarter of a second |
+| `absorbed` | Late blocks that still reached the output in time, so they played without a glitch. Only the CPU extension's `output_slack` makes that possible; without it the line says `n/a` |
+| `glitches` | Block boundaries at which the output did not get exactly one new block: it replayed the previous block (`repeated`) or a block was replaced before it played (`dropped`). Each is an audible click or stutter. Counted with or without the slack |
+| `behind` | Blocks the audio task started late, because the previous one ran past the next boundary |
+| `worst block` | The longest block the OS's block timer measured, in percent of a period and in cycles, and when |
+| `last late` | How long ago the last late block was |
+| `governor` | The OS load governor (or the CPU extension's `load_governor`, which changes its thresholds): blocks its voice budget cut ran and the voices it killed, its heavy-block tail kills, the budget now (with its extra voices) and the voices playing, and the lowest a cut left the budget |
+
+The glitch count compares when each block reached the output with the block
+boundaries, which the counter learns from the audio task's wake-ups; a block
+handed over within the interrupt latency after a boundary (a few
+microseconds) counts as in time. These are counts from the device's own
+signals, not a recording of the audio. The counter adds a few dozen
+instructions per block to the audio task, outside every machine's timing;
+`--profiling off` builds do not contain it.
 
 ## Agents and maintainers
 

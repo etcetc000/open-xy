@@ -220,6 +220,10 @@
     "extensions": [
       "extension"
     ],
+    "control_keys": [
+      "extension",
+      "shiftButtons"
+    ],
     "live_input": [
       "live_input"
     ],
@@ -245,10 +249,25 @@
       "ampEnvelope"
     ],
     "players": [
-      "player"
+      "player",
+      "controlUpdates",
+      "lifecycle",
+      "saveShift",
+      "shiftButtons"
     ],
     "track_instrument": [
       "trackInstrument"
+    ],
+    "player_lifecycle": [
+      "controlUpdates",
+      "lifecycle",
+      "saveShift"
+    ],
+    "player_buttons": [
+      "shiftButtons"
+    ],
+    "player_project": [
+      "projectState"
     ],
     "octaves": [
       "sample",
@@ -321,8 +340,11 @@
     "output_slack": [
       "output_slack"
     ],
-    "boot_log_fix": [
-      "boot_log_fix"
+    "late_blocks": [
+      "lateBlocks"
+    ],
+    "aux_brain": [
+      "aux_brain"
     ],
     "load_governor": [
       "load_governor"
@@ -2249,7 +2271,11 @@
       "before": "ffe3eafd00da0208783c0000",
       "symbol": "sdk_extensions_key_queue",
       "call": true,
-      "service": "extensions",
+      "service": "control_keys",
+      "symbols": {
+        "player_buttons": "sdk_buttons_key_queue",
+        "extensions": "sdk_extensions_key_queue"
+      },
       "events": [
         "queued_control"
       ]
@@ -2435,6 +2461,10 @@
       "length": 4,
       "before": "00e80000",
       "symbol": "extensions_player_build",
+      "symbols": {
+        "player_lifecycle": "sdk_life_player_build",
+        "players": "extensions_player_build"
+      },
       "service": "players",
       "call": false
     },
@@ -2605,8 +2635,34 @@
       "length": 8,
       "before": "05301930ffe3f0fe",
       "symbol": "extensions_player_turn",
+      "symbols": {
+        "player_lifecycle": "sdk_life_player_turn",
+        "players": "extensions_player_turn"
+      },
       "service": "players",
       "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Player menu: each catalog default word stored after a player is chosen",
+      "address": "0x8c0af380",
+      "file_offset": "0xe65bc",
+      "length": 8,
+      "before": "00de588d74640000",
+      "symbol": "sdk_life_menu_parameter",
+      "call": true,
+      "service": "player_lifecycle"
+    },
+    {
+      "kind": "hook",
+      "name": "Active project publication: SDK players rebuilt for the new project",
+      "address": "0x8d598aaa",
+      "file_offset": "0x1cfd06",
+      "length": 4,
+      "before": "ffe3b35b",
+      "symbol": "sdk_life_project",
+      "call": true,
+      "service": "player_lifecycle"
     },
     {
       "kind": "hook",
@@ -2687,6 +2743,94 @@
       "symbol": "sdk_dsp_block_audio",
       "call": true,
       "service": "output_slack"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the audio task's wait for the next block boundary (the semaphore take 8c03e6f4), after each block",
+      "address": "0x8d4d247e",
+      "file_offset": "0x1096da",
+      "length": 8,
+      "before": "00de038cf4e60000",
+      "symbol": "sdk_late_wait",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's budget cut, its kill of every voice over the budget (8d51cf3c)",
+      "address": "0x8d51e5b2",
+      "file_offset": "0x15580e",
+      "length": 4,
+      "before": "ffe3c5f4",
+      "symbol": "sdk_late_cut",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the governor's heavy-block tail kill (8d51e3fc)",
+      "address": "0x8d51e5d2",
+      "file_offset": "0x15582e",
+      "length": 4,
+      "before": "ffe315ff",
+      "symbol": "sdk_late_tails",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: the stage report's send (11a00ec0), then the counts' frame",
+      "address": "0x8c0c7b80",
+      "file_offset": "0xfedbc",
+      "length": 8,
+      "before": "00dea011c00e0000",
+      "symbol": "sdk_late_send",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Late blocks: a stage report subscription (command 0x93) taking effect; page bit 7 resets the counts",
+      "address": "0x8d5aee38",
+      "file_offset": "0x1e6090",
+      "length": 4,
+      "before": "ffe310fd",
+      "symbol": "sdk_late_subscribe",
+      "call": true,
+      "service": "late_blocks"
+    },
+    {
+      "kind": "hook",
+      "name": "Note start on the MIDI and CV aux tracks: its pitch through stock's Brain, before the project transpose",
+      "address": "0x8d595a3c",
+      "file_offset": "0x1ccc98",
+      "length": 4,
+      "before": "b1e46500",
+      "symbol": "sdk_aux_brain_start_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Note release on the MIDI and CV aux tracks: the pitch its start sent",
+      "address": "0x8d59554c",
+      "file_offset": "0x1cc7a8",
+      "length": 4,
+      "before": "b1e44900",
+      "symbol": "sdk_aux_brain_release_hook",
+      "call": true,
+      "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "Retrigger's cut of a held MIDI or CV aux note: the pitch its start sent",
+      "address": "0x8d59285e",
+      "file_offset": "0x1c9aba",
+      "length": 4,
+      "before": "b1e43500",
+      "symbol": "sdk_aux_brain_cut_hook",
+      "call": true,
+      "service": "aux_brain"
     },
     {
       "kind": "hook",
@@ -2881,13 +3025,12 @@
     },
     {
       "kind": "limit",
-      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte; boot_log_fix)",
+      "name": "GUI board: do not forward log lines over the SPI bridge (log-sink switch 1 -> 0, a data byte): every build, against the boot crash in the bridge (docs/abi-1.2.1.md)",
       "address": "0x8400ea65",
       "file_offset": "0x1d759",
       "length": 1,
       "before": "01",
-      "after": "00",
-      "service": "boot_log_fix"
+      "after": "00"
     },
     {
       "kind": "limit",
