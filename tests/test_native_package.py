@@ -142,6 +142,12 @@ class PackageVerification(unittest.TestCase):
         # MACHINE_CAPABILITIES (idle); no other service is added to a machine's uses.
         chosen = machine_capability_uses(native.extensions_of(self.machines))
         uses = {m.id: set(native.service_users([m])) | chosen for m in self.machines}
+        # A linked extension's own object (sdk/extension_<id>.o, no machine owner) uses what that extension adds to
+        # the build's users: 'extension' and the capabilities it declares (sampleStudio, master_filter, ...).
+        alone = set(native.service_users(native.subset(self.machines, list(self.machines), [])))
+        extension_uses = {f'sdk/extension_{e.id}.o':
+                          set(native.service_users(native.subset(self.machines, list(self.machines), [e]))) - alone
+                          for e in native.linked_extensions(self.machines)}
         owner_of, needs = {}, {}
         for name, owner in self.report['objects'].items():
             defined, undefined = object_symbols(read(self.package / 'analysis' / name))
@@ -172,7 +178,7 @@ class PackageVerification(unittest.TestCase):
                         continue
                     # The startup, generated per selection, starts a service it links.
                     user = (set(native.service_users(self.machines)) if name == 'sdk/startup.o' else
-                            uses.get(owner, set()))
+                            extension_uses[name] if name in extension_uses else uses.get(owner, set()))
                     self.assertTrue(user & set(users[service]), (name, symbol))
 
     def test_only_curated_engines_are_linked_and_added_to_stock_content(self):
@@ -199,8 +205,10 @@ class PackageVerification(unittest.TestCase):
         presets |= {path for m in self.linked for path in aux_preset_files(m)}
         # A sample engine's own samples (SDK 1.10), as its collection folder declares them; nothing else.
         samples = {sample_path(m.id, name) for m in self.linked for name in (m.samples or {})}
+        # A Sample Studio extension's screen artwork (native.prepare_assets).
+        studio = {native.SAMPLE_STUDIO_ASSET} if any(e.sample_studio for e in native.extensions_of(self.linked)) else set()
         self.assertEqual(files, {'os.ldr', 'content/op1_factory.json'} | {f'content/display/{n}.svg' for n in displays} |
-                         presets | samples)
+                         presets | samples | studio)
 
     def test_changed_os_elf_module_and_asset_fail_even_with_new_hash(self):
         names = ['candidate/os.ldr', 'analysis/module.elf', 'analysis/module.bin', 'candidate/content/op1_factory.json',
@@ -208,6 +216,8 @@ class PackageVerification(unittest.TestCase):
         names += ['candidate/content/display/' + Path(e.master_filter['artwork']).name
                   for e in native.extensions_of(self.linked) if e.master_filter]
         names += [f'candidate/{path}' for m in self.linked for path in preset_files(m)]
+        if any(e.sample_studio for e in native.extensions_of(self.linked)):
+            names.append('candidate/' + native.SAMPLE_STUDIO_ASSET)
         for name in names:
             with self.subTest(name=name):
                 path = self.copy / name

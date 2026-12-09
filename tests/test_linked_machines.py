@@ -33,22 +33,25 @@ class LinkedMachines(unittest.TestCase):
         self.assertEqual(result, machines)
         self.assertEqual(calls, [(['fm2op', 'macroosc', 'big', 'small'], 'module')])
 
-    def test_otherwise_it_links_the_official_machines_once_each_other_fits_beside_them(self):
+    def test_otherwise_it_links_the_official_machines_once_each_other_fits_on_its_own(self):
         result, calls = linked([FM, BIG, MACRO, SMALL], lambda ids: len(ids) == 4)
         self.assertEqual(result, [FM, MACRO])
-        self.assertEqual(calls[1:], [(['fm2op', 'big', 'macroosc'], 'fit'), (['fm2op', 'macroosc', 'small'], 'fit'),
-                                     (['fm2op', 'macroosc'], 'module')])
+        self.assertEqual(calls[1:], [(['big'], 'fit'), (['small'], 'fit'), (['fm2op', 'macroosc'], 'module')])
 
-    def test_a_machine_too_big_beside_the_official_ones_fails_by_name(self):
-        with self.assertRaisesRegex(ValueError, 'big does not fit beside the official machines, 2100.0 of 2032 KiB'):
+    def test_a_machine_needs_not_fit_beside_the_official_ones(self):
+        result, _calls = linked([FM, MACRO, BIG, SMALL], lambda ids: 'big' in ids and len(ids) > 1)
+        self.assertEqual(result, [FM, MACRO])
+
+    def test_a_machine_too_big_on_its_own_fails_by_name(self):
+        with self.assertRaisesRegex(ValueError, 'big exceeds the shared module memory on its own, 2100.0 of 2032 KiB'):
             linked([FM, MACRO, BIG, SMALL], lambda ids: 'big' in ids)
 
-    def test_each_machine_and_each_extension_fits_beside_the_official_machines_alone(self):
+    def test_each_machine_fits_alone_and_each_extension_beside_the_official_machines(self):
         # Extensions are chosen like machines: a big machine needn't fit beside them.
         result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, MASTER])
         self.assertEqual(list(result), [FM, MACRO])
         self.assertEqual(list(result.extensions), [PAGE, MASTER])
-        self.assertEqual(calls[1:], [(['fm2op', 'macroosc', 'big'], 'fit'),
+        self.assertEqual(calls[1:], [(['big'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:master'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page', 'extension:master'], 'module')])

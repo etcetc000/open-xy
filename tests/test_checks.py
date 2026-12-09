@@ -2,6 +2,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -83,8 +84,9 @@ def whole_suite(command):
 
 class FreshPackageTests(unittest.TestCase):
     """sdk.py kit checks the package it just built (fresh_package): no second rebuild. With --reuse-check
-    (reuse) the native suite runs only when this commit has not passed it with the same inputs."""
-    RECORD = {'commit': 'c' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't', 'compiler': 'c'}
+    (reuse) the native suite runs only when this tree has not passed it with the same inputs."""
+    RECORD = {'tree': 'c' * 40, 'base': 'b' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't',
+              'compiler': 'c', 'host_cxx': 'g++'}
 
     def check(self, fresh_package=True, saved=None, current=RECORD, reuse=True):
         with tempfile.TemporaryDirectory() as temp:
@@ -114,28 +116,28 @@ class FreshPackageTests(unittest.TestCase):
         status, commands, _written = self.check(saved=self.RECORD, reuse=False)
         self.assertEqual(status, 0)
         self.assertFalse(any('verify' in command for command in commands))
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
 
     def test_without_a_matching_pass_the_whole_suite_runs_without_a_second_rebuild(self):
-        for saved in (None, dict(self.RECORD, commit='d' * 40)):
+        for saved in (None, dict(self.RECORD, tree='d' * 40)):
             with self.subTest(saved=saved):
                 status, commands, written = self.check(saved=saved)
                 self.assertEqual(status, 0)
                 self.assertFalse(any('verify' in command for command in commands))
-                self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+                self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
                 self.assertEqual(written, self.RECORD)
 
     def test_a_maintainers_check_still_rebuilds_and_never_reuses(self):
         status, commands, written = self.check(False, saved=self.RECORD, reuse=False)
         self.assertEqual(status, 0)
         self.assertTrue(any('verify' in command for command in commands))
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertEqual(written, self.RECORD)
 
     def test_local_changes_are_neither_reused_nor_recorded(self):
         status, commands, written = self.check(saved=self.RECORD, current=None)
         self.assertEqual(status, 0)
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all'])
+        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertIsNone(written)  # only a passing run on a clean checkout records
         self.assertFalse(passed_before(None))
 
@@ -152,6 +154,29 @@ class FreshPackageTests(unittest.TestCase):
                 self.assertEqual(checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
                                               '--toolchain', 't', '--compiler', 'c']), 1)
             self.assertFalse(record.exists())
+
+    def test_a_run_fail_fast_stopped_records_nothing_and_a_passing_one_records(self):
+        def suite(stopped):  # the Python checks end with an error when --fail-fast stopped them
+            def run(command, **_options):
+                if stopped and '_suite' in [str(part) for part in command]:
+                    raise subprocess.CalledProcessError(1, command)
+            return run
+        for stopped, status, kept in ((True, 1, None), (False, 0, self.RECORD)):
+            with self.subTest(stopped=stopped), tempfile.TemporaryDirectory() as temp:
+                record = Path(temp) / 'native-suite.json'
+                record.write_text(json.dumps(dict(self.RECORD, tree='d' * 40)), encoding='utf-8')
+                with patch.object(checks, 'RECORD', record), \
+                     patch('tooling.checks.resolve_toolchain', return_value=(Path('t'), Path('c'))), \
+                     patch('tooling.checks.fixture_environment', return_value=({}, True)), \
+                     patch('tooling.checks.require_release_host'), patch('builtins.print'), \
+                     patch('tooling.checks.suite_record', return_value=self.RECORD), \
+                     patch('tooling.checks.subprocess.run', side_effect=suite(stopped)) as run:
+                    self.assertEqual(checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
+                                                  '--toolchain', 't', '--compiler', 'c', '--fail-fast'],
+                                                 fresh_package=True, reuse=True), status)
+                self.assertIn('--fail-fast', [str(part) for part in run.call_args.args[0]])
+                written = json.loads(record.read_text(encoding='utf-8')) if record.exists() else None
+                self.assertEqual(written, kept)
 
     def test_a_tools_folder_linked_from_outside_is_never_reused(self):
         # As os.walk(followlinks=True) reports a bundle whose lib/ links to a shared folder (no symbolic link
@@ -188,12 +213,241 @@ class RecordTests(unittest.TestCase):
             self.assertEqual([p.name for p in Path(temp).iterdir()], ['file'])
 
     def test_a_record_reads_back_only_for_the_same_inputs(self):
+        record = {'tree': 't', 'base': 'b', 'stock_os': 's'}
         with tempfile.TemporaryDirectory() as temp, patch.object(checks, 'RECORD', Path(temp) / 'r.json'):
-            checks.save_record({'commit': 'c'})
-            self.assertTrue(passed_before({'commit': 'c'}))
-            self.assertFalse(passed_before({'commit': 'd'}))
+            checks.save_record(record)
+            self.assertTrue(passed_before(record))
+            for changed in (dict(tree='u'), dict(stock_os='o'), dict(base='c'), dict(extra=1)):
+                with self.subTest(changed=changed):
+                    self.assertFalse(passed_before({**record, **changed}))
+            self.assertFalse(passed_before({'tree': 't', 'base': 'b'}))  # an older record's keys never match
+            # The base may differ only where the comparison is of the tree with itself (after the merge).
+            self.assertTrue(passed_before({**record, 'base': 't'}))
             self.assertEqual([p.name for p in Path(temp).iterdir()], ['r.json'])
 
+
+
+class SuiteRecordTests(unittest.TestCase):
+    """suite_record on a real checkout: the tree and every input, never the commit; nothing on a dirty checkout."""
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.repo = self.temp / 'checkout'
+        self.repo.mkdir()
+        self.git('init', '-q')
+        (self.repo / '.gitignore').write_text('local/\n', encoding='utf-8')
+        (self.repo / 'source.cpp').write_text('int a;\n', encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'first')
+        self.git('update-ref', 'refs/remotes/origin/staging', 'HEAD')  # as fetched: the base of the branch below
+        self.git('checkout', '-q', '-b', 'fix')
+        (self.repo / 'source.cpp').write_text('int fixed;\n', encoding='utf-8')
+        self.git('commit', '-q', '-am', 'fix')
+        stock = self.temp / 'stock'
+        (stock / 'content').mkdir(parents=True)
+        (stock / 'os.ldr').write_bytes(b'os')
+        (stock / 'content' / FIXTURES['stock_content'][1]).write_text('{}', encoding='utf-8')
+        for folder in ('toolchain/bin', 'compiler/bin'):
+            (self.temp / folder).mkdir(parents=True)
+            (self.temp / folder / 'tool').write_bytes(folder.encode())
+        self.options = argparse.Namespace(stock_os=stock / 'os.ldr', stock_content=stock / 'content',
+                                          toolchain=self.temp / 'toolchain', compiler=self.temp / 'compiler',
+                                          host_cxx='g++')
+
+    def git(self, *arguments, check=True):
+        return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com',
+                               '-c', 'commit.gpgsign=false', *arguments], cwd=self.repo, check=check,
+                              capture_output=True, text=True).stdout.strip()
+
+    def record(self, **changed):
+        with patch.object(checks, 'ROOT', self.repo), patch('builtins.print'):
+            return checks.suite_record(argparse.Namespace(**{**vars(self.options), **changed}))
+
+    def test_the_record_names_the_tree_and_every_input_not_the_commit(self):
+        record = self.record()
+        self.assertEqual(set(record), {'tree', 'base', 'stock_os', 'stock_content', 'toolchain', 'compiler',
+                                       'host_cxx'})
+        self.assertEqual(record['tree'], self.git('rev-parse', 'HEAD^{tree}'))
+        self.assertEqual(record['base'], self.git('rev-parse', 'origin/staging^{tree}'))
+
+    def reused_after(self, change):
+        with tempfile.TemporaryDirectory() as temp, patch.object(checks, 'RECORD', Path(temp) / 'r.json'):
+            checks.save_record(self.record())
+            change()
+            return passed_before(self.record())
+
+    def test_the_merge_of_the_branch_reuses_its_pass(self):
+        # As GitHub merges a branch already up to date with staging: a new commit of the same tree, and staging,
+        # fetched, at that commit, so the history-dependent tests compare the tree with itself.
+        def merge():
+            branch = self.git('rev-parse', 'HEAD')
+            self.git('checkout', '-q', '--detach', 'origin/staging')
+            self.git('merge', '-q', '--no-ff', '-m', 'Merge pull request', branch)
+            self.assertNotEqual(self.git('rev-parse', 'HEAD'), branch)
+            self.git('update-ref', 'refs/remotes/origin/staging', 'HEAD')
+        self.assertTrue(self.reused_after(merge))
+
+    def test_the_same_tree_against_another_base_is_not_reused(self):
+        # The same tree, compared against another base by the history-dependent tests: their result may differ.
+        def move():  # staging moves on; the fix is cherry-picked onto it as a commit of the branch's tree
+            tree = self.git('rev-parse', 'HEAD^{tree}')
+            self.git('checkout', '-q', '--detach', 'origin/staging')
+            (self.repo / 'other.cpp').write_text('int o;\n', encoding='utf-8')
+            self.git('add', 'other.cpp')
+            self.git('commit', '-q', '-m', 'other staging')
+            self.git('update-ref', 'refs/remotes/origin/staging', 'HEAD')
+            self.git('read-tree', '-u', '--reset', 'fix')
+            self.git('commit', '-q', '-m', 'the fix again')
+            self.assertEqual(self.git('rev-parse', 'HEAD^{tree}'), tree)
+        self.assertFalse(self.reused_after(move))
+
+    def test_without_the_base_nothing_is_recorded(self):
+        self.git('update-ref', '-d', 'refs/remotes/origin/staging')
+        self.assertIsNone(self.record())
+
+    def test_a_changed_tree_is_not_reused(self):
+        first = self.record()
+        (self.repo / 'source.cpp').write_text('int b;\n', encoding='utf-8')
+        self.git('commit', '-q', '-am', 'change')
+        self.assertNotEqual(self.record(), first)
+        self.assertNotEqual(self.record()['tree'], first['tree'])
+
+    def test_a_dirty_checkout_records_nothing(self):
+        for dirty in ('edit', 'staged', 'untracked', 'deleted'):
+            with self.subTest(dirty=dirty):
+                self.git('reset', '-q', '--hard')
+                self.git('clean', '-qfd')
+                if dirty == 'edit':
+                    (self.repo / 'source.cpp').write_text('int c;\n', encoding='utf-8')
+                elif dirty == 'staged':
+                    (self.repo / 'source.cpp').write_text('int c;\n', encoding='utf-8')
+                    self.git('add', 'source.cpp')
+                elif dirty == 'untracked':
+                    (self.repo / 'new.cpp').write_text('int d;\n', encoding='utf-8')
+                else:
+                    (self.repo / 'source.cpp').unlink()
+                self.assertIsNone(self.record())
+
+    def test_local_git_settings_cannot_hide_a_difference(self):
+        def hidden(how):
+            excludes = self.temp / 'excludes'
+            excludes.write_text('new.cpp\n', encoding='utf-8')
+            info = Path(self.git('rev-parse', '--git-path', 'info/exclude'))
+            info = info if info.is_absolute() else self.repo / info
+            if how == 'showUntrackedFiles':
+                self.git('config', 'status.showUntrackedFiles', 'no')
+            elif how in ('info/exclude', 'core.excludesFile'):
+                if how == 'info/exclude':
+                    info.parent.mkdir(parents=True, exist_ok=True)
+                    info.write_text('new.cpp\n', encoding='utf-8')
+                else:
+                    self.git('config', 'core.excludesFile', str(excludes))
+            elif how in ('skip-worktree', 'assume-unchanged'):
+                self.git('update-index', '--' + how, 'source.cpp')
+                (self.repo / 'source.cpp').write_text('int hidden;\n', encoding='utf-8')
+                self.assertEqual(self.git('status', '--porcelain'), '')  # git status alone sees nothing
+                return
+            else:  # sparse: the file a sparse checkout leaves out is skip-worktree
+                self.git('sparse-checkout', 'set', '--no-cone', '/.gitignore')
+                self.assertFalse((self.repo / 'source.cpp').exists())
+                return
+            (self.repo / 'new.cpp').write_text('int d;\n', encoding='utf-8')
+            if how != 'showUntrackedFiles':
+                self.assertEqual(self.git('status', '--porcelain'), '')
+        for how in ('showUntrackedFiles', 'info/exclude', 'core.excludesFile', 'skip-worktree', 'assume-unchanged',
+                    'sparse'):
+            with self.subTest(how=how):
+                self.setUp()  # a fresh checkout for each
+                self.assertIsNotNone(self.record())
+                hidden(how)
+                self.assertIsNone(self.record())
+
+    def test_only_the_listed_ignored_folders_may_be_present(self):
+        (self.repo / '.gitignore').write_text('local/\nnode_modules/\nbuild/\n__pycache__/\n*.o\n',
+                                              encoding='utf-8')
+        for folder in ('tests', 'sdk', 'extensions/cpu'):  # tracked folders, as in the repository
+            (self.repo / folder).mkdir(parents=True)
+            (self.repo / folder / 'kept.txt').write_text('x', encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'ignores')
+        self.git('update-ref', 'refs/remotes/origin/staging', 'HEAD')
+        for allowed in ('local/checks/native-suite.json', 'node_modules/x/index.js', 'tests/__pycache__/t.pyc',
+                        'build/x'):
+            (self.repo / allowed).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / allowed).write_text('x', encoding='utf-8')
+        self.assertIsNotNone(self.record())
+        # An extension's folder is read whole, ignored files too; any other ignored file may be read by a test.
+        for refused in ('extensions/cpu/build/x', 'extensions/cpu/__pycache__/x.pyc', 'sdk/unit.o', 'tests/x/build/y'):
+            with self.subTest(refused=refused):
+                path = self.repo / refused
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('x', encoding='utf-8')
+                self.assertIsNone(self.record())
+                path.unlink()
+
+    def test_other_stock_files_or_tools_are_not_reused(self):
+        first = self.record()
+        stock = self.temp / 'other'
+        (stock / 'content').mkdir(parents=True)
+        (stock / 'os.ldr').write_bytes(b'other os')
+        (stock / 'content' / FIXTURES['stock_content'][1]).write_text('{"other": 1}', encoding='utf-8')
+        tools = self.temp / 'other-tools'
+        (tools / 'bin').mkdir(parents=True)
+        (tools / 'bin/tool').write_bytes(b'other')
+        for name, changed in (('stock_os', dict(stock_os=stock / 'os.ldr')),
+                              ('stock_content', dict(stock_content=stock / 'content')),
+                              ('toolchain', dict(toolchain=tools)), ('compiler', dict(compiler=tools)),
+                              ('host_cxx', dict(host_cxx='clang++'))):
+            with self.subTest(changed=name):
+                record = self.record(**changed)
+                self.assertNotEqual(record[name], first[name])
+                self.assertEqual({k: v for k, v in record.items() if k != name},
+                                 {k: v for k, v in first.items() if k != name})
+        (self.temp / 'toolchain/bin/tool').write_bytes(b'rebuilt')  # a tool changed in place
+        self.assertNotEqual(self.record()['toolchain'], first['toolchain'])
+
+
+class PackageTests(unittest.TestCase):
+    """A reused pass reruns PACKAGE_TESTS on the package in hand and skips the rest, so no other test may read the
+    package: otherwise a record would vouch for a package that part of the suite never saw."""
+    READS = re.compile(r'OPXY_TEST_NATIVE_|\bnative_package\b|checks\b.*\bFIXTURES\b')
+    # check_cache names the variables only to leave them out of a module record's inputs (it never records
+    # PACKAGE_TESTS).
+    OWNERS = {'tests/' + PACKAGE_TESTS, 'tests/test_checks.py', 'tooling/checks.py', 'tooling/check_cache.py'}
+
+    def readers(self, root):
+        """Every tracked script of the checkout at root, but the package tests and the checks that set them up,
+        that names the package's variables or the fixture table (FIXTURES, native_package) they are reached
+        through. Tracked files are all a reused pass vouches for: a clean checkout has no other file the suite runs
+        (checks.unclean), and what is parked in the ignored folders must not decide this test."""
+        names = subprocess.run(['git', 'ls-files', '-z', '--', '*.py', '*.mjs', '*.js', '*.cjs'], cwd=root,
+                               capture_output=True, check=True).stdout.decode('utf-8').split('\0')
+        return sorted(name for name in names if name and name not in self.OWNERS and self.READS.search(
+            (Path(root) / name).read_text(encoding='utf-8', errors='replace')))
+
+    def test_only_the_package_tests_read_the_package(self):
+        self.assertEqual(self.readers(ROOT), [])
+
+    def test_the_guard_finds_readers_in_node_tests_and_through_the_fixture_table(self):
+        probes = {  # what review found the first guard missed
+            'tests/test_zz.mjs': "const p = process.env.OPXY_TEST_NATIVE_PACKAGE;\n",
+            'tests/test_zz.py': "import os\nfrom tooling.checks import FIXTURES\n"
+                                "package = os.environ[FIXTURES['native_package'][0]]\n",
+            'tools/zz.py': "import os\nelf = os.environ['OPXY_TEST_NATIVE_ELF']\n",
+            'builder/zz.js': "const p = process.env['OPXY_TEST_NATIVE_' + 'PACKAGE'];\n",
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            for name, text in probes.items():
+                (Path(temp) / name).parent.mkdir(parents=True, exist_ok=True)
+                (Path(temp) / name).write_text(text, encoding='utf-8')
+            (Path(temp) / 'tests/test_drum.py').write_text('# test_native_package checks it\n', encoding='utf-8')
+            (Path(temp) / 'tests/machines.py').write_text("FIXTURES = 'fixtures/machines'\n", encoding='utf-8')
+            (Path(temp) / 'local/old').mkdir(parents=True)  # not tracked: a parked copy decides nothing
+            (Path(temp) / 'local/old/test_zz.py').write_text(probes['tests/test_zz.py'], encoding='utf-8')
+            subprocess.run(['git', 'init', '-q'], cwd=temp, check=True)
+            subprocess.run(['git', 'add', '--', 'tests', 'tools', 'builder'], cwd=temp, check=True)
+            self.assertEqual(self.readers(temp), sorted(probes))
 
 class KitCheckTests(unittest.TestCase):
     """sdk.py kit checks its fresh package in process, and any refusal fails the export."""

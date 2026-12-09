@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -176,9 +176,9 @@ test('a kit carries a capability only with what the browser needs for it', async
     k.extensions = [{...meta, id:'faster', capabilities:[capability]}];
     return openKit(k);
   };
-  // Image edits: long_samples, boot_log_fix, and load_governor's and pitch_constants' fixed bytes,
+  // Image edits: long_samples, and load_governor's and pitch_constants' fixed bytes,
   // which the profile marks as the build's: the browser writes them.
-  for (const capability of ['long_samples', 'boot_log_fix', 'load_governor', 'pitch_constants']) await opens(capability);
+  for (const capability of ['long_samples', 'load_governor', 'pitch_constants']) await opens(capability);
   // Hooks into SDK code: only with that service's own objects in the kit, which the export compiles
   // (block_trims, output_slack). idle changes every machine's generated code, so a kit never holds
   // its objects (the export refuses it: tooling.browser_kit.refuse_adapter_capabilities);
@@ -220,33 +220,36 @@ test('a unit capability links its chosen value\'s objects in place of the build\
   kit.profile.services = {...kit.profile.services, fast_helpers:['fast_helpers']};
   const variant = (value, bytes) => [{...readObject(bytes), name:'sdk/divide.o', owner:null, path:`unit-sources/fast_helpers/${value}/sdk/divide.o`}];
   kit.unitSources = {fast_helpers:{'0':variant(0, plain), '1':variant(1, fast)}};
-  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0};
-  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false, settings:{fast_helpers:{...setting, value:0}}}];
-  const without = linkKit(kit, ['a']), own = linkKit(kit, ['a'], null, ['faster']);
-  const on = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:1});
+  // No setting: the extension that declares it turns it on (core.mjs chosenSettings), as the cpu extension does.
+  kit.extensions = [{id:'faster', claims:[], actions:[], capabilities:['fast_helpers'], linked:false}];
+  const without = linkKit(kit, ['a']), on = linkKit(kit, ['a'], null, ['faster']);
+  // Only recovery of an OS made when it had a setting links it off beside the extension.
+  const off = linkKit(kit, ['a'], null, ['faster'], {fast_helpers:0});
   // Without the extension a chosen value is ignored: every build without it links the plain sources.
   assert.deepEqual(linkKit(kit, ['a'], null, [], {fast_helpers:1}).module, without.module);
-  assert.deepEqual(own.module, without.module);
-  assert.deepEqual([without.units, own.units, on.units], [{fast_helpers:0}, {fast_helpers:0}, {fast_helpers:1}]);
-  assert.deepEqual(unitSettings(kit, ['faster'], {fast_helpers:1}), {fast_helpers:1});
+  assert.deepEqual(off.module, without.module);
+  assert.deepEqual([without.units, on.units, off.units], [{fast_helpers:0}, {fast_helpers:1}, {fast_helpers:0}]);
+  assert.deepEqual(unitSettings(kit, ['faster']), {fast_helpers:1});
+  assert.deepEqual(unitSettings(kit, []), {fast_helpers:0});
   // The same names in the same place: only the helper's bytes differ.
   assert.deepEqual(on.objects.map(o => o.name), without.objects.map(o => o.name));
   assert.equal(on.objects[1].path, 'unit-sources/fast_helpers/1/sdk/divide.o');
   assert.deepEqual([...on.module].map((b, i) => b === without.module[i] ? 0 : i).filter(Boolean), [4]);
   assert.deepEqual(on.globals, without.globals);
-  // The extension's own value is the default; a value outside the kit's is refused.
-  kit.extensions[0].settings.fast_helpers.value = 1;
-  assert.deepEqual(linkKit(kit, ['a'], null, ['faster']).module, on.module);
+  // An old kit's row with a setting at 0 (an earlier cpu extension) is on too: the setting is not read.
+  const setting = {label:'Fast helpers', unit:'0 off, 1 on', minimum:0, maximum:1, default:0, value:0};
+  assert.deepEqual(linkKit({...kit, extensions:[{...kit.extensions[0], settings:{fast_helpers:setting}}]}, ['a'], null,
+    ['faster']).module, on.module);
   assert.throws(() => linkKit(kit, ['a'], null, ['faster'], {fast_helpers:2}), /outside its range/);
-  kit.extensions[0].settings.fast_helpers.value = 0;
   // The OS is patched for the values the module was linked with.
-  await assert.rejects(patchFirmware(kit, on, stock), /linked for other capability settings/);
-  const image = await patchFirmware(kit, on, stock, {settings:{fast_helpers:1}});
+  await assert.rejects(patchFirmware(kit, off, stock), /linked for other capability settings/);
+  const image = await patchFirmware(kit, on, stock);
   // No image site shows the value: recovery tries each and reports the one that rebuilds it.
   assert.deepEqual(imageSettings(kit, image), {});
   assert.deepEqual(await recoverFirmware(kit, image), {stock, selected:['a'], extensions:['faster'], memory:'standard', settings:{fast_helpers:1}});
-  // At 0 the image is the one without the extension, which recovery tries first.
-  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, own, stock)), {stock, selected:['a'], extensions:[], memory:'standard'});
+  // Off, the image is the one without the extension, which recovery tries first.
+  assert.deepEqual(await recoverFirmware(kit, await patchFirmware(kit, off, stock, {settings:{fast_helpers:0}})),
+    {stock, selected:['a'], extensions:[], memory:'standard'});
 });
 
 test('a capability setting writes the reviewed bytes of its value and is recovered with it', async () => {
@@ -1100,6 +1103,9 @@ test('machines are found by name, author, kind, description and keyword, in a ch
   assert.deepEqual(ids({sort:'author'}), ['mine', 'beta2', 'zeta', 'alpha', 'core']);
   assert.deepEqual(ids({sort:'kind'}), ['beta2', 'core', 'zeta', 'mine', 'alpha']);
   assert.deepEqual(ids({sort:'unknown'}), ids());
+  // Newest release first; a machine without a release date (or a malformed one) after, by name.
+  const dated = machines.map(m => ({...m, updated: {zeta:'2026-01-02', alpha:'2026-11-30', core:'2026-05-05', beta2:'May 5'}[m.id]}));
+  assert.deepEqual(browseMachines(dated, {sort:'updated'}).map(({m}) => m.id), ['alpha', 'core', 'zeta', 'beta2', 'mine']);
   assert.deepEqual(ids({query:'BOB'}), ['beta2', 'zeta']);
   assert.deepEqual(ids({query:'  tape   delay '}), ['alpha']);
   assert.deepEqual(ids({query:'pad bob'}), ['zeta']);
@@ -1232,19 +1238,23 @@ test('firmware recovery rejects malformed and foreign loader layouts without pri
   await assert.rejects(recoverFirmware(kit, final), /Only OP–XY OS 1\.2\.1 is supported/);
 });
 
-test('the release checks the linked machines, each other machine beside the official ones, and their subsets', () => {
+test('the release checks the linked machines and each machine alone; every subset only when asked', () => {
   const machines = [machine('a',34,82,'official'), machine('b',35,82,'official'), machine('c',36,82), machine('d',37,82)];
   // Everything fits: the native package links all four.
-  assert.deepEqual(checkedSelections(machines), [1n, 2n, 3n, 7n, 11n, 15n]);
+  assert.deepEqual(checkedSelections(machines), [1n, 2n, 4n, 8n, 15n]);
   // Not all at once: the native package links the official machines.
-  assert.deepEqual(checkedSelections(machines, ['a', 'b']), [1n, 2n, 3n, 7n, 11n]);
+  assert.deepEqual(checkedSelections(machines, ['a', 'b']), [1n, 2n, 3n, 4n, 8n]);
+  // The full sweep adds the official machines' subsets and each other machine beside them.
+  assert.deepEqual(checkedSelections(machines, undefined, true), [1n, 2n, 3n, 4n, 7n, 8n, 11n, 15n]);
+  assert.deepEqual(checkedSelections(machines, ['a', 'b'], true), [1n, 2n, 3n, 4n, 7n, 8n, 11n]);
   // More machines than a 32-bit mask holds, with official ones past bit 31.
   const many = Array.from({length: 40}, (_, i) => machine('m' + i, 34, 82, i === 33 || i === 39 ? 'official' : undefined));
   const core = (1n << 33n) | (1n << 39n);
-  const selections = checkedSelections(many, ['m33', 'm39']);
-  assert.deepEqual(selections.slice(0, 3), [1n << 33n, 1n << 39n, core]);
-  assert.equal(selections.length, 3 + 38);
-  assert.ok(selections.slice(3).every(mask => (mask & core) === core));
+  assert.equal(checkedSelections(many, ['m33', 'm39']).length, 40 + 1);
+  const selections = checkedSelections(many, ['m33', 'm39'], true);
+  assert.ok(selections.includes(core) && selections.includes(1n << 33n) && selections.includes(1n << 39n));
+  assert.equal(selections.length, 40 + 1 + 38);
+  assert.ok(selections.filter(mask => (mask & core) !== mask && mask !== core && (mask & (mask - 1n))).every(mask => (mask & core) === core));
 });
 
 
@@ -1448,4 +1458,33 @@ test('a machine is named to people by its title, else its name, and by both titl
   assert.throws(() => audioSections([], [pad]), /^Error: No method table for Pad One \(pad\)$/);
   const table={symbols:[{name:'_pad_vtable',binding:1,section:1,value:0}],relocations:[]};
   assert.throws(() => audioSections([table], [pad]), /^Error: Pad One \(pad\): an audio slot is not a relocated word$/);
+});
+
+test('cards say New or Updated for two weeks after a release this browser had not seen', () => {
+  const release = c => ({repository:'https://github.com/a/b', tag:'v1', commit:c.repeat(40), maintainer:'a'});
+  const day = 24 * 60 * 60 * 1000;
+  const machines = [{id:'synth', source:release('1')}, {id:'pack'}];
+  // The first visit marks nothing; nor does anything stored that isn't this format.
+  for (const stored of [null, {}, {format:'other', machines:{}}, 'x']) assert.deepEqual([...machineNews(machines, stored, 0).news], []);
+  let {seen} = machineNews(machines, null, 0);
+  // Unchanged: nothing.
+  assert.deepEqual([...machineNews(machines, seen, day).news], []);
+  // A new release of a listed machine, and a machine never seen.
+  const later = [{id:'synth', source:release('2')}, {id:'pack'}, {id:'fresh'}];
+  ({seen} = machineNews(later, seen, 10 * day));
+  assert.deepEqual([...machineNews(later, seen, 11 * day).news], [['synth', 'updated'], ['fresh', 'new']]);
+  // Two weeks after it was first seen so, a tag goes.
+  assert.deepEqual([...machineNews(later, seen, 24 * day - 1).news].length, 2);
+  assert.deepEqual([...machineNews(later, seen, 24 * day).news], []);
+  // A machine updated while still new stays New; one without a release (a bundle's) is never Updated.
+  ({seen} = machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 12 * day));
+  assert.deepEqual([...machineNews([{id:'fresh', source:release('3')}, {id:'pack'}], seen, 13 * day).news], [['fresh', 'new']]);
+  // A machine missing from a visit (a locked bundle's) is remembered, so it isn't New when it is back.
+  ({seen} = machineNews([{id:'synth', source:release('2')}], seen, 30 * day));
+  assert.deepEqual([...machineNews(later, seen, 31 * day).news], []);
+  // Malformed records are dropped and the memory is bounded, the oldest going first.
+  const crowd = Array.from({length: NEWS_LIMIT + 5}, (_, i) => ({id: 'm' + i}));
+  const kept = machineNews(crowd, {format:'opxy-seen/1', machines:{bad:{at:'x'}, 'Not an id':{release:null, at:0, status:'new'}}}, 0).seen;
+  assert.equal(Object.keys(kept.machines).length, NEWS_LIMIT);
+  assert.ok(!('bad' in kept.machines) && !('Not an id' in kept.machines));
 });

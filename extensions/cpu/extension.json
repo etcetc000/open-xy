@@ -1,12 +1,11 @@
 {
   "id": "cpu",
   "name": "CPU (experimental)",
-  "description": "Experimental: block trims, output slack, boot fix, governor, pitch constants, fast memory; fast helpers and hot code (off), on-chip L2 (off)",
-  "note": "Experimental. Governor on: cuts later, misses bursts. Fast helpers, hot code off; 1 on. L2 the same.",
+  "description": "Experimental: block trims, output slack, governor, pitch constants, fast helpers, hot code, fast memory and on-chip L2, all on",
+  "note": "Experimental. Governor on: cuts later, misses bursts. Every speed-up on; nothing to set.",
   "claims": [],
   "actions": [],
   "capabilities": [
-    "boot_log_fix",
     "block_trims",
     "output_slack",
     "load_governor",
@@ -16,11 +15,5 @@
     "l2_loader",
     "l2_wide",
     "fast_memory"
-  ],
-  "settings": {
-    "fast_helpers": 0,
-    "hot_code": 0,
-    "l2_loader": 0,
-    "l2_wide": 0
-  }
+  ]
 }

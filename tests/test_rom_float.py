@@ -22,7 +22,7 @@ import unittest
 from tooling import native, preview, rom_float
 from tooling.definitions import ROM_FLOAT_SDK, validate_definition
 from tooling.firmware import active_services
-from tooling.machines import SDK_VERSION, machine_at, read_collection
+from tooling.machines import SDK_VERSION, machine_at, read_collection, site_reserved
 from tooling.pipeline import ROOT, config
 from machine_fixtures import FOLDER, fixture
 from test_native_stack import BASE, SYMBOLS, MACHINE, disassembly, image
@@ -327,7 +327,13 @@ class Links(unittest.TestCase):
             self.assertEqual(entries[1].get('features'), ['romFloat'])
             # Each entry built the machine's browser preview (wasm), probefloat's with float_maths.cpp.
             self.assertTrue(list(Path(folder).rglob('preview-probefloat')))
-            kit = dict(version='0.0.0', profile=profile, fixed=FIXED_NUMBERS, machines=entries,
+            # The fallbacks and reserved numbers the export writes (browser_kit.write): a site that declares
+            # kit_controls (site_features) builds the shared drum units calling the kit controls in every build,
+            # and its reserved numbers (site_reserved) number the native build's machines.
+            fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
+                                                 native.master_shared(machines))
+            kit = dict(version='0.0.0', profile=profile, fixed=FIXED_NUMBERS, machines=entries, serviceFallbacks=fallbacks,
+                       **({'reserved': site_reserved()} if site_reserved() else {}),
                        definitions={key: value for key, value in definitions.items()
                                     if key in native.DEFINITIONS or key in rom_float.definitions(profile)})
             script = """
