@@ -280,11 +280,7 @@ function withReserved(fixed, reserved, names) {
 // labels names machines to people in its errors (by ID where it has none); returns the layout after.
 export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
   const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
-  const count = fixed.length;
   fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
-  // Who holds the site's reserved numbers without the layout giving them: they never held
-  // a number in the firmware that saved this layout (below).
-  const siteHeld = new Set(fixed.slice(count).map(([name]) => name).filter(name => !Object.hasOwn(layout ?? {}, name)));
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
     for (const key of occupied(rules, identity)) {
@@ -330,14 +326,9 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], l
   }
   // Such a machine, in this build or not, keeps its page and is given an engine number from
   // its own place, in ID order, before any machine new to the layout; a project saved with
-  // its old number reopens through the project's companion. An effect the layout also gives
-  // that number is refused, as before: the firmware that saved it held both. A site's reserved
-  // effect number was never that firmware's, so it takes the number, as an effect new to the
-  // layout would once the machine has moved.
-  for (const [n, name] of released) {
-    const holder = holders.get('engine ' + n);
-    check(holder === undefined || siteHeld.has(holder), `${named(name)} and ${named(holder)} both hold engine ${n} in this layout`);
-  }
+  // its old number reopens through the project's companion. The number may be held as an
+  // effect's (a site's reserved effect, or one the layout gives): effects have those numbers
+  // to themselves, so the machine moves all the same.
   for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const n = preferred(pools.engine, name).find(n => free('engine', n));
     check(n !== undefined, `No free engine number for ${named(name)}: every one is held in this layout`);

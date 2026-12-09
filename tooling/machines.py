@@ -1166,11 +1166,7 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     where they ask for no number; fixed ones (id, kind, identity). A sample engine's
     stock page is its base's, part of what it is. `site_numbers`: numbers the site reserves
     (site_reserved), held as fixed numbers are (with_reserved)."""
-    count = len(fixed)
     fixed = with_reserved(fixed, site_numbers, [*(layout or {}), *(m[0] for m in machines)])
-    # Who holds the site's reserved numbers without the layout giving them: they never
-    # held a number in the firmware that saved this layout (below).
-    site_held = {name for name, _kind, _identity in fixed[count:] if name not in (layout or {})}
     pools = number_pools(rules)
     numbers, holders = {}, {}
 
@@ -1222,12 +1218,8 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     # Such a machine, in this build or not, keeps its page and is given an engine number
     # from its own place, in ID order, before any machine new to the layout. A project
     # saved with its old number reopens through the project's companion (tooling/projects.py).
-    # An effect the layout also gives that number is refused, as before: the firmware that
-    # saved it held both. A site's reserved effect number was never that firmware's, so it
-    # takes the number, as an effect new to the layout would once the machine has moved.
-    for n, name in released.items():
-        holder = holders.get(('engine', n))
-        require(holder is None or holder in site_held, f'{name} and {holder} both hold engine {n} in this layout')
+    # The number may be held as an effect's (a site's reserved effect, or one the layout gives):
+    # effects have those numbers to themselves, so the machine moves all the same.
     for name in sorted(moved):
         n = next((n for n in preferred(pools['engine'], name) if free('engine', n)), None)
         require(n is not None, f'No free engine number for {name}: every one is held in this layout')
