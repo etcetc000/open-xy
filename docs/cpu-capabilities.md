@@ -577,8 +577,10 @@ figures: `python tests/sim_cycles.py`.
 ## hot_code
 
 **Experimental, device-only, never measured on a device.** A step of `sdk.py build` after the link
-(`tooling/hot_code.py`), run when a selected extension declares `hot_code`. It has no setting, and it never builds
-without its step: if it cannot be applied the build stops with an error. The `cpu` extension always runs with the
+(`tooling/hot_code.py`), run when a selected extension declares `hot_code`. It has no setting. If the plan or the
+SDK's edits do not fit the firmware the build stops with an error; what the collection's machines hold never stops
+it: a region something could reach other than through its entry is left out of the build, and a module the Drumline
+move cannot be proved safe with leaves the whole step out (below). The `cpu` extension always runs with the
 SDK's shipped plan for the firmware (`profiles/<firmware>-hot-code.json`): a `{"hot_code": "<plan.json>"}` the
 collection names is ignored (with a warning when it differs from the shipped one; a fetched catalog names the
 shipped one). Another extension declaring `hot_code` runs with the collection's plan, else the shipped one (said on
@@ -620,26 +622,40 @@ firmware version; optional `direct_calls`, stock L1 functions whose absolute cal
 the copy. Which regions are worth copying is found by tracing stock's audio on a simulator and ranking code by the
 cache lines it saves per byte. No plan is in this repository.
 
-Checks, each of which stops the build (`tooling/hot_code.py`, `tooling/l1_decode.py`):
+Checks (`tooling/hot_code.py`, `tooling/l1_decode.py`). Nothing a check refuses is ever patched; what a refusal does
+to the build is said with each:
 - the plan's regions hold stock's bytes, but for the build's own edits: a hook (one branch or call of the region,
   to its SDK function), or fixed bytes that are whole instructions (`load_governor`'s edits in the governor
-  routines, `fast_memory`'s address immediates), never in an entry's 8 bytes;
+  routines, `fast_memory`'s address immediates), never in an entry's 8 bytes. Else the build stops;
 - every instruction reachable in a region decodes, none is PC-dependent (PC-relative indirect jumps, loop-register
   writes, return-address reads, returns from interrupts, exceptions, unknown encodings), no conditional branch or
-  hardware loop leaves it, and it names no address of its own code;
-- nothing anywhere in the loaded image can reach the 7 bytes after an entry: no branch of the region, no data
-  word, 64-bit immediate, half-immediate pair, PC-relative transfer or short branch names them; a short-branch
-  pattern is accepted only where decoding from a function the plan vouches for shows it is an operand;
+  hardware loop leaves it, it names no address of its own code, and no branch of the region reaches the 7 bytes
+  after an entry. Else the build stops;
+- nothing anywhere else in the loaded image can reach the 7 bytes after an entry: no data word, 64-bit immediate,
+  half-immediate pair, PC-relative transfer or short branch names them, and no loop set up outside a region names
+  its code; a short-branch pattern is accepted only where decoding from a function the plan vouches for shows it is
+  an operand. Such a hit depends on the collection (a pattern in a machine's data, or a PC-relative pattern whose
+  target moves with the link's layout), so it leaves **that region** out of the build: no entry jump and no copy,
+  its DDR original as the linked image holds it, so whatever reaches it runs stock's bytes, as without the step. The
+  build says so on a `WARNING:` line naming the object, and the record lists it (`report.left_out`);
 - nothing outside the moved group names an address inside it but its method slot and jump table, and the module's
   whole loads of its render (the Drumline page extension's call of stock's render, `drumline.cpp`): each a 64-bit
-  immediate load that decoding its module function reaches, pointed at the render's new place;
+  immediate load that decoding its module function reaches, pointed at the render's new place. A value that lies
+  inside one of the group's instructions, never at a start (stock's decode of the group from its render and jump
+  table, following its branches, calls and named addresses), names nothing that can run, in stock or after the
+  move: it is a table entry or constant that merely falls in the group's range, as in a machine's packed data, and
+  is not a reference. Any other reference **leaves the step out** (below);
 - the module never builds an address in stock's L1 code from halves: no halfword pair of the module reservation
   (code, operands, data, stored records and fills) reads as a high-half load of that page, nor as a 16-bit load
   that a shift makes into an address of the slot. In a collection offering it, every SDK unit compiles with
   `OPXY_HOT_CODE` (`-DOPXY_HOT_CODE=1`, and `--defsym` for assembly), under which SDK code loads every stock L1
   address whole (`stock.hpp` `stock_whole`, `Pn = imm32` in assembly; `tests/test_stock_l1_loads.py`,
   `tests/test_stock_l1_sources.py`), as stock does, so the scan reads each one exactly. A machine that loads one in
-  halves is refused, named by function and object;
+  halves (or holds such a pattern) is refused, named by function and object, and leaves the step out;
+- a refused Drumline move (the two checks above) comes from what the collection's module holds, so the step is left
+  out of that build: a `WARNING:` line gives the reason, the OS is the image before the step byte for byte, and
+  the record (`analysis/hot-code.json`) holds the reason (`left_out`) instead of a
+  report. The builder does the same (`builder/hot_code.mjs` `hotCodeStep`);
 - `verify` then re-reads the output: every changed byte is accounted for, each copy decodes as its original but for
   the reported fix-ups, the slot holds nothing else, and the moved group, its pointers and the module's loads of its
   render are as reported.
@@ -681,7 +697,8 @@ checks, and with the Blackfin tools and a stock OS a fixture build with a Drumli
 and on: without it byte-identical to the branch's base tree, off byte-identical to without it, on placing a
 one-region plan made from the stock OS, with `load_governor`'s edits inside it and the Drumline page's render loads
 pointed at the move, through `sdk.py build`'s own verification and then `sdk.py verify`'s with the collection's plan
-gone), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads),
+gone), `tests/test_hot_code_place.py` (place and verify on a synthetic firmware, the page scan, the render loads, a region
+left out and the step left out, in both builders),
 `tests/test_stock_l1_loads.py`, `tests/test_stock_l1_sources.py`, `tests/test_hot_functions.py` (the list, the
 compile, the stale-name check, the placement in both builders), and `tests/test_browser_kit_export_hot_code.py` (an
 offering site's kit with and without the step, profiling on and off, against `sdk.py build`).
