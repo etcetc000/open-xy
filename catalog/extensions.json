@@ -114,6 +114,12 @@
       "kind": "extension",
       "maintainer": "erhenius",
       "status": "reserved"
+    },
+    {
+      "id": "fx3",
+      "kind": "extension",
+      "maintainer": "codebrulee",
+      "status": "reserved"
     }
   ]
 }
