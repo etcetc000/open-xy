@@ -3,11 +3,12 @@
 // l2_loader.hpp (it lives in the loader's state), the device side l2_loader.cpp. Free of stock addresses so a host
 // test drives it (tests/fixtures/l2_data.cpp).
 //
-// Memory: a fixed split. Code keeps exactly the loader's ranges (the 63 KB arena inside stock's 256 KB and l2_wide's
-// 0x08040000-0x0807FFFF, banks 2-3), placed as without l2_data. Data gets only the 512 KB the l2_data page edits map,
-// 0x08080000-0x080FFFFF (banks 4-7) as two cached 256 KB data pages (DDR's four 64 MB data pages merged into one 256 MB
-// page free the entries); the instruction table does not map it, so no code can run there. Data is placed from the top.
-// The two never meet, so neither placement reads the other's records and no machine's size moves the boundary.
+// Memory: a fixed split at kFloor (0x08070000). Code keeps the loader's ranges, 255 KiB in all: the 63 KiB arena inside
+// stock's 256 KB and the first 192 KiB of l2_wide's page, 0x08040000-0x0806FFFF. Data gets one range of 576 KiB,
+// 0x08070000-0x080FFFFF: the rest of the wide page (cached, as l2_wide maps it) and the 512 KB the l2_data page edits
+// map, 0x08080000-0x080FFFFF (banks 4-7) as two cached 256 KB data pages (DDR's four 64 MB data pages merged into one
+// 256 MB page free the entries). Data is placed from the top. The two never meet, so neither placement reads the other's
+// records and no machine's size moves the boundary (8 KB-aligned: a cache way).
 //
 // A send's buffer. The hook on stock's engine-change function (message thread, before stock stores the number, so
 // before the audio task builds the effect) offers the send a region for the selected effect's declared bufferBytes:
@@ -33,7 +34,8 @@ namespace opxy { namespace platform { namespace l2_loader { namespace data {
 
 typedef unsigned u32;
 
-const u32 kUpper = 0x08080000;    // the data pages' start, the wide range's end (tooling/l2_loader.py DATA_START)
+const u32 kFloor = 0x08070000;    // the data range's start, the code's end (tooling/l2_loader.py CODE_END)
+const u32 kUpper = 0x08080000;    // the l2_data pages' start, the wide page's end (tooling/l2_loader.py DATA_START)
 const u32 kTop = 0x08100000;      // the spare L2's end (tooling/l2_loader.py DATA_END)
 const u32 kWay = 8192;            // one data-cache way: a set is an address's bits 5..12
 const u32 kRegions = 4;           // the two sends' offered regions and up to two leaving

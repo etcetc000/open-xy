@@ -79,7 +79,7 @@ void release(void* block) {
 #ifdef OPXY_L2_DATA
     namespace dd = opxy::platform::l2_loader::data;
     const u32 at = static_cast<u32>(reinterpret_cast<Address>(block));
-    if (at >= dd::kUpper && at < dd::kTop) { sdk_l2_data_return(at); return; }
+    if (at >= dd::kFloor && at < dd::kTop) { sdk_l2_data_return(at); return; }
 #endif
     stock<void(void*)>(0x8d4d2910)(block);
 }

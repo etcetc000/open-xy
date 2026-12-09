@@ -82,7 +82,7 @@ only that capability on, against the same build with none; RAM is the zeroed mem
 | `load_governor` | stock's governor, as before, on its edited bytes | 0 (it changes when voices are cut, not the work) | 0 |
 | `fast_helpers` | whenever machine code calls `memset`, `memcpy` or an integer divide | less per call; never measured as a share of a block | 248 |
 | `l2_loader` | nothing: the audio callback only reads the vtable words the loader stores; a loaded machine's calls then run from on-chip L2 | not measured: the simulator has no cache, so only a device run can show the gain | about 11 KB (code and its records: 2,268 of records for five blobs; re-measured at the next full check); RAM 2,816 zeroed; and the 64 KiB the log ring takes at the top of the reservation, which no module may use |
-| `l2_wide` | nothing: the loader's second range | not measured | a 4-byte larger loader state, its check and 8 more bytes of records; 256 KB of L2 above stock's, which stock does not use |
+| `l2_wide` | nothing: the loader's second range | not measured | a 4-byte larger loader state, its check and 8 more bytes of records; 192 KiB of the 256 KB of L2 above stock's, which stock does not use |
 | `fast_memory` | nothing of its own: stock's audio loop reads and writes its buses and engine state in L1 instead of through the data cache | none measured: the Functional-Sim has no cache, so it cannot show the saving; on a device it is not measured either ([fast_memory](#fast_memory)) | 0; RAM none in the module, 8,868 bytes of L1 data bank B |
 | `pitch_constants` | per synth voice start: stock's note pitch, with two conversions fewer | Functional-Sim, this repository's test ([pitch_constants](#pitch_constants)): stock's note pitch 834 against 233 a call; in whole-image runs outside this repository, 600 less every voice start, on every synth run (four SDK synths and stock's), so 14,400 (2.5 % of a block) in a block that starts 24 voices | 0 |
 | `hot_code` | the plan's stock regions, from L1 code memory instead of through the code cache; stock Drumline's synthesis from DDR | the Functional-Sim has no cache, so it cannot show the gain: a few cycles more a block there (the entry jumps and bridges). On a device: not measured ([hot_code](#hot_code)) | 0; 12,304 bytes of the reservation's free tail for Drumline's code |
@@ -858,8 +858,10 @@ for byte the one without it. The builder offers it with the same image as `sdk.p
 the loader unit a native build with it on compiles (`kit.switchUnits`, `-DOPXY_L2_WIDE`), which the builder links when
 it is on in place of the kit's own, and finalizes and writes the records with the second range as `tooling/l2_loader.py` does
 (`tests/test_browser_kit_export_cpu.py`); a kit exported before this SDK refuses it. On, the loader gets a
-second range: the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses nor
-maps. Only parts with 1 MB of L2 (BF706/BF707) have it.
+second range in the 256 KB of on-chip L2 above stock's own 256 KB (`08040000`..`08080000`), which stock neither uses
+nor maps: its first 192 KiB, `08040000`..`08070000` (`tooling/l2_loader.py` `CODE_END`), so code has 255 KiB in all
+with the first range's 63 KiB. The rest of the page belongs to `l2_data`'s buffers ([below](#l2_data)), whether or not
+a build declares it: the split is fixed. Only parts with 1 MB of L2 (BF706/BF707) have it.
 
 What it changes in stock: its two page tables (data `840af2f0`, instruction `840af370`) have no free entry, and the
 chip's page sizes go from 256 KB to 1 MB, so no page above stock's L2 fits beside its own. Each table's two 256 KB
@@ -880,7 +882,7 @@ works in the first range's 64 KB arena alone, as without `l2_wide`; a part witho
 loader status adds the outcome to metric 1 (role + 1, plus 4 when the range is in use, 8 when refused).
 
 What else it changes: tables up to `l2_hot.TABLE_LIMIT` (48 KiB) are copied, against 16 KiB without it
-(`TABLE_CAP`), and a blob may take up to the second range's 256 KiB (its records' offsets are 32-bit: 12 bytes a
+(`TABLE_CAP`), and a blob may take up to the second range's 192 KiB (its records' offsets are 32-bit: 12 bytes a
 segment, 8 a patch, 12 an address record, 4 more each than 16-bit offsets took, with or without `l2_wide`). Tables the address proof keeps in DDR stay there:
 more space does not change that.
 
@@ -916,18 +918,22 @@ untouched: no code runs there (`tooling/l2_loader.py` `DATA_EDITS`, `tests/test_
 Nothing is copied or zeroed at boot. The pages must be cached: the same buffers in uncached L2 measured far slower
 than DDR through the cache.
 
-Memory: a fixed split of the spare L2 (`08040000`..`080FFFFF`, 768 KB), the same for every build and selection.
-Code keeps exactly what the loader has without `l2_data`: its 63 KB arena inside stock's 256 KB and the wide range
-`08040000`..`0807FFFF` (256 KB), placed as before; no buffer ever goes there. Data gets only the 512 KB the six edits
-map, `08080000`..`080FFFFF`, placed from the top; code never goes there (the instruction table does not map it). The
-two placements never read each other's records, so a machine's size cannot move the boundary and neither waits for
-the other (`l2_loader.hpp` `data_place`).
+Memory: a fixed split of the spare L2 (`08040000`..`080FFFFF`, 768 KB) at `08070000`, the same for every build and
+selection. Code gets 256 KiB in all, less 1 KiB so the boundary sits on an 8 KB cache way: the loader's 63 KiB arena
+inside stock's 256 KB and the first 192 KiB of the wide page, `08040000`..`0806FFFF`. No buffer ever goes there. Data
+gets one range of 576 KiB, `08070000`..`080FFFFF`: the rest of the wide page (mapped cached by `l2_wide`, unchanged)
+and the 512 KB the six edits map, placed from the top. Code never goes there. The two placements never read each
+other's records, so a machine's size cannot move the boundary and neither waits for the other (`l2_loader.hpp`
+`data_place`; `tooling/l2_loader.py` `CODE_END`, `l2_data.hpp` `kFloor`).
+
+What this costs code: beta's loader had about 319 KiB (the arena and the whole wide page). With 255 KiB, a scan of the
+catalog's machines finds random 8-track projects fully in L2 88% of the time, against 95%; a machine that does not fit
+runs from DDR, as today.
 
 What fits: any single buffer up to the API's limit of 512 KiB fits alone. Two sends' buffers fit together when their
-sizes add up to 512 KiB, less the alignment the first one's cache phase costs (under 8 KB): two of 256 KiB fit
-exactly; 271 KB with 177 KB fits; 353 KB with 271 KB does not, and the smaller of a pair that does
-not fit (or the later one, if the first's `init` already took its region) stays on stock's scratch, with the wide range
-untouched however empty it is.
+sizes add up to 576 KiB, less the alignment their cache phases cost (under 8 KB each): 265 + 265 KiB and
+265 + 256 KiB fit; 265 + 345 KiB and 265 + 396 KiB do not, and the smaller of a pair that does not fit (or the later
+one, if the first's `init` already took its region) stays on stock's scratch, however empty the code range is.
 
 Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's engine-change function, on the DSP board,
 offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
@@ -998,7 +1004,7 @@ had its buffer in L2). Worst block of each buffered send effect's callback, % of
 
 The image booted, and a project with two buffered effects on the sends played without audible faults; six earlier
 local images with the same page-table edits booted too. Those runs used an earlier planner that let data go below
-`08080000` when the data pages were full; the fixed split came after. It changes only where a second buffer may go
+`08080000` when the data pages were full; the fixed split (now at `08070000`) came after. It changes only where a second buffer may go
 (above), not the benchmark's single-effect placements: each buffer above is under 512 KiB, so it lands in the data
 pages alone, at the same address, as it did then. The switch and late-offer handling came later too; neither is in
 those figures or that listening test.

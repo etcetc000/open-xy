@@ -81,9 +81,14 @@ ARENA = ((ARENA_START, ARENA_END),)
 # only after its own check on that board (l2_loader.cpp wide_ready: banks powered, writable, set up, no alias).
 WIDE_SERVICE = 'l2_wide'
 WIDE_START, WIDE_END = 0x08040000, 0x08080000
+# The fixed split of the spare L2 (docs/cpu-capabilities.md#l2_data): code gets 256 KiB in all, less 1 KiB so the
+# boundary sits on an 8 KB cache way: the arena's 63 KiB and the wide page's first 192 KiB, WIDE_START..CODE_END. The
+# rest of the wide page and the l2_data pages above it are one data range, CODE_END..DATA_END (576 KiB). The page
+# mapping is unchanged (WIDE_END): only the loader's code range ends lower.
+CODE_END = 0x08070000
 # The largest blob (with l2_wide: its larger range). Its records hold 32-bit offsets (l2_loader.hpp Segment, Patch,
 # Address), so a blob may pass 64 KiB.
-BLOB_LIMIT = WIDE_END - WIDE_START
+BLOB_LIMIT = CODE_END - WIDE_START
 # The largest constant table copied without l2_wide (the 64 KiB arena); with it, l2_hot.TABLE_LIMIT.
 TABLE_CAP = 16384
 # (address, stock bytes, edited bytes): each an 8-byte (start, data word) entry of DCPLB_TABLE / ICPLB_TABLE.
@@ -93,7 +98,7 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
               (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
 
 # The l2_data capability (docs/cpu-capabilities.md#l2_data; l2_data.hpp): send effects' buffers placed at run time in
-# the spare L2's data-only pages (DATA_START..DATA_END, never code), from the top down. Its six edits merge the data
+# the spare L2's data range (CODE_END..DATA_END, never code), from the top down. Its six edits merge the data
 # page table's four 64 MB DDR pages (0x80000000-0x8FFFFFFF, same attributes) into one 256 MB page and give two freed
 # entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
 # stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16
@@ -116,7 +121,7 @@ def data_edits():
 
 def arena(wide=False):
     """The loader's ranges: the moved log ring's, and with l2_wide the page above stock's L2."""
-    return ARENA + (((WIDE_START, WIDE_END),) if wide else ())
+    return ARENA + (((WIDE_START, CODE_END),) if wide else ())
 
 
 def wide_edits():

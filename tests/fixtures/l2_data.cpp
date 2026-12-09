@@ -1,17 +1,18 @@
 // Host test of the l2_data capability's planner (l2_loader.hpp, l2_data.hpp; compiled with -DOPXY_L2_WIDE=1
 // -DOPXY_L2_DATA=1): send effects' buffers placed in the spare L2 beside the on-chip loader's code, on a fixed split:
-// code only in the loader's ranges (up to 0x08080000), data only in the data pages 0x08080000-0x080FFFFF.
+// code only in the loader's ranges (up to 0x08070000), data only in its range 0x08070000-0x080FFFFF (576 KiB).
 // Fixed cases: a lone buffer at the top on a whole 8 KB way; a second one 4 KB of cache phase away; offers no init
-// has taken placed again largest first; a taken region never moves; the split (two buffers of 256 KiB together, any
-// single buffer up to the API's 512 KiB alone, a pair over 512 KiB leaves the second on scratch even with the wide range
-// empty; a worst-case selection and a full arena of lingering code never reach the data pages, nor data the code's);
+// has taken placed again largest first; a taken region never moves; the split (two buffers of 256 KiB, 265 + 265 and
+// 265 + 256 KiB fit, 265 + 345 and 265 + 396 do not; any single buffer up to the API's 512 KiB alone; a pair over 576 KiB
+// leaves the smaller on scratch even with the code range
+// empty; a worst-case selection and a full arena of lingering code never reach the data range, nor data the code's);
 // a leaving region freed only once its effect is gone and a block boundary has passed, taken back when selected again
 // first; the benchmark's borrow; a board that refused the spare L2.
 // Then random selections of code and effects with inits, ticks and block flips, checking after every step: data
-// regions inside the data pages, line-aligned, apart from each other; code blobs inside the loader's ranges, below the
-// data pages; regions never moved or freed while an effect that took one may run; no code byte ever written into the
-// data pages. FIXTURE_WIDE_BYTES (default the wide range's 256 KB) lets a test stretch the code's range to prove the
-// checks catch code in the data pages.
+// regions inside the data range, line-aligned, apart from each other; code blobs inside the loader's ranges, below the
+// data range; regions never moved or freed while an effect that took one may run; no code byte ever written into the
+// data pages. FIXTURE_WIDE_BYTES (default the code's 192 KiB of the wide page) lets a test stretch the code's range
+// to prove the checks catch code in the data range.
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -32,13 +33,13 @@ u32 rng = 4242;
 u32 next() { rng = rng * 1103515245u + 12345u; return rng >> 8; }
 
 #ifndef FIXTURE_WIDE_BYTES
-#define FIXTURE_WIDE_BYTES 0x40000
+#define FIXTURE_WIDE_BYTES 0x30000
 #endif
 const u32 kA0 = 0x08025000, kA0n = 0xfc00, kA1 = 0x08040000, kA1n = FIXTURE_WIDE_BYTES;
 // Effect numbers, named by buffer size (kNone: an effect without a buffer).
 const u32 kLarge = 0x8d100010, kPing = 0x8d100020, kHuge = 0x8d100030, kSquare = 0x8d100040, kMid = 0x8d100050,
           kSmall = 0x8d100060, kTiny = 0x8d100070, kPlain = 0x8d100080, kMax = 0x8d100090,
-          kLarge2 = 0x8d1000a0;
+          kLarge2 = 0x8d1000a0, k265 = 0x8d1000b0, k345 = 0x8d1000c0, k396 = 0x8d1000d0;
 const dd::Effect kEffectList[] = {
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kLarge)), 270000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kPing)), 352800},
@@ -49,9 +50,12 @@ const dd::Effect kEffectList[] = {
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kTiny)), 60000},
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kMax)), 524288},   // the API's largest buffer
     {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(kLarge2)), 270000}, // another effect as large as kLarge
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(k265)), 265 * 1024},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(k345)), 345 * 1024},
+    {reinterpret_cast<const void*>(static_cast<__UINTPTR_TYPE__>(k396)), 396 * 1024},
     {nullptr, 4096},                                                    // an effect a link left out: never matched
 };
-const dd::Effects kEffects = {10, kEffectList};
+const dd::Effects kEffects = {13, kEffectList};
 u32 data_bytes_of(u32 number) {
     for (const dd::Effect& e : kEffectList)
         if (e.id && static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(e.id)) == number) return e.bytes;
@@ -67,7 +71,7 @@ ll::State s;
 ll::Table* table;
 u32 flagv = 0, code_into_data = 0, code_writes = 0;
 
-bool in_data(u32 a) { return a >= dd::kUpper && a < dd::kTop; }   // the data pages, whether a region holds it or not
+bool in_data(u32 a) { return a >= dd::kFloor && a < dd::kTop; }   // the data range, whether a region holds it or not
 u32 f_flag() { return flagv; }
 void f_store(u32, u32) {}
 void f_copy(u32 to, u32, u32 n) { for (u32 i = 0; i < n; i += 32) { ++code_writes; if (in_data(to + i)) ++code_into_data; } }
@@ -153,7 +157,7 @@ void check_layout() {
     for (u32 k = 0; k < dd::kRegions; ++k) {
         const dd::Region& r = s.data.region[k];
         if (r.state == dd::kFree) continue;
-        require(r.base >= dd::kUpper && r.base + r.bytes <= dd::kTop, "a data region outside the data pages");
+        require(r.base >= dd::kFloor && r.base + r.bytes <= dd::kTop, "a data region outside the data range");
         require(r.base % 32 == 0, "a data region not on a cache line");
         for (u32 j = k + 1; j < dd::kRegions; ++j) {
             const dd::Region& o = s.data.region[j];
@@ -168,10 +172,10 @@ void check_layout() {
     for (u32 i = 0; i < n; ++i) {
         if (!s.at[i]) continue;
         const u32 a = s.at[i], b = a + blobs[i].bytes;
-        require(b <= dd::kUpper, "code in the data pages");
+        require(b <= dd::kFloor, "code in the data range");
         require((a >= kA0 && b <= kA0 + kA0n) || (a >= kA1 && b <= kA1 + kA1n), "code outside the loader's ranges");
     }
-    require(code_into_data == 0, "code was written into the data pages");
+    require(code_into_data == 0, "code was written into the data range");
 }
 dd::Region& region_of(u32 track, u32 number) {
     for (u32 k = 0; k < dd::kRegions; ++k) {
@@ -223,28 +227,39 @@ void fixed_cases() {
     ll::data_offer(s, kEffects, 14, kSquare, current[14]);
     require(ll::data_take(s, 14, kSquare) == dd::kTop - 262144, "a 256 KiB buffer is not at the top");
     ll::data_offer(s, kEffects, 15, kSquare, current[15]);
-    require(region_of(15, kSquare).base == dd::kUpper && s.data.count.misses == 0 && s.data.count.fallbacks == 1,
-            "two 256 KiB buffers do not fill the data pages");
+    require(region_of(15, kSquare).base >= dd::kFloor && s.data.count.misses == 0 && s.data.count.fallbacks == 0,
+            "two 256 KiB buffers do not fit on their cache phases");
+    check_layout();
+    // The owner's examples: 265 + 265 KiB and 265 + 256 KiB fit; 265 + 345 and 265 + 396 KiB do not (576 KiB in all).
+    const u32 pair[4][2] = {{k265, k265}, {k265, kSquare}, {k265, k345}, {k265, k396}};
+    for (u32 c = 0; c < 4; ++c) {
+        reset_state(1);
+        ll::data_offer(s, kEffects, 14, pair[c][0], current[14]);
+        require(ll::data_take(s, 14, pair[c][0]) != 0, "the first of a pair is not in L2");
+        ll::data_offer(s, kEffects, 15, pair[c][1], current[15]);
+        require((s.data.count.misses == 0) == (c < 2), c < 2 ? "a pair that fits 576 KiB missed" : "a pair over 576 KiB fit");
+        check_layout();
+    }
     check_layout();
     // Any single buffer up to the API's 512 KiB fits alone, on the cache phase.
     for (u32 bytes = 32; bytes <= 524288; bytes += 4064 + next() % 64) {
         reset_state(1);
         u32 status = 0;
         const u32 at = ll::data_borrow(s, bytes, &status);
-        require(at >= dd::kUpper && at + bytes <= dd::kTop && status == 1 && at % dd::kWay == 0, "a lone buffer did not fit");
+        require(at >= dd::kFloor && at + bytes <= dd::kTop && status == 1 && at % dd::kWay == 0, "a lone buffer did not fit");
     }
     reset_state(1);
     ll::data_offer(s, kEffects, 14, kMax, current[14]);
-    require(ll::data_take(s, 14, kMax) == dd::kUpper && s.data.count.fallbacks == 0, "the largest buffer did not fit alone");
-    // A pair over 512 KiB: the second (the smaller: placed again largest first) stays on scratch, with the wide range
+    require(ll::data_take(s, 14, kMax) == dd::kTop - 524288 && s.data.count.fallbacks == 0, "the largest buffer did not fit alone");
+    // A pair over 576 KiB: the second (the smaller: placed again largest first) stays on scratch, with the code range
     // empty: the boundary does not move.
     make_table(8, 4000);
     for (ll::Blob& b : blobs) if (b.number <= 8) b.bytes = 20000; else if (b.cls && b.number != kPlain) b.bytes = 12000;
     reset_state(1);
     ll::data_offer(s, kEffects, 14, kHuge, current[14]);
-    ll::data_offer(s, kEffects, 15, kMid, current[15]);
-    require(s.data.count.misses == 1 && region_of(14, kHuge).base >= dd::kUpper && ll::data_take(s, 15, kMid) == 0,
-            "a pair over 512 KiB did not leave the smaller on scratch");
+    ll::data_offer(s, kEffects, 15, kLarge, current[15]);
+    require(s.data.count.misses == 1 && region_of(14, kHuge).base >= dd::kFloor && ll::data_take(s, 15, kLarge) == 0,
+            "a pair over 576 KiB did not leave the smaller on scratch");
     // The worst-case selection after the buffers: every machine loads into its ranges.
     select_worst();
     check_layout();

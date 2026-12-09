@@ -497,8 +497,8 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 
 #ifdef OPXY_L2_DATA
 // ------------------------------------------------------------------------------------------------ l2_data (l2_data.hpp)
-// The fixed split: code only in the loader's ranges (the 63 KB arena inside stock's 256 KB and the wide range,
-// 0x08040000-0x0807FFFF), data only in the data-only pages [kUpper, kTop) (0x08080000-0x080FFFFF). The ranges do
+// The fixed split: code only in the loader's ranges (the 63 KiB arena inside stock's 256 KB and the wide range's code
+// part, 0x08040000-0x0806FFFF), data only in [kFloor, kTop) (0x08070000-0x080FFFFF, 576 KiB). The ranges do
 // not meet, so data placement never reads the code's records and code placement never reads data's: neither waits
 // for the other, and no machine's size moves the boundary.
 //
@@ -515,11 +515,11 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 // overlaps the other send's regions, offered, taken or leaving. So switching a send from one large buffer to another
 // gets L2 at once, the old region's fade notwithstanding.
 //
-// The highest place of `bytes` in [kUpper, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
+// The highest place of `bytes` in [kFloor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
 // every region of another track; 0: none. Region `self` is the one being placed (its track names its send).
 inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
     const u32 mine = s.data.region[self].track;
-    const u32 floor = data::kUpper;
+    const u32 floor = data::kFloor;
     if (!bytes || bytes > data::kTop - floor) return 0;
     u32 end = data::kTop;
     for (;;) {

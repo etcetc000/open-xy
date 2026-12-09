@@ -1423,7 +1423,7 @@ test("l2_wide at 1 links the kit's wide loader unit in place of its own and reco
   // At 1 the wide unit, the records' second range and the page-table edits' service.
   const wide = link(k, 1, 1);
   assert.ok(wide.globals.has('loader_wide') && !wide.globals.has('loader_own') && wide.services.has('l2_wide'));
-  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x40000]);
+  assert.deepEqual(words(wide), [1, 0x08025000, 0x08034c00 - 0x08025000, 0x08040000, 0x30000]);
   assert.equal(wide.l2.blobs.length, 1);
   // The records object as a relocatable file for the GNU ld reference link: the same section bytes and table symbol.
   const records = wide.objects.at(-1), elfRecords = readObject(records.elf);

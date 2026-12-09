@@ -59,15 +59,15 @@ class Planner(unittest.TestCase):
 
     def test_data_below_the_data_pages_is_caught(self):
         # The fixed split: data never enters the code's ranges, however much room they have.
-        self.mutant('    const u32 floor = data::kUpper;\n', '    const u32 floor = data::kUpper - 0x40000;\n',
-                    'outside the data pages|do not fill|overlaps code')
+        self.mutant('    const u32 floor = data::kFloor;\n', '    const u32 floor = data::kFloor - 0x1000;\n',
+                    'outside the data range|do not fit|overlaps code')
 
     def test_code_in_the_data_pages_is_caught(self):
-        # The code's ranges stretched over the data pages (as a wide range of 512 KB would): the fixture refuses it.
+        # The code's range stretched over the wide page's data part (the whole page, as before the split): refused.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        result = run_fixture(PLATFORM, ('-DFIXTURE_WIDE_BYTES=0x80000',))
+        result = run_fixture(PLATFORM, ('-DFIXTURE_WIDE_BYTES=0x40000',))
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertRegex(result.stderr, 'code in the data pages|written into the data pages|overlaps code')
+        self.assertRegex(result.stderr, 'code in the data range|written into the data range|overlaps code')
 
     def test_the_code_loader_is_the_one_without_it(self):
         # Code placement neither reads data regions nor waits for them: the loader's code path has no l2_data branch
@@ -80,11 +80,17 @@ class Planner(unittest.TestCase):
         self.assertNotIn('mask', code)
 
     def test_the_ranges_meet_only_at_the_boundary(self):
-        # The loader's ranges (generated from tooling/l2_loader.py) end at or below the data pages' start, and
-        # the planner's data pages are the ones the l2_data edits map.
-        self.assertTrue(all(end <= l2_loader.DATA_START for _start, end in l2_loader.arena(wide=True)))
-        self.assertEqual(max(end for _start, end in l2_loader.arena(wide=True)), l2_loader.DATA_START)
+        # The loader's ranges (generated from tooling/l2_loader.py) end at the data range's start (CODE_END), inside
+        # the wide page; the data range runs from there to the end of the l2_data pages.
+        self.assertTrue(all(end <= l2_loader.CODE_END for _start, end in l2_loader.arena(wide=True)))
+        self.assertEqual(max(end for _start, end in l2_loader.arena(wide=True)), l2_loader.CODE_END)
+        # 256 KiB of code in all, less 1 KiB for a boundary on an 8 KB cache way; the rest of the spare L2 is data's.
+        code = sum(end - start for start, end in l2_loader.arena(wide=True))
+        self.assertEqual((code, l2_loader.CODE_END % 8192), (255 * 1024, 0))
+        self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 576 * 1024)
+        self.assertTrue(l2_loader.WIDE_START < l2_loader.CODE_END < l2_loader.WIDE_END)
         header = (PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8')
+        self.assertIn(f'kFloor = {l2_loader.CODE_END:#010x};', header)
         self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
         self.assertIn(f'kTop = {l2_loader.DATA_END:#010x};', header)
 
