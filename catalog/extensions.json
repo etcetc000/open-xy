@@ -46,6 +46,12 @@
       "kind": "extension",
       "maintainer": "rastalukee",
       "status": "reserved"
+    },
+    {
+      "id": "print_player",
+      "kind": "extension",
+      "maintainer": "erhenius",
+      "status": "reserved"
     }
   ]
 }
