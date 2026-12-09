@@ -422,6 +422,49 @@ void fixed_cases() {
     for (u32 k = 0; k < dd::kRegions; ++k) used += s.data.region[k].state != dd::kFree;
     require(used == 1 && region_of(15, kTiny).state == dd::kOffered, "the records did not come back");
     std::printf("records ok\n");
+
+    // The device glue's pure parts (l2_loader.cpp): the hook's gate and the tick's late offer from the loader's own
+    // selection. Not here: stock's words themselves (effect_alive, effect_built, the current word data_select passes).
+    make_table(4, 4000);
+    reset_state(1);
+    require(!ll::data_wants(s, 3, kLarge) && ll::data_wants(s, 14, kLarge) && ll::data_wants(s, 15, kLarge),
+            "the gate is not the sends'");
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
+    require(!ll::data_wants(s, 14, kLarge) && ll::data_wants(s, 14, kMid), "the gate offers a selection twice");
+    require(ll::data_late(s, 14) == ll::kNone && ll::data_late(s, 15) == ll::kNone, "a late offer with nothing selected");
+    ll::request(s, *table, 15, kMid);                                   // stock stored it; the hook did not run
+    s.pending = 0;
+    require(ll::data_late(s, 15) == kMid, "the tick does not offer the loader's own selection");
+    ll::data_offer(s, kEffects, 15, kMid, current[15]);
+    require(ll::data_late(s, 15) == ll::kNone, "the tick offers it again");
+    // Counted once: re-placing the other send's untaken offer is not a miss; losing its place is (displaced).
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kSmall, current[14]);
+    ll::data_offer(s, kEffects, 15, kMid, current[15]);
+    require(s.data.count.placed == 2 && s.data.count.misses == 0 && s.data.count.displaced == 0, "re-placing counted");
+    ll::data_offer(s, kEffects, 15, kMax, current[15]);                  // kMid leaves; kMax takes all, kSmall loses
+    require(s.data.count.displaced == 1 && s.data.count.placed == 3, "a displaced offer not counted as such");
+    std::printf("glue ok\n");
+
+    // An engine reset re-inits the object still fading out while its region leaves: it moves to scratch, so taking
+    // the region back when the effect is selected again leaves an offer nothing takes, freed after a block boundary.
+    reset_state(1);
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);
+    require(ll::data_take(s, 14, kLarge) != 0, "the case did not start in L2");
+    requested[14] = current[14] = kLarge;
+    ll::data_offer(s, kEffects, 14, kMid, current[14]);
+    requested[14] = kMid;
+    require(ll::data_take(s, 14, kLarge) == 0, "a reset re-init took a leaving region");   // the reset: scratch
+    ll::data_offer(s, kEffects, 14, kLarge, current[14]);               // selected again before its fade ended
+    requested[14] = kLarge;
+    require(region_of(14, kLarge).state == dd::kOffered && !region_of(14, kLarge).taken, "not taken back untaken");
+    ll::data_release(s, alive, built, flagv, 0, 1000);
+    ll::data_release(s, alive, built, flagv ^ 0x1000, 10, 1000);
+    bool held = false;
+    for (u32 k = 0; k < dd::kRegions; ++k)
+        held |= s.data.region[k].state == dd::kOffered && s.data.region[k].track == 14 && s.data.region[k].number == kLarge;
+    require(!held && s.data.count.orphaned >= 1, "a region its reset object left kept until the send changes");
+    std::printf("reset ok\n");
 }
 
 // Random selections, fades, builds, engine resets, ticks with late offers, and flips. Stock as the planner sees it: each
@@ -449,7 +492,8 @@ void random_cases() {
                 const u32 number = kAll[next() % 10];
                 ll::request(s, *table, track, number);
                 s.pending = 0;
-                if (next() % 4) ll::data_offer(s, kEffects, track, number, current[track]);
+                if (next() % 4 && ll::data_wants(s, track, number))   // as l2_loader.cpp's hook
+                    ll::data_offer(s, kEffects, track, number, current[track]);
                 requested[track] = number;
                 run_job();
             } else if (what < 7) {
@@ -467,11 +511,13 @@ void random_cases() {
                 object[track].buffer = ll::data_take(s, track, current[track]);
             } else {
                 // The tick: a selection the hook did not see, then the leaving regions and untaken offers.
-                for (u32 t = 14; t < 16; ++t)
-                    if (requested[t] && s.data.asked[t - 14] != requested[t]) {
-                        ll::data_offer(s, kEffects, t, requested[t], current[t]);
+                for (u32 t = 14; t < 16; ++t) {
+                    const u32 number = ll::data_late(s, t);     // as l2_loader.cpp's tick
+                    if (number != ll::kNone) {
+                        ll::data_offer(s, kEffects, t, number, current[t]);
                         ++late;
                     }
+                }
                 if (next() % 2) flagv ^= 0x1000;
                 released += ll::data_release(s, alive, built, flagv, now, 20000);
             }

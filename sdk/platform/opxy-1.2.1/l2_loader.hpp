@@ -504,7 +504,14 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 //
 // One send, one object: stock keeps one effect object per send and builds a newly selected effect in that slot only
 // once the old one has faded out, so the new object's init (the only thing that takes the send's new region) runs after
-// the old object's last process call. A send's new region may therefore overlap its own leaving regions; it never
+// the old object's last process call. Traced on the 1.2.1 image: the audio mixer 8d510760 (its only caller the L1
+// audio callback at 11a02b3a) first walks tracks 0-15 (8d5108f6..8d510934) and, for a send (14, 15) whose requested
+// effect (84042700 + 4t) is neither none (0x13) nor current (8404cb38 + 4t), builds it only once |gain| (8404caf8 + 4t)
+// <= 0x346dc (about -80 dB); the build (8d51251c) is create_send_fx 8d506f10, the effect's factory run in the track's
+// one 480-byte slot (84c66b9c + 480t, over the old object, no destructor) with fx_object[t] (11b01d88 + 4t) set to it,
+// then init (vtable +0x14, 8d512542), then current = requested (8d512548). create_send_fx has no other caller. Only
+// after that loop does the same mixer call process the sends (8d50f594, from 8d5116a0 and 8d511908) through
+// fx_object[t], so the old object's last process was in an earlier block, and it is never called again. A send's new region may therefore overlap its own leaving regions; it never
 // overlaps the other send's regions, offered, taken or leaving. So switching a send from one large buffer to another
 // gets L2 at once, the old region's fade notwithstanding.
 //
@@ -567,6 +574,17 @@ inline u32 data_put(State& s, u32 k) {
     return at;
 }
 
+// The device glue's gate (l2_loader.cpp: the hook and the tick): a send's selection not yet offered.
+inline bool data_wants(const State& s, u32 track, u32 number) {
+    return (track == 14 || track == 15) && s.data.asked[track - 14] != number;
+}
+// The tick's late offer for send `track`: the loader's own selection of it (after reconcile) when the hook did not
+// offer it; kNone: nothing to offer.
+inline u32 data_late(const State& s, u32 track) {
+    const u32 number = s.wanted[slot_of(track)];
+    return number != kNone && data_wants(s, track, number) ? number : kNone;
+}
+
 inline u32 data_bytes(const data::Effects& e, u32 number) {
     if (number == kNone || !number) return 0;
     for (u32 k = 0; k < e.count; ++k)
@@ -620,15 +638,20 @@ inline void data_offer(State& s, const data::Effects& e, u32 track, u32 number, 
         while (j && d.region[order[j - 1]].bytes < r.bytes) { order[j] = order[j - 1]; --j; }
         order[j] = k;
     }
+    // Counted once: the new offer placed or missed; an earlier offer placed again counts only if it lost its place.
     for (u32 j = 0; j < m; ++j) {
         data::Region& r = d.region[order[j]];
         const u32 at = data_put(s, order[j]);
-        if (at) { r.base = at; r.state = data::kOffered; ++d.count.placed; }
-        else { r.base = 0; ++d.count.misses; }
+        const bool fresh = order[j] == slot;
+        if (at) { r.base = at; r.state = data::kOffered; if (fresh) ++d.count.placed; }
+        else { r.base = 0; ++(fresh ? d.count.misses : d.count.displaced); }
     }
 }
 
-// The effect's init on send `track` (audio task): the region offered to it, taken (it never moves again), or 0.
+// The effect's init on send `track` (audio task): the region offered to it, taken (it never moves again), or 0. An init
+// that finds none (stock's engine reset re-inits the object still fading out while its region leaves) moves the object
+// to scratch: its leaving region is no longer its, so it is marked untaken, and if the send selects the effect again
+// the region taken back is an untaken offer, freed by data_release once the effect is current (no init will take it).
 inline u32 data_take(State& s, u32 track, u32 number) {
     for (u32 k = 0; k < data::kRegions; ++k) {
         data::Region& r = s.data.region[k];
@@ -637,6 +660,10 @@ inline u32 data_take(State& s, u32 track, u32 number) {
             ++s.data.count.taken;
             return r.base;
         }
+    }
+    for (u32 k = 0; k < data::kRegions; ++k) {
+        data::Region& r = s.data.region[k];
+        if (r.state == data::kLeaving && r.track == track && r.number == number) r.taken = 0;
     }
     ++s.data.count.scratch;
     return 0;

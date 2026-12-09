@@ -55,9 +55,10 @@ struct Effects { u32 count; const Effect* effect; };
 // refused: requests while the spare L2 is refused on this board; taken: inits that took a region; scratch: send inits
 // that found none; released, readopted: leaving regions freed, taken back; fallbacks: placements that lost the cache
 // phase; lowest: the lowest address any region took (0: none yet); built: selections already the send's object (no
-// offer); orphaned: offers freed untaken because their effect was built without them.
+// offer); orphaned: offers freed untaken because their effect was built without them; displaced: an earlier offer no
+// init had taken that lost its place when a larger one was placed with it (its effect will use scratch).
 struct Counters { u32 offers, placed, misses, full, no_buffer, refused, taken, scratch, released, readopted, fallbacks,
-                  lowest, built, orphaned; };
+                  lowest, built, orphaned, displaced; };
 
 // ready: 0 not checked yet, 1 usable on this board, 2 refused (l2_loader.cpp data_check: banks 4-7 and the wide range).
 // asked[k]: the number last offered for send k (track 14 + k), so the tick offers a selection the hook missed once.

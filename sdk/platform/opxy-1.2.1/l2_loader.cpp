@@ -23,7 +23,8 @@
 // is its number; an effect's while any track's requested (0x84042700) or current (0x8404cb38, the effect still
 // fading out on a send) effect is its number, or a taken wrapper's +0x48 is.
 //
-// Nothing here runs in the audio task: the audio task only reads the vtable words this stores. Only one of the
+// The code loader runs nothing in the audio task: the audio task only reads the vtable words this stores (l2_data's
+// sdk_l2_data_buffer is the exception: each buffered effect's init calls it there, a lookup). Only one of the
 // job and a synchronous run works at a time: the job marks itself busy, then checks for a synchronous run; a
 // synchronous run (on a thread above bg_worker, which therefore cannot run until it ends) marks itself, then
 // checks for a busy job and gives up if there is one (the case then measures the machine from DDR).
@@ -350,8 +351,7 @@ void sdk_l2_request(u32 track, u32 number, u32 from) {
     if (post && gui) { sdk_l2_state.pending = 0; post = false; }
 #ifdef OPXY_L2_DATA
     // A send's new selection on the board that plays: offer its buffer a region before the audio task builds it.
-    if (!gui && from != kBenchmarkCall && (track == 14 || track == 15) && sdk_l2_state.data.asked[track - 14] != number)
-        data_select(track, number);
+    if (!gui && from != kBenchmarkCall && ll::data_wants(sdk_l2_state, track, number)) data_select(track, number);
 #endif
     if (post) post_job();
 }
@@ -441,8 +441,8 @@ void sdk_l2_tick() {
 #ifdef OPXY_L2_DATA
     // The sends' selections the hook did not see (the loader's own, after reconcile), then the leaving regions.
     for (u32 track = 14; track < 16; ++track) {
-        const u32 number = sdk_l2_state.wanted[ll::slot_of(track)];
-        if (number != ll::kNone && sdk_l2_state.data.asked[track - 14] != number) data_select(track, number);
+        const u32 number = ll::data_late(sdk_l2_state, track);
+        if (number != ll::kNone) data_select(track, number);
     }
     {
         Masked m;

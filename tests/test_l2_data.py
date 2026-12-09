@@ -40,7 +40,7 @@ class Planner(unittest.TestCase):
         result = run_fixture(PLATFORM)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'switch ok', 'late offer ok',
-                     'records ok', 'random ok:'):
+                     'records ok', 'glue ok', 'reset ok', 'random ok:'):
             self.assertIn(line, result.stdout)
         self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
 

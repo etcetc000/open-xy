@@ -925,7 +925,7 @@ the other (`l2_loader.hpp` `data_place`).
 
 What fits: any single buffer up to the API's limit of 512 KiB fits alone. Two sends' buffers fit together when their
 sizes add up to 512 KiB, less the alignment the first one's cache phase costs (under 8 KB): two of 256 KiB fit
-exactly; 271 KB with 177 KB fits; Pingpong's 353 KB with a 271 KB one does not, and the smaller of a pair that does
+exactly; 271 KB with 177 KB fits; 353 KB with 271 KB does not, and the smaller of a pair that does
 not fit (or the later one, if the first's `init` already took its region) stays on stock's scratch, with the wide range
 untouched however empty it is.
 
@@ -943,11 +943,21 @@ allocated, copied or zeroed on the audio task; a buffer's contents are whatever 
 reads only what it has written).
 
 Switching a send: stock keeps one effect object per send and builds the newly selected effect in that slot only once
-the old one has faded out, so the new effect's `init` runs after the old object's last `process`. The new region may
+the old one has faded out, so the new effect's `init` runs after the old object's last `process`. Traced on the 1.2.1
+image: the audio mixer (`8d510760`, called only from the L1 audio callback) first walks the tracks and, for a send
+whose requested effect (`84042700` + 4t) is set and not the current one (`8404cb38` + 4t), builds it only when the
+send's fade gain (`8404caf8` + 4t) is at most `0x346dc` (about -80 dB). The build (`create_send_fx`, `8d506f10`, no
+other caller) runs the effect's factory in the track's one 480-byte slot (`84c66b9c` + 480t, over the old object),
+stores it in the send's object pointer (`11b01d88` + 4t), calls its `init` and sets current to requested. Only after
+that loop does the same mixer call process the sends (`8d50f594`) through that pointer, so the old object never runs
+again. The new region may
 therefore overlap the send's own leaving region: switching a send from one large buffer to another (271 KB to 271 KB
 or to 353 KB, say) gets L2 at once, while the old effect still fades. The leaving region keeps only the other send out
 until it is freed. If the records are all in use (each send switched twice within a fade), the new effect keeps
-stock's scratch (counted: `full`).
+stock's scratch (counted: `full`). Stock's engine reset re-inits every object, including one still fading out whose
+region is leaving: that `init` gets scratch, so the region is marked untaken, and if the effect is selected again
+before its fade ends, the region taken back is freed as an untaken offer (below) instead of being held until the send
+changes. An earlier offer that loses its place when a larger one is placed with it is counted apart (`displaced`).
 
 An offer nothing will take: a selection that is already the send's object (stock's current word is its number: no
 `init` follows) is not offered. An offer made after its effect was built (the tick's late offer, when the `init` ran
@@ -981,7 +991,7 @@ had its buffer in L2). Worst block of each buffered send effect's callback, % of
 | a large delay-style effect (271 KB) | 5.93 (mean 4.91) | 4.32 (mean 3.68) |
 | an effect with a 406 KB buffer | 3.02 | 2.18 |
 | an effect with a 60 KB buffer | 4.54 | 3.75 |
-| Pingpong (353 KB) | 3.83 | 3.73 |
+| a 353 KB stereo delay | 3.83 | 3.73 |
 | an effect with a 177 KB buffer | 1.70 | 1.59 |
 | an effect with an 81 KB buffer | 2.70 | 2.48 |
 | an effect with a 262 KB buffer | 3.69 | 3.63 |
