@@ -56,10 +56,16 @@ void* player_object(u32 track, const void* const* vtable) {
 }
 }}
 // players.cpp's build of an owned type (6..31 here): State zeroed, the input at its
-// defaults, the track at +4 and the type's table; -1 for any other type.
-void* sdk_player_build(u32 track, u32 type, u32) {
+// defaults, the track at +4 and the type's table; -1 for any other type. As on the
+// device, it builds the Maestro through stock's factory, whose entry is the service's
+// hook: sdk_life_build is entered again from inside its own build (type 4, no flag).
+u32 maestro_builds=0;
+void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if(type==4 && !flag) { ++maestro_builds; return reinterpret_cast<void*>(0xffffffffu); }
     ++builds;
     if(type<6 || type>31) return reinterpret_cast<void*>(0xffffffffu);
+    const u32 before=maestro_builds;
+    require(sdk_life_build(track,4,0)==reinterpret_cast<void*>(0xffffffffu) && maestro_builds==before+1);
     char* object=slot(track);
     std::memset(object+0x800,0,opxy::player::state_bytes);
     volatile opxy::platform::PlayerInput* input=opxy::platform::player_input(object);
@@ -71,9 +77,10 @@ void* sdk_player_build(u32 track, u32 type, u32) {
 }
 u32 sdk_player_turn(u32, const i32*) { ++passed_turns; return 5; }
 // What startup.cpp gives a build without players' project state: the publication and each build pass.
-u32 published = 0, restores = 0;
+u32 published = 0, restores = 0, restored_type = 0;
+void* restored_object = nullptr;
 void sdk_project_players_publish(u32 project) { published = project; }
-void sdk_project_players_restore(u32, u32, void*) { ++restores; }
+void sdk_project_players_restore(u32, u32 type, void* object) { ++restores; restored_type = type; restored_object = object; }
 void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
 int main() {
     slots=static_cast<char*>(std::calloc(2,0x10000));
@@ -87,6 +94,14 @@ int main() {
     char* object=static_cast<char*>(sdk_life_build(1,7,0));
     require(object==slot(1) && player_life(object)->quiet==0 && player_life(object)->seen==0);
     require(sdk_life_build(1,3,1)==reinterpret_cast<void*>(0xffffffffu) && builds==2);
+    // The Maestro build inside an owned one restores nothing (the project's bytes for the
+    // track stay for the owned type) and leaves the rebuild count odd until the outer ends.
+    {
+        const u32 r=restores, before=player_life(object)->writing;
+        require((before&1)==0 && sdk_life_build(1,7,0)==object);
+        require(restores==r+1 && restored_type==7 && restored_object==object);
+        require(player_life(object)->writing==before+2);
+    }
     // Reset or all-notes-off keeps a copy of State and input; selecting the type again
     // from the player menu (the factory's flag) restores it.
     object=static_cast<char*>(sdk_life_build(1,7,1));

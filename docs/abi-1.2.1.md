@@ -2764,7 +2764,15 @@ constructs only that object in the slot.
   type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the
   service, zero at boot). The copies are the player's own: the adapter keeps
-  them only for a player declaring `lifecycle`.
+  them only for a player declaring `lifecycle`. `sdk_player_build` builds an
+  owned type as a Maestro through the factory's entry (`8d57ee6c`, type 4, no
+  flag), which is this hook again: while a build of the track is inside
+  `sdk_player_build` the entry passes that inner build straight to it, so the
+  menu's notes, the rebuild count and both restores are the outer build's only.
+  Otherwise the inner build would clear the notes before the menu's defaults
+  (a player chosen again would get the defaults in place of its kept words) and
+  take the project's bytes for the track as the Maestro's (no owned player would
+  receive them).
 - **Menu defaults.** The menu's eight stores of `default_params` (the call to the
   setter at `8c0af380`, `00de588d74640000`, `R0` the track, `R1` the word's
   index, `R2` the word) enter `sdk_life_menu_parameter`, which calls the setter
