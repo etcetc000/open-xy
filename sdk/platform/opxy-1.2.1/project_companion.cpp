@@ -871,15 +871,15 @@ bool kept_object(Parser& p) {
             if (p.peek() != '{') return p.skip();
             sdk_project_players_kept(index, id.bytes, machine_name(id) ? id.length : 0);
             bool state_ok = true, words_ok = true;
-            const bool entry = p.object([&](const Text& field) {
-                const bool state = field.is("state");
-                if (!state && !field.is("words")) return p.skip();
+            const bool entry = p.object([&](const Text& member) {
+                const bool state = member.is("state");
+                if (!state && !member.is("words")) return p.skip();
                 if (state) sdk_project_players_state();
                 else sdk_project_players_words();
-                bool& field_ok = state ? state_ok : words_ok;
-                field_ok = false;
+                bool& member_ok = state ? state_ok : words_ok;
+                member_ok = false;
                 if (p.peek() != '"') return p.skip();
-                return p.base64([](u32 byte) { sdk_project_players_byte(byte); }, field_ok);
+                return p.base64([](u32 byte) { sdk_project_players_byte(byte); }, member_ok);
             });
             sdk_project_players_end(entry && state_ok && words_ok);
             return entry;
