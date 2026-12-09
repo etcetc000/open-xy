@@ -94,6 +94,16 @@ const Player* paged(u32 track) {
     return p && p->paged && p->page_ready && p->page_ready() == 1 ? p : nullptr;
 }
 
+// The player menu's own encoder press must not reach a player as its click. Stock counts
+// a click as the encoder is released, and the menu builds the chosen player as it takes
+// the press, so the release of that press lands on the new player's page: stock records
+// it there as a click the player never saw pressed (a player that clears on a click
+// lost its content to every menu switch). So no click counts on a track for
+// kSettleFrames GUI frames after a menu build there.
+const u32 kSettleFrames = 20;
+volatile u32 gui_frames;  // GUI frames so far (sdk_player_substitute)
+volatile u32 settle_until[kTracks];
+
 // Counts a click of encoder 0..3 (stock records only clicks released without a
 // turn and without Shift) for the selected track's player while the last frame
 // selected the Maestro page, which its own page replaces.
@@ -102,6 +112,8 @@ void count_click(u32 encoder) {
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
     const u32 track = selected_track();
     if (!p || track >= kTracks) return;
+    const u32 now = gui_frames;
+    if (static_cast<opxy::i32>(now - settle_until[track]) < 0) return;
     if (void* object = player_object(track, p->vtable)) {
         volatile PlayerInput* input = player_input(object);
         input->clicks[encoder] = static_cast<opxy::u8>(input->clicks[encoder] + 1);
@@ -208,7 +220,8 @@ using opxy::u32;
 
 // An owned type becomes a stock Maestro without the selection flag, which
 // would reset the track's recorded Maestro chord, then takes its own methods.
-void* sdk_player_build(u32 track, u32 type, u32) {
+void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if (flag && track < kTracks) settle_until[track] = gui_frames + kSettleFrames;  // a menu build
     const Player* p = player_owned(type);
     if (!p) return reinterpret_cast<void*>(kContinue);
     void* object = stock<void*(u32, u32, u32)>(kFactory)(track, kMaestro, 0);
@@ -322,6 +335,7 @@ u32 sdk_player_substitute(u32 selected) {
     // and every player the Shift state (Controls.shift). A player's track
     // instrument (Controls.instrument) is published by track_instrument.cpp.
     refresh_keyboard_octaves();
+    gui_frames = gui_frames + 1;
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
     if (selected != kMaestroPage) return 0;

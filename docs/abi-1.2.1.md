@@ -2764,7 +2764,21 @@ constructs only that object in the slot.
   type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the
   service, zero at boot). The copies are the player's own: the adapter keeps
-  them only for a player declaring `lifecycle`.
+  them only for a player declaring `lifecycle`. `sdk_player_build` builds an
+  owned type as a Maestro through the factory's entry (`8d57ee6c`, type 4, no
+  flag), which is this hook again: while a build of the track is inside
+  `sdk_player_build` the entry passes that inner build straight to it, so the
+  menu's notes, the rebuild count and both restores are the outer build's only.
+  Otherwise the inner build would clear the notes before the menu's defaults
+  (a player chosen again would get the defaults in place of its kept words) and
+  take the project's bytes for the track as the Maestro's (no owned player would
+  receive them).
+- **Menu press release.** Stock counts an encoder click as the encoder is
+  released, on the page then on top; the menu builds the chosen player as it
+  takes its press, so that press's release can land on the new player's page
+  as a click the player never saw pressed. `players.cpp` counts no click on a
+  track for 20 GUI frames (`sdk_player_substitute` calls) after a build with the
+  flag there.
 - **Menu defaults.** The menu's eight stores of `default_params` (the call to the
   setter at `8c0af380`, `00de588d74640000`, `R0` the track, `R1` the word's
   index, `R2` the word) enter `sdk_life_menu_parameter`, which calls the setter
@@ -2850,11 +2864,30 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build
-  drops it too, as it does the last saved bytes of another type. A `load`
+  drops it too, as it does the last saved bytes of another type. `State` is
+  zeroed before `load`, even after a kept copy of that type was restored. A `load`
   answering false leaves `State` zeroed; one answering true makes the bytes the
   track's last saved ones.
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
-  the 1024-byte output buffer: about 11.2 KiB of the service's own data.
+  the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
+  12.3 KiB of the service's own data.
+- **Kept copies of other players.** After the locks are sized, the writer passes the
+  room left (`sdk_project_players_room`) and the service measures the `kept`
+  object within it, then writes exactly that or less; `sdk_companion_reserved`
+  includes it, so `open-xy.control` leaves room too and the companion never
+  exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  `save` on a copy taken with the slot's writing count even and unchanged, as
+  above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
+  bytes and the words), plus 23 to 25 per track and 26 for the close. While a
+  companion is read, valid copies are staged in the track's slot past the kept
+  copies (`+0xec60` to the slot's end, 5024 bytes: a 44-byte header and the
+  bytes, 4-aligned, each); one that does not fit is dropped, and an ID given
+  twice in a track keeps its last value. Publication makes
+  them pending only for the project they were loaded for, and
+  `sdk_life_project`, after forgetting every copy, installs them
+  (`sdk_project_players_install`): each copy's area is zeroed, its input set as
+  a build sets it, the player's `load` given the bytes (false leaves the area
+  zeroed), and the words stored as the menu keeps them.
 
 ### Players: Shift buttons
 
