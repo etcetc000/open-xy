@@ -22,7 +22,7 @@
 #include "synth_controls.hpp"
 #include "voice_zero.hpp"
 #include <opxy/q31.hpp>
-@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
+@AUDIO_INCLUDE@@IDLE_INCLUDE@@SHIFT_ROW@// Stock assembly imports use explicit names; all other C symbols keep the ABI prefix.
 extern "C" {
 void* @PREFIX@_factory(opxy::u32) __asm__("@PREFIX@_factory");
 const char* @PREFIX@_parameter_name(opxy::u32) __asm__("@PREFIX@_parameter_name");
@@ -31,7 +31,7 @@ extern const char @PREFIX@_name[] __asm__("@PREFIX@_name");
 extern const char @PREFIX@_engine_id[] __asm__("@PREFIX@_engine_id");
 // The adapter's clock (voice_clock.s).
 opxy::u32 sdk_voice_ticks() __asm__("sdk_voice_ticks");
-@SWEEP_DECLARATIONS@}
+@IDLE_DECLARATIONS@@SWEEP_DECLARATIONS@}
 using Voice = @NAMESPACE@::Voice;
 using Shared = @NAMESPACE@::Shared;
 // Stock's voice indices; every one gets a handle.
@@ -44,16 +44,16 @@ struct Handle { const void* const* vtable; opxy::u16 seen, asked; opxy::u8 slot,
 static_assert(sizeof(void*) != 4 || sizeof(Handle) == 12, "Handle layout");
 // owner: a voice ID, or 0 when free. born: the block its note started in,
 // since: the tick. next: the voice ID of a note waiting while this one fades.
-struct Slot { Voice voice; opxy::u32 owner, since, next; opxy::u16 born; };
-static Handle handles[kVoiceIndices];
+struct Slot { @SLOT_VOICE@opxy::u32 owner, since, next; opxy::u16 born;@IDLE_SLOT@ };
+@IDLE_DEFINITIONS@static Handle handles[kVoiceIndices];
 // Stock sounds at most 27 notes at once, in its 27 voice slots (8d51c994), so
 // a larger pool would never be used. One voice beyond that or the capacity
 // serves a note that ended just before another starts.
 const opxy::u32 kStockVoices = 27;
 const opxy::u32 kVoices = (@CAPACITY@ < kStockVoices ? @CAPACITY@ : kStockVoices) + 1;
 static Slot voices[kVoices];
-static Shared shared;
-static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
+@VOICE_ARENA@static Shared shared;
+@AUDIO_STORAGE@static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
 static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
 static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
 static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
@@ -70,6 +70,13 @@ static opxy::u16 blocks = 1;  // block stamps wrap; only short ages matter
 static opxy::u32 counted;       // the tick of the last counted block
 const opxy::u32 kYoung = 8;     // blocks stock spares a new voice for
 const opxy::u32 kSilent = 60;   // ticks, about 20 ms of CPU, without a counted block: every note has ended
+// The pool in bits, so a block's sweep asks only voices it could free: owned has
+// bit i set while voices[i] has an owner; rendered, the voices their notes'
+// indices rendered since the last counted block; waits, whether a note may be
+// waiting for a voice (set when one starts to, recomputed by each full sweep).
+static opxy::u32 owned_bits, rendered_bits;
+static bool waits;
+static_assert(kVoices <= 32, "One bit per voice");
 // Blocks since a stamp.
 static opxy::u32 age(opxy::u16 stamp) { return static_cast<opxy::u16>(blocks - stamp); }
 // A stable nonzero voice ID: the stock voice index plus one.
@@ -91,21 +98,23 @@ static bool sounding(const Slot& slot, opxy::u32 now) {
 static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
     const opxy::u32 id = owner(handle);
     // Storage starts zeroed for every owner (its declared zeroed prefix).
-    opxy::platform::zero_voice(slot.voice);
+    opxy::platform::zero_voice(@VOICE_OF_SLOT@);
     slot.owner = id;
     slot.next = 0;
     slot.born = blocks;
     slot.since = now;
     handle->slot = static_cast<opxy::u8>(&slot - voices + 1);
     handle->wants = 0;
-    @NAMESPACE@::initialize(slot.voice, shared, id);
-    @NAMESPACE@::start(slot.voice, shared, id);
+    owned_bits |= 1u << (&slot - voices);
+@IDLE_BEGIN@    @NAMESPACE@::initialize(@VOICE_OF_SLOT@, shared, id);
+    @NAMESPACE@::start(@VOICE_OF_SLOT@, shared, id);
 @RELEASE_PENDING@
 }
 // Ends a voice's note; a note waiting for the voice starts in it.
 static void release(Slot& slot, opxy::u32 now) {
-    @NAMESPACE@::destroy(slot.voice, shared, slot.owner);
+    @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, slot.owner);
     slot.owner = 0;
+    owned_bits &= ~(1u << (&slot - voices));
     if (slot.next) begin(slot, &handles[slot.next - 1], now);
 }
 // The voice a handle's note waits for while that voice's note fades, if any.
@@ -130,6 +139,18 @@ static bool ended(Slot& voice, opxy::u32 now) {
 static void sweep(opxy::u32 now) {
     for (opxy::u32 i = 0; i < kVoices; ++i)
         if (voices[i].owner && ended(voices[i], now)) release(voices[i], now);
+    waits = false;
+    for (opxy::u32 i = 0; i < kVoices; ++i)
+        if (voices[i].owner && voices[i].next) waits = true;
+}
+// The sweep for the voices in `bits` only, in the sweep's order. With no note
+// waiting, a voice whose index rendered since the last counted block is still
+// sounding (its index's stamp is this block's or the one before, and the sweep
+// runs at that block's tick) and has no waiter to forget: the full sweep would
+// leave it as it is. So a counted block asks only the others.
+static void sweep_some(opxy::u32 bits, opxy::u32 now) {
+    for (opxy::u32 i = 0; bits; ++i, bits >>= 1)
+        if ((bits & 1) && voices[i].owner && ended(voices[i], now)) release(voices[i], now);
 }
 // Which sounding voice a note takes first: one no other note waits for, then
 // one past its first 8 blocks, then the one rendered least recently, then the
@@ -148,6 +169,16 @@ static bool before(const Slot& a, const Slot& b) {
 // waiting note, this note waits in place of that one, which has not yet
 // sounded and asks again for a free voice as it renders.
 static void acquire(Handle* handle, opxy::u32 now, bool steal) {
+    // A free voice first: the scan below would ask each owned voice before it
+    // whether its note ended, which the last counted block's sweep (or the
+    // start's, after a pause) has already settled, and then take that one.
+    // The lowest free voice in one step: its bit's index (a de Bruijn multiply).
+    if (const opxy::u32 free_bits = ~owned_bits & (0xffffffffu >> (32 - kVoices))) {
+        static const unsigned char bit[32] = {0, 1, 28, 2, 29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4, 8,
+                                              31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9};
+        begin(voices[bit[((free_bits & (0u - free_bits)) * 0x077cb531u) >> 27]], handle, now);
+        return;
+    }
     Slot* open = nullptr;
     Slot* chosen = nullptr;
     for (opxy::u32 i = 0; i < kVoices; ++i) {
@@ -173,15 +204,26 @@ static void acquire(Handle* handle, opxy::u32 now, bool steal) {
         displaced.wants = 1;
     }
     chosen->next = owner(handle);
+    waits = true;
     handle->slot = static_cast<opxy::u8>(chosen - voices + 1);
     handle->asked = blocks;
     handle->wants = 0;
 }
+// What a render does for an index that does not hold its voice: a waiting note
+// takes its voice once stock has stopped rendering the note there, which would
+// otherwise fade itself out on its next render, and a note that lost its wait
+// takes a voice once one is free. An index that holds its voice does neither.
+static void settle(Handle* handle) {
+    const opxy::u32 now = counted;
+    if (Slot* slot = pending(handle))
+        if (!sounding(*slot, now)) release(*slot, now);
+    if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
+}
 extern "C" {
 extern const void* const @PREFIX@_vtable[];
-// A note keeps its handle's voice or takes one (see acquire).
+@IDLE_SETTLED@// A note keeps its handle's voice or takes one (see acquire).
 int @PREFIX@_start(void* self) {
-    Handle* handle = static_cast<Handle*>(self);
+@VOICE_START_GUARD@    Handle* handle = static_cast<Handle*>(self);
 @RELEASE_CLEAR@
     const opxy::u32 now = sdk_voice_ticks();
     // Once the machine has stopped rendering, no block counts and sweep has not
@@ -194,7 +236,7 @@ int @PREFIX@_start(void* self) {
         if (!slot->next) {
             slot->born = blocks;
             slot->since = now;
-            @NAMESPACE@::start(slot->voice, shared, owner(handle));
+@IDLE_START@            @NAMESPACE@::start(@VOICE_OF_HELD@, shared, owner(handle));
             return 0;
         }
         release(*slot, now);  // its voice is fading for another note: find another
@@ -228,22 +270,20 @@ void* @PREFIX@_factory(opxy::u32 index) {
 }
 int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) {
     Handle* handle = static_cast<Handle*>(self);
-    if (handle->seen == blocks) {
+    if (__builtin_expect(handle->seen == blocks, 0)) {
         ++blocks;
         counted = sdk_voice_ticks();
-        sweep(counted);
+        if (__builtin_expect(waits, 0)) sweep(counted);
+        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);
+        rendered_bits = 0;
     }
     handle->seen = blocks;
     const opxy::u32 now = counted;
-    // A waiting note takes its voice once stock has stopped rendering the note
-    // there, which would otherwise fade itself out on its next render.
-    if (Slot* slot = pending(handle))
-        if (!sounding(*slot, now)) release(*slot, now);
-    // A note that lost its wait takes a voice once one is free.
-    if (handle->wants && !held(handle) && !pending(handle)) acquire(handle, now, false);
+    if (__builtin_expect(!held(handle) && (handle->slot | handle->wants), 0)) settle(handle);
     if (Slot* slot = held(handle)) {
-@SWEEP_CONTROLS@        @NAMESPACE@::render(slot->voice, shared, slot->owner, output, controls, increments);
-        // A taken note's last block fades linearly to silence, as stock fades one.
+        rendered_bits |= 1u << (slot - voices);
+@SWEEP_CONTROLS@@AUDIO_CONTEXT@        @NAMESPACE@::render(@VOICE_OF_HELD@, shared, slot->owner, output, controls, increments@AUDIO_ARGUMENT@);
+@AUDIO_END@@IDLE_FOLLOW@        // A taken note's last block fades linearly to silence, as stock fades one.
         if (slot->next) {
             const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames), step = 0x7fffffff / (frames - 1);
             @FADE_OUTPUT@
@@ -271,4 +311,4 @@ const void* const @PREFIX@_vtable[11] = {
     reinterpret_cast<const void*>(&@STEREO_METHOD@), reinterpret_cast<const void*>(&zero),
     reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
 };
-}
+}@TRACK_STAGE@

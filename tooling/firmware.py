@@ -2,7 +2,7 @@
 import struct
 from .formats import header, ldr, mapped_offset, require, sha
 from .pipeline import check_patch_boundaries
-from . import startup_label
+from . import data_moves, startup_label
 
 
 def active_services(profile, uses):
@@ -20,6 +20,16 @@ def patch_active(patch, services, profiling=True):
             'Invalid profiling hook')
     return (('service' not in patch or patch['service'] in services) and
             ('profiling' not in patch or patch['profiling'] is profiling))
+
+
+def hook_symbol(patch, services):
+    """The module symbol a hook enters. A stock site has one hook: when several services
+    need it, the record's `symbols` maps each of them to the handler a build with it
+    enters, and the first one active wins: a handler shared by several services runs
+    them all in a fixed order (builder/core.mjs hookSymbol). Otherwise the record's
+    `symbol`."""
+    return next((symbol for service, symbol in patch.get('symbols', {}).items() if service in services),
+                patch['symbol'])
 
 
 def hooks(profile):
@@ -86,7 +96,7 @@ def check_edit(patch, original, services, profiling, low, module_bytes):
     require(all(patch[k] == original[k] for k in ('kind', 'address', 'before', 'file_offset', 'length')),
             'Changed patch boundary')
     after = bytes.fromhex(patch['after'])
-    require(all(patch.get(k) == original.get(k) for k in ('service', 'profiling', 'symbol', 'call')),
+    require(all(patch.get(k) == original.get(k) for k in ('service', 'profiling', 'symbol', 'symbols', 'call')),
             'Changed patch policy')
     if not patch_active(original, services, profiling):
         require(patch['after'] == original['before'], 'An inactive hook changed stock')
@@ -133,14 +143,22 @@ def assemble(stock, module, profile, original_profile, edits, services, profilin
                 'Patch preimage mismatch')
         patched[offset:offset + len(after)] = after
     at = final['offset']
-    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + bytes(patched[at:])
+    # Each data move zero-fills its new range (tooling/data_moves.py) after the module, before FINAL,
+    # in a build with the moves' service (the fast_memory capability).
+    moves = data_moves.build_fills(original_profile, services)
+    fills = b''.join(header(data_moves.FILL_FLAGS, target, count, 0) for target, count in moves)
+    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + fills + bytes(patched[at:])
     candidate = header(0x5004, first['target'], 0, len(candidate) - 16) + candidate[16:]
     result = ldr(candidate)
-    require(len(result) == len(blocks) + 1 and result[0]['target'] == first['target'], 'Entry/record count changed')
+    require(len(result) == len(blocks) + 1 + len(moves) and result[0]['target'] == first['target'],
+            'Entry/record count changed')
     require(candidate[-16:] == stock[-16:], 'FINAL entry changed')
+    for record, (target, count) in zip(result[len(blocks):-1], moves):
+        require(record['fill'] and record['argument'] == 0 and (record['target'], record['count']) == (target, count),
+                'Data-move zero fill changed')
     # Recover the original image from candidate using only the known edits,
-    # the new module record and FIRST length/checksum, then compare every byte.
-    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module):])
+    # the new module and fill records and FIRST length/checksum, then compare every byte.
+    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module) + len(fills):])
     restored[:16] = stock[:16]
     for patch in profile['patches']:
         offset = int(patch['file_offset'], 16)

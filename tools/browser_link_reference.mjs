@@ -1,19 +1,92 @@
 // GNU reference-link support for the private release checker.
 import assert from 'node:assert/strict';
-import {writeFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {execFileSync} from 'node:child_process';
-import {moduleBytes} from '../builder/core.mjs';
+import {execFile} from 'node:child_process';
+import {availableParallelism} from 'node:os';
+import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
 
-export function referenceLink(ld, script, prefix, linked, objectDir) {
+// The reviewed script's one .text line, which a placed link (hot_code at 1) extends with the audio code's
+// sections first, as tooling/native.py placed_script writes it.
+const PUBLIC_TEXT = '  .text : { *(.text .text.*) } > MODULE\n';
+
+export async function referenceLink(ld, script, prefix, linked, objectDir) {
+  // A placed link names its sections by object path, as sdk.py build's does: GNU ld runs in the object
+  // folder with relative object names.
+  const placed = linked.codePlacement;
+  if (placed) {
+    const text = readFileSync(script, 'utf8');
+    assert.equal(text.split(PUBLIC_TEXT).length, 2, 'Unreviewed linker sections');
+    writeFileSync(prefix + '.ld', text.replace(PUBLIC_TEXT, '  .text : { ' +
+      placed.order.map(([o, s]) => `${o}(${s}) `).join('') + '*(.text .text.*) } > MODULE\n'));
+    script = prefix + '.ld';
+  }
   const definitions = [...Object.entries(linked.definitions), ...linked.aliases.entries()]
     .map(([key, value]) => `--defsym=${key}=0x${value.toString(16)}`);
-  const args = ['-T', script, '-e', 'extensions_synth_exit', '-o', prefix + '.elf', ...definitions,
-    ...linked.objects.map(o => resolve(objectDir, o.name))];
+  const args = ['-T', script, '-e', 'extensions_synth_exit', '-Map=' + prefix + '.map', '-o', prefix + '.elf', ...definitions,
+    // A unit capability's other value links its own objects (core.mjs linkKit), kept apart by path;
+    // the selection's records object and the on-chip loader's are the browser's own (core.mjs recordsObject,
+    // l2RecordsObject), written beside.
+    ...linked.objects.map(o => {
+      if (!o.elf) return placed ? o.path ?? o.name : resolve(objectDir, o.path ?? o.name);
+      const file = prefix + (o.name === 'sdk/l2_loader_records.o' ? '.l2-records.o' : '.records.o');
+      writeFileSync(file, o.elf);
+      return file;
+    })];
   // The catalog can exceed Windows' command-line limit even with short output paths.
   const response = prefix + '.args';
   writeFileSync(response, args.map(arg => '"' + arg.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"').join('\n'));
-  execFileSync(ld, ['@' + response], {stdio:'pipe', windowsHide:true});
+  await run(ld, ['@' + response], placed ? {cwd: objectDir} : {});
+}
+
+// Runs a tool and resolves when it succeeds. A tool that ran and failed carries status (its exit code or null),
+// signal, stdout and stderr as Buffers, as execFileSync's would, for requireCapacityRejection; one that could not
+// run, or whose output overflowed, fails with execFile's own error and no status.
+export function run(file, args, options = {}) {
+  return new Promise((resolve, reject) => execFile(file, args, {encoding: 'buffer', windowsHide: true, maxBuffer: 64 * 1024 ** 2, ...options},
+    (error, stdout, stderr) => {
+      if (!error) return resolve();
+      if (typeof error.code !== 'number' && !error.signal) return reject(error);
+      reject(Object.assign(error, {status: typeof error.code === 'number' ? error.code : null, signal: error.signal ?? null, stdout, stderr}));
+    }));
+}
+
+// How many checks the release check runs at once: OPXY_RELEASE_JOBS as given, or one per CPU the process may use, at
+// most `most`. A check whose workers each hold the whole kit caps the result itself (check_browser_firmware.mjs).
+export function releaseJobs(env = process.env, most = Infinity) {
+  const jobs = env.OPXY_RELEASE_JOBS;
+  assert.ok(jobs === undefined || /^[1-9][0-9]*$/.test(jobs), 'OPXY_RELEASE_JOBS is a whole number, at least 1');
+  return jobs ? Number(jobs) : Math.min(availableParallelism(), most);
+}
+
+// Runs each task (an async function) with at most `limit` running at once, and resolves with their results in
+// task order. The first failure rejects once the running tasks settle, and starts no further task.
+export async function inPool(tasks, limit) {
+  const results = new Array(tasks.length);
+  let next = 0, failure = null;
+  const worker = async () => {
+    while (!failure && next < tasks.length) {
+      const i = next++;
+      try { results[i] = await tasks[i](); }
+      catch (error) { failure ??= {error}; }
+    }
+  };
+  await Promise.all(Array.from({length: Math.max(1, Math.min(limit, tasks.length))}, worker));
+  if (failure) throw failure.error;
+  return results;
+}
+
+// The extension choices the release check links a selection with (extensionChoices, which leaves out choices that
+// share a claim), the same in both memory layouts: the 4 MiB one links its own objects for heap voices
+// (core.mjs memoryKit). The linked selection, whose native build holds every extension, is linked with every
+// choice: it checks how extensions combine. Every other selection is linked with no extension, each extension alone
+// and each largest choice (one no other choice holds): it checks the selection's own layout and how each extension
+// lands in it. So each new extension adds a link per selection rather than doubling them.
+// Returns the full choice list and the indexes (into it) of the choices checked.
+export function checkedChoices(kit, every = false) {
+  const all = extensionChoices(kit);
+  const largest = c => !all.some(o => o.length > c.length && c.every(id => o.includes(id)));
+  return {all, checked: all.flatMap((choice, i) => every || choice.length <= 1 || largest(choice) ? [i] : [])};
 }
 
 export function capacityInputs(linked, expanded, standard) {
@@ -37,4 +110,37 @@ export function requireCapacityRejection(error, excess) {
   const sizes = lines.map(line => line.match(overflow)).filter(Boolean);
   assert.equal(sizes.length, 1, 'Missing or ambiguous GNU overflow size');
   assert.equal(Number(sizes[0][1]), excess, 'Browser and GNU disagree on the overflow size');
+}
+
+// The allocated bytes of `ids` linked with `extensions`, or null when the builder refuses the
+// selection by design: it does not fit (capacity), heap voices with experimental memory, or a
+// Sample Studio extension without a sample engine or Drumline page 2. Any other error is a defect.
+export function allocatedOrRefused(kit, ids, extensions) {
+  try { return linkKit(kit, ids, null, extensions).sizes.allocated; }
+  catch (error) { if (error.capacity === true || error.heapVoices === true || error.needsSamples === true) return null; throw error; }
+}
+
+// The capability values the release check links beyond each extension choice's own, as {extensions, settings}.
+// A selected extension turns on every build capability it declares (core.mjs chosenSettings): a unit capability
+// (kit.unitSources: fast_helpers) links its value-1 objects, and hot_code, with the kit's plan, places the audio
+// code first (core.mjs audioSections) and runs the step. Only recovery links them off beside the extension, to
+// rebuild an OS made when they had settings (fast_helpers 0, hot_code 0): those links are checked too, each with
+// its extension alone and with the largest extension choice that holds it. A kit without a plan builds without
+// the step in every choice, so it has no hot_code check.
+export function settingChecks(kit) {
+  const checks = [];
+  const largest = id => extensionChoices(kit).filter(choice => choice.includes(id)).sort((a, b) => b.length - a.length)[0];
+  const add = (extensions, capability, value) => {
+    if (!checks.some(u => u.extensions.join() === extensions.join() && u.settings[capability] === value))
+      checks.push({extensions, settings: {[capability]: value}});
+  };
+  for (const e of kit.extensions ?? []) for (const c of Object.keys(kit.unitSources ?? {})) {
+    if (!(e.capabilities ?? []).includes(c)) continue;
+    for (const value of Object.keys(kit.unitSources[c]).map(Number)) if (value !== 1)
+      for (const extensions of [[e.id], largest(e.id)]) add(extensions, c, value);
+  }
+  if (kit.hotCode) for (const e of kit.extensions ?? [])
+    if ((e.capabilities ?? []).includes('hot_code'))
+      for (const extensions of [[e.id], largest(e.id)]) add(extensions, 'hot_code', 0);
+  return checks;
 }

@@ -43,7 +43,7 @@ const void* const shifted_vtable[16]={};
 const void* const plain_vtable[16]={};
 const platform::PlayerShift row={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* shifted() {
-    static const platform::Player player={reinterpret_cast<const char*>(6),"shifted",shifted_vtable,nullptr,nullptr,{4,0,0,0},false,false,&row};
+    static const platform::Player player={reinterpret_cast<const char*>(6),"shifted",shifted_vtable,nullptr,nullptr,{4,0,0,0},false,false,0,&row};
     return &player;
 }
 const platform::Player* plain() {
@@ -73,7 +73,7 @@ const platform::PlayerShift row8={8,{2,3,4,5,6,7,8,9},
     {centre(0,2),centre(0,3),centre(0,4),centre(0,5),centre(5,6),centre(0,7),centre(0,8),centre(8,9)}};
 const platform::Player* paged8() {
     static const platform::Player player={reinterpret_cast<const char*>(9),"paged8",paged_vtable,nullptr,&page_ready,
-                                          {0,0,0,0,0,0,0,0},true,false,&row8};
+                                          {0,0,0,0,0,0,0,0},true,false,0,&row8};
     return &player;
 }
 // A player of one page whose presses are its own clicks ("press": "click"): four
@@ -82,13 +82,14 @@ const void* const clicker_vtable[16]={};
 const platform::PlayerShift row2={2,{3,7,0,0},{centre(0,3),centre(3,7),0,0}};
 const platform::Player* clicker() {
     static const platform::Player player={reinterpret_cast<const char*>(10),"clicker",clicker_vtable,nullptr,nullptr,
-                                          {7,14,29,2},false,true,&row2};
+                                          {7,14,29,2},false,true,0,&row2};
     return &player;
 }
 }
 extern "C" {
-const platform::PlayerEntry sdk_players[]={{shifted},{plain},{gapped},{paged8},{clicker}};
-const u32 sdk_player_count=5;
+static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker}};
+const platform::PlayerEntry* sdk_players = sdk_players_rows;
+u32 sdk_player_count =5;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
 }
@@ -122,11 +123,17 @@ int main() {
     *reinterpret_cast<void**>(page+0xc768)=slot;
     const volatile platform::PlayerInput* in=platform::player_input(slot);
 
-    // Built: State zeroed, the shift row at its defaults, counters zero.
+    // Built: State zeroed, the shift row at its defaults, counters zero, whatever a
+    // previous player left in the slot (Shift + button presses, SDK 1.39, among them).
     slot[0x900]=1;
+    {
+        volatile platform::PlayerInput* left=platform::player_input(slot);
+        for(u32 i=0;i<4;++i) { left->clicks[i]=static_cast<u8>(0xa5+i); left->shift_presses[i]=static_cast<u8>(0xb5+i); }
+    }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);
     require(in->shift_turns[1]==0 && in->clicks[2]==0);
+    for(u32 i=0;i<4;++i) require(in->clicks[i]==0 && in->shift_presses[i]==0);
 
     // Shift is published once per compositor frame.
     fake_shift=true;
@@ -277,3 +284,7 @@ int main() {
     std::puts("player shift row, Shift turn sums, published Shift, clicks and pages passed");
     return 0;
 }
+
+// The machine tables are this fixture's own (above); startup would build them on the device.
+extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
+void sdk_machine_tables() {}

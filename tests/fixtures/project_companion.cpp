@@ -18,6 +18,16 @@ extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+// What startup.cpp gives a build without players' project state.
+extern "C" opxy::u32 sdk_project_players_size() { return 0; }
+extern "C" void sdk_project_players_write(void*) {}
+extern "C" void sdk_project_players_begin() {}
+extern "C" void sdk_project_players_entry(opxy::u32) {}
+extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
+extern "C" void sdk_project_players_state() {}
+extern "C" void sdk_project_players_byte(opxy::u32) {}
+extern "C" void sdk_project_players_end(opxy::u32) {}
+extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
 
 using opxy::platform::Address;
 
@@ -59,11 +69,12 @@ void load(const opxy::u8* data, opxy::u32 bytes) {
 }
 
 extern "C" {
-const opxy::platform::ControlMachine sdk_control_machines[] = {
+static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {nullptr, ready, nullptr, nullptr, "morph", 16, save, load, true, 1u << 11, nullptr, {}},
     {nullptr, ready, nullptr, nullptr, "plain", 0, nullptr, nullptr, false, 0, nullptr, {}},
     {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}}};
-const opxy::u32 sdk_control_machine_count = 2;
+const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
+opxy::u32 sdk_control_machine_count = 2;
 }
 
 // Aux tracks (aux_tracks.cpp): a machine may hold patterns of track 11, with
@@ -99,13 +110,14 @@ opxy::u32 loading, clears;
 opxy::u32 stock_clear(opxy::u32, opxy::u32, opxy::u32) { if (!loading) ++clears; return 0; }
 }
 
-const opxy::platform::CompanionMachine sdk_companion_machines[] = {
+static const opxy::platform::CompanionMachine sdk_companion_machines_rows[] = {
     {"karplus", number(36), number(84), false},
     {"pingpong", number(40), number(21), true},
     {"skipped", number(0), number(0), false},  // a kit machine left out of the selection
     {"timestretch", number(35), number(7), false},
     {nullptr, nullptr, nullptr, false}
 };
+const opxy::platform::CompanionMachine* sdk_companion_machines = sdk_companion_machines_rows;
 
 Address opxy::platform::host_stock_address(Address address) {
     switch (address) {
@@ -169,3 +181,7 @@ int main(int argc, char** argv) {
     }
     return 0;
 }
+
+// The machine tables are this fixture's own (above); startup would build them on the device.
+extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
+void sdk_machine_tables() {}

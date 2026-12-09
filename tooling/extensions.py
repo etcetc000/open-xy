@@ -10,6 +10,7 @@ loading or arbitrary hooks.
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
+import sys
 import base64
 import hashlib
 from .contributors import validate_source_boundary
@@ -32,6 +33,7 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 MAX_EXTENSIONS = 16
 HEADER = 'sdk/include/opxy/extension.hpp'
+DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
 RUNTIME = 'sdk/platform/extension_runtime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
@@ -53,12 +55,19 @@ def registry():
     require(isinstance(claims, dict) and isinstance(actions, dict), 'Claims and actions are registries')
     require(len(claims) <= 32 and len(actions) <= 32, 'At most 32 claims and 32 actions')
     for name, claim in claims.items():
-        require(NAME.fullmatch(name) and isinstance(claim, dict) and set(claim) == {'label', 'key'} and
+        require(NAME.fullmatch(name) and isinstance(claim, dict) and {'label', 'key'} <= set(claim) <= {'label', 'key', 'chords'} and
                 isinstance(claim['label'], str) and 0 < len(claim['label']) <= 40 and
                 type(claim['key']) is int and 0 <= claim['key'] < 256, 'Invalid claim: ' + name)
+        if 'chords' in claim:
+            chords = claim['chords']
+            require(claim['key'] < 56 and not 26 <= claim['key'] < 50 and isinstance(chords, list) and chords and
+                    all(type(k) is int and 0 <= k < 56 and not 26 <= k < 50 and k != claim['key'] for k in chords) and
+                    len(set(chords)) == len(chords), 'Invalid chord claim: ' + name)
     for name, action in actions.items():
-        require(NAME.fullmatch(name) and isinstance(action, dict) and set(action) <= {'requires'} and
-                ('requires' not in action or action['requires'] in claims), 'Invalid action: ' + name)
+        require(NAME.fullmatch(name) and isinstance(action, dict) and set(action) <= {'requires', 'event', 'exclusive'} and
+                ('requires' not in action or action['requires'] in claims) and
+                ('event' not in action or (action['event'] == 'motion' and 'requires' not in action)) and
+                ('exclusive' not in action or type(action['exclusive']) is bool), 'Invalid action: ' + name)
     return claims, actions
 
 
@@ -67,16 +76,62 @@ def capabilities():
     """The registry's capabilities: each is the firmware profile service of the same name,
     which only extensions that declare it use. A capability carries no fields, or one
     whole-number `setting` (label, unit, minimum, maximum, default) whose edit lists the
-    reviewed bytes of every value in `choices`. Each needs at least one fixed edit (no
-    `choices`) whose bytes differ from stock: that edit says whether the capability is
-    on, since a setting's bytes may equal stock's (release_floor's -66 dB)."""
+    reviewed bytes of every value in `choices`, or `"build": true`. Each other capability
+    needs at least one fixed edit (no `choices`) whose bytes differ from stock: that edit
+    says whether the capability is on, since a setting's bytes may equal stock's
+    (release_floor's -66 dB).
+
+    A build capability (docs/cpu-capabilities.md) is chosen when the firmware is built
+    (`sdk.py build` or the builder), never written into an existing image: its edits may be
+    hooks into SDK code its service links, or data moves (fast_memory: tooling/data_moves.py,
+    whose edits only a build capability has). Each of its fixed-byte (limit) edits is marked
+    `"build": true` in the firmware profile, so the profile itself tells it apart from an image
+    capability's (load_governor has only such edits). A build capability has no setting: it is on in
+    every build whose extensions declare it, and off in every other. One with `units` (fast_helpers)
+    has no edit at all: on, it chooses the source of the SDK units it names (tooling/native.py
+    UNIT_SOURCES); no stock byte depends on it. A hook build capability whose service also changes
+    the code generated for every machine (idle: the voice and effect adapters) says so with
+    `"adapters": true`: a browser kit, whose objects serve every selection, refuses it
+    (adapter_capabilities). A step capability (`"step": true`, hot_code) has no edit either: on, it
+    runs a step of the SDK's own on the built image (step_capabilities). A switch (`"switch": true`,
+    l2_loader) is a hook build capability whose edits and units a browser kit carries beside the build
+    without it (switch_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
         edits = [p for p in firmware['patches'] if p.get('service') == name]
+        require(NAME.fullmatch(name) and firmware['services'].get(name) == [name], 'Invalid capability: ' + name)
+        if capability.get('step') is not None:
+            # A build capability whose work is a step after the link: no edit, no setting.
+            require(capability == {'build': True, 'step': True} and not edits, 'Invalid build capability: ' + name)
+            continue
+        if capability.get('build') is not None and 'units' in capability:
+            # A build capability that only chooses SDK units' sources: no edit, units by name, no setting.
+            units = capability['units']
+            require(capability.get('build') is True and set(capability) == {'build', 'units'} and
+                    not edits and isinstance(units, list) and units and len(set(units)) == len(units) and
+                    all(isinstance(u, str) and NAME.fullmatch(u) for u in units),
+                    'Invalid build capability: ' + name)
+            continue
+        if capability.get('switch') is not None:
+            # A switch: hooks and build-marked fixed bytes, as below; no setting.
+            require(capability == {'build': True, 'switch': True} and edits and
+                    all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
+                        'choices' not in p and 'setting' not in p for p in edits),
+                    'Invalid build capability: ' + name)
+            continue
+        if capability.get('build') is not None:
+            # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own record
+            # that the edit is a build capability's); no setting.
+            require(capability in ({'build': True}, {'build': True, 'adapters': True})
+                    and edits and
+                    all((p['kind'] in ('hook', 'move') or p['kind'] == 'limit' and p.get('build') is True) and
+                        'choices' not in p and 'setting' not in p for p in edits),
+                    'Invalid build capability: ' + name)
+            continue
+        require(not any('build' in p for p in edits), 'Only a build capability marks its edits as the build ones: ' + name)
         # Fixed bytes only, so the builder can tell from an image that a capability is on.
-        require(NAME.fullmatch(name) and firmware['services'].get(name) == [name] and edits and
-                all(p['kind'] not in ('hook', 'startup') for p in edits), 'Invalid capability: ' + name)
+        require(edits and all(p['kind'] == 'limit' for p in edits), 'Invalid capability: ' + name)
         require(any('choices' not in p and p['before'] != p['after'] for p in edits),
                 'A capability needs a fixed edit that marks it on: ' + name)
         require(capability == {} or set(capability) == {'setting'}, 'Invalid capability: ' + name)
@@ -99,7 +154,51 @@ def capabilities():
 
 def capability_settings():
     """Capability name -> its setting (label, unit, minimum, maximum, default), for those with one."""
-    return {name: c['setting'] for name, c in document(ROOT / PROFILE)['capabilities'].items() if c}
+    return {name: c['setting'] for name, c in document(ROOT / PROFILE)['capabilities'].items() if 'setting' in c}
+
+
+def build_capabilities():
+    """The registry's build capabilities (capabilities): chosen at build time only."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('build'))
+
+
+def adapter_capabilities():
+    """The registry's build capabilities that change the code generated for every machine
+    (`"adapters": true`, idle): a browser kit cannot carry them (tooling/browser_kit.py)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('adapters'))
+
+
+def step_capabilities():
+    """The registry's build capabilities whose work is a step of the SDK's own after the link (`"step":
+    true`, hot_code): declared, tooling/native.py runs it, and the builder with the kit's plan (builder/hot_code.mjs)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('step'))
+
+
+def switch_capabilities():
+    """The registry's switches (`"switch": true`, l2_loader): hook build capabilities whose units a browser kit
+    carries beside the build without them (kit.switches, kit.switchUnits)."""
+    return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('switch'))
+
+
+def active_capabilities(extension):
+    """The capabilities an extension turns on: every one it declares (a build capability has no setting)."""
+    return tuple(extension.capabilities)
+
+
+def unit_capabilities():
+    """Build capability -> the SDK units whose source it chooses (capabilities: `units`)."""
+    return {name: tuple(c['units']) for name, c in document(ROOT / PROFILE)['capabilities'].items()
+            if c.get('build') and 'units' in c}
+
+
+def check_coverage(profile, extensions_):
+    """Every capability the extensions declare has its sites in this firmware profile: a
+    capability without addresses for the profile's OS version fails the build, never skips."""
+    for e in extensions_:
+        for name in e.capabilities:
+            require(profile.get('services', {}).get(name) == [name],
+                    f'{e.id}: the {name} capability has no firmware sites for OP-XY OS '
+                    f'{profile.get("firmware_version", "?")} (docs/cpu-capabilities.md lists each one\'s versions)')
 
 
 def setting_edits(profile, settings):
@@ -121,9 +220,13 @@ class Extension:
 
     master_processor: dict = None
     drumline_page: list = None  # the checked parameters (drumline_page_of)
+    sample_studio: bool = False  # an editor for stock's library and a player (opxy/sample_studio.hpp)
     capabilities: tuple = ()  # firmware services it turns on (capabilities())
     linked: bool = True  # False for a settings extension: no code, no runtime
     settings: dict = field(default_factory=dict)  # capability -> chosen value (capability_settings())
+    live_input: bool = False
+    live_input_controls: bool = False
+    motion: bool = False
 
     @property
     def master_filter(self):
@@ -135,6 +238,12 @@ class Extension:
                 if p.is_file() and '.git' not in p.relative_to(self.root).parts}
 
 
+SAMPLE_STUDIO_ARTWORK = 'sample_studio.svg'   # a sample_studio extension's page artwork
+# Its two tables, as extension.cpp declares them: `extern const studio::Editor editor = {...};`
+# (the type qualified from studio:: up, extern optional) and the same for Player and player.
+SAMPLE_STUDIO_EXPORT = r'(?:\bextern\s+)?\bconst\s+(?:::\s*)?(?:opxy\s*::\s*)?studio\s*::\s*{kind}\s+{symbol}\s*(?:=|\{{)'
+
+
 def extension_at(folder):
     """The extension in `folder`, checked against the SDK's registry and source rules."""
     root = Path(folder).resolve()
@@ -143,10 +252,17 @@ def extension_at(folder):
     linked = (root / 'extension.cpp').is_file()
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
-            keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'capabilities', 'settings'},
+            keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
+                                    'settings', 'live_input', 'motion'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, capabilities and settings')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input and motion')
     name = data['id']
+    input_spec = data.get('live_input')
+    input_controls = isinstance(input_spec, dict) and input_spec == {'controls': True} and input_spec['controls'] is True
+    require('live_input' not in data or input_spec is True or input_controls,
+            'live_input must be true or declare controls: true')
+    motion = data.get('motion') is True
+    require('motion' not in data or motion and linked, 'motion must be true and requires extension.cpp')
     require(isinstance(name, str) and NAME.fullmatch(name) and name not in RESERVED, f'{root}: invalid extension id')
     for key in TEXT_LIMITS:
         require(key not in data or (isinstance(data[key], str) and 0 < len(data[key]) <= TEXT_LIMITS[key]),
@@ -171,6 +287,15 @@ def extension_at(folder):
     drumline_page = drumline_page_of(name, data['drumline_page']) if 'drumline_page' in data else None
     require(drumline_page is None or linked and re.search(r'\bdrumline_processor\b', (root / 'extension.cpp').read_text(encoding='utf-8')),
             f'{name}: a drumline_page extension exports opxy::extensions::{name}::drumline_processor from extension.cpp')
+    # Sample Studio (docs/sample-studio.md): the extension's editor and player on the SDK's library and
+    # master-bus sites, with its own artwork; it takes no options yet.
+    sample_studio = 'sample_studio' in data
+    require(not sample_studio or data['sample_studio'] == {}, f'{name}: sample_studio takes no fields: {{}}')
+    require(not sample_studio or linked and all(
+        re.search(SAMPLE_STUDIO_EXPORT.format(kind=kind, symbol=symbol), (root / 'extension.cpp').read_text(encoding='utf-8'))
+        for kind, symbol in (('Editor', 'editor'), ('Player', 'player'))) and (root / SAMPLE_STUDIO_ARTWORK).is_file(),
+            f'{name}: a sample_studio extension exports opxy::extensions::{name}::editor and ::player from '
+            f'extension.cpp and holds its artwork, {SAMPLE_STUDIO_ARTWORK}')
     claims, actions = registry()
     for field, known in (('claims', claims), ('actions', actions)):
         values = data[field]
@@ -180,15 +305,30 @@ def extension_at(folder):
     for action in data['actions']:
         needed = actions[action].get('requires')
         require(needed is None or needed in data['claims'], f'{name}: {action} requires the {needed} claim')
-    require(not data['actions'] or data['claims'], f'{name}: actions are granted through a claim it holds')
+    require(data['claims'] or all('event' in actions[a] for a in data['actions']),
+            f'{name}: control actions are granted through a claim it holds')
+    for action in data['actions']:
+        event = actions[action].get('event')
+        if event:
+            require(motion if event == 'motion' else 'with_' + event + '(' in (root / 'extension.cpp').read_text(),
+                    f'{name}: {action} needs a {event} subscription')
     declared = data.get('capabilities', [])
     known = capabilities()
     require(isinstance(declared, list) and len(set(declared)) == len(declared) and
             all(isinstance(c, str) and c in known for c in declared) and ('capabilities' not in data or declared),
             f'{name}: unknown or repeated capability; the SDK declares them in {PROFILE}')
     settings, specs = data.get('settings', {}), capability_settings()
-    require(isinstance(settings, dict) and ('settings' not in data or settings) and
-            all(c in declared and c in specs and type(v) is int and specs[c]['minimum'] <= v <= specs[c]['maximum']
+    require(isinstance(settings, dict) and ('settings' not in data or settings),
+            f'{name}: settings choose a value within range for a capability it declares that has a setting')
+    # A build capability has no setting: declared, it is on. An extension.json written when some had one
+    # (extensions/cpu's, with "fast_helpers": 0 and the like) still loads; its values are ignored, so a copy of it
+    # can never build with a speed-up off.
+    ignored = sorted(c for c in settings if c in build_capabilities())
+    if ignored:
+        print(f'WARNING: {name}: ignoring settings for {", ".join(ignored)}: build capabilities have no setting; '
+              'each one declared is on (docs/cpu-capabilities.md)', file=sys.stderr)
+        settings = {c: v for c, v in settings.items() if c not in ignored}
+    require(all(c in declared and c in specs and type(v) is int and specs[c]['minimum'] <= v <= specs[c]['maximum']
                 for c, v in settings.items()),
             f'{name}: settings choose a value within range for a capability it declares that has a setting')
     if not linked:
@@ -196,15 +336,21 @@ def extension_at(folder):
         sources = [p for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts and
                    p.relative_to(root).as_posix() not in ('extension.json', 'README.md', 'LICENSE')]
         require(declared and not data['claims'] and not data['actions'] and master_filter is None and
-                drumline_page is None and not sources,
+                drumline_page is None and input_spec is None and not sources,
                 f'{name}: an extension without extension.cpp is a settings extension: capabilities only, '
                 'and no other files than README.md and LICENSE')
     for path in root.rglob('*'):
         if path.is_file() and path.suffix in SOURCE_SUFFIXES and '.git' not in path.relative_to(root).parts:
-            validate_source_boundary(path.read_text(encoding='utf-8'), f'{name}/{path.relative_to(root).as_posix()}')
+            text = path.read_text(encoding='utf-8')
+            validate_source_boundary(text, f'{name}/{path.relative_to(root).as_posix()}')
+            # Only a machine can declare the device identity (docs/api.md#device-identity).
+            require(not DEVICE_IDENTITY_INCLUDE.search(text),
+                    f'{name}/{path.relative_to(root).as_posix()}: an extension cannot read the device identity '
+                    '(opxy/device_identity.hpp); only a machine declaring deviceIdentity can')
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
-                     tuple(declared), linked, dict(settings))
+                     sample_studio, tuple(declared), linked, dict(settings),
+                     input_spec is True or input_controls, input_controls, motion)
 
 
 def drumline_page_of(name, value):
@@ -282,7 +428,8 @@ def check_collection(extensions):
     capability with a setting declared twice (both would write one site)."""
     require(len(extensions) <= MAX_EXTENSIONS, f'At most {MAX_EXTENSIONS} extensions')
     ids, owners = set(), {}
-    claims, _actions = registry()
+    claims, actions = registry()
+    action_owners = {}
     for e in extensions:
         require(e.id not in ids, 'Duplicate extension ID: ' + e.id)
         ids.add(e.id)
@@ -295,6 +442,13 @@ def check_collection(extensions):
             require(('setting', name) not in owners,
                     f'{name} is declared by two extensions: {owners.get(("setting", name))}, {e.id}')
             owners[('setting', name)] = e.id
+        for action in e.actions:
+            if actions[action].get('exclusive'):
+                require(action not in action_owners, f'{action} has multiple owners: {action_owners.get(action)}, {e.id}')
+                action_owners[action] = e.id
+    require(sum(e.live_input for e in extensions) <= 1, 'Only one live input processor can be included')
+    checkpoint_owners = [e.id for e in extensions if 'checkpoint' in e.actions]
+    require(len(checkpoint_owners) <= 1, 'Checkpoint has multiple owners: ' + ', '.join(checkpoint_owners))
     processors = [e for e in extensions if e.master_processor is not None]
     ids = [e.master_processor.get('state_id', e.id) for e in processors]
     require(len(ids) == len(set(ids)), 'Master processor state IDs must be unique')
@@ -302,6 +456,8 @@ def check_collection(extensions):
     require(len(assets) == len(set(assets)), 'Master processor assets must be unique')
     pages = [e.id for e in extensions if e.drumline_page is not None]
     require(len(pages) <= 1, f'{DRUMLINE_PAGE_LABEL} has multiple owners: ' + ', '.join(pages))
+    studios = [e.id for e in extensions if e.sample_studio]
+    require(len(studios) <= 1, 'Sample Studio has multiple owners: ' + ', '.join(studios))
     return extensions
 
 
@@ -310,14 +466,16 @@ def events():
     text = (ROOT / HEADER).read_text(encoding='utf-8')
     body = re.search(r'struct Hooks \{(.*?)\n\};', text, re.S)
     require(body, 'Missing Hooks in ' + HEADER)
-    return re.findall(r'constexpr Hooks with_(\w+)\(', body.group(1))
+    return re.findall(r'constexpr Hooks with_(\w+)\(', body.group(1)) + ['motion']
 
 
 def check_profile(profile):
-    """Every extension hook names the events it feeds, and every event has a site."""
+    """Every extension hook names the events it feeds, and every event has a site. A site the
+    extensions share with another service (the queued key dispatch, which a note player's Shift
+    buttons also need) is theirs through its `symbols`."""
     known, fed = set(events()), set()
     for patch in profile['patches']:
-        if patch.get('service') == 'extensions':
+        if patch.get('service') == 'extensions' or 'extensions' in patch.get('symbols', {}):
             listed = patch.get('events')
             require(patch['kind'] == 'hook' and isinstance(listed, list) and listed and
                     len(set(listed)) == len(listed) and set(listed) <= known,
@@ -328,34 +486,71 @@ def check_profile(profile):
     require(fed == known, 'Events without a firmware site: ' + ', '.join(sorted(known - fed)))
 
 
-def generate_collection(folder, extensions):
+def generate_collection(folder, extensions, control=False, samples=False, *, input_features=True):
     """The collection and the registry tables the runtime reads: each claim's
     key, and the claims that grant each action (0: any claim its holder owns)."""
     claims, actions = registry()
+    # Action bits are registry IDs, including in a build without motion. Removing
+    # an unused action would renumber later permissions such as checkpoint.
     claim_bit = {name: 1 << i for i, name in enumerate(claims)}
     action_bit = {name: 1 << i for i, name in enumerate(actions)}
     mask = lambda table, names: '0x%xu' % sum(table[n] for n in names)
     table = lambda values: ', '.join(values) or '0'
     lines = ['#include "extension_runtime.hpp"']
+    if input_features:
+        tick = 'sdk_live_input_gui_tick'
+        publish = 'sdk_live_input_publish'
+        lines.append(f'extern "C" void {tick}() __asm__("{tick}");')
+        if any(e.live_input_controls for e in extensions):
+            lines += [f'extern "C" void {publish}() __asm__("{publish}");',
+                      f'void {tick}() {{ {publish}(); }}']
+        else:
+            lines.append(f'void {tick}() {{}}')
+    checkpoint = any('checkpoint' in e.actions for e in extensions)
+    if checkpoint:
+        lines += ['#include "checkpoint.hpp"']
+        if samples:
+            lines += ['#include "sample_machines.hpp"']
+        lines += ['namespace opxy { namespace platform { namespace checkpoint {',
+                  'bool sample_engine(u32 engine) { ' + ('return sdk_sample_machine(engine) != nullptr;' if samples else '(void)engine; return false;') + ' }',
+                  'const Support& support() {',
+                  '    static const Support absent = {};',
+                  *(['    if (const auto* s = sdk_checkpoint_control_support()) return *s;'] if control else []),
+                  '    return absent;', '}', '}}}']
     for e in extensions:
         symbol = 'sdk_extension_' + e.id + '_hooks'
         lines.append('extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");')
+    if input_features:
+        for e in extensions:
+            if e.motion:
+                symbol = 'sdk_extension_' + e.id + '_motion'
+                lines.append(f'extern "C" const opxy::extensions::MotionHooks* {symbol}() __asm__("{symbol}");')
     lines += ['namespace opxy { namespace platform {', 'namespace {',
               'ExtensionEntry collection_entries[' + str(max(1, len(extensions))) + '];',
               '// ' + ', '.join(claims) if claims else '// no claims',
               'const u32 claim_keys[] = {' + table([str(c['key']) for c in claims.values()]) + '};',
+              'const __UINT64_TYPE__ claim_chords[] = {' + table([
+                  '0x%xull' % sum(1 << k for k in c.get('chords', [])) for c in claims.values()]) + '};',
               '// ' + ', '.join(actions) if actions else '// no actions',
               'const u32 action_claims[] = {' + table(
                   [mask(claim_bit, [a['requires']] if 'requires' in a else []) for a in actions.values()]) + '};',
-              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d};' % (
-                  len(claims), len(actions)),
+              *(['const ActionScope action_scopes[] = {' + table(
+                  ['ActionScope::motion' if a.get('event') == 'motion' else 'ActionScope::claimed_control'
+                   for a in actions.values()]) + '};'] if input_features else []),
+              'const ExtensionRegistry registry_tables = {claim_keys, %d, action_claims, %d, claim_chords%s};' % (
+                  len(claims), len(actions), ', action_scopes' if input_features else ''),
               '}',
               'const ExtensionRegistry& extension_registry() { return registry_tables; }',
+              'const CheckpointBackend& extension_checkpoint_backend() {',
+              '    static const CheckpointBackend absent = {};',
+              *(['    if (const auto* b = sdk_checkpoint_backend()) return *b;'] if checkpoint else []),
+              '    return absent;', '}',
               'const ExtensionEntry* extension_collection(u32& count) {', '    count = 0;']
     for e in extensions:
+        motion = f', sdk_extension_{e.id}_motion()' if e.motion and input_features else ''
         lines += ['    if (const auto* hooks = sdk_extension_' + e.id + '_hooks())',
-                  '        collection_entries[count++] = {"%s", %s, %s, hooks};' % (
-                      e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions))]
+                  '        collection_entries[count++] = {"%s", %s, %s, hooks%s};' % (
+                      e.id, mask(claim_bit, e.claims), mask(action_bit, e.actions), motion)]
     lines += ['    return collection_entries;', '}', '}}', '']
     target = folder / 'extension_collection.cpp'
     target.write_text('\n'.join(lines), encoding='utf-8')
@@ -371,6 +566,31 @@ def generate_extension(folder, extension):
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() __asm__("' + symbol + '");\n'
                       'extern "C" const opxy::extensions::Hooks* ' + symbol + '() {\n'
                       '    return &opxy::extensions::' + extension.id + '::hooks;\n}\n', encoding='utf-8')
+    if extension.motion:
+        namespace = 'opxy::extensions::' + extension.id
+        symbol = 'sdk_extension_' + extension.id + '_motion'
+        with target.open('a', encoding='utf-8') as out:
+            out.write('namespace { constexpr bool has_motion(const opxy::extensions::MotionHooks& hooks) { return hooks.motion != nullptr; } }\n'
+                      f'static_assert(has_motion({namespace}::motion_hooks), "Motion subscription requires a callback");\n'
+                      f'extern "C" const opxy::extensions::MotionHooks* {symbol}() __asm__("{symbol}");\n'
+                      f'const opxy::extensions::MotionHooks* {symbol}() {{ return &{namespace}::motion_hooks; }}\n')
+    if extension.live_input:
+        namespace = 'opxy::extensions::' + extension.id
+        with target.open('a', encoding='utf-8') as out:
+            for callback, args, values in (('reset', '', ''), ('process', 'opxy::i32* stereo', 'stereo')):
+                entry = 'sdk_live_input_' + callback
+                out.write(f'extern "C" void {entry}({args}) __asm__("{entry}");\n'
+                          f'void {entry}({args}) {{ {namespace}::{callback}_input({values}); }}\n')
+            controls = f'&{namespace}::input_controls' if extension.live_input_controls else 'nullptr'
+            prepare = f'{namespace}::prepare_input(parameters);' if extension.live_input_controls else ''
+            out.write('#include <opxy/live_input.hpp>\n')
+            if extension.live_input_controls:
+                out.write(f'static_assert(opxy::live_input::valid_controls({namespace}::input_controls), '
+                          '"Live input controls exceed the choice or caption limits");\n')
+            out.write('extern "C" const opxy::live_input::Controls* sdk_live_input_controls() __asm__("sdk_live_input_controls");\n'
+                      'extern "C" void sdk_live_input_prepare(const opxy::live_input::Parameters&) __asm__("sdk_live_input_prepare");\n'
+                      f'const opxy::live_input::Controls* sdk_live_input_controls() {{ return {controls}; }}\n'
+                      f'void sdk_live_input_prepare(const opxy::live_input::Parameters& parameters) {{ {prepare} }}\n')
     if extension.master_processor is not None:
         legacy = 'master_filter' in document(extension.root/'extension.json')
         symbol = 'sdk_extension_' + extension.id + '_processor'
@@ -384,6 +604,15 @@ def generate_extension(folder, extension):
     if extension.drumline_page is not None:
         with target.open('a', encoding='utf-8') as out:
             out.write(generate_drumline_page(extension))
+    if extension.sample_studio:
+        # The editor and player the SDK's library and master-bus sites call (sample_studio_host.cpp,
+        # sample_studio_audio.cpp); one sample_studio extension per build.
+        with target.open('a', encoding='utf-8') as out:
+            for part, kind in (('editor', 'Editor'), ('player', 'Player')):
+                symbol = 'sdk_sample_studio_' + part
+                out.write('extern "C" const opxy::studio::' + kind + '* ' + symbol + '() __asm__("' + symbol + '");\n'
+                          'extern "C" const opxy::studio::' + kind + '* ' + symbol + '() { return &opxy::extensions::' +
+                          extension.id + '::' + part + '; }\n')
     return target
 
 
@@ -394,19 +623,31 @@ def metadata(extensions, origins):
     rows = [dict(id=e.id, origin=origins[e.id], claims=list(e.claims), actions=list(e.actions), **e.text,
                  claim_labels={c: claims[c]['label'] for c in e.claims}) for e in extensions]
     for e, row in zip(extensions, rows):
-        if e.capabilities:
-            row['capabilities'] = list(e.capabilities)
+        # Every capability, a step capability (hot_code) included: the builder runs its step as sdk.py
+        # build does (builder/hot_code.mjs).
+        carried = list(e.capabilities)
+        if carried:
+            row['capabilities'] = carried
             # The builder shows each capability setting with the extension's value as its default.
             specs = capability_settings()
-            chosen = {c: dict(specs[c], value=e.settings.get(c, specs[c]['default'])) for c in e.capabilities if c in specs}
+            chosen = {c: dict(specs[c], value=e.settings.get(c, specs[c]['default'])) for c in carried if c in specs}
             if chosen:
                 row['settings'] = chosen
         if not e.linked:
             row['linked'] = False
+        if e.live_input:
+            row['live_input'] = True
+        if e.motion:
+            row['motion'] = True
         if e.drumline_page is not None:
             # Exclusive, as a claim is: the builder lets one selected extension own it
             # (builder/core.mjs exclusiveUses).
             row['drumline_page'] = True
+        if e.sample_studio:
+            # Exclusive too; the builder installs its artwork.
+            data = (e.root / SAMPLE_STUDIO_ARTWORK).read_bytes()
+            row['sample_studio'] = dict(asset=SAMPLE_STUDIO_ARTWORK, artwork=base64.b64encode(data).decode('ascii'),
+                                        sha256=hashlib.sha256(data).hexdigest())
         if e.master_processor is not None:
             data = validate_master_artwork(e.root / e.master_processor['artwork'])
             row['master_processor'] = dict(state_id=e.master_processor.get('state_id',e.id), asset=Path(e.master_processor['artwork']).name,

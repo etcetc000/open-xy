@@ -55,6 +55,47 @@ struct Plan {
 // and appends pitches not already present, up to max_tones. Updates never start
 // a released root. Optional reset(State&) clears held inputs on stock reset or
 // all-notes-off; without it the SDK zeroes State.
+//
+// SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
+// - controlUpdates: update() also drains at the sequencer tick after a control
+//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses), and once after
+//   the player is built, while stock does not step it (no chord record, not
+//   running): no step is added and no tone moves. A stepped player drains
+//   before its steps, as without the option.
+// - lifecycle: all-notes-off also clears every chord record; building the
+//   player on its track again this boot (from the player menu, or for a pattern)
+//   restores State (and the shift row and clicks beside it) as its reset left
+//   them; and an optional
+//     bool running(const State&);
+//   keeps stock stepping the player (update() before every step) without a
+//   chord record, except from a reset or all-notes-off until the next press.
+//   A press with no record restarts stock's clock as a stock press does.
+//   From SDK 1.42, an optional
+//     void step(State&);
+//   in the State's namespace runs once per sequencer step while stock steps the
+//   player, before update() and stock's playback, and not from a reset or
+//   all-notes-off until the next press; running() keeps those steps coming
+//   without a chord record. Presses, releases and control updates do not call
+//   it. Any function of that exact form is called: a player's own helper named
+//   step(State&) runs every step once the player targets 1.42. A 1.42 player
+//   names nothing else step at namespace scope (another form, or another
+//   namespace, would never be called), and one without lifecycle defines no
+//   step: the SDK refuses both.
+// - saveShift: a one-page player's shift row is its parameter words 4..7,
+//   saved with the pattern; shift_value[k] is value[4 + k].
+//
+// SDK 1.41, projectState: 1 in resources, with lifecycle (docs/api.md#a-players-project-state-sdk-141):
+// the player on each instrument track keeps its own bytes with the project. It defines
+//   u32 save(const State&, u8* out, u32 capacity);
+//   bool load(State&, const u8* in, u32 size);
+// save writes at most `capacity` (project_state_bytes) bytes and returns how many it
+// wrote, 0 for nothing; a larger answer says the state does not fit, and the track is
+// saved without it (never cut short). After the project loads, the player built on that
+// track gets them through load, on a zeroed State; false leaves State zeroed. save
+// runs on a copy of State that no change of it overlapped; a track whose player
+// stays inside a change throughout the save keeps the bytes it last saved or loaded
+// (or none), never half-changed ones.
+const unsigned project_state_bytes = 1024;
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;
@@ -93,9 +134,37 @@ struct Update {
 // press switches its page (while that page is in place), so its clicks stay 0.
 // Compare with a copy kept in State to see new ones. Shift values and counters live beside
 // State: they start at the row's defaults and zero when the player is built
-// (selected, or a project loads) and are not saved with the project.
+// (selected, or a project loads) and are not saved with the project (but see
+// saveShift above).
 // The members after lowest_key were appended: value[] and lowest_key keep
 // their offsets (0 and 32).
+//
+// SDK 1.25, appended after clicks: instrument is the kind of instrument the
+// player's track holds, as stock classifies it: DrumInstrument for its drum
+// sampler, its drum synth or an SDK drum kit; OtherInstrument for anything
+// else (a synth, the keyboard sampler, a sample engine, no instrument) and on
+// a track outside the eight instrument tracks. Like shift it is published by
+// the GUI once per frame and a callback reads the latest, so after the
+// track's instrument changes, press, update and display see the new kind
+// within a frame. The member exists only for a player declaring
+// resources.trackInstrument (SDK 1.31 or later), or declaring SDK 1.25 to
+// 1.30 as those SDKs gave it: the SDK compiles that
+// player's own units with OPXY_PLAYER_INSTRUMENT and links the track
+// instrument's unit. Every other player keeps the 112-byte Controls, and its
+// code, as it was, whichever players share its build.
+//
+// SDK 1.39, appended last (after instrument where a player has it):
+// shift_presses[b] counts (wrapping) presses of button b made while Shift is
+// held, which the player claims with resources.shiftButtons, a list of
+// "minus" and "plus" (docs/api.md#a-players-shift-buttons-sdk-139). Such a
+// press goes to the player whose page is shown, on the selected track, and
+// stock never sees it (nor its release); every other press stays stock's.
+// Compare with a copy kept in State, as for clicks. Counted beside State, from
+// zero when the player is built, not saved. The member exists only for a
+// player declaring shiftButtons: the SDK compiles that player's own units with
+// OPXY_PLAYER_BUTTONS. Every other player keeps its Controls and its code.
+enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
+const u32 minus_button = 0, plus_button = 1;
 struct Controls {
     i32 value[8];
     u32 lowest_key;
@@ -104,6 +173,12 @@ struct Controls {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
+#if OPXY_PLAYER_INSTRUMENT
+    u32 instrument;
+#endif
+#if OPXY_PLAYER_BUTTONS
+    u8 shift_presses[4];
+#endif
 };
 
 // An enum word's choice, 0..choices-1, as the SDK steps it: e.g.
@@ -121,6 +196,13 @@ inline u32 choice(i32 value, u32 choices) {
 // text replaces the artwork's <name>_text line; values are the encoder
 // values under the definition's labels, of which the header shows the current
 // page's four. Strings are terminated.
+// A player may instead draw its own page (SDK 1.26, resources.display): in
+// display.cpp, compiled after player.cpp in the player's one unit,
+//   void display_reset(DisplayState& display);
+//   void display(DisplayState& display, const State& state, const Controls& controls,
+//                const draw::Input& input, Frame& frame);
+// as a synth's display draws a draw::Frame (opxy/draw.hpp), on the GUI side
+// once per frame; State is the same advisory read as above. docs/api.md.
 const u32 display_dots = 24;
 struct Display {
     u32 lit;

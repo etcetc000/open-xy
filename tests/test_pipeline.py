@@ -60,10 +60,11 @@ class Services(unittest.TestCase):
         from tooling.firmware import patch_active
         profile = config()
         timing = [p for p in profile['patches'] if p.get('profiling') is False]
-        self.assertEqual(len(timing), 10)
+        self.assertEqual(len(timing), 11)  # ten voice-renderer timers, the tap timer
         for p in timing:
             self.assertFalse(patch_active(p, {'samples', 'octaves'}))
-            self.assertTrue(patch_active(p, set(), False))
+            # The tap timer's skip belongs to the block_trims capability too.
+            self.assertTrue(patch_active(p, {p['service']} if 'service' in p else set(), False))
             tagged = dict(p, service='samples')
             self.assertFalse(patch_active(tagged, set(), False))
             self.assertTrue(patch_active(tagged, {'samples'}, False))
@@ -88,7 +89,8 @@ class Services(unittest.TestCase):
         self.assertEqual(active_services(profile, ['synth', 'effect']), set())
         self.assertEqual(active_services(profile, ['sample']), {'samples', 'octaves'})
         self.assertEqual(active_services(profile, ['drum']), {'samples', 'octaves', 'drums'})
-        self.assertEqual(active_services(profile, ['synth', 'extension']), {'extensions'})
+        # control_keys: the queued key site the extensions share with players' Shift buttons (SDK 1.39).
+        self.assertEqual(active_services(profile, ['synth', 'extension']), {'extensions', 'control_keys'})
         from tooling.extensions import extension_at
         from tooling.pipeline import ROOT
         probe = extension_at(ROOT / 'tests/fixtures/extension_probe')
@@ -99,27 +101,46 @@ class Services(unittest.TestCase):
         steps = lambda selection: [step for _name, m, step in native.plan(selection)
                                    if m is None and not step.startswith('extension:')]
         # The fixtures declare no track control, hidden pages, aux tracks, players, per-key
-        # sends, a padMix kit's step locks or a synth's Shift row, and no extension a
-        # Drumline page: those services stay off.
-        self.assertEqual(steps(machines), [u for u in native.SDK_UNITS if native.UNIT_SERVICES.get(u) not in
-                                          ('control', 'aux', 'players', 'master_filter', 'drum_sends', 'drum_locks',
-                                           'drumline', 'synth_shift')])
-        self.assertEqual(active_services(profile, ['drum', 'padMix']), {'samples', 'octaves', 'drums', 'drum_sends', 'drum_locks'})
+        # sends, a padMix kit's step locks, a synth's Shift row, track stage or audio transport,
+        # no extension a Drumline page, Sample Studio or a master processor (nor the master bus's
+        # shared handler, only for a collection with both), no settings extension a CPU capability, and their kit declares
+        # an SDK before 1.21 (no played-pad snapshot) and none of the drum-kit controls:
+        # those services stay off, a player's track instrument with them. None includes the
+        # sample kernel's header, so no unit tied to a header is linked either.
+        units = [u for u in native.SDK_UNITS if u not in native.UNIT_HEADERS]
+        self.assertIn('sample_kernel', native.SDK_UNITS)
+        self.assertNotIn('sample_kernel', units)
+        self.assertEqual(steps(machines), [u for u in units if native.UNIT_SERVICES.get(u) not in
+                                          ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'mixer', 'drum_sends', 'track_stage', 'drum_locks',
+                                           'drumline', 'synth_shift', 'played_pad', 'idle', 'block_trims',
+                                           'output_slack', 'late_blocks', 'aux_brain', 'kit_controls', 'amp_envelope', 'device_identity',
+                                           'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'rom_float', 'l2_loader', 'fast_memory')])
+        self.assertEqual(active_services(profile, ['drum', 'kitControls']), {'samples', 'octaves', 'drums', 'kit_controls'})
+        self.assertEqual(active_services(profile, ['drum', 'kitControls', 'ampEnvelope']),
+                         {'samples', 'octaves', 'drums', 'kit_controls', 'amp_envelope'})
+        self.assertEqual(active_services(profile, ['synth', 'audioTransport']), {'telemetry', 'audio_tick'})
+        self.assertEqual(active_services(profile, ['drum', 'padMix']), {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks'})
         self.assertEqual(active_services(profile, ['drum', 'hidePages', 'padMix']),
-                         {'samples', 'octaves', 'drums', 'drum_sends', 'drum_locks', 'control'})
-        self.assertEqual(active_services(profile, ['master_filter']), {'master_filter'})
+                         {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'control'})
+        # The master processor shares the global parameter receiver's call with the device identity
+        # and Sample Studio, and the master EQ call with Sample Studio.
+        self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive'})
+        self.assertEqual(active_services(profile, ['synth', 'deviceIdentity']), {'device_identity', 'parameter_receive'})
+        self.assertEqual(active_services(profile, ['effect', 'romFloat']), {'rom_float'})
         # A drumline_page extension uses the drum hooks it extends and its own.
         self.assertEqual(active_services(profile, ['synth', 'drumline_page']),
-                         {'samples', 'octaves', 'drums', 'drum_sends', 'drum_locks', 'drumline'})
+                         {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
         page = replace(probe, drumline_page=[dict(label='FX I', choices=['TRK'] * 8, default=0, role=1, shift=0, bits=3)])
         paged = native.Collection(machines, [page])
         self.assertNotIn('drumline_page', native.service_users(machines))
         self.assertIn('drumline_page', native.service_users(paged))
-        self.assertEqual(steps(paged), [u for u in native.SDK_UNITS if native.UNIT_SERVICES.get(u) not in
-                                        ('control', 'aux', 'players', 'master_filter', 'synth_shift')])
+        self.assertEqual(steps(paged), [u for u in units if native.UNIT_SERVICES.get(u) not in
+                                        ('checkpoint', 'checkpoint_control', 'control', 'aux', 'players', 'master_filter', 'aux_menu', 'motion_runtime', 'input_monitor', 'input_audio', 'input_overlay', 'live_input', 'track_stage', 'synth_shift', 'played_pad',
+                                         'idle', 'block_trims', 'output_slack', 'late_blocks', 'aux_brain', 'kit_controls', 'amp_envelope',
+                                         'device_identity', 'telemetry', 'sample_studio', 'master_bus', 'track_instrument', 'player_lifecycle', 'player_buttons', 'player_project', 'rom_float', 'l2_loader', 'fast_memory')])
         self.assertEqual(native.subset(paged, paged[:1]).extensions, (page,))
         without = [m for m in machines if m.kind not in ('sample', 'drum')]  # nor any extension
-        self.assertEqual(steps(without), [u for u in native.SDK_UNITS if u not in native.UNIT_SERVICES])
+        self.assertEqual(steps(without), [u for u in units if u not in native.UNIT_SERVICES])
         self.assertEqual(set(native.object_services(machines).values()), {'samples', 'octaves', 'drums', 'extensions'})
         self.assertEqual(native.object_services(without), {})
 
@@ -235,6 +256,11 @@ class SourceContracts(unittest.TestCase):
         for system in ('MSYS_NT-10.0-26200', 'CYGWIN_NT-10.0', 'MINGW64_NT-10.0'):
             with self.subTest(system=system), mock.patch('platform.system', return_value=system),                     mock.patch('platform.machine', return_value='x86_64'):
                 self.assertEqual(pipeline.host_platform(), 'windows-x86_64')
+
+    def test_windows_host_survives_an_empty_machine_query(self):
+        for build, key in (('win-amd64', 'windows-x86_64'), ('win-arm64', 'windows-arm64')):
+            with self.subTest(build=build), mock.patch('platform.system', return_value='Windows'),                     mock.patch('platform.machine', return_value=''),                     mock.patch('sysconfig.get_platform', return_value=build):
+                self.assertEqual(pipeline.host_platform(), key)
 
     def test_release_kits_only_on_release_host(self):
         release = pipeline.toolchains()['release']

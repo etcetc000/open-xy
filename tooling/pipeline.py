@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import xml.etree.ElementTree as ET
 
 from .formats import elf32, header, ldr, mapped_offset, require, sha
@@ -37,7 +38,16 @@ PROTECTED = (
 )
 
 
-PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup')
+PATCH_KINDS = ('heap', 'table', 'limit', 'text', 'hook', 'startup', 'move')
+
+
+def reviewed_protected_edit(patch):
+    """A fixed-byte edit reviewed inside protected code: one of the l2_loader capability's moves of stock's
+    debug-log ring (tooling/l2_loader.py RING_SITES, check_profile: each changes only the immediate of
+    `R0/R1 = imm32`, from the ring's start to its new home), and only as that capability's build edit."""
+    from .l2_loader import RING_SITES, SERVICE
+    return (patch.get('kind') == 'limit' and patch.get('service') == SERVICE and patch.get('build') is True and
+            int(patch['address'], 16) in RING_SITES and patch.get('length') == 8)
 
 
 def check_patch_boundaries(profile, count):
@@ -57,13 +67,13 @@ def check_patch_boundaries(profile, count):
                 'Invalid profiling hook')
         if 'after' in patch:
             after = bytes.fromhex(patch['after'])
-            # Optional hooks, and a service's text and limit edits, stay stock in builds that leave them out.
+            # Optional hooks, and a service's text, limit and move edits, stay stock in builds that leave them out.
             require(len(after) == len(before) and (after != before or
                     (kind == 'hook' and ('service' in patch or 'profiling' in patch)) or
-                    (kind in ('text', 'limit') and 'service' in patch)),
+                    (kind in ('text', 'limit', 'move') and 'service' in patch)),
                     'Invalid instruction edit')
         else:
-            require(kind in ('hook', 'startup'), 'Heap, table, limit and text edits carry their reviewed bytes')
+            require(kind in ('hook', 'startup'), 'Heap, table, limit, text and move edits carry their reviewed bytes')
         if kind == 'text':
             # A stock string rewritten in place: printable text, then at least one NUL.
             for data in (before, bytes.fromhex(patch['after'])):
@@ -72,11 +82,28 @@ def check_patch_boundaries(profile, count):
         if kind == 'hook':
             require(isinstance(patch.get('symbol'), str) and patch['symbol'] and type(patch.get('call')) is bool,
                     'A hook names its module symbol and call/jump form')
+        # A site several services need has one hook (firmware.hook_symbol): `symbols` maps
+        # each service to the handler a build with it enters, the first active one winning.
+        # Whenever the record's service is active one of them is, so `symbol` is one of them.
+        # A hook every build applies (no service) may also map services to handlers that
+        # replace its own in a build with one of them; `symbol` is then none of those.
+        if 'symbols' in patch:
+            shared, services = patch['symbols'], profile.get('services', {})
+            require(kind == 'hook' and isinstance(shared, dict) and shared and
+                    all(s in services and isinstance(v, str) and v for s, v in shared.items()) and
+                    (patch['symbol'] in shared.values() and 'service' in patch and
+                     set(services[patch['service']]) == {u for s in shared for u in services[s]} or
+                     patch['symbol'] not in shared.values() and 'service' not in patch and 'profiling' not in patch),
+                    'A shared hook maps the services that use its site to module symbols')
         # Protected code is only ever redirected into the module by a hook whose
         # destination the build verifies, or by the separately reviewed startup label.
         require(kind != 'startup' or startup_label_allowed(profile, patch), 'Unexpected startup label edit')
-        require(kind in ('hook', 'startup') or not any(start < hi and lo < end for lo, hi in PROTECTED),
-                'Protected code/data edit')
+        # A data move may change the immediate of exactly the audited sites listed in data_moves.PROTECTED_SITES
+        # (data_moves.check_profile verifies that only the immediate changes, by the block's delta).
+        from .data_moves import PROTECTED_SITES
+        require(kind in ('hook', 'startup') or reviewed_protected_edit(patch) or
+                (kind == 'move' and start in PROTECTED_SITES and end - start == 8) or
+                not any(start < hi and lo < end for lo, hi in PROTECTED), 'Protected code/data edit')
         positions = set(range(start, end))
         require(not occupied.intersection(positions), 'Overlapping instruction edits')
         occupied.update(positions)
@@ -129,6 +156,12 @@ def host_platform():
     system, machine = platform.system().lower(), platform.machine().lower()
     if system.startswith(('msys_nt', 'cygwin', 'mingw')):
         system = 'windows'  # MSYS2/Cygwin Python runs the same Windows executables
+    if system == 'windows' and not machine:
+        # Windows Python asks WMI for the processor and falls back to PROCESSOR_ARCHITECTURE;
+        # under parallel builds the query can fail in a shell without that variable, leaving
+        # it empty. A native Windows interpreter's own build platform (win-amd64, win-arm64)
+        # still holds; MinGW and 32-bit builds keep failing with the no-tools message.
+        machine = sysconfig.get_platform().rpartition('-')[2]
     return system + '-' + {'amd64': 'x86_64', 'aarch64': 'arm64'}.get(machine, machine)
 
 
