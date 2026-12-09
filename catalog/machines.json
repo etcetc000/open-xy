@@ -2938,5 +2938,11 @@
         }
       }
     }
+    ,{
+      "id": "sebastian",
+      "kind": "synth",
+      "maintainer": "Choom-engineering",
+      "status": "reserved"
+    }
   ]
 }
