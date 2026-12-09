@@ -93,7 +93,7 @@ PAGE_EDITS = ((0x840af328, (0x04000000, 0x00040085), (0x04000000, 0x00050085)),
               (0x840af3b0, (0x04040000, 0x00043005), (WIDE_START, 0x00043005)))
 
 # The l2_data capability (docs/cpu-capabilities.md#l2_data; l2_data.hpp): send effects' buffers placed at run time in
-# the spare L2, from the top of DATA_END down; code keeps the first claim (data_floor). Its six edits merge the data
+# the spare L2's data-only pages (DATA_START..DATA_END, never code), from the top down. Its six edits merge the data
 # page table's four 64 MB DDR pages (0x80000000-0x8FFFFFFF, same attributes) into one 256 MB page and give two freed
 # entries to the L2 above the wide range, 0x08080000 and 0x080C0000, as 256 KB write-back L1-cacheable data pages;
 # stock's last two entries move up one place and the end marker with them (14 entries; cplb_init clears all 16

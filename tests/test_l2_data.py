@@ -22,10 +22,10 @@ HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else
 DEFINES = ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_DATA=1')
 
 
-def run_fixture(header_dir):
+def run_fixture(header_dir, extra=()):
     with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, '-I' + str(header_dir),
+        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, *extra, '-I' + str(header_dir),
                    '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
         if built.returncode:
@@ -39,7 +39,7 @@ class Planner(unittest.TestCase):
                                   'cannot run, and must not be reported as passed)')
         result = run_fixture(PLATFORM)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        for line in ('spread ok:', 'largest first ok', 'code first ok:', 'release ok', 'status ok', 'random ok:'):
+        for line in ('spread ok:', 'largest first ok', 'split ok', 'release ok', 'status ok', 'random ok:'):
             self.assertIn(line, result.stdout)
         self.assertTrue(result.stdout.endswith('ok\n'), result.stdout)
 
@@ -56,19 +56,36 @@ class Planner(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertRegex(result.stderr, expect)
 
-    def test_code_placement_that_ignores_data_is_caught(self):
-        self.mutant('{ const u32 d = data_clash(s, at, at + bytes); if (d > clash) clash = d; }', '',
-                    'overlaps code|written into a data region')
+    def test_data_below_the_data_pages_is_caught(self):
+        # The fixed split: data never enters the code's ranges, however much room they have.
+        self.mutant('    const u32 floor = data::kUpper;\n', '    const u32 floor = data::kUpper - 0x40000;\n',
+                    'outside the data pages|do not fill|overlaps code')
 
-    def test_data_that_ignores_the_codes_claim_is_caught(self):
-        self.mutant('    if (s.wide != 1) return data::kUpper;\n', '    if (s.wide != 1) return data::kUpper;\n'
-                    '    if (s.wide == 1) return data::kBottom;\n', 'floor|kept a selected machine')
+    def test_code_in_the_data_pages_is_caught(self):
+        # The code's ranges stretched over the data pages (as a wide range of 512 KB would): the fixture refuses it.
+        self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
+        result = run_fixture(PLATFORM, ('-DFIXTURE_WIDE_BYTES=0x80000',))
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertRegex(result.stderr, 'code in the data pages|written into the data pages|overlaps code')
 
-    def test_a_floor_of_only_the_selected_code_is_caught(self):
-        # The floor of the tested images: only what the machines selected now need, so a machine selected after a
-        # buffer took the wide range ran from DDR.
-        self.mutant('    const u32 reserve = code_reserve(t);\n', '    const u32 reserve = 0;\n',
-                    'kept a selected machine|missed after data')
+    def test_the_code_loader_is_the_one_without_it(self):
+        # Code placement neither reads data regions nor waits for them: the loader's code path has no l2_data branch
+        # before the data planner, which comes after every code function.
+        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        code = source.split('namespace opxy { namespace platform { namespace l2_loader {', 1)[1]
+        code = code.split('// ------------------------------------------------------------------------------------------------ l2_data', 1)[0]
+        self.assertEqual(code.count('OPXY_L2_DATA'), 2)    # the state's region records and the planner's own #ifdef
+        self.assertNotIn('s.data', code)
+        self.assertNotIn('mask', code)
+
+    def test_the_ranges_meet_only_at_the_boundary(self):
+        # The loader's ranges (generated from tooling/l2_loader.py) end at or below the data pages' start, and
+        # the planner's data pages are the ones the l2_data edits map.
+        self.assertTrue(all(end <= l2_loader.DATA_START for _start, end in l2_loader.arena(wide=True)))
+        self.assertEqual(max(end for _start, end in l2_loader.arena(wide=True)), l2_loader.DATA_START)
+        header = (PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8')
+        self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
+        self.assertIn(f'kTop = {l2_loader.DATA_END:#010x};', header)
 
     def test_a_release_that_does_not_wait_is_caught(self):
         self.mutant('        if (r.flag == flag && now - r.since < settle) continue;\n', '',

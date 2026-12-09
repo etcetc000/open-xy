@@ -132,17 +132,7 @@ bool in_use(const ll::Blob& b) {
             if (word(kRequested + 4 * t) == b.number || word(kCurrent + 4 * t) == b.number) return true;
     return false;
 }
-#ifdef OPXY_L2_DATA
-u32 mask() {
-    u32 m;
-    __asm__ __volatile__("CLI %0;" : "=d"(m) : : "memory");
-    return m;
-}
-void unmask(u32 m) { __asm__ __volatile__("STI %0;" : : "d"(m) : "memory"); }
-const ll::Platform platform = {flag, store, copy, half, flush, in_use, mask, unmask};
-#else
 const ll::Platform platform = {flag, store, copy, half, flush, in_use};
-#endif
 
 #ifdef OPXY_L2_WIDE
 // l2_wide: the second range (0x08040000, 256 KB, banks 2 and 3 of L2) is used only after this board shows it is there.
@@ -242,7 +232,7 @@ void data_check() {
 void data_select(u32 track, u32 number) {
     Masked m;
     data_check();
-    ll::data_offer(sdk_l2_state, sdk_l2_table, sdk_l2_effects, track, number);
+    ll::data_offer(sdk_l2_state, sdk_l2_effects, track, number);
 }
 // Stock's words: the effect requested or current (still fading out) on the track.
 bool effect_alive(u32 track, u32 number) {
@@ -280,7 +270,7 @@ void case_status(u32 slot, u32 number, bool skipped) {
 }
 void run(bool sync) {
 #ifdef OPXY_L2_DATA
-    { Masked m; wide_check(); }   // the hook's data_check may run it too
+    { Masked m; wide_check(); }   // the hook's data_check may run it too (the check only; placement is unchanged)
 #elif defined(OPXY_L2_WIDE)
     wide_check();
 #endif
@@ -376,7 +366,7 @@ u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
     {
         Masked m;
         data_check();
-        at = ll::data_borrow(sdk_l2_state, sdk_l2_table, bytes, status);
+        at = ll::data_borrow(sdk_l2_state, bytes, status);
     }
     sdk_l2_data_case[0] = *status; sdk_l2_data_case[1] = at; sdk_l2_data_case[2] = bytes;
     return at;

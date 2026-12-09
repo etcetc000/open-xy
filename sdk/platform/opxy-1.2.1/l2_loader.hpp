@@ -111,12 +111,6 @@ struct Platform {
     void (*flush)(u32 first, u32 end);              // FLUSHINV lines, SSYNC, IFLUSH lines, SSYNC, CSYNC; then the
                                                     // branch predictor cleared (l2_loader.cpp clear_predictor)
     bool (*in_use)(const Blob& blob);               // stock's state shows a voice or effect of its machine alive
-#ifdef OPXY_L2_DATA
-    // l2_data: interrupts masked (returns the mask to restore) and restored, around a code placement and its claim
-    // (step), so the hook's data placement never takes bytes the job has chosen and not yet marked.
-    u32 (*mask)();
-    void (*unmask)(u32 mask);
-#endif
 };
 
 // Counters (diagnostics, the profiling build's status line). misses: a selected machine that did not fit (of them
@@ -155,7 +149,7 @@ struct State {
     u32 padded, fallbacks;         // bytes left free to place blobs for the cache; spread placements that fell back
 #endif
 #ifdef OPXY_L2_DATA
-    data::Data data;               // l2_data: the data regions (l2_data.hpp); code placement treats them as taken
+    data::Data data;               // l2_data: the data regions (l2_data.hpp), only in the data-only pages
 #endif
 };
 
@@ -199,19 +193,6 @@ inline bool request(State& s, const Table& t, u32 track, u32 number) {
     return true;
 }
 
-#ifdef OPXY_L2_DATA
-// The end of the highest data region overlapping [a, b) (0: none): code placement steps over it.
-inline u32 data_clash(const State& s, u32 a, u32 b) {
-    u32 clash = 0;
-    for (u32 k = 0; k < data::kRegions; ++k) {
-        const data::Region& r = s.data.region[k];
-        const u32 e = r.base + r.bytes;
-        if (r.state != data::kFree && r.base < b && a < e && e > clash) clash = e;
-    }
-    return clash;
-}
-#endif
-
 // The first free place of `bytes` in the arena (32-byte aligned), blobs marked in `gone` treated as absent; 0: none.
 inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
     for (u32 r = 0; r < kRanges; ++r) {
@@ -227,9 +208,6 @@ inline u32 place(const State& s, const Table& t, u32 bytes, const bool* gone) {
                 const u32 a = s.at[i], b = a + t.blob[i]->bytes;
                 if (a < at + bytes && at < b && b > clash) clash = b;
             }
-#ifdef OPXY_L2_DATA
-            { const u32 d = data_clash(s, at, at + bytes); if (d > clash) clash = d; }
-#endif
             if (!clash) return at;
             at = (clash + kLine - 1) & ~(kLine - 1);
         }
@@ -267,9 +245,6 @@ inline u32 place_at(const State& s, const Table& t, u32 bytes, u32 residue, u32*
                 const u32 a = s.at[i], b = a + t.blob[i]->bytes;
                 if (a < at + bytes && gap < b && b > clash) clash = b;
             }
-#ifdef OPXY_L2_DATA
-            { const u32 d = data_clash(s, gap, at + bytes); if (d > clash) clash = d; }
-#endif
             if (!clash) { *padding = at - gap; return at; }
             gap = (clash + kLine - 1) & ~(kLine - 1);
         }
@@ -390,19 +365,10 @@ inline Result step(State& s, const Table& t, const Platform& p) {
             return kAgain;
         }
         const u32 bytes = t.blob[i]->bytes;
-#ifdef OPXY_L2_DATA
-        // The place and its claim (s.at, which the data placement reads) with interrupts masked: the hook's data
-        // placement runs masked too, so neither takes bytes the other has chosen.
-        const u32 mask = p.mask();
-#endif
 #ifdef OPXY_L2_PLACEMENT
         const u32 at = s.spread ? spread_place(s, t, i, k, m) : place(s, t, bytes, 0);
 #else
         const u32 at = place(s, t, bytes, 0);
-#endif
-#ifdef OPXY_L2_DATA
-        if (at) s.at[i] = at;
-        p.unmask(mask);
 #endif
         if (at) {
             load(s, t, p, i, at);
@@ -531,47 +497,15 @@ inline bool kick(State& s, const Table& t, const Platform& p) {
 
 #ifdef OPXY_L2_DATA
 // ------------------------------------------------------------------------------------------------ l2_data (l2_data.hpp)
-namespace data {
-inline u32 round_line(u32 n) { return (n + kLine - 1) & ~(kLine - 1); }
-}
-
-// Code first: the bytes the loader may need for code at once, whatever the tracks and sends select. It serves at most
-// kSlots machines together, each once: an engine per track (slots 0-7, class 0) and an effect per send (slots 8-9,
-// class 1). So the worst case is the build's 8 largest engine blobs plus its 2 largest effect blobs (each rounded to a
-// line), from the generated blob records alone (no machine names). All of it is reserved in the wide range: the first
-// range (the moved log ring's arena) is not counted against it and stays slack for fragmentation.
-inline u32 code_reserve(const Table& t) {
-    const u32 kEngines = 8, kEffects = 2;
-    u32 top[kEngines + kEffects] = {};   // per class, largest first: engines [0, 8), effects [8, 10)
-    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
-    for (u32 i = 0; i < n; ++i) {
-        const u32 first = t.blob[i]->cls ? kEngines : 0, end = t.blob[i]->cls ? kEngines + kEffects : kEngines;
-        u32 v = data::round_line(t.blob[i]->bytes);
-        for (u32 j = first; j < end; ++j)
-            if (v > top[j]) { const u32 kept = top[j]; top[j] = v; v = kept; }
-    }
-    u32 sum = 0;
-    for (u32 j = 0; j < kEngines + kEffects; ++j) sum += top[j];
-    return sum;
-}
-
-// The lowest address a data region may take: the wide range's bottom plus the code reserve, the same for every
-// selection, so a machine selected after a buffer took its region still finds room for its code. A reserve as large as
-// the wide range leaves data the data-only pages; so does a wide range this board refused. A buffer that does not fit
-// above the floor keeps stock's scratch (a miss), as without the capability.
-inline u32 data_floor(const State& s, const Table& t) {
-    if (s.wide != 1) return data::kUpper;
-    const u32 reserve = code_reserve(t);
-    if (reserve >= data::kUpper - t.range[1].start) return data::kUpper;
-    return data::round_line(t.range[1].start + reserve);
-}
-
-// The highest place of `bytes` in [floor, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
-// every code blob in the arena (loaded, leaving, or claimed by a load in progress) and every other data region; 0:
-// none. Region `self` (kNone: none) is ignored.
-inline u32 data_place(const State& s, const Table& t, u32 bytes, u32 floor, u32 residue, u32 self) {
-    const u32 n = t.count < kMaxBlobs ? t.count : kMaxBlobs;
-    if (!bytes || bytes > data::kTop - data::kBottom) return 0;
+// The fixed split: code only in the loader's ranges (the 63 KB arena inside stock's 256 KB and the wide range,
+// 0x08040000-0x0807FFFF), data only in the data-only pages [kUpper, kTop) (0x08080000-0x080FFFFF). The ranges do
+// not meet, so data placement never reads the code's records and code placement never reads data's: neither waits
+// for the other, and no machine's size moves the boundary.
+// The highest place of `bytes` in [kUpper, kTop) whose address is `residue` modulo kWay (kNone: any line), clear of
+// every other data region; 0: none. Region `self` (kNone: none) is ignored.
+inline u32 data_place(const State& s, u32 bytes, u32 residue, u32 self) {
+    const u32 floor = data::kUpper;
+    if (!bytes || bytes > data::kTop - floor) return 0;
     u32 end = data::kTop;
     for (;;) {
         if (end < floor || end - floor < bytes) return 0;
@@ -579,10 +513,6 @@ inline u32 data_place(const State& s, const Table& t, u32 bytes, u32 floor, u32 
         if (residue != kNone) at -= (at - residue) & (data::kWay - 1);
         if (at < floor || at > end) return 0;
         u32 low = kNone;                 // the lowest start of anything in the way
-        for (u32 i = 0; i < n; ++i) {
-            const u32 a = s.at[i], b = a + t.blob[i]->bytes;
-            if (a && a < at + bytes && at < b && a < low) low = a;
-        }
         for (u32 k = 0; k < data::kRegions; ++k) {
             const data::Region& r = s.data.region[k];
             if (k == self || r.state == data::kFree) continue;
@@ -611,11 +541,11 @@ inline u32 data_phase(const State& s, u32 self) {
 }
 
 // Region k (its bytes set, its state free): its place, cache-aware, else the highest free line (counted); 0: none.
-inline u32 data_put(State& s, const Table& t, u32 k, u32 floor) {
+inline u32 data_put(State& s, u32 k) {
     const u32 bytes = s.data.region[k].bytes;
-    u32 at = data_place(s, t, bytes, floor, data_phase(s, k), k);
+    u32 at = data_place(s, bytes, data_phase(s, k), k);
     if (!at) {
-        at = data_place(s, t, bytes, floor, kNone, k);
+        at = data_place(s, bytes, kNone, k);
         if (at) ++s.data.count.fallbacks;
     }
     if (at && (!s.data.count.lowest || at < s.data.count.lowest)) s.data.count.lowest = at;
@@ -632,7 +562,7 @@ inline u32 data_bytes(const data::Effects& e, u32 number) {
 // A send selects effect `number` (the hook, or the tick for a selection the hook did not see), interrupts masked:
 // what was offered to the send for another effect leaves; a leaving region for this one is taken back; else a region
 // is offered for its buffer. Offers no init has taken yet (the other send's) are placed again with it, largest first.
-inline void data_offer(State& s, const Table& t, const data::Effects& e, u32 track, u32 number) {
+inline void data_offer(State& s, const data::Effects& e, u32 track, u32 number) {
     data::Data& d = s.data;
     if (track != 14 && track != 15) return;
     d.asked[track - 14] = number;
@@ -671,10 +601,9 @@ inline void data_offer(State& s, const Table& t, const data::Effects& e, u32 tra
         while (j && d.region[order[j - 1]].bytes < r.bytes) { order[j] = order[j - 1]; --j; }
         order[j] = k;
     }
-    const u32 floor = data_floor(s, t);
     for (u32 j = 0; j < m; ++j) {
         data::Region& r = d.region[order[j]];
-        const u32 at = data_put(s, t, order[j], floor);
+        const u32 at = data_put(s, order[j]);
         if (at) { r.base = at; r.state = data::kOffered; ++d.count.placed; }
         else { r.base = 0; ++d.count.misses; }
     }
@@ -716,7 +645,7 @@ inline u32 data_release(State& s, bool (*alive)(u32 track, u32 number), u32 flag
 // The benchmark's effect runs (interrupts masked; on the board that runs the diagnostic): a region placed as a send's
 // would be, for the run alone, given back after it. Returns its address, 0 with *status why not (1 in L2; 3 it did
 // not fit; 6 the spare L2 is refused on this board; 7 no free region record).
-inline u32 data_borrow(State& s, const Table& t, u32 bytes, u32* status) {
+inline u32 data_borrow(State& s, u32 bytes, u32* status) {
     data::Data& d = s.data;
     if (d.ready != 1) { *status = 6; return 0; }
     u32 slot = kNone;
@@ -724,7 +653,7 @@ inline u32 data_borrow(State& s, const Table& t, u32 bytes, u32* status) {
     if (slot == kNone) { *status = 7; return 0; }
     data::Region& r = d.region[slot];
     r.track = data::kBench; r.number = 0; r.bytes = bytes; r.taken = 1; r.seen = 0;
-    const u32 at = data_put(s, t, slot, data_floor(s, t));
+    const u32 at = data_put(s, slot);
     if (!at) { r.bytes = 0; *status = 3; return 0; }
     r.base = at; r.state = data::kBorrowed;
     *status = 1;

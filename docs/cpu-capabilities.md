@@ -916,22 +916,18 @@ untouched: no code runs there (`tooling/l2_loader.py` `DATA_EDITS`, `tests/test_
 Nothing is copied or zeroed at boot. The pages must be cached: the same buffers in uncached L2 measured far slower
 than DDR through the cache.
 
-Memory: the spare L2 is `08040000`..`080FFFFF` (768 KB). Code comes first. It runs only in the loader's wide range
-(`08040000`..`0807FFFF`), placed from the bottom; data is placed from the top (`08100000` down) and never below the
-floor: the wide range's bottom plus the code reserve, the most code the loader can need at once. The loader serves at
-most ten machines together, each once: an engine per track (8) and an effect per send (2). So the reserve is the
-build's 8 largest engine blobs plus its 2 largest effect blobs, from the generated blob records (`l2_loader.hpp`
-`code_reserve`, `data_floor`). It is the same whatever is selected, so a machine selected after a buffer took its region
-still finds its code's bytes. The loader's first range (the moved log ring's 63 KB) is not counted against the
-reserve and stays slack for fragmentation. A reserve as large as the wide range leaves data the 512 KB of data-only
-pages. If the reserve leaves no room for a buffer, that buffer stays in DDR (stock's scratch). Code placement still
-steps over data regions (`data_clash`), for code that lingers beyond the reserve before it is evicted.
+Memory: a fixed split of the spare L2 (`08040000`..`080FFFFF`, 768 KB), the same for every build and selection.
+Code keeps exactly what the loader has without `l2_data`: its 63 KB arena inside stock's 256 KB and the wide range
+`08040000`..`0807FFFF` (256 KB), placed as before; no buffer ever goes there. Data gets only the 512 KB the six edits
+map, `08080000`..`080FFFFF`, placed from the top; code never goes there (the instruction table does not map it). The
+two placements never read each other's records, so a machine's size cannot move the boundary and neither waits for
+the other (`l2_loader.hpp` `data_place`).
 
-What fits: any one buffer up to 512 KB (the API's limit) always fits the data-only pages. Two sends' buffers fit
-together when their sum fits the data-only pages plus what the reserve leaves of the wide range; otherwise the second
-stays on stock's scratch. Example, a build whose worst code is 216,544 bytes (8 engines and 2 effects of a 34-machine
-collection): 45 KB of the wide range is left for data, so two buffers up to about 557 KB together fit (a 271 KB and a
-262 KB one, say), and Pingpong's 353 KB with a 271 KB one does not.
+What fits: any single buffer up to the API's limit of 512 KiB fits alone. Two sends' buffers fit together when their
+sizes add up to 512 KiB, less the alignment the first one's cache phase costs (under 8 KB): two of 256 KiB fit
+exactly; 271 KB with 177 KB fits; Pingpong's 353 KB with a 271 KB one does not, and the smaller of a pair that does
+not fit (or the later one, if the first's `init` already took its region) stays on stock's scratch, with the wide range
+untouched however empty it is.
 
 Placement (`l2_loader.hpp` `data_offer`, `l2_data.hpp`): the hook on stock's engine-change function, on the DSP board,
 offers the send a region for the selected effect before stock stores the number (so before the audio task builds the
@@ -957,7 +953,7 @@ refused on this board, 7 DDR no free region; 18 its KB above `08040000` + 1; 17 
 `tools/benchmark.py` prints under the table. The diagnostic runs on the GUI board, so it shows that board's check and
 placement; the sends' placement on the DSP board is not reported.
 
-Measured on an OP-XY (2026-12-09, a local build of this design before the code reserve, with every `cpu` capability
+Measured on an OP-XY (2026-12-09, a local build with the earlier planner described below, with every `cpu` capability
 on as well, against the same build without `l2_data`; a 34-machine collection; every buffered effect's benchmark run
 had its buffer in L2). Worst block of each buffered send effect's callback, % of a block:
 
@@ -972,8 +968,10 @@ had its buffer in L2). Worst block of each buffered send effect's callback, % of
 | an effect with a 262 KB buffer | 3.69 | 3.63 |
 
 The image booted, and a project with two buffered effects on the sends played without audible faults; six earlier
-local images with the same page-table edits booted too. The code reserve came after those runs: it changes where a
-second buffer may go (above), not the benchmark's single-effect placements, which all sit in the data-only pages.
+local images with the same page-table edits booted too. Those runs used an earlier planner that let data go below
+`08080000` when the data pages were full; the fixed split came after. It changes only where a second buffer may go
+(above), not the benchmark's single-effect placements: each buffer above is under 512 KiB, so it lands in the data
+pages alone, as it did then.
 
 What it risks: page-table entries stock never had (booted, not otherwise proven), and data in L2 on a board whose
 chip lacks it (refused by the check). An effect that kept a buffer pointer across another effect's `init` on its send
