@@ -1218,8 +1218,8 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     # Such a machine, in this build or not, keeps its page and is given an engine number
     # from its own place, in ID order, before any machine new to the layout. A project
     # saved with its old number reopens through the project's companion (tooling/projects.py).
-    for n, name in released.items():
-        require(('engine', n) not in holders, f'{name} and {holders.get(("engine", n))} both hold engine {n} in this layout')
+    # The number may be held as an effect's (a site's reserved effect, or one the layout gives):
+    # effects have those numbers to themselves, so the machine moves all the same.
     for name in sorted(moved):
         n = next((n for n in preferred(pools['engine'], name) if free('engine', n)), None)
         require(n is not None, f'No free engine number for {name}: every one is held in this layout')

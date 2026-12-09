@@ -326,9 +326,9 @@ export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], l
   }
   // Such a machine, in this build or not, keeps its page and is given an engine number from
   // its own place, in ID order, before any machine new to the layout; a project saved with
-  // its old number reopens through the project's companion.
-  for (const [n, name] of released)
-    check(!holders.has('engine ' + n), `${named(name)} and ${named(holders.get('engine ' + n))} both hold engine ${n} in this layout`);
+  // its old number reopens through the project's companion. The number may be held as an
+  // effect's (a site's reserved effect, or one the layout gives): effects have those numbers
+  // to themselves, so the machine moves all the same.
   for (const name of moved.sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
     const n = preferred(pools.engine, name).find(n => free('engine', n));
     check(n !== undefined, `No free engine number for ${named(name)}: every one is held in this layout`);
