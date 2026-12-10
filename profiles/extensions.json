@@ -18,6 +18,7 @@
     "block_trims": {"build": true},
     "output_slack": {"build": true},
     "aux_brain": {"build": true},
+    "bend_keys": {"build": true},
     "fast_helpers": {"build": true, "units": ["divide", "memory"]},
     "pitch_constants": {"build": true},
     "hot_code": {"build": true, "step": true},
