@@ -38,10 +38,11 @@
       <label class="risk-accept"><input id="risk-acknowledgement" type="checkbox" required disabled><span>I have read this notice, understand the risks, and accept responsibility for proceeding and for any resulting damage or data loss.</span></label>
       <button id="risk-continue" class="primary" type="submit" disabled>Continue to builder</button>
     </form>
+    <p class="risk-browse"><a href="#preview/machines">Just browsing? See the machines</a> without an OS file or installing anything.</p>
     <noscript><p>JavaScript is required to acknowledge this notice and use the builder.</p></noscript>
   </section>
   <div id="builder-workspace" hidden inert>
-  <div class="mode-bar"><button id="expert-mode" class="secondary" disabled>Expert mode</button></div>
+  <div class="mode-bar"><button id="just-browsing" class="secondary">Just browsing</button><button id="expert-mode" class="secondary" disabled>Expert mode</button></div>
   <p id="status" role="status" aria-live="polite">Loading machines…</p>
   <section data-page="5" hidden aria-labelledby="expert-title">
     <div class="page-header"><span class="eyebrow">Expert mode</span><h1 id="expert-title" tabindex="-1">Build &amp; copy</h1><p>Use your saved selection or load a config. Choose your OS, then build and copy in one action.</p></div>

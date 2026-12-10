@@ -188,15 +188,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function ready() {
     $('choose').disabled = !(kit && stock);
-    document.querySelector('.steps [data-step="2"]').disabled = !(kit && (stock || builderPreview));
+    // Without an OS, Machines and Extensions open the browsing preview instead.
+    document.querySelector('.steps [data-step="2"]').disabled = !kit;
     $('choose-extensions').disabled = !(kit && selected.length && (stock || builderPreview));
-    document.querySelector('.steps [data-step="3"]').disabled = $('choose-extensions').disabled;
+    document.querySelector('.steps [data-step="3"]').disabled = stock ? $('choose-extensions').disabled : !kit;
     const reason = builderPreview ? 'You are in audition preview. Open the builder and load your OS to build firmware.'
       : !stock ? 'Load your OS in Step 1 before building. Your selections will be kept.'
       : !selected.length ? 'Choose at least one machine.'
       : !linked ? 'This selection cannot be built. ' + (selectionError || 'Review the memory usage and choose fewer machines.') : '';
     $('build').disabled = !!reason || building;
     $('expert-mode').disabled = builderPreview || !acknowledged || !kit;
+    $('just-browsing').hidden = builderPreview;
     $('expert-build').disabled = !!reason || building;
     $('expert-run').disabled = !!reason || building || !wizard.supportsQuickInstall();
     $('expert-save').disabled = !kit || builderPreview;
@@ -1298,7 +1300,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       return true;
     } catch (error) { if (ticket === revision) fail(error); return false; } finally { building = false; ready(); }
   }
-  document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => navigate(Number(b.dataset.step)));
+  document.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
+    const step = Number(b.dataset.step);
+    if (!stock && !builderPreview && (step === 2 || step === 3)) location.hash = step === 2 ? '#preview/machines' : '#preview/extensions';
+    else navigate(step);
+  });
   $('choose').onclick = () => { navigate(2); recalculate(); };
   $('build-setup').onclick = () => navigate(1);
   const graphicsInput = $('grayscale-graphics');
@@ -1309,6 +1315,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   };
   $('choose-extensions').onclick = () => { navigate(3); recalculate(); };
   $('build').onclick = () => build();
+  // Browsing opens the machine preview: no OS file, nothing to install.
+  $('just-browsing').onclick = () => { location.hash = '#preview/machines'; };
   $('expert-mode').onclick = () => {
     if (!acknowledged || builderPreview || !kit) return;
     expertMode = true;
