@@ -82,7 +82,8 @@ Its services:
   direction and tuning; putting a file on a key as stock's library does; sending
   the table to the voices;
 - stock's sample cache: a cached sample borrowed by its key, and its PCM;
-- the card, on the worker: open, read, write, rename, remove, make a folder;
+- the card, on the worker: open, read, write, rename, remove (stock's unlink;
+  `remove_file` answers whether the file was deleted), make a folder;
 - stock's background worker (`post`), its heap and its popup;
 - `send(channel, value)`: a message to the player, channels 0 to 14.
 
