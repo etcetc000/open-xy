@@ -122,9 +122,10 @@ def capabilities():
             continue
         if capability.get('build') is not None:
             # Hooks, data moves, and fixed bytes each marked as the build's (the profile's own record
-            # that the edit is a build capability's); no setting.
+            # that the edit is a build capability's); no setting. A service whose units stock never calls
+            # (bend_keys: the extensions router calls them) needs no hook, so it may have no edit.
             require(capability in ({'build': True}, {'build': True, 'adapters': True})
-                    and edits and
+                    and
                     all((p['kind'] in ('hook', 'move') or p['kind'] == 'limit' and p.get('build') is True) and
                         'choices' not in p and 'setting' not in p for p in edits),
                     'Invalid build capability: ' + name)

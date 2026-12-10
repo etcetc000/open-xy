@@ -45,7 +45,7 @@ TARGET = 'opxy-1.2.1'
 # The stock instrument catalog every build extends, kept in the repository for
 # development: the builder distributes it too. Firmware always comes from the device.
 STOCK_CONTENT = ROOT / 'profiles/opxy-1.2.1/content'
-DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_gui_role=0x8d5c3eac, stock_sample_classify_tail=0x8d5b79c6,
+DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_voice_render_body=0x8d518824, stock_send_body=0x11a00ec8, stock_gui_role=0x8d5c3eac, stock_sample_classify_tail=0x8d5b79c6,
                    stock_sample_key_tail=0x8d589214, stock_drum_classify_tail=0x8d5b79f6, stock_player_factory_tail=0x8d57ee70,
                    stock_player_load_tail=0x8d588d98, stock_player_load_kept=0x8d588da2,
                    stock_player_name_tail=0x8d5bdddc, stock_player_id_tail=0x8d5bde64, stock_sample_slice_receive_tail=0x8d5b1264)
@@ -748,6 +748,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project',
+             'bend_latch',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -797,6 +798,10 @@ UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'
 # A note player's Shift buttons (SDK 1.39, player_buttons.cpp): the queued key dispatch's entry,
 # only with a player declaring shiftButtons.
 UNIT_SERVICES['player_buttons'] = 'player_buttons'
+# Bend mode (bend_latch.cpp): a Shift double-tap latch and the take of the -/+ keys while it
+# is set. Stock's own pitch contact does the bending, so no audio-side unit is needed. Only a
+# build with the bend_keys capability links it.
+UNIT_SERVICES['bend_latch'] = 'bend_keys'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
@@ -1095,6 +1100,12 @@ def service_fallbacks(services, shared=False):
         # (device_identity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
+    if 'extensions' in services:
+        # Bend mode's two call sites in the extensions' router (extension_stock.cpp): a
+        # collection without the bend_keys capability links no bend unit, so kit_absent
+        # answers them 0 (not taken, nothing to tick).
+        fallbacks.setdefault('bend_keys', {}).update(dict.fromkeys(
+            ('sdk_bend_latch_take', 'sdk_bend_latch_tick'), 'kit_absent'))
     if 'player_buttons' in services:
         # The queued key dispatch's next step after a player's Shift buttons (player_buttons.cpp):
         # the extensions' router when the build links it; kit_absent tells it to call stock's

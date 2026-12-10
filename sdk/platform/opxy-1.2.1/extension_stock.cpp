@@ -20,6 +20,11 @@ void sdk_extensions_live_note_on(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opx
     __asm__("sdk_extensions_live_note_on");
 void sdk_extensions_live_note_off(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
     const void*) __asm__("sdk_extensions_live_note_off");
+// Bend mode's keys and its Shift tick (bend_latch.cpp): units of the bend_keys capability
+// alone. In a build without it, tooling.native.service_fallbacks resolves both symbols to
+// kit_absent, which answers 0: not taken, no tick.
+int sdk_bend_latch_take(const opxy::u32*) __asm__("sdk_bend_latch_take");
+int sdk_bend_latch_tick() __asm__("sdk_bend_latch_tick");
 }
 
 namespace opxy { namespace platform {
@@ -145,6 +150,9 @@ using namespace opxy::platform;
 
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
+    // Bend mode's Shift double tap, before this update's keys reach the router: in a build
+    // without the bend_keys capability this is kit_absent's 0 and does nothing.
+    sdk_bend_latch_tick();
     stock<void(u32, u32)>(0x8d5986b8)(controller, elapsed);
 #ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
@@ -215,6 +223,10 @@ bool normal_controls() {
 }
 }
 void sdk_extensions_key(const u32* event) {
+    // Bend mode takes -/+ here, before stock's octave change or an extension's claim
+    // (bend_latch.cpp, modelled on player_buttons.cpp); kit_absent answers 0 without
+    // the bend_keys capability, so nothing is taken then.
+    if (sdk_bend_latch_take(event)) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }
