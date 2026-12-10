@@ -149,9 +149,13 @@ class TrackCall(unittest.TestCase):
         # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
         # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
         # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
-        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py), and the
+        # aux controller's five sites, whose handlers the third send's own stubs replace only in a build where it is
+        # their one user (test_third_send.py).
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
-        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
+        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue',
+                     'sdk_aux_page_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_key_hook', 'sdk_aux_shift_m1_hook',
+                     'sdk_aux_turn_hook')
         for p in profile['patches']:
             # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
@@ -216,10 +220,10 @@ class TrackCall(unittest.TestCase):
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
-        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
-        # handles and players' pattern loops).
-        self.assertEqual(len(edits), 10)
+        # service's tick, the two shared aux menu hooks, the three other aux controller sites the third send
+        # shares, the player factory and turn hooks and the queued key dispatch (extensions and players' Shift
+        # buttons), and the sequencer's lock pass (step-lock handles and players' pattern loops).
+        self.assertEqual(len(edits), 13)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
