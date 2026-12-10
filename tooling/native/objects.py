@@ -475,6 +475,13 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             entry = symbols[name]['value']
             require(entry in body, 'SDK audio entry is not a function start: ' + name)
             bounds['sdk:' + label] = depth(entry)
+    if 'sdk_third_send_call' in symbols:
+        # Aux 5's stage (third_send_hooks.s, ThirdSend.cpp) runs the chosen effect through
+        # its vtable inside its own frames, deeper than stock's sends call FX I and II.
+        entry = symbols['sdk_third_send_call']['value']
+        require(entry in body, 'SDK audio entry is not a function start: sdk_third_send_call')
+        effects = [bounds[m.id] for m in machines if m.kind == 'effect']
+        bounds['sdk:third_send'] = depth(entry, False) + max(effects, default=0)
     if 'sdk_drum_send_voice_hook' in symbols:
         # Entered from stock's mixer: the voice loop after a voice has rendered
         # (8d51c7b2), after the track gain's in-place loop (8d510ea8), and after

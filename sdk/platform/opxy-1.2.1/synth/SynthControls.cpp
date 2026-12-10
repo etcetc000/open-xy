@@ -16,6 +16,7 @@
 #include "DrumLocks.hpp"
 #include "DrumLockStore.hpp"
 #include "Drumline.hpp"
+#include "ThirdSend.hpp"
 
 extern "C" {
 /// @brief Route an encoder click to its alternate parameter or page.
@@ -48,6 +49,8 @@ bool (*sdk_control_turn)(opxy::u32, opxy::u32, const opxy::i32*) = nullptr;
 void (*sdk_player_press)(opxy::u32) = nullptr;
 /// Dispatch SDK control activity through the registration for the active synth control bank.
 void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
+// The third send (third_send.hpp), which its startup fills in; null without it.
+const opxy::platform::ThirdSendHooks* sdk_third_send = nullptr;
 
 namespace {
 /// Local name for `__UINT32_TYPE__` in the active synth control bank.
@@ -103,9 +106,10 @@ struct Track {
 };
 /// Fixed storage for tracks in the active synth control bank.
 Track tracks[kAllTracks];
-/// The same for the effects on the two send tracks, and whether an owned effect newly on a send still has
-///     its controls 5..8 to store (sdk_send_refresh).
-Track sends[2];
+/// The same for the effects on the two send tracks and the third send's own page on
+/// Aux 5, and whether an owned effect newly on a send still has its controls 5..8 to
+/// store (sdk_send_refresh).
+Track sends[3];
 /// Tracks whether unstored applies during the active synth control bank.
 bool unstored[2];
 
@@ -213,26 +217,39 @@ namespace {
 const SynthControls* editor(u32 track) {
     if (track < kTracks) return synth(track);
     if (const u32 engine = aux_engine(track)) return owned(engine);
+    if (track == kThirdSendTrack) {
+        const u32 effect = sdk_third_send ? sdk_third_send->own() : 0;
+        return effect ? owned(effect, true) : nullptr;
+    }
     return track == 14 || track == 15 ? owned(track_engine(track), true) : nullptr;
 }
 
-// The owned effect on a send track and its selection, or null. Any other
-// effect clears the selection.
-/// @brief The owned effect on a send track and its selection, or null.
+/// The owned effect on a send track, or shown on its own page by the third send on
+/// Aux 5, and its selection, or null. Any other effect clears the selection.
 /// @param track Zero-based stock track index.
 /// @param t Live track used by the active synth control bank.
 /// @return Borrowed pointer, null if no matching record is available.
 const SynthControls* send_effect(u32 track, Track*& t) {
-    if (track != kSendTracks && track != kSendTracks + 1) return nullptr;
-    const u32 effect = track_engine(track);
-    const SynthControls* m = owned(effect, true);
-    t = &sends[track - kSendTracks];
+    const bool third = track == kThirdSendTrack;
+    if (track != kSendTracks && track != kSendTracks + 1 && !third) return nullptr;
+    const u32 effect = third ? (sdk_third_send ? sdk_third_send->own() : 0) : track_engine(track);
+    const SynthControls* m = effect ? owned(effect, true) : nullptr;
+    t = &sends[third ? 2 : track - kSendTracks];
     if (t->engine != (m ? effect : 0)) {
         t->engine = m ? effect : 0;
         for (u32 i = 0; i < opxy::page_controls; ++i) t->slots[i] = static_cast<u8>(i);
-        unstored[track - kSendTracks] = m != nullptr;
+        if (!third) unstored[track - kSendTracks] = m != nullptr;
     }
     return m;
+}
+
+// The track word holding a control: the slot itself, or on Aux 5, while the third send
+// shows an effect's own page, its word for it. Elsewhere on Aux 5 (its Input page,
+// stock's FX page) stock's own words stand, so the Input encoder still edits word 0.
+// Other words (the shift row's) are the same on every track.
+u32 word_of(u32 track, u32 slot) {
+    return track == kThirdSendTrack && slot < opxy::parameter_slots && sdk_third_send && sdk_third_send->own()
+        ? kThirdSendWords[slot] : slot;
 }
 
 // A send track's current value of a control: stock's editor reads and writes
@@ -244,7 +261,8 @@ const SynthControls* send_effect(u32 track, Track*& t) {
 /// @param slot Slot within the owning table.
 /// @return Current value in the representation used by the active synth control bank.
 opxy::i32 current_value(u32 track, u32 slot) {
-    return *reinterpret_cast<const volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + slot * 4);
+    return *reinterpret_cast<const volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 +
+                                                        word_of(track, slot) * 4);
 }
 /// The GUI's project, as the send page's controller passes it to stock's editor (8c08fad6), and a track's
 ///     stored word in it: what a project saves.
@@ -266,10 +284,23 @@ opxy::i32 stored_value(u32 track, u32 slot) {
 // steps from.
 /// @brief Resolve shown value for the active synth control bank.
 /// @param track Zero-based stock track index.
-/// @param slot Slot within the owning table.
+/// @param control Control slot within the owning table.
 /// @return Shown value in the representation used by the active synth control bank.
-opxy::i32 shown_value(u32 track, u32 slot) {
+opxy::i32 shown_value(u32 track, u32 control) {
+    const u32 slot = word_of(track, control);
     return stock<opxy::i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, slot, 1);
+}
+
+/// A turn of a control through stock's editor, which steps it, locks it while a
+/// step is held and stores and sends it. The third send's words past the first eight
+/// get the editor's plain path, stock's step (8d5ad2e8) and set, and never a lock.
+u32 edit(u32 project, u32 track, u32 slot, u32 event) {
+    const u32 word = word_of(track, slot);
+    if (word < opxy::parameter_slots || !event)
+        return stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(project, track, word, event);
+    const opxy::i32 next = stock<opxy::i32(u32, u32, opxy::i32, u32)>(0x8d5ad2e8)(track, word, current_value(track, slot), event);
+    set_parameter(project, track, word, next);
+    return 1;
 }
 
 /// @brief A detent the track's machine takes as its own (track control), which then edits nothing.
@@ -567,11 +598,17 @@ void sdk_synth_shift_press(u32 track, u32 code, u32 last) {
 /// @param scale Scale of the stored value relative to unity.
 /// @return Number of encoder steps or the continuous-control sentinel.
 u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
-    const SynthControls* m = index < opxy::parameter_slots ? editor(track) : nullptr;
-    if (m && m->steps[index]) {
+    // Stock asks by word; the third send's own page holds its controls in kThirdSendWords.
+    u32 slot = index;
+    if (track == kThirdSendTrack && sdk_third_send && sdk_third_send->own())
+        for (slot = 0; slot < opxy::parameter_slots && kThirdSendWords[slot] != index; ++slot) {}
+    const SynthControls* m = slot < opxy::parameter_slots ? editor(track) : nullptr;
+    if (m && m->steps[slot]) {
         *scale = 1;
-        return m->steps[index];
+        return m->steps[slot];
     }
+    // Nor does it step the third send's words past the first eight: continuous, as below.
+    if (m && index >= opxy::parameter_slots) return 0xffffffffu;
     // Stock's step table covers a send's four shown positions only, so a turn
     // would not move an owned effect's continuous slots 4..7: answer
     // "continuous" (-1) with scale left at its preset (tested on hardware).
@@ -692,9 +729,9 @@ u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     if (m && event && (m->continuous & (1u << index)) && shift_held()) {
         const opxy::i32* source = reinterpret_cast<const opxy::i32*>(event);
         const opxy::i32 fine[3] = {source[0] / 10, source[1], source[2]};
-        return stock<u32(u32, u32, u32, const opxy::i32*)>(0x8d5ad5bc)(project, track, index, fine);
+        return edit(project, track, index, static_cast<u32>(reinterpret_cast<Address>(fine)));
     }
-    return stock<u32(u32, u32, u32, u32)>(0x8d5ad5bc)(project, track, index, event);
+    return edit(project, track, index, event);
 }
 
 // 8d53b636: the send page sets each position's value text (stock's "%02i" of
@@ -786,6 +823,8 @@ u32 sdk_fx_value_text(u32 widget, const char* text, u32 index, opxy::i32 value) 
 /// @param index Zero-based position in the selected table.
 /// @return Text associated with the selected entry.
 const char* sdk_fx_title(u32 effect, u32 index) {
+    if (sdk_third_send)
+        if (const char* title = sdk_third_send->title(index)) return title;
     Track* t;
     const SynthControls* m = index < opxy::page_controls ? send_effect(selected_track(), t) : nullptr;
     if (m && m->engine() == effect && m->shift && shift_held()) return index < m->shift ? m->shift_titles[index] : "";

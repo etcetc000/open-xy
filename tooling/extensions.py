@@ -230,6 +230,7 @@ class Extension:
     hooks: tuple = ()
     prototype: Path = None
     note_edit_claim: str = None
+    third_send: bool = False  # the controls of the third send on Aux 5 (opxy/extension/ThirdSend.hpp)
 
     @property
     def master_filter(self):
@@ -241,6 +242,9 @@ class Extension:
                 if p.is_file() and '.git' not in p.relative_to(self.root).parts}
 
 
+# A third_send extension's controls, as extension.cpp declares them:
+# `extern constexpr opxy::third_send::Controls send_controls = {...};` (qualified from third_send:: up).
+THIRD_SEND_EXPORT = r'\bconstexpr\s+(?:::\s*)?(?:opxy\s*::\s*)?third_send\s*::\s*Controls\s+send_controls\s*(?:=|\{)'
 SAMPLE_STUDIO_ARTWORK = 'sample_studio.svg'   # a sample_studio extension's page artwork
 # Its two tables, as extension.cpp declares them: `extern const studio::Editor editor = {...};`
 # (the type qualified from studio:: up, extern optional) and the same for Player and player.
@@ -258,9 +262,9 @@ def extension_at(folder):
     keys = {'id', 'claims', 'actions', 'name', 'description'}
     require(isinstance(data, dict) and
             keys <= set(data) <= keys | {'note', 'master_filter', 'master_processor', 'drumline_page', 'sample_studio', 'capabilities',
-                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim'},
+                                    'settings', 'live_input', 'motion', 'sdk', 'experimental', 'hooks', 'platformExtensions', 'noteEditClaim', 'third_send'},
             f'{root}: extension.json fields are id, name, description, claims, actions and optional note, '
-            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim and experimental')
+            'master_processor, drumline_page, sample_studio, capabilities, settings, live_input, motion, sdk, noteEditClaim, third_send and experimental')
     from .machines.features import opt_ins
     from .machines.versions import sdk_version
     version = sdk_version(data.get('sdk', '1.0'))
@@ -309,6 +313,12 @@ def extension_at(folder):
         for kind, symbol in (('Editor', 'editor'), ('Player', 'player'))) and (root / SAMPLE_STUDIO_ARTWORK).is_file(),
             f'{name}: a sample_studio extension exports opxy::extensions::{name}::editor and ::player from '
             f'extension.cpp and holds its artwork, {SAMPLE_STUDIO_ARTWORK}')
+    # The third send (docs/extensions.md#third-send): the SDK's send on Aux 5, whose controls the
+    # extension supplies; it takes no options yet.
+    third_send = 'third_send' in data
+    require(not third_send or data['third_send'] == {}, f'{name}: third_send takes no fields: {{}}')
+    require(not third_send or linked and re.search(THIRD_SEND_EXPORT, (root / 'extension.cpp').read_text(encoding='utf-8')),
+            f'{name}: a third_send extension exports opxy::extensions::{name}::send_controls from extension.cpp')
     claims, actions = registry()
     for field, known in (('claims', claims), ('actions', actions)):
         values = data[field]
@@ -376,7 +386,7 @@ def extension_at(folder):
     return Extension(name, root, tuple(data['claims']), tuple(data['actions']),
                      {k: data[k] for k in TEXT_LIMITS if k in data}, master_filter, drumline_page,
                      sample_studio, tuple(declared), linked, dict(settings),
-                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim)
+                     input_spec is True or input_controls, input_controls, motion, hooks, note_edit_claim=note_edit_claim, third_send=third_send)
 
 
 def drumline_page_of(name, value):
@@ -484,6 +494,8 @@ def check_collection(extensions):
     require(len(pages) <= 1, f'{DRUMLINE_PAGE_LABEL} has multiple owners: ' + ', '.join(pages))
     studios = [e.id for e in extensions if e.sample_studio]
     require(len(studios) <= 1, 'Sample Studio has multiple owners: ' + ', '.join(studios))
+    sends = [e.id for e in extensions if e.third_send]
+    require(len(sends) <= 1, 'The third send has multiple owners: ' + ', '.join(sends))
     return extensions
 
 
@@ -641,6 +653,13 @@ def generate_extension(folder, extension):
     if extension.drumline_page is not None:
         with target.open('a', encoding='utf-8') as out:
             out.write(generate_drumline_page(extension))
+    if extension.third_send:
+        # The controls the third send's sites ask (third_send.cpp); one third_send extension per build.
+        namespace = 'opxy::extensions::' + extension.id
+        with target.open('a', encoding='utf-8') as out:
+            out.write('#include <opxy/extension/ThirdSend.hpp>\n'
+                      'extern "C" const opxy::third_send::Controls* sdk_third_send_controls() __asm__("sdk_third_send_controls");\n'
+                      f'const opxy::third_send::Controls* sdk_third_send_controls() {{ return &{namespace}::send_controls; }}\n')
     if extension.sample_studio:
         # The editor and player the SDK's library and master-bus sites call (SampleStudioHost.cpp,
         # SampleStudioAudio.cpp); one sample_studio extension per build.
@@ -676,6 +695,9 @@ def metadata(extensions, origins):
             row['live_input'] = True
         if e.motion:
             row['motion'] = True
+        if e.third_send:
+            # Exclusive, as a claim is: the builder lets one selected extension own it.
+            row['third_send'] = True
         if e.drumline_page is not None:
             # Exclusive, as a claim is: the builder lets one selected extension own it
             # (builder/core.mjs exclusiveUses).
