@@ -645,6 +645,74 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')
 
 
+EFFECT_PREVIEW_BUFFER = '''// Stock's scratch memory, as it is when this effect takes the send: other words, never zero.
+opxy::i32 fx_buffer[{words}];
+'''
+EFFECT_PREVIEW_FILL = '''    for (opxy::u32 i = 0; i < {words}u; ++i) fx_buffer[i] = static_cast<opxy::i32>((i * 2654435761u) | 1u);
+'''
+EFFECT_PREVIEW_TRANSPORT = '''// The audio clock as the device reads it: ticks advance 96 per quarter note while there is a tempo.
+opxy::u32 fx_ticks96, fx_tick_remainder;
+'''
+EFFECT_PREVIEW_TICKS = '''    // 64 frames at bpm_x10 / 10 beats per minute, in 96ths of a quarter note, at 44.1 kHz.
+    fx_tick_remainder += 64u * 96u * bpm_x10;
+    fx_ticks96 += fx_tick_remainder / (600u * 44100u);
+    fx_tick_remainder %= 600u * 44100u;
+    const opxy::Transport transport = {bpm_x10, fx_ticks96, bpm_x10 != 0};
+'''
+
+
+def effect_preview_audio(definition):
+    """An effect's audio snapshots in its browser preview: its words on track 14 (the first send),
+    taken by the host as a synth's track are. Empty for an effect without them."""
+    values = dict(AUDIO_STORAGE='', AUDIO_CONTEXT='', AUDIO_ARGUMENT='', AUDIO_EXPORTS='')
+    if not audio_telemetry.enabled(definition):
+        return values
+    count, capacity, reset = audio_telemetry.words(definition), audio_telemetry.capacity(definition), \
+        bool(audio_telemetry.display(definition).get('audioReset'))
+    values['AUDIO_STORAGE'] = (f'#include <opxy/audio_transport.hpp>\n'
+                               f'static opxy::HostTelemetryBank<{audio_telemetry.shape(definition)}> sdk_audio;\n')
+    # The bank serves tracks 0..7; the effect's words are its send's, so its context names track 14.
+    reset_words = ', sdk_audio.requested, sdk_audio.applied, sdk_audio.targets' if reset else ''
+    values['AUDIO_ARGUMENT'] = ', audio_context'
+    values['AUDIO_EXPORTS'] = f'''opxy::u32 opxy_audio_words() {{ return {count}; }}
+opxy::u32 opxy_audio_capacity() {{ return {capacity}; }}
+// The effect has one set of words: the host's track argument is ignored.
+opxy::u32 opxy_take_audio(opxy::u32, opxy::u32* out) {{ return sdk_audio.take(0, out, {capacity}); }}
+'''
+    values['AUDIO_CONTEXT'] = (f'    const opxy::AudioContext audio_context(14, sdk_audio.words[0], {count}{reset_words});\n')
+    return values
+
+
+def generate_effect_preview(directory, m):
+    """A send effect's browser preview wrapper: one instance, its block, parameter words, buffer and
+    tempo, exported as opxy_effect_* for the workbench, processed as the device adapter does."""
+    definition = validate_definition(m.definition, 'effect')
+    resources = definition['resources']
+    shift, buffer_bytes = shift_parameters(definition), resources.get('bufferBytes')
+    values = effect_bus_values(m)
+    bus = resources.get('busShift', 0)
+    values.update(NAMESPACE=definition['id'], PARAMETER_COUNT=12 if shift else 8, BUS_SHIFT=bus,
+                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/send_bus.hpp").as_posix()}"\n' if bus else ''),
+                  STATE_LIMIT='opxy::effect_buffered_state_bytes' if buffer_bytes is not None else 'opxy::effect_state_bytes',
+                  BUFFER_WORDS=buffer_bytes // 4 if buffer_bytes is not None else 0,
+                  HAS_TRANSPORT=int(bool(resources.get('transport'))),
+                  DRY_KIND=2 if m.dry_parameter is not None else 1 if m.dry_level is not None else 0,
+                  DRY_VALUE=m.dry_parameter if m.dry_parameter is not None else m.dry_level or 0)
+    if shift:
+        values['STATE_LIMIT'] += ' - 4'
+    words = values['BUFFER_WORDS']
+    values.update(BUFFER_STORAGE=EFFECT_PREVIEW_BUFFER.format(words=words) if words else '',
+                  BUFFER_FILL=EFFECT_PREVIEW_FILL.format(words=words) if words else '',
+                  BUFFER=f'opxy::Buffer{{fx_buffer, {words}u}}, ' if words else '')
+    if resources.get('transport'):
+        values.update(TRANSPORT_STORAGE=EFFECT_PREVIEW_TRANSPORT, TRANSPORT='transport, ', TRANSPORT_BLOCK=EFFECT_PREVIEW_TICKS,
+                      TRANSPORT_RESET='    fx_ticks96 = fx_tick_remainder = 0;\n')
+    else:
+        values.update(TRANSPORT_STORAGE='', TRANSPORT='', TRANSPORT_BLOCK='', TRANSPORT_RESET='')
+    values.update(effect_preview_audio(definition))
+    return expand('effect_preview.cpp.in', values, Path(directory) / 'effect_preview.cpp', ROOT / 'sdk/host')
+
+
 def drawing_layout(display):
     """Frame byte layout shared by the C++ frame and the browser."""
     if extended_display(display):
