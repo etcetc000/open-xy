@@ -1339,9 +1339,10 @@ class PlayerLoopDeclaration(unittest.TestCase):
             '0:0:192', 'loop:0', '0:0:192', '0:960:240',
             '0:960:48', 'start:0',        # the song position went back: a transport start
             '2:480:24', 'start:2', '2:480:120', 'loop:2',  # one note a pass at the same place
+            '3:0:500', 'start:3', '3:960:500', '3:0:500', 'loop:3',  # an earlier step: a pass
             '1:0:0', '1:0:96',            # a player without loop()
             '9:0:0',
-            'passes:15'])
+            'passes:18'])
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):

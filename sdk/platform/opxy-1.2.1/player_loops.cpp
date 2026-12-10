@@ -11,9 +11,9 @@
 // lock_handles.cpp sdk_lock_step, which calls sdk_player_loop_note after its pass; one without
 // them enters sdk_loop_step here.
 //
-// A track's note begins a new pass when the track's previous sequenced note was at the same
-// or a later place in the pattern and at an earlier song position (the notes of one step, a
-// chord, share both), and a transport start when the song position went back, or it is the
+// A track's note begins a new pass when the track's previous sequenced note was at a later
+// place in the pattern, or at the same place and another song position (the notes of one
+// step, a chord, share both), and a transport start when the song position went back, or it is the
 // track's first sequenced note since boot. A pass or start without notes on the track is not
 // seen; nothing on the track then plays either. Played and step-entered notes do not pass here.
 #include "lock_handles.hpp"
@@ -37,7 +37,10 @@ bool seen[kTracks];
 // transport start.
 u32 begins(u32 track, u32 position, u32 ticks) {
     const bool start = !seen[track] || ticks < last_ticks[track];
-    const bool wrap = ticks != last_ticks[track] && position <= last_position[track];
+    // An earlier place in the pattern is a new pass whatever the song position says; the
+    // same place is one only at another song position (else it is a chord's next note).
+    const bool wrap = position < last_position[track] ||
+                      (position == last_position[track] && ticks != last_ticks[track]);
     seen[track] = true;
     last_position[track] = position;
     last_ticks[track] = ticks;

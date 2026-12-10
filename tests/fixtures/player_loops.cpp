@@ -66,6 +66,11 @@ int main() {
     // Track 2: one note a pass, always at the same place.
     note(2, 480, 24);
     note(2, 480, 120);
+    // Track 3: the song position standing still (read late): an earlier step is still a pass.
+    live[3] = alpha.vtable;
+    note(3, 0, 500);
+    note(3, 960, 500);
+    note(3, 0, 500);
     // Track 1: beta tells nothing.
     note(1, 0, 0);
     note(1, 0, 96);

@@ -1894,8 +1894,8 @@ The SDK calls it on the sequencer, as it calls `press`, right before the first
 sequenced note of each new pass through the track's pattern and of each
 transport start, so a player can return to a known state (reset a generator,
 empty what earlier passes added) before that note arrives. A note begins a new
-pass when the track's previous sequenced note was at the same or a later step of
-the pattern and earlier in the song; the notes of one step (a chord) count once.
+pass when the track's previous sequenced note was at a later step of the pattern,
+or at the same step earlier in the song; the notes of one step (a chord) count once.
 It begins a transport start when the song position went back since that note,
 or it is the track's first sequenced note since boot; `start` tells the two apart. A pass or a start with no
 sequenced note on the track is not seen. Notes played by hand, from the keyboard

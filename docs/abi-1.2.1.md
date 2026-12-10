@@ -2824,8 +2824,8 @@ every note start whose flags carry bit 1 (the track's player takes notes:
 `8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
 player's `+0x14` through `8d57ede0` (`8d595b6e`), so a recorded key plays back
 into the player as the key did. For each instrument track the service keeps the
-last such note's position and the song position (`86bd0080`); a note at the same
-or an earlier position at a later song position begins a new pass, and an earlier
+last such note's position and the song position (`86bd0080`); a note at an earlier
+position, or at the same position and another song position, begins a new pass, and an earlier
 song position or the first note since boot a transport start. On either it calls
 the track's declaring player's `loop` (its `Player`'s last member but one), with 1 for a transport start.
 
