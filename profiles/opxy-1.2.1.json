@@ -348,6 +348,10 @@
       "live_input",
       "thirdSend"
     ],
+    "mix_encoders": [
+      "master_filter",
+      "thirdSend"
+    ],
     "drumline": [
       "drumline_page"
     ],
@@ -2763,14 +2767,18 @@
     },
     {
       "kind": "hook",
-      "name": "MIX encoder dispatcher: master processor controls",
+      "name": "MIX encoder dispatcher: master processor controls and the third send's Shift + encoder 1",
       "address": "0x8c093888",
       "file_offset": "0xcaac4",
       "length": 8,
       "before": "4360990900e80300",
       "symbol": "sdk_master_turn",
+      "symbols": {
+        "master_filter": "sdk_master_turn",
+        "third_send": "sdk_third_send_mixer_turn"
+      },
       "call": false,
-      "service": "master_filter"
+      "service": "mix_encoders"
     },
     {
       "kind": "hook",
@@ -3089,6 +3097,61 @@
       "length": 4,
       "before": "fde3788d",
       "symbol": "sdk_third_send_shown",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page keeps its inputs group",
+      "address": "0x8d529730",
+      "file_offset": "0x16098c",
+      "length": 4,
+      "before": "ffe3ecb5",
+      "symbol": "sdk_third_send_find_inputs",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page keeps its inactive inputs group",
+      "address": "0x8d529742",
+      "file_offset": "0x16099e",
+      "length": 4,
+      "before": "ffe3e3b5",
+      "symbol": "sdk_third_send_find_inactive",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page hides main out's icon on send",
+      "address": "0x8d529a80",
+      "file_offset": "0x160cdc",
+      "length": 4,
+      "before": "02e378dc",
+      "symbol": "sdk_third_send_icons",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the mixer's send bars of the tracks edited together, FX III's after Shift + encoder 1",
+      "address": "0x8d5464d8",
+      "file_offset": "0x17d734",
+      "length": 4,
+      "before": "ffe331fb",
+      "symbol": "sdk_third_send_masked_bars",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the mixer's send bars of the selected track, FX III's after Shift + encoder 1",
+      "address": "0x8d5464ec",
+      "file_offset": "0x17d748",
+      "length": 4,
+      "before": "ffe327fb",
+      "symbol": "sdk_third_send_selected_bars",
       "call": true,
       "service": "third_send"
     },

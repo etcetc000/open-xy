@@ -2,6 +2,7 @@
 #include "stock.hpp"
 #include "stock_browser.hpp"
 #include "synth_controls.hpp"
+#include "third_send.hpp"
 #include <opxy/q31.hpp>
 
 #include "project_companion.hpp"
@@ -121,6 +122,9 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
 u32 sdk_master_buttons(void *controller, const u32 *event) { return buttons(controller, event, false); }
 u32 sdk_master_shift_buttons(void *controller, const u32 *event) { return buttons(controller, event, true); }
 void sdk_master_turn(void *controller, u32 position, const i32 *event) {
+    // The mixer's turn site is shared: the third send takes Shift + encoder 1 on send.
+    if (sdk_third_send && sdk_third_send->mixer_turn && sdk_third_send->mixer_turn(controller, position, event))
+        return;
     if (controller && event && page(controller) == 1 && position < 8) {
         const u32 encoder = position & 3u;
         if (menu.type) {

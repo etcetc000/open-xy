@@ -58,7 +58,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Audio floor | 3 | The LFO evaluator's pass check without its two DDR calls ([LFO pass check](#lfo-pass-check)); the tape track's playback and mixing skipped while the tape is silent ([idle tape](#idle-tape)); exact, with [`block_trims`](cpu-capabilities.md#block_trims) |
 | Aux tracks | 13 | Lets a track control machine take over aux track 12 (CV): its chooser on Shift + M1 (the effect list on the sends), its presets on Shift + track key, its page on M1, its parameter names on the LFO's destinations, its own LFO whichever track is selected, and CV and gate kept silent; four MTP allowlist edits show the user's aux presets |
 | Aux Shift menu | 1 shared | Reuses the existing Shift + M1 dispatch for aux machine choices and the optional input-monitoring preference |
-| Third send | 11, and 5 of the aux controller's sites shared | A send effect on Aux 5, run before its processor, with its Input's send position, effect list, pages and bypass ([third send](#third-send)); linked only with a [`third_send` extension](extensions.md#third-send) |
+| Third send | 16, 5 of the aux controller's sites shared, and the mixer's turn shared with the master processor | A send effect on Aux 5, run before its processor, with its Input's send position, effect list, pages, bypass and FX III's names on stock's screens ([third send](#third-send)); linked only with a [`third_send` extension](extensions.md#third-send) |
 | Automatic input envelope | 1 optional | Fades only live-input scratch before dry/FX additions, preserving manual monitoring and stock protection |
 | Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
@@ -1237,6 +1237,16 @@ and Mix set the return.
   (`8c091d6c`, a no-op for the same track). `8c091fc8` replays that mark, and a
   press of Aux 5's key while Aux 5 is selected, on send, with M1's page up goes
   to the extension (`track_key_again`).
+- **Marks:** on send, FX III's client on the [SDK's overlay](#the-sdks-overlay)
+  ([`third_send_marks.cpp`](../sdk/platform/opxy-1.2.1/third_send_marks.cpp)) names it on three stock screens, each while stock shows what it covers, read
+  after stock's own frame: the Input page (selected page `0x84039230` is 63,
+  nothing over it: covering page `0x84039234` is 81) gets "FX III" in the box,
+  light, or dark grey while bypassed; the send popup (covering page 22, row 0
+  `[0x84eb4868+0x28]` visible) gets a boxed FX III over its aux row's plug,
+  moving with the row's matrix as it slides in; the mixer (page 32) gets one
+  over Aux 5's header (`titles_b[4]`, `[0x84eb56ac+0xa8]`) while that is shown;
+  for 1.5 s (the core clock) after Shift + encoder 1, each turned instrument column
+  gets a III square where stock's I and II squares were (the bars sites below).
 
 | Site | Does |
 | --- | --- |
@@ -1247,6 +1257,9 @@ and Mix set the return.
 | `8d5299a0` | The Input page shows the saved bypass |
 | `8d595280`, `8d596ed2`, `8c091a02`, `8c091c32` | Aux 5 on send passes stock's FX I and II tests: the keyboard, its recording and the octave keys act on the last instrument track |
 | `8c091fc8` | Aux 5's key pressed again goes to the extension |
+| `8c093888` | The mixer's turn, shared with the master processor (service `mix_encoders`): on send, Shift + encoder 1 sets the turned instrument tracks' FX III send (word 20; not MIDI tracks) and leaves stock in its send view for 1.5 s, as after encoder 2 (mode word `0x8400b97c` 1, turn time `0x0801ec70` stamped by `8d5be3a0`); other turns go on to stock |
+| `8d5464d8`, `8d5464ec` | The mixer frame's send bars (`8d545b3a`) for the tracks edited together and the selected one: while Shift + encoder 1's view is up, the column's FX III bar instead, the full column from y 215 − 187 × send down to 220 (`8d545a84`, line by line) in the theme palette colour stock gives FX I's there, which stands out from the column to its left (`0x84eb3abc`: two columns left's, the seventh on the first two). Its I and II squares are hidden, and the mixer's pointer to them (`[0x84eb56ac+0x58+4k]`) names a stand-in until the overlay's frame, so stock's visibility loop that follows (`8d545eaa`) misses them; the pointer moves only while the overlay draws, which puts it back |
+| `8d529730`, `8d529742`, `8d529a80` | On send, hides main out's icon on the Input page, where FX III's name is drawn instead |
 
 ## Aux Brain
 
@@ -3317,7 +3330,7 @@ project save/deserialize hooks are shared, not replaced or duplicated.
 | --- | --- | --- |
 | `8c093a70` | MIX ordinary buttons entry | `00e80000eb052132` |
 | `8c09392c` | MIX Shift buttons entry | `093200e803006160` |
-| `8c093888` | MIX encoder entry | `4360990900e80300` |
+| `8c093888` | MIX encoder entry (shared with the [third send](#third-send), which it asks first) | `4360990900e80300` |
 | `8d537d04` | EQ frame entry | `00e82400e305666f` |
 | `8d511b80` | Master stereo EQ processing call | `00dea011102c0000` |
 | `8d5b145e` | B3 parameter receiver call (shared with the [device identity](#device-identity)) | `fae397eb` |

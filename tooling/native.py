@@ -757,7 +757,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
-             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', 'third_send', 'third_send_hooks',
+             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', 'third_send', 'third_send_marks', 'third_send_hooks',
              'third_send_table')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -878,7 +878,8 @@ UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'
 # The third send (docs/extensions.md#third-send): Aux 5's send, its effect host and pages, linked only
 # with an extension declaring third_send. Its startup fills in sdk_third_send, through which the aux
 # controller's shared handlers (aux_tracks.cpp, aux_menu.cpp) and the send pages reach it.
-UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_hooks', 'third_send_table'), 'third_send'))
+UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_marks', 'third_send_hooks', 'third_send_table'),
+                                 'third_send'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))

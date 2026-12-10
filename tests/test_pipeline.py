@@ -124,7 +124,8 @@ class Services(unittest.TestCase):
                          {'samples', 'octaves', 'drums', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'control', 'step_pass'})
         # The master processor shares the global parameter receiver's call with the device identity
         # and Sample Studio, and the master EQ call with Sample Studio.
-        self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive'})
+        # It shares the mixer's turn with the third send.
+        self.assertEqual(active_services(profile, ['master_filter']), {'master_filter', 'master_bus', 'parameter_receive', 'mix_encoders'})
         self.assertEqual(active_services(profile, ['synth', 'deviceIdentity']), {'device_identity', 'parameter_receive'})
         self.assertEqual(active_services(profile, ['effect', 'romFloat']), {'rom_float'})
         # A drumline_page extension uses the drum hooks it extends and its own.

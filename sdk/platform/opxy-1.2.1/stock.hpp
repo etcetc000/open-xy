@@ -142,4 +142,10 @@ inline u32 drum_edit_key(u32 track) {
 }
 inline void set_text(void* node, const char* text) { stock<void(void*, const char*)>(0x8d6011f0)(node, text); }
 inline void* find_node(void* page, const char* id) { return stock<void*(void*, const char*, u32)>(0x8d520308)(page, id, 1); }
+// A node's Q10 matrix (a b . c d . tx ty .), and whether it and its children draw: its
+// visibility byte, as stock's own pages set it (the aux track's input icons, 8d5299c2).
+inline void set_matrix(void* node, const i32* matrix) { stock<void(void*, const i32*)>(0x8d5f06a6)(node, matrix); }
+inline void set_shown(void* node, bool shown) {
+    if (node) static_cast<volatile unsigned char*>(node)[0x5c] = shown;
+}
 }}

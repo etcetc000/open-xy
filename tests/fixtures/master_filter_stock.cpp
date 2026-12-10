@@ -253,6 +253,10 @@ Registration registration(u32 type){
 extern "C" void sdk_project_stock_new() {
 }
 #include "master_filter_stock_fixture.cpp"
+// The mixer's turn site is shared with the third send, which the master handler asks first.
+const opxy::platform::ThirdSendHooks* sdk_third_send = nullptr;
+static u32 third_turns, third_takes;
+static u32 third_mixer_turn(void*, u32, const i32*) { ++third_turns; return third_takes; }
 // Stock 8c0b5dc8..5dde selects separate vtable methods for shifted presses.
 static u32 press(void *c, const u32 *event) {
     return shifted ? sdk_master_shift_buttons(c, event) : sdk_master_buttons(c, event);
@@ -405,6 +409,21 @@ int main() {
     require(menu.values[4]>alternate_before,"Alternate edits its own Q31 slot");
     const i32 enum_before=menu.values[3];sdk_master_turn(controller,3,turn);
     require(menu.values[3]>enum_before && menu.values[3]<0x40000000,"Enum advances one detent");
+    {
+        // The third send, linked, is asked first: what it takes never reaches the master or stock.
+        opxy::platform::ThirdSendHooks third = {};
+        third.mixer_turn = third_mixer_turn;
+        sdk_third_send = &third;
+        const u32 stock_before = stock_turns;
+        const i32 held = menu.values[3];
+        third_takes = 1;
+        sdk_master_turn(controller, 3, turn);
+        require(third_turns == 1 && menu.values[3] == held && stock_turns == stock_before, "A taken turn went on");
+        third_takes = 0;
+        sdk_master_turn(controller, 3, turn);
+        require(third_turns == 2 && menu.values[3] != held, "A turn the third send left wasn't the master's");
+        sdk_third_send = nullptr;
+    }
     menu.values[1]=999;menu.click(1);require(menu.values[1]==100,"Reset uses declared default");
     const State previous=audio_state;
     sdk_master_receive(123,message_id,(21<<10)|(5<<5)|1);

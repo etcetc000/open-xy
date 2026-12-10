@@ -26,12 +26,15 @@ PROBE = ROOT / 'tests/fixtures/extension_probe'
 # The third send's own edits, by symbol and address (service third_send).
 OWN_HOOKS = {
     'sdk_third_send_call': 0x8d51234e, 'sdk_third_send_click': 0x8c08f7d2, 'sdk_third_send_shown': 0x8d5299a0,
-    'sdk_third_send_vector': 0x8d53b5ac,
+    'sdk_third_send_find_inputs': 0x8d529730, 'sdk_third_send_find_inactive': 0x8d529742,
+    'sdk_third_send_icons': 0x8d529a80, 'sdk_third_send_vector': 0x8d53b5ac,
     'sdk_third_send_effect': 0x8d53b5c0, 'sdk_third_send_name_call': 0x8d53b83e,
     # Stock's tests for FX I and II, so the keyboard plays through on send, and the track key.
     'sdk_third_send_forward_hook': 0x8d595280, 'sdk_third_send_record_hook': 0x8d596ed2,
     'sdk_third_send_minus_hook': 0x8c091a02, 'sdk_third_send_plus_hook': 0x8c091c32,
     'sdk_third_send_track_key_hook': 0x8c091fc8,
+    # The mixer's send bars, FX III's while Shift + encoder 1 sets it.
+    'sdk_third_send_masked_bars': 0x8d5464d8, 'sdk_third_send_selected_bars': 0x8d5464ec,
 }
 # The aux controller's sites it shares: address -> (service, the third send's stub, the aux stub).
 SHARED = {
@@ -42,7 +45,11 @@ SHARED = {
     0x8c08fa14: ('aux_menu', 'sdk_third_send_turn_hook', 'sdk_aux_turn_hook'),
 }
 # Entry points that are C functions, called straight from their site.
-C_ENTRY = ('sdk_third_send_vector', 'sdk_third_send_effect', 'sdk_third_send_shown')
+# The third send's C++ units.
+UNITS = ('third_send.cpp', 'third_send_marks.cpp')
+C_ENTRY = ('sdk_third_send_vector', 'sdk_third_send_effect', 'sdk_third_send_shown',
+           'sdk_third_send_find_inputs', 'sdk_third_send_find_inactive', 'sdk_third_send_icons',
+           'sdk_third_send_masked_bars', 'sdk_third_send_selected_bars')
 
 CONTROLS = '''
 #include <opxy/third_send.hpp>
@@ -182,7 +189,7 @@ class FirmwareEdits(unittest.TestCase):
                 self.assertEqual(by_symbol[symbol].get('service'), 'third_send')
         # The shared sites' third send stubs are named by symbols; nothing else names it.
         named = {s for p in self.patches() for s in [p['symbol'], *p.get('symbols', {}).values()] if 'third_send' in s}
-        expected = set(OWN_HOOKS) | {stub for _service, stub, _aux in SHARED.values()}
+        expected = set(OWN_HOOKS) | {stub for _service, stub, _aux in SHARED.values()} | {'sdk_third_send_mixer_turn'}
         self.assertEqual(named, expected)
         self.assertEqual(sorted(s for s, p in by_symbol.items() if p.get('service') == 'third_send'), sorted(OWN_HOOKS))
 
@@ -204,6 +211,22 @@ class FirmwareEdits(unittest.TestCase):
                 self.assertEqual(hook_symbol(patch, {service, 'third_send'}), stub)
                 self.assertEqual(hook_symbol(patch, firmware.active_services(config(), ['thirdSend'])), stub)
                 self.assertEqual(hook_symbol(patch, firmware.active_services(config(), ['thirdSend', 'auxTrack'])), aux)
+
+    def test_the_shared_mixer_turn_site(self):
+        # 8c093888, the mixer's turn: the master processor's handler asks the third send first,
+        # so with both its symbol wins; with the third send alone, the third send's own entry.
+        patch = {int(p['address'], 16): p for p in self.patches()}[0x8c093888]
+        self.assertEqual(patch['service'], 'mix_encoders')
+        self.assertEqual(config()['services']['mix_encoders'], ['master_filter', 'thirdSend'])
+        self.assertEqual(hook_symbol(patch, active_services(config(), ['thirdSend'])), 'sdk_third_send_mixer_turn')
+        self.assertEqual(hook_symbol(patch, active_services(config(), ['master_filter'])), 'sdk_master_turn')
+        self.assertEqual(hook_symbol(patch, active_services(config(), ['thirdSend', 'master_filter'])), 'sdk_master_turn')
+        self.assertFalse(patch_active(patch, active_services(config(), native.service_users([fixture('probesynth')]))))
+        master = (PLATFORM / 'master_filter_stock.cpp').read_text(encoding='utf-8')
+        self.assertIn('sdk_third_send->mixer_turn(controller, position, event)', master)
+        self.assertIn('__asm__("sdk_third_send_mixer_turn")', (PLATFORM / 'third_send_marks.cpp').read_text(encoding='utf-8'))
+        self.assertRegex((PLATFORM / 'third_send_hooks.s').read_text(encoding='utf-8'),
+                         r'\.global sdk_third_send_stock_mixer_turn\n')
 
     def test_a_plain_build_does_not_activate_the_third_send(self):
         plain = native.service_users([fixture('probesynth')])
@@ -251,7 +274,7 @@ class FirmwareEdits(unittest.TestCase):
 
     def test_every_hook_symbol_is_defined_in_its_unit(self):
         hooks = (PLATFORM / 'third_send_hooks.s').read_text(encoding='utf-8')
-        source = (PLATFORM / 'third_send.cpp').read_text(encoding='utf-8')
+        source = ''.join((PLATFORM / name).read_text(encoding='utf-8') for name in UNITS)
         stubs = [s for s in OWN_HOOKS if s not in C_ENTRY] + [stub for _a, stub, _b in SHARED.values()]
         for symbol in stubs:
             with self.subTest(symbol=symbol):
@@ -274,7 +297,7 @@ class FirmwareEdits(unittest.TestCase):
             self.assertIn('"delay"', Path(unit[1]).read_text(encoding='utf-8'))
 
     def test_the_platform_source_names_no_effect(self):
-        source = (PLATFORM / 'third_send.cpp').read_text(encoding='utf-8')
+        source = ''.join((PLATFORM / name).read_text(encoding='utf-8') for name in UNITS)
         # No effect machine is named in the platform source, nor a relocated table.
         self.assertNotRegex(source, r'\w+_fx_id')
         self.assertNotIn('%#x' % stock_tables.EFFECT_RECORDS, source)
@@ -298,23 +321,29 @@ class Stack(unittest.TestCase):
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class Behaviour(unittest.TestCase):
-    def test_real_third_send_against_stock_doubles(self):
+    def run_fixture(self, fixture, sources):
         with tempfile.TemporaryDirectory(prefix='third-send-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
             host_stock(folder)
-            for name in ('third_send.cpp', 'third_send.hpp', 'stock_browser.hpp', 'shift_row.hpp'):
+            for name in sources:
                 (folder / name).write_bytes((PLATFORM / name).read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                str(ROOT / 'tests/fixtures/third_send.cpp'), '-o', str(binary)],
+                str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_real_third_send_against_stock_doubles(self):
+        self.run_fixture('third_send.cpp', ('third_send.cpp', 'third_send.hpp', 'stock_browser.hpp', 'shift_row.hpp'))
+
+    def test_its_names_and_mixer_send_against_stock_doubles(self):
+        self.run_fixture('third_send_marks.cpp', ('third_send_marks.cpp', 'third_send.hpp', 'overlay.hpp',
+                                                  'input_monitor_popup.hpp'))
 
 if __name__ == '__main__':
     unittest.main()

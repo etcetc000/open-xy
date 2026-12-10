@@ -259,3 +259,18 @@ sdk_third_send_track_key_hook:
 1:
     RTS;
 .size sdk_third_send_track_key_hook, .-sdk_third_send_track_key_hook
+
+/* 8c093888: the mixer's turn method, its first 8 bytes replaced by a jump to
+ * sdk_third_send_mixer_turn (third_send.cpp) in a build without the master processor,
+ * whose own handler asks the third send first. A turn the third send doesn't take goes
+ * on to stock here: the 8 bytes replayed, then the rest of the method.
+ */
+.global sdk_third_send_stock_mixer_turn
+.type sdk_third_send_stock_mixer_turn, STT_FUNC
+sdk_third_send_stock_mixer_turn:
+    R3 = 8;
+    CC = R1 < R3 (IU);
+    LINK 12;
+    P0.H = 0x8c09; P0.L = 0x3890;
+    JUMP (P0);
+.size sdk_third_send_stock_mixer_turn, .-sdk_third_send_stock_mixer_turn

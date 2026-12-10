@@ -316,8 +316,9 @@ u32 own() { return showing_fx() && own_page() ? effect_of(stored(kChoiceWord)).n
 const char* title(u32 index) { return showing_fx() && !own_page() && index == kControls ? "Level" : nullptr; }
 const opxy::platform::ThirdSendHooks hooks = {
     sdk_third_send_page, sdk_third_send_key, sdk_third_send_shift_track, shift_m1_taken, sdk_third_send_turn,
-    own, title};
+    own, title, opxy::platform::third_send_mixer_turn};
 }
+bool opxy::platform::third_send_on_send() { return on_send(); }
 
 void sdk_third_send_startup() { sdk_third_send = &hooks; }
 

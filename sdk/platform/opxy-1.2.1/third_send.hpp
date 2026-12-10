@@ -24,8 +24,8 @@ const u32 kThirdSendLimit = 32;
 const u32 kThirdSendTrack = 12;
 const u8 kThirdSendWords[8] = {4, 5, 6, 37, 49, 50, 53, 54};
 
-// What the shared handlers of the aux controller's sites and the send pages ask the third
-// send (aux_tracks.cpp, aux_menu.cpp, synth_controls.cpp). Null in a build without it; its
+// What the shared handlers of the aux controller's sites, the send pages and the mixer ask the
+// third send (aux_tracks.cpp, aux_menu.cpp, synth_controls.cpp, master_filter_stock.cpp). Null in a build without it; its
 // startup fills it in.
 struct ThirdSendHooks {
     i32 (*page)();                                  // 8c08f540: the page M1 shows on send, or -1
@@ -35,7 +35,12 @@ struct ThirdSendHooks {
     u32 (*turn)(u32 controller, u32 encoder, u32 event);  // 8c08fa14: 1 when it took the turn
     u32 (*own)();                                   // the effect whose own page M1 shows, or 0
     const char* (*title)(u32 index);                // the stock FX page's caption at a position, or null
+    // 8c093888, shared with the master processor: 1 when it took the mixer's turn
+    u32 (*mixer_turn)(void* controller, u32 position, const i32* event);
 };
+// Aux 5 is on send (third_send.cpp), and the mixer's turn (third_send_marks.cpp).
+bool third_send_on_send();
+u32 third_send_mixer_turn(void* controller, u32 position, const i32* event);
 }}
 
 extern "C" {

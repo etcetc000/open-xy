@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 
 from tooling import native, overlay_clients
 from tooling.pipeline import ROOT
+from tooling.svg_safety import NUMBER
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
@@ -22,6 +23,16 @@ class Overlay(unittest.TestCase):
         source = (PLATFORM / 'overlay.cpp').read_text(encoding='utf-8')
         self.assertIn('const char kAsset[] = "openxy_overlay.svg";', source)
 
+    def test_its_text_is_placed_by_transform(self):
+        # The device ignores a text node's x and y, as on a machine's panel (check_bindings).
+        root = ET.fromstring((ROOT / native.OVERLAY_ARTWORK).read_bytes())
+        texts = [n for n in root.iter() if n.tag.rsplit('}', 1)[-1] == 'text']
+        self.assertTrue(texts)
+        for node in texts:
+            with self.subTest(text=node.get('id')):
+                self.assertFalse({'x', 'y'} & set(node.keys()))
+                self.assertRegex(node.get('transform', ''), r'^matrix\(1 0 0 1 (%s) (%s)\)$' % (NUMBER, NUMBER))
+
     def test_it_takes_the_last_page_which_no_machine_is_given(self):
         source = (PLATFORM / 'registration_stock.cpp.in').read_text(encoding='utf-8')
         self.assertIn('opxy::u32 sdk_overlay_page() { return @PAGE_LIMIT@ - 1; }', source)
@@ -29,16 +40,22 @@ class Overlay(unittest.TestCase):
 
     def test_clients_reach_it_through_the_list(self):
         source = (PLATFORM / 'overlay.cpp').read_text(encoding='utf-8')
-        self.assertNotRegex(source, r'sdk_cpu_|extension')  # it names no client
+        self.assertNotRegex(source, r'sdk_cpu_|sdk_third_send|extension')  # it names no client
         self.assertIn('sdk_overlay_clients', source)
 
 
 class Clients(unittest.TestCase):
     def test_the_build_generates_the_list(self):
         with tempfile.TemporaryDirectory() as directory:
-            unit = native.sdk_unit_source([], (), (), set(), '0.0.0')(Path(directory), 'overlay_clients')
-            self.assertEqual(unit[0], 'cxx')
-            self.assertIn('sdk_overlay_clients[] = {nullptr};', Path(unit[1]).read_text(encoding='utf-8'))
+            for services, client in ((set(), None), ({'third_send'}, 'sdk_third_send_marks')):
+                unit = native.sdk_unit_source([], (), (), services, '0.0.0')(Path(directory), 'overlay_clients')
+                self.assertEqual(unit[0], 'cxx')
+                source = Path(unit[1]).read_text(encoding='utf-8')
+                self.assertIn('sdk_overlay_clients[]', source)
+                if client:
+                    self.assertIn(client, source)
+                else:
+                    self.assertNotIn('sdk_third_send_marks', source)
 
     def test_none_linked_leaves_an_empty_list(self):
         source = overlay_clients.render({'overlay'}, (('meter', 'sdk_meter_overlay'),))

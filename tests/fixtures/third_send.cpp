@@ -131,6 +131,8 @@ const u32 sdk_third_send_record_bytes = 48;
 const u32 sdk_third_send_record_count = 63;
 const u32 sdk_third_send_buffer_limit = 524288;
 
+// The mixer's turn (third_send_marks.cpp), which the hook table names.
+u32 opxy::platform::third_send_mixer_turn(void*, u32, const i32*) { return 0; }
 // synth_controls.cpp defines the table pointer in a build; startup fills it in.
 const opxy::platform::ThirdSendHooks* sdk_third_send = nullptr;
 
