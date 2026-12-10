@@ -59,6 +59,10 @@ extern "C" void sdk_project_players_state() __asm__("sdk_project_players_state")
 extern "C" void sdk_project_players_byte(u32 byte) __asm__("sdk_project_players_byte");
 extern "C" void sdk_project_players_end(u32 ok) __asm__("sdk_project_players_end");
 extern "C" void sdk_project_players_loaded(void* project, u32 valid) __asm__("sdk_project_players_loaded");
+extern "C" u32 sdk_project_players_room(u32 room) __asm__("sdk_project_players_room");
+extern "C" void sdk_project_players_part(u32 part) __asm__("sdk_project_players_part");
+extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) __asm__("sdk_project_players_kept");
+extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
 // What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
 
@@ -184,7 +188,9 @@ void write_companion(void* project, u32 bytes, u32 crc) {
     // then the sections in order, open-xy.control leaving room for both.
     const u32 players = sdk_project_players_size(), budget = locks_budget();
     const u32 locks = sdk_project_locks_size(project, budget > players ? budget - players : 0);
-    sdk_companion_reserved = locks + players;
+    // Then the tracks' kept copies of other players (open-xy.players kept), in what is left.
+    const u32 kept = budget > players + locks ? sdk_project_players_room(budget - players - locks) : 0;
+    sdk_companion_reserved = locks + players + kept;
     Writer w(file);
     w.put("{\n  \"format\": \"open-xy-project\",\n  \"project\": {\n    \"bytes\": ");
     w.number(bytes);
@@ -852,6 +858,34 @@ bool locks_section(Parser& p, bool& ok) {
 // whole or not at all; players_ok says the section was read whole. Anything else (a newer
 // version, no tracks object) stages nothing.
 bool players_ok;
+// Its kept object: by track key, by machine ID, each copy's state and words, each
+// staged whole or not at all. Absent state or words are none; an entry with neither, invalid.
+bool kept_object(Parser& p) {
+    sdk_project_players_part(1);
+    if (p.peek() != '{') return p.skip();
+    return p.object([&](const Text& track) {
+        const bool known = track.length == 1 && track.bytes[0] >= '0' && track.bytes[0] <= '7';
+        if (!known || p.peek() != '{') return p.skip();
+        const u32 index = static_cast<u32>(track.bytes[0] - '0');
+        return p.object([&](const Text& id) {
+            if (p.peek() != '{') return p.skip();
+            sdk_project_players_kept(index, id.bytes, machine_name(id) ? id.length : 0);
+            bool state_ok = true, words_ok = true;
+            const bool entry = p.object([&](const Text& member) {
+                const bool state = member.is("state");
+                if (!state && !member.is("words")) return p.skip();
+                if (state) sdk_project_players_state();
+                else sdk_project_players_words();
+                bool& member_ok = state ? state_ok : words_ok;
+                member_ok = false;
+                if (p.peek() != '"') return p.skip();
+                return p.base64([](u32 byte) { sdk_project_players_byte(byte); }, member_ok);
+            });
+            sdk_project_players_end(entry && state_ok && words_ok);
+            return entry;
+        });
+    });
+}
 bool players_section(Parser& p, bool& ok) {
     ok = players_ok = false;
     sdk_project_players_begin();
@@ -860,8 +894,9 @@ bool players_section(Parser& p, bool& ok) {
     u32 version = 0;
     const bool read = p.object([&](const Text& key) {
         if (key.is("version")) return p.natural(version, version_ok);
+        if (key.is("kept")) return kept_object(p);
         if (!key.is("tracks")) return p.skip();
-        sdk_project_players_begin();
+        sdk_project_players_part(0);
         tracks_ok = p.peek() == '{';
         if (!tracks_ok) return p.skip();
         return p.object([&](const Text& track) {

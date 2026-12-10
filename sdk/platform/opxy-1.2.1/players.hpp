@@ -171,6 +171,21 @@ inline void player_rebuild_end(void* slot, u32 base, void* object) {
 // for the track and the player's type. Building that type on the track again this boot,
 // from the player menu or for a pattern, restores it (player_lifecycle.cpp).
 void player_keep_state(void* object, u32 type);
+// With projectState (player_project.cpp): the copies the menu keeps of the players a
+// track had this project (player_lifecycle.cpp) go with the project too.
+// The kept copy of `type` on `track`: its State, if a reset kept one, and its eight parameter
+// words, if the player menu kept them (each null otherwise). False when neither.
+bool player_kept(u32 track, u32 type, const void** state, const i32** words);
+// A loaded project's copy of `type` on `track`, as a build would start it (State zeroed, the
+// input at its shift row's defaults), marked kept; answers its State for the player's load.
+void* player_kept_install(u32 track, u32 type);
+// A loaded project's eight words for `type` on `track`, which the menu gives it when chosen.
+void player_kept_install_words(u32 track, u32 type, const i32* words);
+// Room in the track's slot past every kept copy, where a project's copies wait while its
+// companion is read, until the project is published: `size` bytes, 4-aligned.
+u8* player_kept_pool(u32 track, u32& size);
+// The track's slot (its lifecycle words' writing count marks a build in progress).
+void* player_track_slot(u32 track);
 }}
 
 extern "C" {

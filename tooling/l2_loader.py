@@ -394,7 +394,7 @@ class Link:
 
     def identity(self, obj):
         """The object's name and content hash, as a verdict's key names it (_site_key): one object name may stand
-        for several builds of it (a heap synth's 4 MiB layout units, native.layout_objects), and a verdict proven on
+        for several builds of it (a heap synth's larger layout units, native.layout_objects), and a verdict proven on
         one must never be read for another."""
         o = self.objects.get(obj)
         return None if o is None else f'{obj}@{o.sha256}'

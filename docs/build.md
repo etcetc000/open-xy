@@ -112,7 +112,7 @@ A build needs at least one machine; the SDK holds none of its own.
 All selected machines share 2032 KiB ([memory and limits](api.md#memory-and-limits));
 `compile` shows each machine's share. To make room, list fewer machines in your
 own collection file, or pass `--memory expanded` to `compile` or `build`: the
-builder's experimental 4 MiB option (4080 KiB for machines), which takes 2 MiB
+builder's experimental 3.8 MiB option (3872 KiB for machines), which takes 1840 KiB
 more from the stock application heap and may be unstable under heavy use
 ([capacity](builder.md#capacity-and-machine-numbers)). It is off by default, and a
 build without it is unchanged. The package's `manifest.json` and `layout.json`

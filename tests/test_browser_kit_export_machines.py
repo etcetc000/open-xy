@@ -1,4 +1,4 @@
-"""Collections of machines, and the experimental 4 MiB memory, exported and linked as sdk.py build links them.
+"""Collections of machines, and the experimental 3.8 MiB memory, exported and linked as sdk.py build links them.
 
 One of the test_browser_kit_export_*.py modules: the browser builder export (`sdk.py kit`) run end to end, split so
 the parallel suite runs the parts side by side. Their helpers are in browser_kit_export_support.py."""
@@ -49,9 +49,9 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                           'sdk/telemetry_registry.o'})
         self.assertTrue({'stock_telemetry_tick', 'stock_telemetry_receive'} <= set(kit['definitions']))
 
-    def test_sdk_py_build_with_expanded_memory_is_the_builders_4_mib_build(self):
+    def test_sdk_py_build_with_expanded_memory_is_the_builders_larger_memory_build(self):
         # sdk.py build --memory expanded, profiling on and off, gives the same module and OS as the builder's
-        # experimental 4 MiB option for the same selection; standard stays the default and records nothing.
+        # experimental 3.8 MiB option for the same selection; standard stays the default and records nothing.
         from tooling.profile_report import package_data
         machines = (FIXTURES / 'probesynth', FIXTURES / 'probefx')
         kit_dir = self.export(*machines)
@@ -64,20 +64,20 @@ class BrowserKitExport(KitExport, unittest.TestCase):
             with self.subTest(profiling=profiling):
                 package = self.build(*machines, profiling=profiling, memory='expanded')
                 manifest = json.loads((package / 'manifest.json').read_text(encoding='utf-8'))
-                self.assertEqual((manifest['memory'], manifest['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                self.assertEqual((manifest['memory'], manifest['reserved_bytes']), ('expanded', 3888 * 1024))
                 layout = json.loads((package / 'layout.json').read_text(encoding='utf-8'))
-                self.assertEqual((layout['memory'], layout['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                self.assertEqual((layout['memory'], layout['reserved_bytes']), ('expanded', 3888 * 1024))
                 verification = json.loads((package / 'verification.json').read_text(encoding='utf-8'))
                 self.assertIn('experimental', verification['memory'])
-                self.assertEqual(verification['single_shared_reservation_bytes'], 4 * 1024 * 1024)
+                self.assertEqual(verification['single_shared_reservation_bytes'], 3888 * 1024)
                 module, firmware = self.link(kit_dir, package, [], {}, profiling, 'expanded')
                 self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())
                 self.assertNotEqual(firmware, (standard / 'candidate/os.ldr').read_bytes())
                 if profiling == 'on':
-                    # sdk.py profile benchmark takes the 4 MiB profiling package as it takes a standard one.
+                    # sdk.py profile benchmark takes the larger-memory profiling package as it takes a standard one.
                     _manifest, report, _identity = package_data(package)
-                    self.assertEqual((report['module_memory'], report['reserved_bytes']), ('expanded', 4 * 1024 * 1024))
+                    self.assertEqual((report['module_memory'], report['reserved_bytes']), ('expanded', 3888 * 1024))
                     # The next build restores the layout's memory without --memory.
                     again = self.work() / 'again'
                     result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(again),
@@ -86,12 +86,12 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                                              *(a for m in machines for a in ('--machine', str(m)))],
                                             cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
-                    self.assertIn('Experimental: 4 MiB experimental memory', result.stdout)
+                    self.assertIn('Experimental: 3.8 MiB experimental memory', result.stdout)
                     self.assertEqual((again / 'module.bin').read_bytes(), module)
 
-    def test_a_heap_synth_at_4_mib_is_the_same_from_sdk_py_build_and_the_builder(self):
+    def test_a_heap_synth_at_larger_memory_is_the_same_from_sdk_py_build_and_the_builder(self):
         # A synth whose voices standard memory keeps in the stock heap: sdk.py build --memory expanded keeps
-        # them in module memory with the units the kit carries for the builder's 4 MiB option (memoryKit),
+        # them in module memory with the units the kit carries for the builder's larger-memory option (memoryKit),
         # so both give the same module and OS; standard memory still reserves the heap arena.
         machines = (FIXTURES / 'probesynth', FIXTURES / 'voiceheap')
         kit_dir = self.export(*machines)
@@ -106,11 +106,11 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                 self.assertEqual(module, (package / 'analysis/module.bin').read_bytes())
                 self.assertEqual(firmware, (package / 'candidate/os.ldr').read_bytes())
 
-    def test_heap_voices_link_into_module_memory_with_the_4_mib_layout(self):
-        # A heap synth's kit carries its voice and registration units built for the experimental 4 MiB
+    def test_heap_voices_link_into_module_memory_with_the_larger_memory_layout(self):
+        # A heap synth's kit carries its voice and registration units built for the experimental 3.8 MiB
         # layout (tooling.native.layout_objects). The export's own check links every selection at both
         # layouts in the browser and with GNU ld and requires the same module (tools/check_browser_kit.mjs):
-        # at 4 MiB the voices are module state, counted in the allocation; with standard memory they stay
+        # in the larger layout the voices are module state, counted in the allocation; with standard memory they stay
         # on the heap, the native build's objects unchanged.
         from tooling import voice_heap
         from machine_fixtures import fixture

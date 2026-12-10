@@ -26,7 +26,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('risk-acknowledgement').disabled = !browserAllowed;
   $('risk-continue').disabled = true;
   const colors = ['var(--machine-1)', 'var(--machine-2)', 'var(--machine-3)', 'var(--machine-4)'];
-  const kib = n => (n / 1024).toFixed(1) + ' KiB', mib = n => n / 1024 ** 2 + ' MiB';
+  // MiB to one decimal: the experimental 3981312 bytes read as 3.8 MiB, an earlier 4194304 as 4 MiB (tooling.memory.mib_name).
+  const kib = n => (n / 1024).toFixed(1) + ' KiB', mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
   const cpuWarning = 'Uses more CPU than usual. This may reduce the total number of voices you can play at once.';
   let cpuTooltip;
   function cpuBadge(badge, high) {
@@ -56,7 +57,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental 4 MiB module memory (core.memoryKit), chosen on the machines page.
+  // Experimental larger module memory (about 3.8 MiB) (core.memoryKit), chosen on the machines page.
   // On for a browser with no saved selection; a saved selection keeps its own choice,
   // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.

@@ -3,7 +3,7 @@ browser by a file the person owns, then selectable like the site's own machines 
 
 A bundle is made against ONE site kit (tooling/browser_kit.py), from a second kit exported the same way from the
 site's collection with the bundle's machines added after the site's (`combined`). It carries what the combined kit
-has beyond the site's: those machines' kit entries, their objects (and their 4 MiB layout units), their on-chip
+has beyond the site's: those machines' kit entries, their objects (and their larger layout units), their on-chip
 loader plans and verdicts, and their notices; and what the SDK adds for them alone: service units and arithmetic
 runtime members a selection links only with such a machine, the stock addresses they name and the fallbacks for
 their entry points. Nothing of the site's may change (its SDK objects, hot-code plan, extensions, profile, its

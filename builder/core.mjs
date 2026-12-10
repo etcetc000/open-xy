@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '46805eacab4bbc009b48bc47c79be919b7ad9982c1ec6f66ebe5617327f4594e';
+export const PROFILE_SHA256 = 'e582b0a2122607d65afaa7070ffc0f68b65ed4912ad72433db2e31928313cb92';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -396,7 +396,7 @@ export function readLayout(kit, saved) {
   // The layout names its experimental size, so one from another size is not taken for this one.
   check(saved.memory === undefined ? saved.reserved_bytes === undefined
     : saved.memory === 'expanded' && Number.isInteger(saved.reserved_bytes) && saved.reserved_bytes > 0 &&
-      saved.reserved_bytes % 1024 ** 2 === 0, 'Invalid memory in this layout.');
+      saved.reserved_bytes % LAYOUT_STEP === 0, 'Invalid memory in this layout.');
   const offered = offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes;
   // memoryUnavailable names the size the layout asked for.
   const memory = saved.memory === undefined ? {} : offered ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes};
@@ -680,11 +680,16 @@ export function extensionChoices(kit) {
 export const moduleBytes = profile => profile.reserved_bytes - profile.table_bytes;
 
 // Experimental larger memory: the profile's reviewed experimental_memory grows
-// the reservation to 4 MiB by taking 2 MiB more from the stock application heap,
-// which shrinks from 18 MiB to 16 MiB. Only the module base and the immediates of
-// the two heap edits change; the relocated tables, hooks and every other edit stay
-// where the reviewed profile puts them (tests/test_experimental_memory.py).
-// Less heap for the stock OS is untested under heavy use, so this is opt-in.
+// the reservation to 3888 KiB (about 3.8 MiB) by taking 1840 KiB more from the stock
+// application heap, which shrinks from 18 MiB to 16592 KiB (about 16.2 MiB). Only the
+// module base and the immediates of the two heap edits change; the relocated tables,
+// hooks and every other edit stay where the reviewed profile puts them
+// (tests/test_experimental_memory.py). Less heap for the stock OS is untested under
+// heavy use, so this is opt-in.
+// Every layout size is a whole number of 16 KiB steps: the module base then keeps its
+// offset within 16 KiB, so sections pad alike and module data maps to the same data-cache
+// sets in every layout. The heap edit itself loads any byte count.
+export const LAYOUT_STEP = 16 * 1024;
 // The application heap a layout leaves below its module.
 export const heapBytes = profile => profile.module_base - profile.heap_fill_base;
 // A Blackfin+ Dreg/Preg = imm32 load as tooling.stock_tables.decode reads it, or
@@ -706,8 +711,7 @@ export function offersExpandedMemory(profile) {
   const x = profile.experimental_memory, heaps = (profile.patches ?? []).filter(p => p.kind === 'heap');
   const end = profile.module_base + profile.reserved_bytes;
   return Boolean(x && typeof x === 'object' && Object.keys(x).sort().join() === 'heap_after,module_base,reserved_bytes' &&
-    // Every size is whole MiB, as the builder names them.
-    [x.reserved_bytes, profile.reserved_bytes, x.module_base - profile.heap_fill_base, heapBytes(profile)].every(n => Number.isInteger(n) && n % 1024 ** 2 === 0) &&
+    [x.reserved_bytes, profile.reserved_bytes, x.module_base - profile.heap_fill_base, heapBytes(profile)].every(n => Number.isInteger(n) && n % LAYOUT_STEP === 0) &&
     Number.isInteger(x.module_base) &&
     x.reserved_bytes > profile.reserved_bytes && x.module_base + x.reserved_bytes === end &&
     x.module_base > profile.heap_fill_base && heapImmediate(x.heap_after) === x.module_base - profile.heap_fill_base &&
@@ -720,8 +724,8 @@ export function offersExpandedMemory(profile) {
 }
 export function expandedProfile(profile) {
   check(offersExpandedMemory(profile), 'This firmware profile cannot offer more memory');
-  const x = profile.experimental_memory, heap = heapBytes({...profile, module_base: x.module_base}), mib = x.reserved_bytes / 1024 ** 2;
-  const name = `IN-MEMORY application heap 0x${profile.heap_fill_bytes.toString(16)} -> 0x${heap.toString(16)} (${mib} MiB module reservation, experimental)`;
+  const x = profile.experimental_memory, heap = heapBytes({...profile, module_base: x.module_base}), kib = x.reserved_bytes / 1024;
+  const name = `IN-MEMORY application heap 0x${profile.heap_fill_bytes.toString(16)} -> 0x${heap.toString(16)} (${kib} KiB module reservation, experimental)`;
   // The derived profile is the layout itself; it offers no further one.
   const {experimental_memory: _, ...rest} = profile;
   return {...rest, module_base: x.module_base, reserved_bytes: x.reserved_bytes,
@@ -909,7 +913,7 @@ export async function openKit(kit) {
         ...readObject(bytes)});
     }
   }
-  // Heap voice synths' units for the experimental 4 MiB layout (tooling.browser_kit.layout_objects):
+  // Heap voice synths' units for the experimental larger layout (tooling.browser_kit.layout_objects):
   // each replaces the kit object of its name, which a synth with heap voices owns, its voice and
   // registration units together (pairedUnits).
   let layoutObjects;
@@ -1224,7 +1228,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
     word: address => { check(address >= base && address + 4 <= base + module.length, 'No linked bytes'); return view(module).getUint32(address - base, true); },
     symbol: name => globals.has(name) ? globals.get(name) : null,
     // The object's name and content hash, as a verdict's key names it (tooling/l2_loader.py Link.identity): a name may
-    // stand for several builds of it (memoryKit's 4 MiB layout units), and one's verdicts never stand for another's.
+    // stand for several builds of it (memoryKit's larger layout units), and one's verdicts never stand for another's.
     identity: obj => { const o = byName.get(obj); return typeof o?.sha256 === 'string' ? `${obj}@${o.sha256}` : null; },
   };
 }
@@ -2033,7 +2037,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
-    // The machines' code as the layout links it (memoryKit: a heap synth's units differ at 4 MiB).
+    // The machines' code as the layout links it (memoryKit: a heap synth's units differ in the larger layout).
     const present = presentMachines(built, payload), held = presentExtensions(kit, payload, input);
     const guess = sharedClaim((kit.extensions ?? []).filter(e => held.includes(e.id))) ? [] : held;
     const choices = (kit.extensions ?? []).length <= RECOVERABLE_EXTENSIONS ? extensionChoices(kit)

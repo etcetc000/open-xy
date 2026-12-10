@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -36,7 +36,8 @@ function elf(symbol = 'entry', imports = []) {
   return bytes;
 }
 function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, origin}; }
-const FOUR_MIB = 4 * 1024 ** 2;
+// The experimental larger reservation: 3888 KiB, about 3.8 MiB (profile experimental_memory).
+const EXPANDED_BYTES = 3888 * 1024, FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
@@ -353,21 +354,23 @@ test('an earlier release whose module loads elsewhere recovers stock OS 1.2.1', 
   assert.deepEqual(await recoverFirmware(kit, exact), {stock, selected:null, earlier:true, memory:'standard'});
 });
 
-test('the experimental 4 MiB layout moves only the module base and the heap immediates', () => {
+test('the experimental 3.8 MiB layout moves only the module base and the heap immediates', () => {
   const profile = JSON.parse(profileBytes), expanded = expandedProfile(profile);
   assert.equal(offersExpandedMemory(profile), true);
-  assert.equal(expanded.reserved_bytes, FOUR_MIB);
-  assert.equal(expanded.module_base, 0x8d0d0380);  // the same end as the reviewed reservation
+  assert.equal(expanded.reserved_bytes, EXPANDED_BYTES);
+  assert.equal(expanded.module_base, 0x8d104380);  // the same end as the reviewed reservation
   assert.equal(expanded.module_base + expanded.reserved_bytes, profile.module_base + profile.reserved_bytes);
-  assert.equal(moduleBytes(expanded), 4080 * 1024);
+  // The same offset within 16 KiB as the standard base (LAYOUT_STEP).
+  assert.equal(expanded.module_base % LAYOUT_STEP, profile.module_base % LAYOUT_STEP);
+  assert.equal(moduleBytes(expanded), 3872 * 1024);
   for (const [i, edit] of expanded.patches.entries()) {
     const reviewed = profile.patches[i];
     if (edit.kind !== 'heap') { assert.equal(edit, reviewed); continue; }
-    // 20 MiB -> 16 MiB: the heap ends where the larger module begins.
+    // 20 MiB -> 16592 KiB: the heap ends where the larger module begins.
     assert.deepEqual({...edit, name:undefined, after:undefined}, {...reviewed, name:undefined, after:undefined});
-    assert.equal(edit.after, '01da000100000000');
-    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1000000 (4 MiB module reservation, experimental)');
-    assert.equal(profile.heap_fill_base + 16 * 1024 ** 2, expanded.module_base);
+    assert.equal(edit.after, '01da030100400000');
+    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1034000 (3888 KiB module reservation, experimental)');
+    assert.equal(profile.heap_fill_base + 16592 * 1024, expanded.module_base);
   }
   assert.deepEqual(profile, JSON.parse(profileBytes));  // the reviewed profile is untouched
   assert.equal(Object.hasOwn(expanded, 'experimental_memory'), false);  // the layout offers no further one
@@ -391,9 +394,9 @@ test('the experimental 4 MiB layout moves only the module base and the heap imme
       p.patches.filter(e => e.kind === 'heap').forEach(e => Object.assign(e, {before:'01da400200000000', after:'01da200200000000'})); },
     // Lowercase hex only, as patching decodes it.
     p => { p.experimental_memory.heap_after = '01DA000100000000'; },
-    // Sizes are whole MiB, as the builder names them.
-    p => { p.experimental_memory.module_base += 0x4000; p.experimental_memory.reserved_bytes -= 0x4000;
-      p.experimental_memory.heap_after = '01da000100400000'; },  // 16 MiB + 16 KiB, consistent otherwise
+    // Sizes are whole 16 KiB steps (LAYOUT_STEP).
+    p => { p.experimental_memory.module_base += 0x2000; p.experimental_memory.reserved_bytes -= 0x2000;
+      p.experimental_memory.heap_after = '01da030100600000'; },  // 16592 KiB + 8 KiB, consistent otherwise
     // A reservation larger than the heap fill would leave no heap at all.
     p => Object.assign(p.experimental_memory, {module_base:p.heap_fill_base - 0x10000,
       reserved_bytes:p.module_base + p.reserved_bytes - p.heap_fill_base + 0x10000})]) {
@@ -403,7 +406,7 @@ test('the experimental 4 MiB layout moves only the module base and the heap imme
 });
 
 // An authored loader whose heap fill holds the reservation, with the two heap
-// edits and one hook, so a 4 MiB build is patched and recovered end to end.
+// edits and one hook, so a larger-memory build is patched and recovered end to end.
 async function heapFixture() {
   const kit = fixture(), stock = new Uint8Array(112), d = new DataView(stock.buffer);
   const record = (at, flags, address, size, argument = 0) => {
@@ -420,7 +423,7 @@ async function heapFixture() {
   record(96, 0x8004, 0, 0);
   Object.assign(kit.profile, {stock_bytes:stock.length, stock_sha256:await sha256(stock), stock_records:4,
     module_base:base + heap - reserved, reserved_bytes:reserved, table_bytes:0, heap_fill_base:base, heap_fill_bytes:heap,
-    experimental_memory:{module_base:base + heap - FOUR_MIB, reserved_bytes:FOUR_MIB, heap_after:load(heap - FOUR_MIB).toString('hex')},
+    experimental_memory:{module_base:base + heap - EXPANDED_BYTES, reserved_bytes:EXPANDED_BYTES, heap_after:load(heap - EXPANDED_BYTES).toString('hex')},
     patches:[{kind:'hook', call:true, symbol:'entry', length:8, address:0x1000, file_offset:32,
       before:Buffer.from(stock.subarray(32, 40)).toString('hex')},
       ...[16, 32].map(offset => ({kind:'heap', name:'heap', length:8, address:0x1000 + offset, file_offset:32 + offset,
@@ -428,15 +431,15 @@ async function heapFixture() {
   return {kit, stock, load};
 }
 
-test('a 4 MiB build loads its module lower, shrinks the heap and restores its selection', async () => {
+test('a larger-memory build loads its module lower, shrinks the heap and restores its selection', async () => {
   const {kit, stock, load} = await heapFixture();
   const standard = await patchFirmware(kit, linkKit(kit, ['a']), stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(kit, standard), {stock, selected:['a'], extensions:[], memory:'standard'});
   const expanded = memoryKit(kit, true), linked = linkKit(expanded, ['a']);
-  assert.equal(linked.sizes.available, FOUR_MIB - linked.sizes.allocated);
+  assert.equal(linked.sizes.available, EXPANDED_BYTES - linked.sizes.allocated);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   const module = readLdr(image).at(-2);
-  assert.equal(module.target, kit.profile.module_base + kit.profile.reserved_bytes - FOUR_MIB);
+  assert.equal(module.target, kit.profile.module_base + kit.profile.reserved_bytes - EXPANDED_BYTES);
   const heap = module.target - kit.profile.heap_fill_base;
   for (const at of [48, 64]) assert.deepEqual(Buffer.from(image.subarray(at, at + 8)), load(heap));
   assert.notDeepEqual(image, standard);
@@ -446,16 +449,24 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   view.setUint32(at + 4, kit.profile.module_base, true);
   moved[at + 2] = 0; moved[at + 2] = moved.subarray(at, at + 16).reduce((a, b) => a ^ b, 0);
   assert.deepEqual(await recoverFirmware(kit, moved), {stock, selected:null, earlier:true});
-  // A 4 MiB build this kit cannot rebuild still reports its memory choice.
+  // A larger-memory build this kit cannot rebuild still reports its memory choice.
   const other = image.slice(); other[module.offset + 16] ^= 1;
   assert.deepEqual(await recoverFirmware(kit, other), {stock, selected:null, earlier:true, memory:'expanded'});
-  // A module at the 4 MiB base whose heap edits still write the standard size is no 4 MiB build.
+  // A module at the larger base whose heap edits still write the standard size is no larger-memory build.
   const standardHeap = other.slice();
   for (const at of [48, 64]) standardHeap.set(load(kit.profile.module_base - kit.profile.heap_fill_base), at);
   assert.deepEqual(await recoverFirmware(kit, standardHeap), {stock, selected:null, earlier:true});
-  // A module linked for 4 MiB never patches into the standard layout.
+  // An image from the first experimental size, 4 MiB, recovers stock OS 1.2.1 only: neither its module base nor its
+  // heap edits match a layout this kit offers, so its machines are chosen again and the memory choice is left alone.
+  const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - FOUR_MIB;
+  first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:FOUR_MIB, heap_after:load(firstHeap).toString('hex')};
+  const firstKit = memoryKit({...kit, profile:first}, true);
+  const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
+  assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
+  assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  // A module linked for the larger layout never patches into the standard layout.
   await assert.rejects(patchFirmware(kit, linked, stock), /Hook destination outside module/);
-  // State that fits only the 4 MiB layout is refused by the standard one.
+  // State that fits only the larger layout is refused by the standard one.
   const large = {...kit, objects:[...kit.objects, {...readObject(elf()), name:'b.o', owner:'a', symbols:[],
     relocations:[], sections:[{index:1, name:'.bss', group:'bss', type:8, alignment:4, size:3 * 1024 ** 2, data:new Uint8Array()}]}]};
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
@@ -469,13 +480,16 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   const small = await patchFirmware(order, linkKit(order, ['a']), stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(order, small), {stock, selected:['a'], extensions:[], memory:'standard'});
   // Layouts record the choice; readLayout reports whether this site offers it.
-  const size = FOUR_MIB, layoutOf = extra => ({format:'opxy-layout/1', profile:kit.profile.id, machines:{}, ...extra});
+  const size = EXPANDED_BYTES, layoutOf = extra => ({format:'opxy-layout/1', profile:kit.profile.id, machines:{}, ...extra});
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:size})), {machines:{}, selected:null, expanded:true});
   // A layout from another experimental size is not taken for this one.
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:2 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:2 * 1024 ** 2});
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:6 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:6 * 1024 ** 2});
+  // One from the first experimental size, 4 MiB, is reported as unavailable too.
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:FOUR_MIB})), {machines:{}, selected:null, memoryUnavailable:FOUR_MIB});
   for (const bad of [{memory:'expanded'}, {reserved_bytes:size}, {memory:'expanded', reserved_bytes:'4'},
-    {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4}])
+    {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4},
+    {memory:'expanded', reserved_bytes:size + 0x2000}])
     assert.throws(() => readLayout(kit, layoutOf(bad)), /Invalid memory/);
   assert.deepEqual(readLayout(kit, {format:'opxy-layout/1', profile:kit.profile.id, machines:{}}), {machines:{}, selected:null});
   assert.throws(() => readLayout(kit, {format:'opxy-layout/1', profile:kit.profile.id, machines:{}, memory:'large'}), /Invalid memory/);
@@ -486,7 +500,7 @@ test('a 4 MiB build loads its module lower, shrinks the heap and restores its se
   assert.throws(() => memoryKit(plain, true), /cannot offer more memory/);
 });
 
-test('heap voices without units built for the 4 MiB layout link with standard memory only', async () => {
+test('heap voices without units built for the larger layout link with standard memory only', async () => {
   const {kit} = await heapFixture();
   const heavy = {...kit, machines:kit.machines.map(m => m.id === 'a' ? {...m, heapVoices:147567} : m)};
   assert.ok(linkKit(heavy, ['a']).sizes.allocated > 0);
@@ -498,7 +512,7 @@ test('heap voices without units built for the 4 MiB layout link with standard me
   assert.equal(kit.experimental, undefined);
 });
 
-// A heap synth's unit as the 4 MiB layout builds it (tooling.native.layout_objects): its voices are
+// A heap synth's unit as the larger layout builds it (tooling.native.layout_objects): its voices are
 // module state, here `pool` bytes of BSS beside the fixture's code.
 function moduleVoices(pool) {
   const own = readObject(elf());
@@ -506,7 +520,7 @@ function moduleVoices(pool) {
     {index:own.sections.length, name:'.bss', group:'bss', type:8, alignment:4, size:pool, data:new Uint8Array()}]};
 }
 
-test('the 4 MiB layout keeps heap voices in module memory, counted there', async () => {
+test('the larger layout keeps heap voices in module memory, counted there', async () => {
   const {kit, stock} = await heapFixture();
   const pool = 147564, heavy = {...kit, machines:kit.machines.map(m => ({...m, name:'Heavy', title:'Heavy Pad', heapVoices:pool + 3})),
     layoutObjects:{expanded:[moduleVoices(pool)]}};
@@ -517,29 +531,29 @@ test('the 4 MiB layout keeps heap voices in module memory, counted there', async
   assert.deepEqual(standard.sizes, linkKit(without, ['a']).sizes);
   assert.deepEqual(await patchFirmware(heavy, standard, stock, {profiling:false}), await patchFirmware(without, linkKit(without, ['a']), stock, {profiling:false}));
   assert.equal(standard.objects[0].path, undefined);
-  // The 4 MiB layout links the module-memory units in their place, and counts the voices.
+  // The larger layout links the module-memory units in their place, and counts the voices.
   const expanded = memoryKit(heavy, true), linked = linkKit(expanded, ['a']);
   assert.deepEqual(linked.objects.map(o => o.name), standard.objects.map(o => o.name));
   assert.equal(linked.objects[0].path, 'layouts/expanded/a.o');
   assert.equal(linked.sizes.bss, pool);
   assert.equal(linked.sizes.allocated, standard.sizes.allocated + pool);
-  assert.equal(linked.sizes.available, FOUR_MIB - standard.sizes.allocated - pool);
+  assert.equal(linked.sizes.available, EXPANDED_BYTES - standard.sizes.allocated - pool);
   // The reviewed kit is unchanged, and the image is recovered with its memory.
   assert.equal(heavy.objects[0].path, undefined);
   const image = await patchFirmware(expanded, linked, stock, {profiling:false});
   assert.deepEqual(await recoverFirmware(heavy, image), {stock, selected:['a'], extensions:[], memory:'expanded'});
   // Voices that do not fit the larger module memory either are refused, and the message says why, naming the machine
   // by its title.
-  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(FOUR_MIB)]}};
+  const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(EXPANDED_BYTES)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 4096 KiB available: Heavy Pad 4096\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 3888 KiB available: Heavy Pad 3888\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
 
-test('a 4 MiB image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
+test('a larger-memory image of a kit too large to search is recovered from its heap synth\'s module-memory code', async () => {
   // More machines than recovery searches exhaustively: the selection is guessed from the code the
-  // module holds, which for the heap synth is its 4 MiB units' code, not the standard units'.
+  // module holds, which for the heap synth is its larger-layout units' code, not the standard units'.
   const {kit, stock} = await heapFixture();
   const code = (seed, extra = []) => ({name:'a/voice.o', owner:'a', symbols:[], relocations:[], sections:[
     {index:1, name:'.text', group:'text', type:1, alignment:4, size:32, data:Uint8Array.from({length:32}, (_, i) => i * 7 + seed)}, ...extra]});

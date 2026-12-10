@@ -34,7 +34,7 @@ from .formats import elf32, elf_sections, require, sha
 from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
 from .memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
-from .memory import summary as memory_label
+from .memory import mib_name as memory_label_size, summary as memory_label
 from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
@@ -215,7 +215,7 @@ def unit_variants(directory, tools, compiler, profile, machines):
 
 def layout_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
     """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder's
-    experimental 4 MiB layout links in place of the native build's `objects` (by name): the
+    experimental larger layout links in place of the native build's `objects` (by name): the
     placement-shaped units (voice_heap.PLACED_STEPS) of each synth whose voices that layout keeps
     in module memory rather than the stock heap (voice_heap.moves), compiled and normalized as
     compile_collection compiles them. Each is rebuilt for the standard layout too, which must give
@@ -316,7 +316,7 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
-    # builder's 4 MiB option links its units built for it (builder/core.mjs memoryKit).
+    # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
     profile = memory_profile(profile, memory)
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
@@ -527,7 +527,7 @@ def compile_machine_cxx(gcc, tools, m, source, obj, offered):
     """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
     its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
     one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
-    and layout_objects both compile machine units with it, so the 4 MiB layout's rebuild for standard memory
+    and layout_objects both compile machine units with it, so the larger layout's rebuild for standard memory
     gives back the native build's object. Returns compile_cxx's result."""
     return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
                        (hot_functions(m) or ()) if offered else None)
@@ -1705,7 +1705,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
     a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
     and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
-    that machine alone. `layout_dir`: where layout_objects built the units of the 4 MiB layout (its EXPANDED folder,
+    that machine alone. `layout_dir`: where layout_objects built the units of the larger layout (its EXPANDED folder,
     each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout). With
     `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
     under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
@@ -1764,7 +1764,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
 
 
 def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machines, linked, core, runtime_members, plans):
-    """The table verdicts of the 4 MiB layout's units (layout_objects, built in `layout_dir` with their assembly),
+    """The table verdicts of the larger layout's units (layout_objects, built in `layout_dir` with their assembly),
     which the builder links in place of the standard units of the same names (builder/core.mjs memoryKit). A verdict's
     key names the object's bytes (l2_loader._site_key), so the standard units' verdicts never stand for these: these
     come from links of that layout, as sdk.py build --memory expanded links it, of the package's machines and of each
@@ -1786,7 +1786,7 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
     for n, chosen in enumerate(groups):
         name = f'l2layout{n}'
         overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
-        require(overflow is None, 'The 4 MiB layout does not fit its machines, ' + str(overflow))
+        require(overflow is None, 'The larger layout does not fit its machines, ' + str(overflow))
         program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
                                                        runtime_members, name)
         found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
@@ -2583,8 +2583,12 @@ def package_memory(package):
     manifest = document(Path(package) / 'manifest.json')
     if 'memory' not in manifest:
         return STANDARD
-    require(manifest['memory'] == EXPANDED and manifest.get('reserved_bytes') ==
-            config().get('experimental_memory', {}).get('reserved_bytes'), 'Invalid package memory')
+    reserved = manifest.get('reserved_bytes')
+    require(manifest['memory'] == EXPANDED and type(reserved) is int and reserved > 0, 'Invalid package memory')
+    # A package from an earlier experimental size (the first one was 4 MiB) cannot be rebuilt at this one.
+    require(reserved == config().get('experimental_memory', {}).get('reserved_bytes'),
+            f'{package} was built with {memory_label_size(reserved)} experimental memory, which this SDK does not offer: '
+            'build it again')
     return EXPANDED
 
 
@@ -2797,7 +2801,7 @@ def main(argv=None, command=None):
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,
-                            help='module memory: standard (2 MiB), or expanded, the experimental 4 MiB the browser '
+                            help='module memory: standard (2 MiB), or expanded, the experimental 3.8 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use (default: what --layout records, else standard)')
     args = parser.parse_args(argv)

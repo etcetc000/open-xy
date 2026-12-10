@@ -177,7 +177,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
     if m.kind == 'synth' and synth_shift(m.definition):
         entry['shiftRow'] = True
     # A synth with heap voices (SDK 1.19): the stock heap it reserves at boot with standard
-    # memory. The experimental 4 MiB layout shrinks that heap and keeps the voices in module
+    # memory. The experimental larger layout shrinks that heap and keeps the voices in module
     # memory instead (kit.layoutObjects, core.mjs memoryKit); one without them is refused with that
     # layout (core.mjs linkKit).
     if voice_heap.on_heap(m):
@@ -186,7 +186,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
 
 
 def layout_objects(output, tools, compiler, profile, machines, objects, sweep, work):
-    """kit.layoutObjects: {'expanded': objects} the builder's experimental 4 MiB layout links in place
+    """kit.layoutObjects: {'expanded': objects} the builder's experimental larger layout links in place
     of the native build's, by name (builder/core.mjs memoryKit): each synth's units whose voices that
     layout keeps in module memory rather than the stock heap (native.layout_objects, voice_heap.py).
     None for a kit without any. The objects are also written under objects/layouts/expanded/ for the
@@ -194,7 +194,7 @@ def layout_objects(output, tools, compiler, profile, machines, objects, sweep, w
     keeps: the on-chip loader's export reads their assembly there (native.l2_loader_layout)."""
     if 'experimental_memory' not in profile or not any(voice_heap.moves(m) for m in machines):
         return None
-    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the 4 MiB layout')
+    require(compiler is not None, 'A kit with heap voices needs the compiler to build them for the larger layout')
     owners = native.object_owners(machines, profile)
     built = native.layout_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
     entries = []
@@ -210,7 +210,7 @@ def loader_objects(package, tools, compiler, profile, machines, objects, object_
     """The on-chip loader (a switch, l2_loader) in a kit: carried off; its units and every machine's plan let the
     builder turn it on (builder/core.mjs linkKit). Inserts its units into `objects` (the kit's, in link order) where a
     native build with it on links them (native.sdk_plan, loader_position) and returns (kit.l2 or None,
-    kit.switchUnits). `layout_dir`: the 4 MiB layout's units with their assembly (layout_objects), or None."""
+    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None."""
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
     if 'l2_loader' not in declared:
         return None, {}
@@ -342,7 +342,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             child(object_dir, absent_name).write_bytes(absent)
             objects.append(dict(name=absent_name, owner=None, service='motion_runtime', unlessService='input_monitor',
                                 bytes=base64.b64encode(absent).decode('ascii'), sha256=sha(absent)))
-    # Heap voice synths' units for the 4 MiB layout, which keeps their voices in module memory (before the on-chip
+    # Heap voice synths' units for the larger layout, which keeps their voices in module memory (before the on-chip
     # loader's, whose verdicts cover these units too).
     sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
     layout_work = Path(tempfile.mkdtemp(prefix='opxy-layout-objects-'))
