@@ -1,3 +1,21 @@
+// Whether a focused element takes typed letters. A slider or button doesn't, so the computer keyboard keeps playing notes.
+const UNTYPED = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+export function takesTyping(element) {
+  if (!element) return false;
+  if (element.isContentEditable || /^(SELECT|TEXTAREA)$/.test(element.tagName)) return true;
+  return element.tagName === 'INPUT' && !UNTYPED.has(element.type);
+}
+// Pointer editing must not leave a keyboard focus ring on a slider: one pressed with the pointer gives up focus when
+// the press ends, wherever it ends. A slider reached with Tab keeps its focus ring.
+export function releaseSlidersAfterPointer(doc) {
+  let pressed = null;
+  doc.addEventListener('pointerdown', event => {
+    const { target } = event;
+    pressed = target?.tagName === 'INPUT' && target.type === 'range' ? target : null;
+  }, true);
+  doc.addEventListener('pointerup', () => { pressed?.blur(); pressed = null; }, true);
+  doc.addEventListener('pointercancel', () => { pressed?.blur(); pressed = null; }, true);
+}
 // Knobs edit their existing range input, sharing its parameter and audio update path.
 export function bindKnob(knob, range, onGesture = () => {}) {
   const min = Number(range.min), max = Number(range.max), step = Number(range.step);

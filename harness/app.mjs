@@ -18,7 +18,7 @@ import { createControls, editedShown, pressedShown, shownControls, VIEWS } from 
 const controls = createControls(previewManifest.definition);
 const { definition, parameters, positions, defaults, presets, displayValue, makePatch, readPatch, validateParameters, q31 } = controls;
 import { renderScreen as renderBase } from './screen.mjs';
-import { bindKnob } from './knobs.mjs';
+import { bindKnob, releaseSlidersAfterPointer, takesTyping } from './knobs.mjs';
 import { createAudioActivation } from './audio-activation.mjs';
 import { createOutputMute } from './audio-output.mjs';
 import { PreviewDisplay, SvgDisplay, NoteActivity } from '../sdk/browser/display.mjs';
@@ -371,11 +371,12 @@ for (const [i, key] of keys.entries()) {
 }
 window.addEventListener('keydown', event => {
   if (event.key === 'Escape') { panic(); return; }
-  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || /INPUT|SELECT|TEXTAREA/.test(event.target.tagName)) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || takesTyping(event.target)) return;
   const i = keys.indexOf(event.key.toLowerCase());
   if (i >= 0) { event.preventDefault(); playKey(`key-${event.code}`, (octave + 1) * 12 + i); }
 });
 window.addEventListener('keyup', event => noteOff(`key-${event.code}`));
+releaseSlidersAfterPointer(document);
 window.addEventListener('blur', panic);
 document.addEventListener('visibilitychange', () => { if (document.hidden) panic(); });
 $('audio').addEventListener('click', () => {
