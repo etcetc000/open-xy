@@ -792,6 +792,10 @@ def machine_at(root, identity=None):
     if kind == 'player' and 'globalState' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
     # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'runAfterReset' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
+        require(not definition['resources'].get('runAfterReset') or defines_running(root),
+                'runAfterReset needs running(const State&): it is what keeps the player stepping')
     if kind == 'player' and 'patternLoop' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
     # A player's project state (SDK 1.41): the declaration itself, even as 0.

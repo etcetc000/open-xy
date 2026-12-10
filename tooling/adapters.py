@@ -1757,6 +1757,12 @@ def player_pattern_loop(m):
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('patternLoop', 0))
 
 
+def player_run_after_reset(m):
+    """Whether a note player keeps stepping after stock's reset or all-notes-off while it stays
+    on its track (resources.runAfterReset, SDK 1.44). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('runAfterReset', 0))
+
+
 def player_global_state(m):
     """Whether a note player keeps device-wide bytes in user storage (resources.globalState, SDK
     1.44): its Player then names its save_global and load_global (player_global.cpp) and its build

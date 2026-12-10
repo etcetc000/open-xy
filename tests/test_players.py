@@ -1372,6 +1372,45 @@ void load_global(State& s, const opxy::u8* in, opxy::u32 size) {
 // projectState: its keep word, as four bytes.""")
 
 
+class PlayerRunAfterReset(unittest.TestCase):
+    """A running player that keeps stepping after stock's reset or all-notes-off (SDK 1.44,
+    resources.runAfterReset, with lifecycle and running())."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='proberun', sdk='1.44', values=None, source=LIFE_PLAYER):
+        return PlayerLifecycle.player(self, name=name, sdk=sdk, values=values or dict(lifecycle=1, runAfterReset=1),
+                                      source=source)
+
+    def test_the_declaration_needs_lifecycle_running_and_sdk_1_44(self):
+        self.assertTrue(adapters.player_run_after_reset(self.player()))
+        self.assertIn('-DOPXY_PLAYER_RUN_AFTER_RESET=1', native.own_unit_defines(self.player(name='runtwo')))
+        life = self.player(name='runlife', values=dict(lifecycle=1))
+        self.assertNotIn('-DOPXY_PLAYER_RUN_AFTER_RESET=1', native.own_unit_defines(life))
+        with self.assertRaisesRegex(Exception, 'runAfterReset needs lifecycle'):
+            self.player(name='runnolife', values=dict(runAfterReset=1), source=LIFE_PLAYER.replace(RUNNING_LINE, ''))
+        with self.assertRaisesRegex(Exception, 'runAfterReset needs running'):
+            self.player(name='runnorun', source=LIFE_PLAYER.replace(RUNNING_LINE, ''))
+        with self.assertRaisesRegex(Exception, 'keeps running after a reset'):
+            self.player(name='runold', sdk='1.43')
+        with self.assertRaisesRegex(Exception, 'runAfterReset must be 0 or 1'):
+            self.player(name='runbad', values=dict(lifecycle=1, runAfterReset=2))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_compiles_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        m = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(m, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
+        self.assertGreater((folder / 'adapter.o').stat().st_size, 0)
+
+
 class PlayerGlobalState(unittest.TestCase):
     """A note player's device-wide state (SDK 1.44): resources.globalState, with projectState. Its
     Player names its save_global and load_global and its build links the player_global service,

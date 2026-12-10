@@ -226,7 +226,15 @@ static void all_off(void* object) {
 // them since the build): no step is added and no tone can be released, so stock's
 // clock and every tone keep their timing; a stepped player drains before its steps.
 static bool runs(void* object) {
-#if OPXY_PLAYER_LIFECYCLE
+#if OPXY_PLAYER_RUN_AFTER_RESET
+    // runAfterReset (SDK 1.44): reset and all-notes-off do not stop it while the player is
+    // still on in the track's pattern (8d586150, as stock's note routing asks, 8d57f29c);
+    // switched off there, it stops as any other player does.
+    if (!keeps_running(state(object), 0)) return false;
+    if (!opxy::platform::player_life(object)->quiet) return true;
+    const u32 track = *reinterpret_cast<const u32*>(static_cast<const char*>(object) + 4);
+    return track < opxy::platform::kTracks && opxy::platform::stock<u32(u32)>(opxy::platform::kPlayerOn)(track) != 0;
+#elif OPXY_PLAYER_LIFECYCLE
     return !opxy::platform::player_life(object)->quiet && keeps_running(state(object), 0);
 #else
     (void)object;

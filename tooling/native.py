@@ -23,7 +23,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_project_state, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -494,7 +494,9 @@ def own_unit_defines(m):
     loops = ('-DOPXY_PLAYER_LOOP=1',) if player_pattern_loop(m) else ()
     # globalState (SDK 1.44): its adapter takes the stored device-wide bytes.
     stored = ('-DOPXY_PLAYER_GLOBAL=1',) if player_global_state(m) else ()
-    return controls_defines(m) + lifecycle + saved + loops + stored
+    # runAfterReset (SDK 1.44): running() alone decides after stock's reset or all-notes-off.
+    after = ('-DOPXY_PLAYER_RUN_AFTER_RESET=1',) if player_run_after_reset(m) else ()
+    return controls_defines(m) + lifecycle + saved + loops + stored + after
 
 
 def build_jobs():

@@ -199,8 +199,11 @@ PLAYER_LOOP_SDK = (1, 44)
 # SDK 1.44 too: globalState, 0 or 1, for a note player declaring projectState that keeps
 # device-wide bytes in user storage (its save_global and load_global, opxy/player.hpp; the
 # player_global service, docs/api.md#a-players-global-state-sdk-144).
+# SDK 1.44 too: runAfterReset, 0 or 1, for a note player declaring lifecycle that defines
+# running(): stock's reset and all-notes-off do not stop it stepping while it stays on its
+# track (docs/api.md#a-players-lifecycle-sdk-138).
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState')
+                  'globalState', 'runAfterReset')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -314,6 +317,9 @@ def validate_definition(value, kind):
         require(not resources.get('projectState') or resources.get('lifecycle') == 1,
                 'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
         require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
+        require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
+        require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,
+                'runAfterReset needs lifecycle: running() decides whether the player keeps stepping')
         require(resources.get('globalState', 0) in (0, 1), 'globalState must be 0 or 1')
         require(not resources.get('globalState') or resources.get('projectState') == 1,
                 'globalState needs projectState: the device-wide bytes are copied as the project\'s are')

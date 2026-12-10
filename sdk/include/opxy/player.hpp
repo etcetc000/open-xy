@@ -106,6 +106,11 @@ const unsigned project_state_bytes = 1024;
 // track is not seen. start is true for a transport start, false for a new pass. Notes played
 // by hand never call it.
 //
+// SDK 1.44, runAfterReset: 1 in resources, with lifecycle and running(): stock's reset and
+// all-notes-off (stopping, muting, switching the player off and on) do not stop it stepping;
+// running() alone decides, while the player stays on in the track's pattern. Without it a
+// player is stepped again only from its next press.
+//
 // SDK 1.44, globalState: 1 in resources, with projectState (docs/api.md#a-players-global-state-sdk-144):
 // the player keeps device-wide bytes, one set for every track and project, in user storage.
 // It defines
