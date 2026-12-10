@@ -123,7 +123,7 @@ class Records(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_verdict_stands_only_for_the_bytes_it_was_proven_on(self):
-        # One object name may stand for two builds of it (a heap synth's units for the 4 MiB layout,
+        # One object name may stand for two builds of it (a heap synth's units for the larger layout,
         # native.layout_objects, which the builder links in place of the standard ones). A verdict's key names the
         # object's bytes (Link.identity), so the standard unit's proofs never copy a table for the other build's
         # address pairs at the same offsets: that table stays in DDR, in both builders, until its own proofs come.
@@ -466,14 +466,15 @@ class Profile(unittest.TestCase):
         self.assertLessEqual(home + size, ring[0])
 
     def test_l2_wide_without_the_loader_is_refused_before_compiling(self):
-        # l2_wide at 1 with l2_loader at 0 would apply the page-table edits with no loader to use them: refused,
-        # first thing in compile_collection (no toolchain is reached: the paths given here do not exist).
+        # An extension declaring l2_wide without l2_loader would apply the page-table edits with no loader to use
+        # them: refused, first thing in compile_collection (no toolchain is reached: the paths given here do not exist).
         import dataclasses
         from unittest import mock
         from tooling import native
         e = extensions.extension_at(ROOT / 'extensions/cpu')
-        alone = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1}))
-        both = extensions.active_capabilities(dataclasses.replace(e, settings={**e.settings, 'l2_wide': 1, 'l2_loader': 1}))
+        alone = extensions.active_capabilities(dataclasses.replace(
+            e, capabilities=tuple(c for c in e.capabilities if c != 'l2_loader')))
+        both = extensions.active_capabilities(e)
         self.assertIn('l2_wide', alone)
         self.assertNotIn('l2_loader', alone)
         with self.assertRaisesRegex(ValueError, 'l2_wide needs l2_loader'):
@@ -485,19 +486,17 @@ class Profile(unittest.TestCase):
             native.compile_collection(tempfile.gettempdir(), Path('missing-toolchain'), Path('missing-compiler'),
                                       config(), [], {}, '0.0.0')
 
-    def test_a_switch_in_the_cpu_extension_off_by_default(self):
+    def test_a_switch_in_the_cpu_extension_on_without_a_setting(self):
         registry = document(ROOT / 'profiles/extensions.json')['capabilities']
-        self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True, 'setting': {
-            'label': 'On-chip L2', 'unit': '0 off, 1 on', 'minimum': 0, 'maximum': 1, 'default': 0}})
+        self.assertEqual(registry['l2_loader'], {'build': True, 'switch': True})
+        self.assertEqual(registry['l2_wide'], {'build': True, 'switch': True})
         self.assertEqual(extensions.switch_capabilities(), ('l2_loader', 'l2_wide'))
         cpu = document(ROOT / 'extensions/cpu/extension.json')
-        self.assertIn('l2_loader', cpu['capabilities'])
-        self.assertEqual(cpu['settings']['l2_loader'], 0)
-        # Only at 1 does it turn its service on.
+        self.assertTrue({'l2_loader', 'l2_wide'} <= set(cpu['capabilities']))
+        self.assertNotIn('settings', cpu)
+        # Declared, it turns its service on.
         e = extensions.extension_at(ROOT / 'extensions/cpu')
-        self.assertNotIn('l2_loader', extensions.active_capabilities(e))
-        import dataclasses
-        self.assertIn('l2_loader', extensions.active_capabilities(dataclasses.replace(e, settings={'l2_loader': 1})))
+        self.assertTrue({'l2_loader', 'l2_wide'} <= set(extensions.active_capabilities(e)))
 
     def test_tick_shares_the_background_site(self):
         profile = config()
@@ -543,7 +542,41 @@ class Profile(unittest.TestCase):
         body = loader[loader.index('void flush(u32 first, u32 end) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
-        self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");'))
+        # Then the branch predictor is cleared (a stale prediction from code loaded there before crashed a device).
+        self.assertTrue(body.rstrip().endswith('__asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");\n'
+                                               '    clear_predictor();'))
+
+    def test_a_load_clears_the_branch_predictor_as_the_vendor_library_does(self):
+        # The device flush, compiled: after the last IFLUSH it clears the Blackfin+ branch predictor (BP_CFG at
+        # 0x1fc0a000, CLRBP bit 0) with interrupts off, SYSCFG's predictor-enable bit (8) set for the write and clear
+        # for the clear's wait, then SYSCFG restored (as adi_code_cache_invalidate). Without it a blob loaded where
+        # another machine's code ran followed a stale prediction into its own loop with a null pointer (device crash
+        # in the mixed workload, a data CPLB miss at address 0 in arena code).
+        compiler = blackfin_compiler()
+        if compiler is None:
+            self.skipTest('needs the pinned Blackfin compiler (set OPXY_TEST_COMPILER)')
+        from tooling.native import CXX_FLAGS, includes
+        with tempfile.TemporaryDirectory(prefix='l2-flush-') as folder:
+            listing = Path(folder) / 'l2_loader.s'
+            subprocess.run([str(compiler), *CXX_FLAGS, *('-I' + str(ROOT / path) for path in includes()), '-S',
+                            str(PLATFORM / 'l2_loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
+                           timeout=300, **HIDDEN)
+            text = listing.read_text(encoding='utf-8')
+        start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
+        flush = text[start:text.index('.size\t__ZN12_GLOBAL__N_15flushEjj', start)]
+        lines = [line.strip() for line in flush.splitlines()]
+        last_iflush = max(i for i, line in enumerate(lines) if line.startswith('IFLUSH'))
+        tail = '\n'.join(lines[last_iflush:])
+        # Inlined or called, the clear follows the last IFLUSH.
+        if 'clear_predictor' in tail:
+            start = text.index('__ZN12_GLOBAL__N_115clear_predictorEv:')
+            tail = text[start:text.index('.size\t__ZN12_GLOBAL__N_115clear_predictorEv', start)]
+        # CLI; SYSCFG with bit 8 set; BP_CFG (0x1fc0a000: halves 8128, 40960) with bit 0 set; SYSCFG with bit 8
+        # clear; SYSCFG restored; STI.
+        order = [tail.index(token) for token in ('CLI ', 'SYSCFG', 'BITSET (R1, 8)', 'P2.H = 8128;', 'P2.L = 40960;',
+                                                 'BITSET (R1, 0)', 'BITCLR (R1,8)', 'STI ')]
+        self.assertEqual(order, sorted(order), tail)
+        self.assertGreaterEqual(tail.count('SYSCFG ='), 3, tail)   # enabled, disabled for the wait, restored
 
     def test_unchanged_requests_post_nothing(self):
         header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
@@ -622,8 +655,9 @@ class Loader(unittest.TestCase):
         # The loader's state-machine test: a missing compiler is a failure, not a skip.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX (the on-chip loader state '
                                   'machine test cannot run, and must not be reported as passed)')
-        # Twice: as every build compiles it, and with l2_wide's second range (-DOPXY_L2_WIDE).
-        for defines in ((), ('-DOPXY_L2_WIDE=1',)):
+        # As every build compiles it, with l2_wide's second range (-DOPXY_L2_WIDE), and both again with the cache-aware
+        # placement a profiling build's mixed workload compiles in (-DOPXY_L2_PLACEMENT).
+        for defines in ((), ('-DOPXY_L2_WIDE=1',), ('-DOPXY_L2_PLACEMENT=1',), ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_PLACEMENT=1')):
             with self.subTest(defines=defines), tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
                 binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
                 command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
@@ -636,9 +670,12 @@ class Loader(unittest.TestCase):
                 self.assertTrue(result.stdout.startswith('ok'), result.stdout)
                 # With the second range every machine fits: loaded once, never evicted (the pressure cases run without);
                 # refused, the same pressure stays in the first range.
-                self.assertIn('wide refused ok:' if defines else 're-adoption ok:', result.stdout)
-                if defines:
+                wide = '-DOPXY_L2_WIDE=1' in defines
+                self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if wide:
                     self.assertIn('wide ok:', result.stdout)
+                if '-DOPXY_L2_PLACEMENT=1' in defines:
+                    self.assertIn('placement ok:', result.stdout)
 
     def test_the_refused_case_catches_placement_that_ignores_the_refusal(self):
         # The fixture's refused case fails against a loader whose placement takes the second range whatever
@@ -665,7 +702,7 @@ class Loader(unittest.TestCase):
 class Build(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('OPXY_TEST_COMPILER'), 'needs the pinned Blackfin tools (set OPXY_TEST_COMPILER)')
     def test_a_build_with_it_serves_every_machine_it_can(self):
-        """sdk.py compile of a synth and an effect with a settings extension with l2_loader at 1: both get a blob from
+        """sdk.py compile of a synth and an effect with a settings extension declaring l2_loader: both get a blob from
         the two links, the records are the module's last initialised data, and the module ends below the ring."""
         import json
         import shutil
@@ -678,7 +715,7 @@ class Build(unittest.TestCase):
             (work / 'loader').mkdir()
             (work / 'loader/extension.json').write_text(json.dumps({
                 'id': 'loader', 'name': 'On-chip loader', 'description': 'Runs selected machines from on-chip L2.',
-                'claims': [], 'actions': [], 'capabilities': ['l2_loader'], 'settings': {'l2_loader': 1}}), encoding='utf-8')
+                'claims': [], 'actions': [], 'capabilities': ['l2_loader']}), encoding='utf-8')
             out = work / 'out'
             command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
                        '--compiler', str(home), '--out', str(out), '--overwrite', '--profiling', 'on',

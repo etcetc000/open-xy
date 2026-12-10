@@ -23,7 +23,8 @@ version is rejected. The output differs from stock in exactly these places:
 
 | Change | Edits | Purpose |
 | --- | --- | --- |
-| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 4 MiB option writes 16 MiB instead (profile `experimental_memory`, [builder](builder.md#capacity-and-machine-numbers)) |
+| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.8 MiB option writes 16592 KiB instead (profile `experimental_memory`: reservation 3888 KiB from `0x8d104380`; [builder](builder.md#capacity-and-machine-numbers)) |
+| Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
 | Preset serialization | 1 | Includes owned sample engines in sample-file and slice-region export while preserving the saved engine identity |
@@ -49,6 +50,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Display note releases | 2 | Observes both stock note-off map updates while preserving their original calls |
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`dsp_block.cpp`), which arms the output slack (`output_slack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
+| Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -655,12 +657,20 @@ voice on the track, fades it over one block and restarts the same index
 (`8d51ca94`, `8d51ad04`).
 
 Stock has 27 voice slots, so the adapter keeps at most 27 voices, plus one
-spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start: a
-free voice, else one whose index has missed two blocks of renders (blocks are
-counted from the renders themselves), or, once nothing of the machine has
-rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20 ms), any whose
-note did not just start. Ended voices are released once per counted block, and
-at a note start after such a pause. When a whole chord of `voiceCapacity` notes
+spare: `min(voiceCapacity, 27) + 1`. They go to handles as their notes start:
+the lowest free voice, else one whose index has missed two blocks of renders
+(blocks are counted from the renders themselves), or, once nothing of the
+machine has rendered for 60 ticks of CPU cycles (`sdk_voice_ticks`, about 20
+ms), any whose note did not just start. Ended voices are released once per
+counted block, and at a note start after such a pause. A note that finds a free
+voice takes it without first asking the owned voices before it, which those
+checks have already settled; the pool keeps a bit per owned voice, so the lowest
+free one is found in one step. A counted block asks only the owned voices whose
+indices did not render since the last one, unless a note waits for a voice: a
+voice that rendered is still sounding, so asking it would free nothing. A render
+whose index holds its voice skips the waiting steps. Each of these chooses what
+the full scan and sweep would (`tests/test_voice_pick.py` compares the two
+adapters on random call streams). When a whole chord of `voiceCapacity` notes
 changes at once on new indices, the spare covers one note and the rest start
 about two blocks late, until their old notes have missed two blocks; a capacity
 above the chord size avoids that delay. A factory call for an index
@@ -696,9 +706,10 @@ no note takes a voice before the arena exists. If the heap refuses,
 synth's notes are silent. The arena is never freed. The profile's heap fill,
 `0x8c0d0380` to `0x8d4d0380`, holds both the application heap and the module
 cut from its tail; stock's data page table (DCPLB, `0x840af2f0`) maps all of
-DDR as identical 64 MiB pages, write-back and cached in L1, so heap and module
+DDR as identical 64 MiB pages, write-back and cached in L1 (with the experimental
+`l2_data` capability, one 256 MiB page with the same attributes), so heap and module
 voices are cached alike. A collection's heap arenas take at most 1 MiB. The
-builder's experimental 4 MiB memory takes that heap's room for module memory
+builder's experimental 3.8 MiB memory takes that heap's room for module memory
 instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
@@ -1111,6 +1122,36 @@ without losing a stock path: both sample folder depths share one folder
 pattern (`840ae32c`), freeing `840ae308` for `^/aux_presets/?[\w\- #-)]*$`; the
 `.aiff` and `.aifc` patterns of preset folders share one file pattern
 (`840aedfc`), freeing `840aee6c` for the user's aux preset files.
+
+## Aux Brain
+
+Stock's Brain (track 9, 8 from 0) moves the notes of instrument tracks 1 to 8 only. Every
+note start on any track, sequenced or live (keys `8d594278`, MIDI in `8d57cef8` and
+`8d57d5e8`, previews), goes through `8d595738`, which builds a 32-byte note record (its
+track at +0xc, its pitch at +0xd, the source pitch at +0xe) and, on its immediate path,
+loads +0xd into R1 at `8d595a3c` for `8d58c418`, the project transpose, at `8d595a40`.
+The result goes to the audio board (`8d4dc490`) and, for the MIDI track, out as MIDI
+(`8d57a174`). Stock's per-tick remap (`8d58c474`) maps its held notes' source pitch through
+the Brain, `8d58c250(track, pitch, flags)` with flags `{0, 0}` (the key's transpose, then
+the chord's or the scale's snap; the pitch unchanged with no Brain set), for tracks up to 7
+only, and retunes them through the audio board (message 0xc3), never through MIDI; raising
+its limit would leave MIDI notes on.
+
+The `aux_brain` capability takes three loads of a record's pitch into R1 instead, each
+4 bytes, `R1 = B [SP + n] (Z)`, replaced by a CALL to a stub in `aux_brain_hooks.s` that
+does the load itself and then maps R1 with every other register kept (`hook.inc`); stock's
+next instruction calls the project transpose with R0 the track and R1 the pitch:
+
+| Site | Stock function | Track | Pitch | SDK |
+| --- | --- | --- | --- | --- |
+| `8d595a3c` | note start, `8d595882` | R0 | SP + 0x65 | `sdk_aux_brain_start`: the Brain map with flags `{0, 0}`, remembered per aux track and source pitch |
+| `8d59554c` | release, `8d595420`, after it found the record | R6 | SP + 0x49 | `sdk_aux_brain_held`: the remembered pitch |
+| `8d59285e` | retrigger cut, `8d592750`, before the same key starts again | R0 | SP + 0x35 | `sdk_aux_brain_held` |
+
+The record's +0xd stays the source pitch, so every stock lookup by pitch (a key's release
+`8d5941ac`, MIDI in's `8d57d6d0`, the retrigger's) finds the note as stock does. Tracks
+other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
+path, where stock runs its remap.
 
 ## Sample engines
 
@@ -2723,7 +2764,21 @@ constructs only that object in the slot.
   type, and, with or without the flag, restores the copy reset or all-notes-off
   kept for that type on that track this boot (a bit per type in 16 words of the
   service, zero at boot). The copies are the player's own: the adapter keeps
-  them only for a player declaring `lifecycle`.
+  them only for a player declaring `lifecycle`. `sdk_player_build` builds an
+  owned type as a Maestro through the factory's entry (`8d57ee6c`, type 4, no
+  flag), which is this hook again: while a build of the track is inside
+  `sdk_player_build` the entry passes that inner build straight to it, so the
+  menu's notes, the rebuild count and both restores are the outer build's only.
+  Otherwise the inner build would clear the notes before the menu's defaults
+  (a player chosen again would get the defaults in place of its kept words) and
+  take the project's bytes for the track as the Maestro's (no owned player would
+  receive them).
+- **Menu press release.** Stock counts an encoder click as the encoder is
+  released, on the page then on top; the menu builds the chosen player as it
+  takes its press, so that press's release can land on the new player's page
+  as a click the player never saw pressed. `players.cpp` counts no click on a
+  track for 20 GUI frames (`sdk_player_substitute` calls) after a build with the
+  flag there.
 - **Menu defaults.** The menu's eight stores of `default_params` (the call to the
   setter at `8c0af380`, `00de588d74640000`, `R0` the track, `R1` the word's
   index, `R2` the word) enter `sdk_life_menu_parameter`, which calls the setter
@@ -2760,9 +2815,13 @@ constructs only that object in the slot.
 Players' project state (SDK 1.41, `projectState`) adds no hook site. A build
 with a declaring player links the `player_project` service
 (`player_project.cpp`); the project companion and the lifecycle service reach
-it through `startup.cpp`'s `sdk_project_players_*` calls, which answer 0 or do
-nothing in a build without it (and resolve to `kit_absent` in a browser kit's
-selection without one). A declaring player's `Player` ends with a pointer to
+it through `startup.cpp`'s `sdk_project_players_*` calls. `startup.cpp` calls
+the service's `sdk_player_project_*` entry points in every build, so it is the
+same object whether or not a machine declares the option (a sealed site bundle
+may add SDK objects, never change one); a selection without the service
+resolves each entry point to `kit_absent` (`tooling/native.py`
+`service_fallbacks`, in every collection), which answers 0, so the companion
+writes no section and builds restore nothing. A declaring player's `Player` ends with a pointer to
 its machine ID and its adapter's calls of its own `save` and `load` on a
 `State`; every other player's `Player` leaves it null.
 
@@ -2805,11 +2864,30 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   each build to the service: a pending entry for that track goes to the first
   build on it, to the player's `load` on its zeroed `State` when the player's
   type is the one the ID named (else it is dropped); a stock player's build
-  drops it too, as it does the last saved bytes of another type. A `load`
+  drops it too, as it does the last saved bytes of another type. `State` is
+  zeroed before `load`, even after a kept copy of that type was restored. A `load`
   answering false leaves `State` zeroed; one answering true makes the bytes the
   track's last saved ones.
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
-  the 1024-byte output buffer: about 11.2 KiB of the service's own data.
+  the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
+  12.3 KiB of the service's own data.
+- **Kept copies of other players.** After the locks are sized, the writer passes the
+  room left (`sdk_project_players_room`) and the service measures the `kept`
+  object within it, then writes exactly that or less; `sdk_companion_reserved`
+  includes it, so `open-xy.control` leaves room too and the companion never
+  exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+  `save` on a copy taken with the slot's writing count even and unchanged, as
+  above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
+  bytes and the words), plus 23 to 25 per track and 26 for the close. While a
+  companion is read, valid copies are staged in the track's slot past the kept
+  copies (`+0xec60` to the slot's end, 5024 bytes: a 44-byte header and the
+  bytes, 4-aligned, each); one that does not fit is dropped, and an ID given
+  twice in a track keeps its last value. Publication makes
+  them pending only for the project they were loaded for, and
+  `sdk_life_project`, after forgetting every copy, installs them
+  (`sdk_project_players_install`): each copy's area is zeroed, its input set as
+  a build sets it, the player's `load` given the bytes (false leaves the area
+  zeroed), and the words stored as the menu keeps them.
 
 ### Players: Shift buttons
 

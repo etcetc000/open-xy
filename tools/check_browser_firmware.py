@@ -53,7 +53,7 @@ def selection_services(kit, result):
     """The services a selection links (builder/core.mjs activeServices)."""
     selected = [m for m in kit['machines'] if m['id'] in result['selected']]
     chosen = [e for e in kit.get('extensions', []) if e['id'] in result['extensions']]
-    # A switch (l2_loader) adds its service only at its setting 1 (tooling/extensions.py active_capabilities).
+    # A switch (l2_loader) adds its service when on: declared, unless recovery rebuilds an earlier OS with it off.
     values = selection_settings(kit, result)
     switches = kit.get('switches', [])
     # Settings extensions link no runtime; every chosen extension adds its capabilities.
@@ -78,11 +78,17 @@ def source_selection_services(profile, result, machines_by_id, extension_sources
 
 
 def selection_settings(kit, result):
-    """Each capability setting of a selection: the value it chose (the check's `settings`), else the
-    first chosen extension's, as the builder does."""
+    """Each capability value of a selection: the value it chose (the check's `settings`, which only recovery of an
+    earlier OS sets), else 1 for each build capability the kit carries with a value that a chosen extension declares
+    (a unit capability, a switch, or hot_code with the kit's plan), else the first chosen extension's setting, as the
+    builder does (core.mjs chosenSettings)."""
     values = {}
+    carried = set(kit.get('unitSources') or {}) | set(kit.get('switches', [])) | ({'hot_code'} if kit.get('hotCode') else set())
     for e in kit.get('extensions', []):
         if e['id'] in result['extensions']:
+            for capability in e.get('capabilities', []):
+                if capability in carried:
+                    values[capability] = 1
             for capability, setting in e.get('settings', {}).items():
                 values.setdefault(capability, setting['value'])
     return {**values, **result.get('settings', {})}
@@ -180,7 +186,7 @@ def check_numbers(kit, result, symbols):
 
 
 def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool=None, context=None):
-    """GNU-linked 4 MiB modules: their symbols and sizes, and Python's LDR equal to the browser's."""
+    """GNU-linked larger-memory modules: their symbols and sizes, and Python's LDR equal to the browser's."""
     results = directory / 'reference/selections-expanded.json'
     # A profile with the layout must pass its checks here (named errors) before its results are required.
     reviewed = expanded_profile(kit['profile']) if 'experimental_memory' in kit['profile'] else None
@@ -196,12 +202,12 @@ def check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_
 
 
 def check_expanded_result(context, result):
-    """One GNU-linked 4 MiB module: its symbols and numbers, and both of Python's LDRs equal to the browser's."""
+    """One GNU-linked larger-memory module: its symbols and numbers, and both of Python's LDRs equal to the browser's."""
     kit, stock = context.kit, context.stock
     reviewed = expanded_profile(kit['profile'])
     prefix = context.directory / 'reference' / result['name']
     module, symbols = check_module(prefix, result, reviewed, context.boot_label)
-    check_numbers(kit, result, symbols)  # every 4 MiB build, the whole collection included
+    check_numbers(kit, result, symbols)  # every larger-memory build, the whole collection included
     services = source_selection_services(reviewed, result, context.machines_by_id, context.extension_sources)
     values = selection_settings(kit, result)
     for profiling, suffix in ((True, '.ldr'), (False, '.profiling-off.ldr')):
@@ -426,7 +432,7 @@ def verify_generated(directory, stock_file, content, jobs=None):
         each(pool, check_selection, context, selections)
         expanded = check_expanded(directory, kit, stock, boot_label, machines_by_id, extension_sources, pool, context)
     print('Independent GNU/Python verification passed for the checked selections (module, symbols, BSS, LDR, assets, ZIP)'
-          + (f', and {expanded} at the experimental 4 MiB layout (module, symbols, BSS, LDR).' if expanded else '.'))
+          + (f', and {expanded} at the experimental larger layout (module, symbols, BSS, LDR).' if expanded else '.'))
 
 
 def main():

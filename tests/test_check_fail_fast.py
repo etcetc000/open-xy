@@ -205,7 +205,8 @@ class FailFastTests(unittest.TestCase):
                     status = checks.main(['--native-package', 'p', '--stock-os', 's', '--stock-content', 'c',
                                           '--toolchain', 't', '--compiler', 'c', '--fail-fast'], fresh_package=True)
                 suite = [c for c in commands if '_suite' in c]
-                self.assertEqual(test_checks.whole_suite(suite[0]), ['_suite', '--require-all', '--fail-fast'])
+                self.assertEqual(test_checks.whole_suite(suite[0]),
+                                 ['_suite', '--require-all', '--fail-fast', '--reuse'])
                 if fails:
                     self.assertEqual(status, 1)
                     self.assertFalse(saved.exists())  # neither a pass nor the earlier one stands

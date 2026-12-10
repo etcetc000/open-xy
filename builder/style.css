@@ -581,9 +581,6 @@ footer details[open] { flex-basis:100%; }
 }
 #extension-details #extension-description { color:var(--ink); font-size:14px; line-height:1.45; min-height:0; margin-bottom:0; }
 #extension-details .extension-note { color:var(--muted); font-size:12px; line-height:1.4; margin-top:6px; }
-#extension-details .extension-settings { margin-top:12px; display:grid; gap:8px; }
-#extension-details .extension-setting { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; font-size:12px; }
-#extension-details .extension-setting output { font-variant-numeric:tabular-nums; min-width:9ch; text-align:right; }
 .extension-conflict { display:block; color:var(--muted); font-size:11px; margin:4px 0; }
 .extension-inspector .machine-facts { grid-template-columns:1fr; }
 .extension-inspector .machine-facts dd { text-align:left; margin-bottom:8px; }
@@ -736,6 +733,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .card-tags .tag { padding:1px 6px; }
 .machine-card:is([data-origin="bundled"],[data-origin="official"]) .card-origin { border-color:#888; }
 .card-tags .card-cpu-high { color:#ffd45c; border-color:#ffd45c; }
+.card-tags .card-news { color:#7ee0a1; border-color:#7ee0a1; }
 .machine-card .card-check { position:absolute; right:8px; bottom:8px; display:grid; place-items:center; appearance:none; width:30px; height:30px; margin:0; background:var(--paper); border:2px solid #777; border-radius:7px; cursor:pointer; }
 .machine-card .card-check:hover { border-color:var(--ink); }
 .machine-card .card-check:checked { background:var(--accent); border-color:var(--accent); }

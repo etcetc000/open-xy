@@ -10,7 +10,7 @@ import shutil
 import tempfile
 import unittest
 from unittest import mock
-from tooling import catalog, extensions, native
+from tooling import catalog, extensions, native, records
 from tooling.machines import read_collection
 from tooling.pipeline import ROOT, config, document
 
@@ -46,6 +46,15 @@ class Folder:
 
 
 class Extensions(unittest.TestCase):
+    def test_extension_only_link_has_an_empty_machine_record_table(self):
+        _, machines, _ = native.configuration(read_collection(None, (), [PROBE]))
+        selected = native.subset(machines, [])
+        assembly = records.assembly(selected)
+        self.assertIn('sdk_machine_record_count:\n    .long 0\n', assembly)
+        self.assertIn('sdk_machine_records:\n.section .bss', assembly)
+        self.assertIn(f'sdk_machine_record_space_bytes:\n    .long {records.RECORD_TABLE_BYTES}\n', assembly)
+        self.assertIn(f'sdk_machine_record_space:\n    .space {records.RECORD_TABLE_BYTES}\n', assembly)
+
     def test_an_extension_cannot_read_the_device_identity(self):
         with Folder() as folder:
             source = folder.root / 'extension.cpp'
@@ -176,14 +185,37 @@ class Extensions(unittest.TestCase):
         ordinary = native.Collection([], [extensions.extension_at(PROBE)])
         self.assertNotIn('live_input', native.object_services(ordinary).values())
 
+    def test_fit_link_uses_input_objects_for_the_selected_extensions(self):
+        plain = extensions.extension_at(PROBE)
+        monitor = replace(plain, id='monitor', claims=(), actions=('monitor_input',), motion=True)
+        observer = replace(plain, id='observer', claims=(), actions=(), motion=True)
+        collection = native.Collection([], [plain, monitor, observer])
+        runtime = 'sdk/extension_runtime.o'
+        plain_runtime = 'sdk/plain/extension_runtime.o'
+        stock_monitor = 'sdk/input_monitor_stock.o'
+        absent_monitor = 'sdk/input_monitor_absent.o'
+        for selected, expected in (
+            (plain, {plain_runtime}),
+            (observer, {runtime, absent_monitor}),
+            (monitor, {runtime, stock_monitor}),
+        ):
+            with self.subTest(extension=selected.id), tempfile.TemporaryDirectory() as directory:
+                with mock.patch.object(native, 'records_object'), mock.patch.object(native.subprocess, 'check_output') as link:
+                    native.link(directory, {'ld': 'ld'}, config(), {}, collection, [], chosen_extensions=(selected,))
+                command = link.call_args.args[0]
+                self.assertEqual(set(command) & {runtime, plain_runtime, stock_monitor, absent_monitor}, expected)
+
     def test_extensions_reach_a_build_through_its_collection(self):
         with tempfile.TemporaryDirectory() as folder:
             listing = Path(folder) / 'collection.json'
             listing.write_text(json.dumps({'schema': 1, 'machines': [], 'extensions': [{'path': str(PROBE)}]}))
             self.assertEqual(read_collection(listing), [{'extension': str(PROBE.resolve())}])
             self.assertEqual(read_collection(None, (), [PROBE]), [{'extension': str(PROBE.resolve())}])
+            profile, machines, _ = native.configuration(read_collection(listing))
         probe = extensions.extension_at(PROBE)
-        machines = native.Collection([], [probe])
+        self.assertEqual(list(machines), [])
+        self.assertEqual(machines.extensions, (probe,))
+        self.assertIn('extensions', native.selected_services(profile, machines))
         sources = native.provenance(machines)
         self.assertIn('profiles/extensions.json', sources)
         self.assertIn('extension:probe/extension.cpp', sources)
@@ -273,4 +305,4 @@ class ExtensionCatalog(unittest.TestCase):
     def test_official_extensions_are_listed_by_id(self):
         self.assertTrue(catalog.official(self.entry()))
         self.assertFalse(catalog.official(self.entry(id='echo')))
-        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples'])
+        self.assertEqual([e['id'] for e in catalog.load_extensions() if catalog.official(e)], ['capture', 'long_samples', 'aux_brain'])

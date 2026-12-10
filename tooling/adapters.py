@@ -1315,6 +1315,16 @@ FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay an
     object->buffer = slot == 14 || slot == 15
         ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
 
+# With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
+# lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
+FX_BUFFER_INIT_L2 = '''    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
+    // stock's per-send scratch memory, which stock delay and reverb use (l2_loader.cpp sdk_l2_data_buffer).
+    object->buffer = slot == 14 || slot == 15
+        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;'''
+FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
+extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
+'''
+
 
 def track_control(m):
     """A synth's declared track control (resources.trackControl), or {}."""
@@ -1437,7 +1447,7 @@ SHIFT_PRELUDE = '''    opxy::i32 words[12];
     shift_words(object->slot, parameters, words);'''
 
 
-def generate_fx_object(directory, m, benchmark=False, idle=False):
+def generate_fx_object(directory, m, benchmark=False, idle=False, l2_data=False):
     resources = m.definition['resources']
     bytes_ = resources.get('bufferBytes')
     if bytes_ is None:
@@ -1451,6 +1461,9 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
                       INIT=FX_BUFFER_INIT.format(bytes=bytes_),
                       BUFFER=f'opxy::Buffer{{object->buffer, object->buffer ? {bytes_ // 4}u : 0u}}, ',
                       RESET='    object->buffer = nullptr;')
+        if l2_data:
+            values['OBJECT'] = FX_BUFFER_DECLS_L2.format(prefix=m.prefix) + values['OBJECT']
+            values['INIT'] = FX_BUFFER_INIT_L2.format(prefix=m.prefix, bytes=bytes_)
     # A tempo-aware effect reads the audio clock's transport once per block.
     values['TRANSPORT'] = 'opxy::platform::audio_transport(), ' if resources.get('transport') else ''
     values.update(SHIFT_DECLS='', SHIFT_PRELUDE='', PARAMETERS='parameters')

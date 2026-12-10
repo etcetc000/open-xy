@@ -37,8 +37,8 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
-firmware reserves from its heap, minus 16 KiB of relocated stock tables (4080 KiB
-with the builder's [experimental 4 MiB option](builder.md#capacity-and-machine-numbers), which
+firmware reserves from its heap, minus 16 KiB of relocated stock tables (3872 KiB
+with the builder's [experimental 3.8 MiB option](builder.md#capacity-and-machine-numbers), which
 `sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
 share, and `sdk.py compile` and the builder's memory meter report the same
@@ -66,7 +66,7 @@ memory. The 1 MiB is checked over the whole collection a build or browser kit
 is made from, not each selection. Should the heap refuse at boot, that synth
 plays silence.
 
-The builder's experimental 4 MiB option shrinks the stock heap to make room in
+The builder's experimental 3.8 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
 the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
@@ -77,12 +77,13 @@ Nothing changes with standard memory.
 
 The limit applies to what someone installs, not to the whole catalog. When a
 collection doesn't fit at once, `sdk.py compile` links Open-XY's own machines
-and requires each other machine to fit beside them, as the builder offers it.
+and requires each other machine to fit on its own; the builder refuses a
+selection that doesn't fit.
 
 | Limit | Value | Why |
 | --- | --- | --- |
 | Module memory | 2032 KiB for the selected machines | Firmware heap reservation minus the relocated tables |
-| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 4 MiB option | Stock heap held from boot; its headroom is unmeasured |
+| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 3.8 MiB option | Stock heap held from boot; its headroom is unmeasured |
 | Voices | 1..256 per machine | Stock voice indices |
 | Effect state | 476 bytes | The 480-byte stock FX slot minus its object header |
 | Synth controls | 4 positions, at most 8 parameters, and a Shift row of at most 8 (SDK 1.13) | The stock four-knob page and eight-word parameter vector; the row takes two spare track words |
@@ -960,13 +961,13 @@ edits nothing and arrives in `turns` instead, so the machine can give its pages
 controls of its own (with `hidePages`, the pages it hides can be its own).
 Presses still switch alternates, and Shift does not change the slot. Turns
 wait for the next tick for one track only: turning a second track's encoders
-first drops the first track's. A project load hands the encoders back to stock
-until the machine asks again.
+first drops the first track's. A project load or a change of controller hands
+the encoders back to stock until the active controller asks for its own turns.
 
 ### An AUX controller's instrument screen
 
 An unmuted, unique AUX controller with a registered display can offer that
-display over the selected instrument's engine, envelope or filter (SDK 1.42).
+display over the selected instrument's engine, envelope or filter (SDK 1.44).
 In `control()`, set `overlay.instrument_screen = {request, selected};` on
 each tick that should keep the registration. Both callbacks run on the GUI
 thread. Keep them bounded and allocation-free.
@@ -1025,13 +1026,20 @@ tracks' pages.
 
 ### Reading and setting other tracks
 
-A track control machine reaches instrument tracks 1-8 (indices 0..7) three ways:
+A track control machine reaches instrument tracks 1-8 (indices 0..7) through these operations:
 
 | To | Use | Lasts |
 | --- | --- | --- |
 | Get a value | `input.values[track][index]`: the live word, as stock sets it, without any overlay | Read each tick |
+| Read it stored (SDK 1.43) | `input.read_stored(track, index, value)`: read a saved parameter of the current instrument pattern into an `i32` | During `control()`, before this callback’s queued writes apply |
 | Set it live | `opxy::control::add(overlay, track, index, value)` | This tick only: stock's value comes back when the machine stops adding it, and the project never saves it |
 | Set it stored | `opxy::control::store(overlay, track, index, value)` | Until something else sets it: the track's current pattern keeps it, the project saves it and the page shows it, as an encoder edit would |
+
+Machines using `read_stored` declare `"sdk": "1.43"` or later. Each call reads
+the current pattern directly, including while a lock or an overlay sounds.
+An invalid instrument track or parameter, a loading project, or a missing
+pattern block returns false and leaves the output untouched. Use the callback
+only during `control()`.
 
 `store` returns false, and writes nothing, for a track outside 0..7, an index
 outside 0..57 or once this tick holds `store_capacity` (16) stored writes. The
@@ -1868,8 +1876,12 @@ bool load(State& state, const u8* in, u32 size);
   `opxy::player::project_state_bytes`, 1024. The bytes go into the project's
   [companion](projects.md#open-xyplayers). A track whose `save` answers 0, or
   more than the capacity, is saved without state: its bytes are never cut
-  short. Only the player on the track is saved, not the copies `lifecycle` keeps
-  for other players.
+  short. The copies `lifecycle` keeps of other declaring players
+  the menu switched away from on the track are saved too (their `save` on the
+  kept `State`, and their eight words), in the room the companion has left
+  ([kept copies](projects.md#open-xyplayers)), and a load makes them the
+  project's kept copies again: switching back after a reopen or a project
+  change restores them as a switch within the session does.
 - **Loading.** When a project whose companion matches it becomes active, the
   first build of each track's player (the SDK rebuilds every SDK player for the
   new project, [lifecycle](#a-players-lifecycle-sdk-138)) calls `load` with the
@@ -1894,10 +1906,12 @@ bool load(State& state, const u8* in, u32 size);
 
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and
-every build without one, keeps its code as without the option. The companion
-takes at most about 11.4 KiB for eight such tracks; the service keeps about
-11 KiB of RAM (the loaded bytes of eight tracks, one `State` copy and one
-output buffer).
+every build without one, keeps its code as without the option: the shared
+startup object is the same either way, its calls into the service resolving to
+a no-op at link time, so a build without a declaring player pays no RAM and no
+companion bytes. The companion takes at most about 11.4 KiB for eight such
+tracks; the service keeps about 11 KiB of RAM (the loaded bytes of eight
+tracks, one `State` copy and one output buffer).
 
 ## Effect pages and shift rows
 
@@ -1966,6 +1980,10 @@ stock delay and reverb use the same memory. Its `State` is at most
 - **Is empty outside a send:** `buffer.words` is null and `buffer.count` 0;
   write silence then.
 - **Is per send:** an effect on both sends gets two buffers.
+- **May live in on-chip L2:** with the [`l2_data`](cpu-capabilities.md#l2_data)
+  capability a send's buffer may be placed in spare on-chip L2 instead of the
+  scratch memory. Nothing changes in the API and an effect declares nothing
+  new: assume neither its address nor the kind of memory behind it.
 
 ### Tempo
 
@@ -2084,7 +2102,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.42 and builds 1.0 to 1.42 machines (1.40 is left to an open draft). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.44 and builds 1.0 to 1.44 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2583,6 +2601,18 @@ does not move (a turn at the end of its range) is not a change.
   player.
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
+  From SDK 1.42, a lifecycle player can define `void step(State&)`. It runs
+  once per sequencer step, before control updates and stock playback. Use
+  `running` to keep that clock active until the last delayed event has finished.
+  A key press, release or control-only update does not advance this callback,
+  and it is not called from a reset or an all-notes-off until the next press.
+  The adapter calls any `void step(State&)` in the player's namespace, so a
+  helper of that name and form written before 1.42 runs every step once the
+  player targets 1.42. From 1.42 a player names nothing else `step` at
+  namespace scope: a `step` of another form (`const State&`, another return
+  type, more parameters, a template) or in another namespace (an unnamed one
+  inside the player's included) would never be called, and is refused, as is
+  a `step` in a player that does not declare `lifecycle`.
 
 **`saveShift`.** A player's shift row starts at its defaults whenever the player
 is built (chosen, or a project loads) and is not saved. With `saveShift`, a

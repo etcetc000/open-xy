@@ -127,10 +127,9 @@ protect secrets. The listing (machine names, kinds and descriptions) is public.
 
 ### Make a bundle
 
-A bundle is made against one exact site kit, so **each site release needs its
-own bundle**. Export the site's kit as usual, then a second kit with the same
-collection, extensions and settings and the bundle's machines added after the
-site's, and seal what the second adds:
+A bundle is made against one site kit. Export the site's kit as usual, then a
+second kit with the same collection, extensions and settings and the bundle's
+machines added after the site's, and seal what the second adds:
 
 ```sh
 python -m tooling.site_bundle seal --site <site>/kit.json --combined <combined>/kit.json --unlock <unlock-file> --label "your license file" --name extra-machines --out <folder>
@@ -150,8 +149,7 @@ therefore links as a native build (`sdk.py build`) of the combined collection
 does.
 
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
-lists each bundle for the one site release it was made for (at most 16 per
-release):
+lists each bundle for the site releases that take it (at most 16 per release):
 
 ```json
 {"schema": 1, "features": [], "reserved": [], "bundles": [{"url": "bundles/extra-machines.json", "sha256": "<64 hex digits>", "release": "0.0.8"}]}
@@ -159,9 +157,45 @@ release):
 
 `sdk.py release --bundles <folder>` publishes each listed file at its `url`
 beside the site; the builder fetches it from there and checks its SHA-256. A
-missing or changed file, or one made for another release, is left out. The
+missing or changed file, or one whose required site parts this release
+changed, is left out. The
 list in this repository is empty, and a site that reserves no numbers and lists
 no bundles exports the kit it did before.
+
+**A bundle requires only what its machines rely on.** Its listing names those
+parts of the site kit, and the builder offers the bundle only while the site
+kit holds each of them unchanged:
+
+- the kit format, the profile (the ABI, stock OS, stock addresses and services)
+  and the fixed numbers;
+- by SHA-256, every SDK object except arithmetic runtime members and the boot
+  label, whose text is the release version (any unit may be linked beside a
+  bundle machine, and many read every selected machine's records), the runtime members any of these or the bundle's objects call, at
+  any depth, and every object a builder setting links in place of one of them
+  (each unit capability's values and each switch's units);
+- the stock addresses and service fallbacks those names resolve to;
+- the numbers the site reserves for its machines.
+
+It also names what the bundle adds, which the site must not hold: its machines'
+IDs and prefixes, its objects, its units' services and the kinds or features
+that turn them on, the names its runtime members define, its stock addresses,
+fallbacks and on-chip loader keys. A runtime member the site holds byte for
+byte is the site's. A site kit meeting all of this takes the bundle's splice,
+so a bundle the builder offers never fails to splice after unlocking.
+
+A later release that adds machines or SDK objects, rebuilds a runtime member no
+bundle machine calls, or changes its version or a setting that rebuilds no SDK
+object takes the same bundle: list it again with that release. One that
+changes a required part, or comes to hold what the bundle adds, needs the
+bundle sealed again. That includes most releases that add or update an
+extension, turn on a service no earlier machine used, or start offering hot
+code: the extension and master-filter collection units, the startup unit and
+(with hot code) every SDK unit are built from the site's roster, so their
+objects change. To see which, before listing it:
+
+```sh
+python -m tooling.site_bundle check --site <later-site>/kit.json --bundle <name>.json
+```
 
 `--title` names the bundle (by default, its machines' names). `--tag` gives it
 a short tag, at most 16 characters, which the builder shows on each of its
@@ -172,8 +206,9 @@ earlier bundle's `unlock.salt` (base64): sealing the next release's bundle with
 the same salt, label and file lets every browser that unlocked the earlier one
 open it without the file. `--help-step`, repeated in order, lists up to 8
 steps (each up to 300 printable characters) on how to get the unlock file. The
-builder shows them as plain text under a folded "How do I get this?" beside the
-bundle's drop targets, with only `https://` URLs as links:
+builder shows them as plain text under "How do I get this?", open under the
+bundle's section heading and folded beside its side-panel drop target, with only
+`https://` URLs as links:
 
 ```sh
 python -m tooling.site_bundle seal ... --help-step "Sign in at https://example.com/account." --help-step "Download your license file from your account page."
@@ -182,6 +217,101 @@ python -m tooling.site_bundle seal ... --help-step "Sign in at https://example.c
 Without it, the builder shows no help. `seal` reads the unlock file once to take its SHA-256
 and never copies the file or its digest. Sealing runs in Python without
 packages, at about half a megabyte a second.
+
+### Generated content
+
+A bundle can leave parts of its machines out of its payload and have the builder
+make them again at unlock, from files the person already has: they choose a
+folder instead of one file, and a generator the payload carries makes the parts
+from files in it. The payload then holds the code that makes those parts, not
+the parts. Two kinds of part can be left out:
+
+- **data symbols**: the bytes of named data symbols (`OBJECT` symbols of
+  read-only or initialized data) in the machines' objects and larger-memory layout
+  units. They are zeroed in the payload; the same bytes found in a machine's
+  preview Wasm (symbols of at least 8 bytes) are zeroed there too. A symbol a
+  relocation writes into cannot be left out;
+- **fields** of the machines' kit entries: `artwork` and `presets`.
+
+Nothing else changes: machine code compiles exactly as before, and the objects
+the builder links after filling are the sealed ones byte for byte. Describe
+the parts in a spec file and give the folder holding the unlock file and every
+file the generator reads:
+
+```json
+{"generator": "generator.mjs", "key": "upgrade/license.bin",
+ "files": ["content/screens/main.svg", "content/tables.bin"],
+ "data": {"<machine>": ["<regular expression matching whole symbol names>"]},
+ "fields": {"<machine>": ["artwork", "presets"]}}
+```
+
+```sh
+python -m tooling.site_bundle seal ... --unlock <folder>/upgrade/license.bin --generated spec.json --folder <folder>
+```
+
+`seal` reads the files at `key` and in `files` from the folder (names matched
+without regard to case), refuses a key file that is not the unlock file, and
+refuses what the builder would refuse (a file over 64 MiB, over 256 MiB
+together, two left-out symbols whose bytes overlap, a field integer beyond
+2^53 - 1), and pins each file's SHA-256 in the payload with the generator's source, each
+left-out part's place (object, symbol, file offset and size, or preview offset)
+and each part's SHA-256 (of the bytes, or of the field as canonical JSON).
+The listing names only the key file's path (`unlock.folder`), so the builder
+knows what to look for before it can decrypt.
+
+**The generator** is one self-contained ES module (no imports, at most 4 MiB)
+whose default export the builder calls in a module worker:
+
+```js
+export default async function generate({files, wanted}) {
+  // files: Map of each path in the spec's "files" to its bytes (Uint8Array).
+  // wanted: {data: [{machine, symbol, size}], fields: [{machine, field}]}.
+  return {data: {[machine]: {[symbol]: bytes}}, fields: {[machine]: {[field]: value}}};
+}
+```
+
+It runs in a module worker from a `blob:` URL (the site) or a `data:` URL (the
+single-file builder), so the page stays responsive; one that has not answered
+in 120 seconds is stopped, and nothing is unlocked. Its input and result pass
+by structured clone. It is pinned by the bundle: the site lists the bundle file by its
+SHA-256, and the cipher's tag covers the payload. A field's value holds only
+strings, integers (within 2^53 - 1), booleans, null, lists and objects.
+
+**At unlock** the builder:
+
+1. finds the listed key path in the chosen folder: in the folder itself, else
+   in one of its folders, else one level further down (so a parent of the
+   copied tree works), names matched without regard to case. The first level
+   that holds it wins and must hold it once; deeper levels are not looked at,
+   so a copy with many folders of its own is found at once. At most 4096
+   folders are looked through at a level; with more, the builder asks for a
+   folder nearer the copy. A dropped folder, one chosen with the file dialog
+   and `tools/check_site_bundle_folder.mjs` share this rule and its limits.
+   A folder dropped on the
+   page is listed only on the way to the files it needs; a folder chosen with
+   the file dialog gives the page every file name in it, but only the files the
+   payload names are read;
+2. derives the key from that file and opens the payload as usual;
+3. reads the payload's files and refuses, naming them, any that are missing or
+   whose SHA-256 differs from the one pinned (a device on another version);
+4. runs the generator and checks every part it makes against its SHA-256: one
+   wrong part unlocks nothing;
+5. puts the parts back, checking each place still holds zeros (symbols with
+   the same bytes that share one place in a preview fill it once), and splices the
+   payload; `openKit` then checks every object's own SHA-256 as for any kit.
+
+The made parts, never the folder's files, are kept in this browser's
+IndexedDB by SHA-256 (at most 4096 parts and 64 MiB, the oldest dropped
+first), so a kept unlock opens the bundle on the next visit without the folder.
+If they are gone, the bundle stays locked and the builder asks for the folder
+again. Which parts each kept unlock uses is stored beside the keys, per
+bundle, before the parts are kept; if the browser cannot store it, the unlock
+lasts only until the page reloads, and the builder says so. **Forget unlock**
+removes the key at once and again after any unlock already under way, then the
+parts no other bundle's list names, whether or not that bundle opened on this
+visit. Each visit drops lists whose key is gone (after ten minutes, so an
+unlock under way in another tab keeps its own) and the parts no list names. Dropping only the unlock
+file opens such a bundle only while the made parts are kept.
 
 ### Site features
 
@@ -244,25 +374,27 @@ python -m tooling.site_bundle reserve --collection local/catalog/collection.json
 ```
 
 Whether an earlier site release's layouts gave one out is the site's to check.
-The site kit lists the reservations (`kit.reserved`), and they are part of its
-identity.
+The site kit lists the reservations (`kit.reserved`); a bundle requires those of
+its own machines.
 
 ### Format
 
-A bundle is one JSON document, identified as `opxy-site-bundle/1`:
+A bundle is one JSON document, identified as `opxy-site-bundle/2` (a builder
+refuses earlier formats):
 
 | Key | Meaning |
 |---|---|
-| `site` | The site kit's identity: the SHA-256 of its `kit.json` less `site` and `bundles` (`tooling.site_bundle.site_identity`). A site kit that lists bundles carries it as `site`; a bundle made for another kit is left out |
+| `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `fixed`, `objects` (SDK object name to SHA-256), `alternatives` (`units/<capability>/<value>/<object>` or `switch/<capability>/<object>` to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers); `absent` (`ids`, `prefixes`, `objects`, `services`, `traits`, `names`, `fallbacks` and, with plans, `l2`: what the site must not hold) and `runtime` (each runtime member it carries: `sha256` and the `names` it defines). A site kit lacking any required part, holding one changed, or holding what is absent leaves the bundle out. Numbers are integers, written without fraction or exponent |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
-| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links. Bundles without `help` load as before |
+| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, and `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for. Bundles without `help` or `folder` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and 4 MiB layout units, their on-chip loader plans and table verdicts, their notices, and the SDK's additions for them (service units and runtime members at their place in the link order, stock addresses, fallbacks) |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
 The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
-the salt, and `opxy-site-bundle/1` as info. Every key except `iv` and
+the salt, and `opxy-site-bundle/1` as info (unchanged in the second format, so
+kept keys still open a bundle sealed again with the same salt). Every key except `iv` and
 `payload`, as canonical JSON (sorted keys, no spaces), is the cipher's
 additional data. The browser derives the key and decrypts with WebCrypto only.
 A wrong file, a changed payload and a changed listing all fail the tag, and the
@@ -374,8 +506,8 @@ published machine and checks it as its own repository's CI does, and compiles
 the firmware module with all of them on the pinned Windows tools. People choose
 which machines they install, so the catalog doesn't need to fit the module at
 once: when it doesn't, the reference module links Open-XY's own machines and
-the catalog's extensions. Each other machine must fit beside the core machines
-with optional extensions off.
+the catalog's extensions. Each other machine must fit on its own, and each
+extension beside the core machines.
 
 Maintainers merge `main` into `staging` after each catalog merge, so both
 branches carry every entry. Merged catalog changes reach the site with the next

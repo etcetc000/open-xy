@@ -318,8 +318,10 @@ runtime out. An extension with code may declare capabilities too.
 
 A capability may have one whole-number **setting** (a label, unit, range and
 default in the registry). An extension chooses its value with
-`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows a
-slider for it beside the extension's description and writes the chosen value.
+`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows no
+slider for it and writes the extension's own value (`sdk.py settings apply --set`
+can change it in an image). Only `release_floor` has a setting; a build capability
+has none (a value given for one is ignored with a warning).
 Each value has its own reviewed bytes in the profile edit's `choices`, so the
 builder reads a setting back from an image exactly. Two extensions in one build
 may not declare the same capability that has a setting, whether or not they write a
@@ -330,9 +332,10 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
-| `hot_code` | Hot code, 0 off or 1 on (default 0) | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with a kit that carries the collection's plan), never `settings apply`. |
+| `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
-| `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -347,7 +350,8 @@ by a settings extension naming it, but only when the firmware is built
 the build's; every limit edit of a build capability carries that mark; for
 `fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
-it has no edit and its setting chooses which source two SDK units compile from.
+it has no edit and, on, chooses which source two SDK units compile from. A build
+capability has no setting: declared by a selected extension, it is on.
 So it cannot be written into an existing image (`settings apply` refuses it;
 `settings show` reports whether an image was built with it, except for
 `fast_helpers`, which no image site shows). The builder offers every build
@@ -363,6 +367,35 @@ is listed, with what it changes, saves and risks and the firmware versions it ha
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
+
+## Aux Brain
+
+The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
+Brain that stock gives the eight instrument tracks. Every note that starts on either
+aux track, a sequenced step, a key, MIDI in or a preview, goes through stock's own Brain
+map before stock's project transpose, as stock's remap of the instrument tracks' notes
+orders them: the Brain's key transposes it, then its chord or scale snaps it. With no
+Brain set, notes pass unchanged. There is no per-track switch: selecting an extension
+that names it turns it on for both aux tracks.
+
+A note keeps the pitch it started with. Its release, and stock's cut of it when the same
+key starts again, send the pitch its start sent, so a chord change while a note is held
+never leaves a MIDI or CV note on; held notes do not follow the new chord, as stock's
+MIDI instrument's do not. The SDK keeps one byte per aux track and source pitch (256
+bytes) for this. If two notes of the same source pitch overlap on one aux track and the
+chord changed between their starts, the first one's release sends the second one's pitch.
+
+A settings extension turns it on:
+
+```json
+{"id": "aux_brain", "name": "Aux Brain",
+ "description": "The Brain also transposes and snaps notes on the MIDI and CV aux tracks.",
+ "claims": [], "actions": [], "capabilities": ["aux_brain"]}
+```
+
+Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
+are not linked. The sites, and why each is where it is, are in
+[the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor
 

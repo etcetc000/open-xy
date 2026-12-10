@@ -196,6 +196,37 @@ the section does. The section is sized first, at the most its players can
 take, and `open-xy.locks` and `open-xy.control` get the room it leaves.
 [`tooling/projects.py`](../tooling/projects.py) `player_states` reads it.
 
+The section may also hold `kept`: by track index, then by
+machine ID, the copy a track keeps of a player the player menu switched away
+from in this project, for each player declaring projectState that is not the
+track's own. `state` is that player's bytes for its copy, as in `tracks`, and
+`words` its eight parameter words, 32 bytes little-endian, base64; either may be
+absent, not both. With `kept` and no track entry, `tracks` is `{}`.
+
+```json
+"open-xy.players": {
+  "kept": {
+    "0": {
+      "probesaved": {
+        "state": "AQIDBA==",
+        "words": "AAABAAAAAgAAAAMAAAAEAAAABQAAAAYAAAAHAAAACAA="
+      }
+    }
+  },
+  "tracks": {},
+  "version": 1
+}
+```
+
+The kept copies take only the room left once `tracks` and `open-xy.locks`
+have theirs, so the companion stays within the 64 KiB reader limit and they
+never cost those sections anything; a copy that does not fit is left out
+whole, and that player starts from zero when chosen again. On load, valid
+copies become the published project's kept copies, so choosing that player
+in the menu brings back its state and words; a copy with an invalid track key
+or ID, bytes over 1024, words not 32 bytes, or neither, is skipped whole.
+Readers that do not know `kept` ignore it.
+
 ## `open-xy.master-filter`
 
 Version 2 contains `processor` (`eq` or the extension's stable `state_id`) and

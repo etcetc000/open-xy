@@ -103,8 +103,11 @@ bool muted(u32 track) {
 i32 shown(u32 track, u32 index) {
     return stock<i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, index, 1);
 }
+i32 stored_word(u32 block, u32 index) {
+    return static_cast<i32>(word(block + 0x3864 + index * 4));
+}
 i32 base(u32 track, u32 index) {
-    return static_cast<i32>(word(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4));
+    return stored_word(stock<u32(u32)>(0x8d587708)(track), index);
 }
 
 // One overlaid parameter: the value written, stock's own value beneath it,
@@ -120,6 +123,16 @@ Wanted wanted[kAppliedCapacity];
 u32 wanted_count;
 control::Input input;
 control::Overlay overlay;
+
+bool read_stored(u32 track, u32 index, i32& value) {
+    if (!input.read_stored || track >= control::tracks || index >= control::track_parameters ||
+        word(kProjectLoading)) return false;
+    const u32 block = stock<u32(u32)>(0x8d587708)(track);
+    if (!block) return false;
+    value = stored_word(block, index);
+    return true;
+}
+
 // Every track, aux tracks included, can host a machine; kNoTrack is none.
 const u32 kNoTrack = control::all_tracks;
 // The machine each track ran last tick, to reset a copy that arrives, and
@@ -190,7 +203,10 @@ const ControlMachine* owner(u32 track) {
     if (!engine) return nullptr;
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
-        if (m.engine() == engine) return m.ready() == 1 ? &m : nullptr;
+        if (m.engine() == engine) {
+            if (m.ready() != 1 || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
+            return &m;
+        }
     }
     return nullptr;
 }
@@ -325,6 +341,12 @@ void play_notes(u32 host) {
 
 extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
     if (track >= control::all_tracks || !owning[track] || slot >= kEngineControls) return false;
+    // Stock can select a different controller between GUI ticks.
+    if (word(kProjectLoading) || owner(track) != hosts[track]) {
+        owning[track] = false;
+        if (turn_track == track) turn_count = 0;
+        return false;
+    }
     const i32 step = event ? event[0] : 0;
     if (!step) return true;
     // Stock's event: the step, then the detents it covers (as the LFO's pick
@@ -501,7 +523,6 @@ extern "C" void sdk_gui_tick() {
     ScreenProvider next_screen = {};
     for (u32 t = 0; t < control::all_tracks; ++t) {
         const ControlMachine* m = owner(t);
-        if (m && m->unique && sdk_control_copies(t) > 1) m = nullptr;
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
             release_host(t);
@@ -548,7 +569,9 @@ extern "C" void sdk_gui_tick() {
         overlay.own_turns = 0;
         overlay.instrument_screen = {};
         for (u32 i = 0; i < control::display_words; ++i) overlay.display[i] = 0;
+        input.read_stored = read_stored;
         m->control(copy, &input, &overlay);
+        input.read_stored = nullptr;
         if (!next_screen.machine && m->unique && (m->aux & (1u << t)) && m->page &&
             !input.muted && overlay.instrument_screen.request && overlay.instrument_screen.selected)
             next_screen = ScreenProvider{m, t, overlay.instrument_screen};

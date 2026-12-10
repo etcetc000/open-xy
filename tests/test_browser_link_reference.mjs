@@ -27,19 +27,19 @@ test('capacity reference rebases module fallbacks without moving stock addresses
   assert.equal(linked.aliases.get('absent'), 0x1010);
   assert.throws(() => capacityInputs({...linked,sizes:{allocated:0x200}}, expanded, standard), /exceed standard/);
 });
-test('hot_code 1 is checked only for a kit that carries a hot-code plan', () => {
-  // The cpu extension declares hot_code at 0. A kit exported without a plan (a catalog collection) cannot build 1:
-  // the builder refuses it, so the check links only its own 0. With a plan, 1 is checked beside it.
+test('the capabilities a selected extension turns on are checked off only for recovery', () => {
+  // The cpu extension has no settings: selected, its fast_helpers and hot_code are on in every build. Recovery of an
+  // OS made when they had settings links them off beside it, so the check links fast_helpers 0 and, only for a kit
+  // that carries a hot-code plan (without one no choice runs the step), hot_code 0.
   const kit = {machines: [], extensions: [{id: 'cpu', claims: [], actions: [], linked: false,
-    capabilities: ['fast_helpers', 'hot_code'], settings: {fast_helpers: {value: 0}, hot_code: {value: 0}}}],
-    unitSources: {fast_helpers: {'1': []}}};
+    capabilities: ['fast_helpers', 'hot_code']}], unitSources: {fast_helpers: {'0': [], '1': []}}};
   const values = checks => checks.filter(c => 'hot_code' in c.settings).map(c => c.settings.hot_code);
   assert.deepEqual(values(settingChecks(kit)), []);
-  assert.deepEqual(settingChecks(kit), [{extensions: ['cpu'], settings: {fast_helpers: 1}}]);
-  assert.deepEqual(values(settingChecks({...kit, hotCode: {regions: []}})), [1]);
-  // An extension already at 1 adds no further hot_code check.
-  const on = {...kit, hotCode: {regions: []}, extensions: [{...kit.extensions[0], settings: {hot_code: {value: 1}}}]};
-  assert.deepEqual(values(settingChecks(on)), []);
+  assert.deepEqual(settingChecks(kit), [{extensions: ['cpu'], settings: {fast_helpers: 0}}]);
+  assert.deepEqual(values(settingChecks({...kit, hotCode: {regions: []}})), [0]);
+  // An extension without hot_code adds no hot_code check.
+  const without = {...kit, hotCode: {regions: []}, extensions: [{...kit.extensions[0], capabilities: ['fast_helpers']}]};
+  assert.deepEqual(values(settingChecks(without)), []);
 });
 
 test('the release check links every extension choice only with the linked selection', () => {

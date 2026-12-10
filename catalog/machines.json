@@ -344,24 +344,11 @@
       "id": "metal",
       "kind": "synth",
       "maintainer": "johnnywagner",
-      "status": "published",
+      "status": "retired",
       "repository": "https://github.com/johnnywagner/open-xy-metal",
       "tag": "v1.1.0",
       "commit": "f09f84ad237786e1cf0c39cf509f0cb26e519486",
-      "path": "machines/metal",
-      "keywords": [
-        "fm",
-        "physical",
-        "bell",
-        "percussion"
-      ],
-      "cpu": {
-        "benchmark": "opxy-synth-c8-v1",
-        "commit": "f09f84ad237786e1cf0c39cf509f0cb26e519486",
-        "firmware_sha256": "9072728f05b15079cfc0473414cc5aae9d90d61b625747960b7c800bbb8cfd66",
-        "runs": 3,
-        "block_percent": 3.804074
-      }
+      "path": "machines/metal"
     },
     {
       "id": "vibe",
@@ -2666,8 +2653,8 @@
       "maintainer": "yfukami",
       "status": "published",
       "repository": "https://github.com/yfukami/op-xy-euclidean-arp",
-      "tag": "v1.0.0",
-      "commit": "11c73c296c3db24de50420a6c804554607484f81",
+      "tag": "v1.1.2",
+      "commit": "b93dfa8ad047705143fdeba83c145d31b524d8f0",
       "path": "machines/euclidean_arp",
       "keywords": [
         "experimental"
@@ -2774,6 +2761,187 @@
       "id": "kiln",
       "kind": "effect",
       "maintainer": "erhenius",
+      "status": "reserved"
+    },
+    {
+      "id": "resonator",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-resonator",
+      "tag": "v1.0.0",
+      "commit": "6c65e0362d3dc70515c46500573c72e67dfd2786",
+      "path": ".",
+      "keywords": [
+        "physical",
+        "percussion",
+        "bell"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "6c65e0362d3dc70515c46500573c72e67dfd2786",
+        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+        "runs": 1,
+        "block_percent": 2.378882,
+        "peak_percent": 2.8748,
+        "midpoint_percent": 2.359045,
+        "combined_percent": 2.180514,
+        "worst_setting": {
+          "control": 2,
+          "label": "texture",
+          "value": 1879048191
+        }
+      }
+    },
+    {
+      "id": "additive",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-additive",
+      "tag": "v1.1.1",
+      "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+      "path": ".",
+      "keywords": [
+        "additive"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "fafcca0a04e6708ee24662e1970cc42fb8409cbb",
+        "firmware_sha256": "b1efe67b099fb340503018b078e5d1c702f2e187784bd2556d0963b1bfbe1369",
+        "runs": 2,
+        "block_percent": 1.815061,
+        "peak_percent": 3.083848,
+        "midpoint_percent": 1.435874,
+        "combined_percent": 1.489281,
+        "worst_setting": {
+          "control": 2,
+          "label": "twin",
+          "value": 2147483647
+        }
+      }
+    },
+    {
+      "id": "barcode",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-barcode",
+      "tag": "v1.0.0",
+      "commit": "b3f3f816f9626869ec93ea317db39b10dfe85828",
+      "path": ".",
+      "keywords": [
+        "fm"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "b3f3f816f9626869ec93ea317db39b10dfe85828",
+        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+        "runs": 1,
+        "block_percent": 2.458228,
+        "peak_percent": 3.033494,
+        "midpoint_percent": 2.343786,
+        "combined_percent": 2.446021,
+        "worst_setting": {
+          "control": 1,
+          "label": "depth",
+          "value": 805306367
+        }
+      }
+    },
+    {
+      "id": "ether",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-ether",
+      "tag": "v1.0.0",
+      "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
+      "path": ".",
+      "keywords": [
+        "additive",
+        "ambient",
+        "pad"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "d6bdfe1ee87ff6ec247d60c1c1b615cf4217cbb5",
+        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+        "runs": 1,
+        "block_percent": 2.481117,
+        "peak_percent": 2.980087,
+        "midpoint_percent": 2.456703,
+        "combined_percent": 2.452125,
+        "worst_setting": {
+          "control": 3,
+          "label": "unison",
+          "value": 268435455
+        }
+      }
+    },
+    {
+      "id": "twist",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-twist",
+      "tag": "v1.0.0",
+      "commit": "c069481920982825abed15665a738cdfab535a94",
+      "path": ".",
+      "keywords": [
+        "analog",
+        "vocal",
+        "bass"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "c069481920982825abed15665a738cdfab535a94",
+        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+        "runs": 1,
+        "block_percent": 2.519265,
+        "peak_percent": 2.835126,
+        "midpoint_percent": 2.482643,
+        "combined_percent": 2.357519,
+        "worst_setting": {
+          "control": 2,
+          "label": "res",
+          "value": 536870911
+        }
+      }
+    },
+    {
+      "id": "gem",
+      "kind": "synth",
+      "maintainer": "johnnywagner",
+      "status": "published",
+      "repository": "https://github.com/johnnywagner/open-xy-gem",
+      "tag": "v1.0.0",
+      "commit": "d7b3548d03872a1eb9e8a0ede268d1993f713d27",
+      "path": ".",
+      "keywords": [
+        "fm",
+        "bell"
+      ],
+      "cpu": {
+        "benchmark": "opxy-synth-c8-sweep-v1",
+        "commit": "d7b3548d03872a1eb9e8a0ede268d1993f713d27",
+        "firmware_sha256": "03ccbcbd036b77a03cc68d11179aee1ba9bda0ae80b1d1b7d4b1b97faf2b5b88",
+        "runs": 1,
+        "block_percent": 2.667277,
+        "peak_percent": 3.035019,
+        "midpoint_percent": 2.52079,
+        "combined_percent": 2.534524,
+        "worst_setting": {
+          "control": 2,
+          "label": "clang",
+          "value": 1342177279
+        }
+      }
+    }
+    ,{
+      "id": "sebastian",
+      "kind": "synth",
+      "maintainer": "Choom-engineering",
       "status": "reserved"
     }
   ]

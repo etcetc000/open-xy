@@ -1,5 +1,6 @@
 // Explicit diagnostic command only; no callbacks added to the audio path. The runs
-// come from the selected machines' records (machine_record.hpp), in their order.
+// come from the selected machines' records (machine_record.hpp), in their order; a
+// profiling build's mixed workload (benchmark_mix.hpp) comes last.
 #include "stock.hpp"
 #include "benchmark.hpp"
 #include "machine_record.hpp"
@@ -45,23 +46,78 @@ void run(const Test* test, u32 index, u32 total) {
 }
 }
 
+#ifdef OPXY_L2_DATA
+// l2_data: an effect run's buffer is a region of spare L2 placed as a send's would be (l2_loader.cpp
+// sdk_l2_data_borrow), else the heap block as without it, and is given back when the run ends. callback_report arms
+// the borrow for the run of an effect the loader's table lists (sdk_l2_effects: its number and buffer bytes); the
+// run's one allocation of exactly those bytes takes it. Every other allocation is the heap's, as without it.
+#include "l2_data.hpp"
+extern "C" {
+extern const opxy::platform::l2_loader::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");
+u32 sdk_l2_data_borrow(u32 bytes, u32* status) __asm__("sdk_l2_data_borrow");
+void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
+}
+namespace { u32 l2_armed; }
+#endif
 namespace opxy { namespace benchmark {
 void* allocate(u32 bytes) {
     if (!bytes || bytes > 4u * 1024u * 1024u) return nullptr;
+#ifdef OPXY_L2_DATA
+    if (l2_armed && bytes == l2_armed) {
+        l2_armed = 0;
+        u32 status = 0;
+        if (const u32 at = sdk_l2_data_borrow(bytes, &status)) return reinterpret_cast<void*>(at);
+    }
+#endif
     const u32 heap = 0x08036aa4;
     stock<void(u32, i32)>(0x8c03e6f4)(word(heap), -1);
     void* block = stock<void*(u32, u32)>(0x8c048788)(word(heap + 4), bytes);
     stock<void(u32, u32, u32, u32)>(0x8c03e9c8)(word(heap), 0, 0, 0);
     return block;
 }
-void release(void* block) { stock<void(void*)>(0x8d4d2910)(block); }
+void release(void* block) {
+#ifdef OPXY_L2_DATA
+    namespace dd = opxy::platform::l2_loader::data;
+    const u32 at = static_cast<u32>(reinterpret_cast<Address>(block));
+    if (at >= dd::kFloor && at < dd::kTop) { sdk_l2_data_return(at); return; }
+#endif
+    stock<void(void*)>(0x8d4d2910)(block);
+}
 }}
 
+#ifdef OPXY_L2_DATA
+// l2_data: where the last effect run's buffer was (l2_loader.cpp sdk_l2_data_borrow): status, address, bytes.
+extern "C" u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
+// Records an effect run leaves at zero carry it (tooling/benchmark.py DATA_*): metric 19 the status (1 on-chip L2;
+// 3 DDR, it did not fit; 6 DDR, the spare L2 refused on this board; 7 DDR, no free region), 18 the address's KB above
+// 0x08040000 plus one, 17 its line phase modulo 8 KB (its data-cache set) plus one. Each value a record's maximum,
+// encoded as the loader's own status is (l2_loader.cpp put).
+static void data_status() {
+    const u32 status = sdk_l2_data_case[0], base = sdk_l2_data_case[1];
+    if (!status) return;
+    const u32 values[3][2] = {{19, status}, {18, base ? (base - 0x08040000u) / 1024u + 1u : 0u},
+                              {17, base ? (base & 8191u) / 32u + 1u : 0u}};
+    for (const auto& v : values) {
+        volatile u32* r = timing_record(v[0]);
+        const u32 cycles = (v[1] * 580352u + 65534u) / 65535u;
+        r[4] = cycles; r[5] = 0; r[6] = cycles; r[7] = 0; r[8] = cycles; r[9] = 0; r[10] = 1;
+    }
+    sdk_l2_data_case[0] = sdk_l2_data_case[1] = sdk_l2_data_case[2] = 0;
+}
+#endif
 // Existing diagnostics own these local timing records during command 0xc8.
 // Publish the isolated callback at its declared metric; never label it as a
 // whole stock voice. An inactive/failed fixture emits zero and the host refuses it.
 static void callback_report(const Run& machine) {
+#ifdef OPXY_L2_DATA
+    for (u32 k = 0; k < sdk_l2_effects.count; ++k)
+        if (sdk_l2_effects.effect[k].id && sdk_l2_effects.effect[k].id == static_cast<const void*>(machine.id))
+            l2_armed = sdk_l2_effects.effect[k].bytes;
+#endif
     const opxy::benchmark::Stats value = machine.run ? machine.run(machine.argument) : machine.callback();
+#ifdef OPXY_L2_DATA
+    l2_armed = 0;
+#endif
     stock<void()>(0x8c0c7908)();
     if (value.audible && value.count == opxy::benchmark::blocks) {
         volatile u32* record = timing_record(machine.metric);
@@ -70,8 +126,14 @@ static void callback_report(const Run& machine) {
         record[8] = value.total_low; record[9] = value.total_high;
         record[10] = value.count;
     }
+#ifdef OPXY_L2_DATA
+    data_status();
+#endif
     stock<void(u32)>(0x8c0c796c)(opxy::benchmark::blocks);
 }
+#ifdef OPXY_BENCHMARK_MIX
+#include "benchmark_mix.hpp"
+#endif
 
 void sdk_benchmark_run() {
     u32 total = 9;
@@ -83,6 +145,9 @@ void sdk_benchmark_run() {
             if (i == 0 && m.defaults) total += m.setting_count + 1;  // and the heaviest positions together
         }
     }
+#ifdef OPXY_BENCHMARK_MIX
+    total += mix::report_count();  // the mixed workload's, after every machine's
+#endif
     for (u32 i = 0; i < 9; ++i) run(at<const Test>(0x8409f3b4) + i, i, total);
     u32 index = 9;
     for (u32 r = 0; r < sdk_machine_record_count; ++r) {
@@ -126,4 +191,7 @@ void sdk_benchmark_run() {
             sdk_benchmark_engine = nullptr;
         }
     }
+#ifdef OPXY_BENCHMARK_MIX
+    mix::run_all();
+#endif
 }

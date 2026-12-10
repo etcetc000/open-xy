@@ -249,7 +249,8 @@ class Plan(unittest.TestCase):
     def test_without_per_key_sends_the_handler_resets_nothing(self):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
-                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls()})
+                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 

@@ -1,8 +1,11 @@
 """The module memory a build links for: the reviewed standard reservation, or the reviewed
 experimental larger one the browser builder offers (profile `experimental_memory`).
 
-The experimental layout grows the reservation to 4 MiB by taking 2 MiB more from the
-stock application heap, which shrinks from 18 MiB to 16 MiB. Only the module base and
+The experimental layout grows the reservation to 3888 KiB (about 3.8 MiB) by taking
+1840 KiB more from the stock application heap, which shrinks from 18 MiB to 16592 KiB
+(about 16.2 MiB). Every size is a whole number of 16 KiB steps (LAYOUT_STEP), so the
+module base keeps its offset within 16 KiB: sections pad alike and module data maps to
+the same data-cache sets in every layout. Only the module base and
 the immediates of the two heap edits change (builder/core.mjs expandedProfile); the
 relocated tables, hooks and every other edit stay where the reviewed profile puts them.
 Less heap for the stock OS is untested under heavy use, so this is opt-in and always
@@ -16,6 +19,8 @@ from . import stock_tables
 from .formats import require
 
 STANDARD, EXPANDED = 'standard', 'expanded'
+# The step every layout size is a whole number of (builder/core.mjs LAYOUT_STEP).
+LAYOUT_STEP = 16 * 1024
 CHOICES = (STANDARD, EXPANDED)
 # The derived linker script a build at the larger layout writes beside its objects, as the
 # release check's GNU reference links do (tools/check_browser_kit.mjs).
@@ -23,7 +28,7 @@ EXPANDED_SCRIPT = 'opxy-1.2.1-experimental-memory.ld'
 
 
 def expanded_profile(profile):
-    """The reviewed experimental 4 MiB layout (builder/core.mjs expandedProfile), applied independently."""
+    """The reviewed experimental larger layout (builder/core.mjs expandedProfile), applied independently."""
     x = profile.get('experimental_memory')
     require(isinstance(x, dict) and set(x) == {'module_base', 'reserved_bytes', 'heap_after'} and
             isinstance(x['heap_after'], str) and re.fullmatch('[0-9a-f]{16}', x['heap_after']) is not None,
@@ -32,14 +37,14 @@ def expanded_profile(profile):
     opcode, heap = stock_tables.decode('imm32', bytes.fromhex(x['heap_after']))
     heaps = [p for p in profile['patches'] if p['kind'] == 'heap']
     end = profile['module_base'] + profile['reserved_bytes']
-    mib = 1024 * 1024
+    step = LAYOUT_STEP
     require(len(heaps) == 2 and
             all(type(x[k]) is int for k in ('module_base', 'reserved_bytes')) and
-            (profile['module_base'] - profile['heap_fill_base']) % mib == 0 and
-            x['reserved_bytes'] > profile['reserved_bytes'] and x['reserved_bytes'] % mib == 0 and
+            (profile['module_base'] - profile['heap_fill_base']) % step == 0 and
+            x['reserved_bytes'] > profile['reserved_bytes'] and x['reserved_bytes'] % step == 0 and
             x['module_base'] + x['reserved_bytes'] == end == profile['heap_fill_base'] + profile['heap_fill_bytes'] and
             profile['heap_fill_base'] < x['module_base'] and heap == x['module_base'] - profile['heap_fill_base'] and
-            heap % mib == 0 and profile['reserved_bytes'] % mib == 0 and
+            heap % step == 0 and profile['reserved_bytes'] % step == 0 and
             all(stock_tables.decode('imm32', bytes.fromhex(p['before'])) == (opcode, profile['heap_fill_bytes']) and
                 stock_tables.decode('imm32', bytes.fromhex(p['after'])) == (opcode, profile['module_base'] - profile['heap_fill_base'])
                 for p in heaps), 'Experimental memory layout is inconsistent')
@@ -76,8 +81,12 @@ def linker_text(reviewed_script, reviewed, profile):
     return reviewed_script.replace(standard, memory_line(profile))
 
 
+def mib_name(size):
+    """A byte count in MiB to one decimal, as the builder names sizes (3981312 is 3.8 MiB, 4194304 is 4 MiB)."""
+    return f"{round(size / (1024 * 1024), 1):g} MiB"
+
+
 def summary(profile):
     """The label every larger-memory build carries: its size, and that it is experimental."""
-    mib = profile['reserved_bytes'] // (1024 * 1024)
-    return (f"{mib} MiB experimental memory ({(profile['reserved_bytes'] - profile['table_bytes']) // 1024} KiB for "
+    return (f"{mib_name(profile['reserved_bytes'])} experimental memory ({(profile['reserved_bytes'] - profile['table_bytes']) // 1024} KiB for "
             f"machines; the stock application heap shrinks by the same amount, so the OS may be unstable under heavy use)")

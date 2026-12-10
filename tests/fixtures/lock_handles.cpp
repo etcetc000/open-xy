@@ -32,6 +32,10 @@ extern "C" void sdk_project_players_state() {}
 extern "C" void sdk_project_players_byte(opxy::u32) {}
 extern "C" void sdk_project_players_end(opxy::u32) {}
 extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
+extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
+extern "C" void sdk_project_players_part(opxy::u32) {}
+extern "C" void sdk_project_players_kept(opxy::u32, const char*, opxy::u32) {}
+extern "C" void sdk_project_players_words() {}
 
 using opxy::platform::Address;
 using opxy::u32;

@@ -27,7 +27,9 @@ LOCK_CALLS = (('u32', 'size', ('void*', 'u32'), 'return 0;'),
 # Every call into players' project state (player_project.cpp, the player_project service) from
 # units every build links: the companion's open-xy.players (size, write, begin, entry, id,
 # state, byte, end, loaded) and the player_lifecycle service's publication and builds (publish,
-# restore). Without the service each answers 0 or does nothing, as kit_absent does.
+# restore). startup.cpp calls the service's entry points in every build, so it is the same
+# object whether or not a machine declares projectState; a selection without the service
+# resolves them to kit_absent at link time (native.py service_fallbacks), which answers 0.
 PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
                 ('void', 'write', ('void*',), ''),
                 ('void', 'begin', (), ''),
@@ -38,7 +40,13 @@ PLAYER_CALLS = (('u32', 'size', (), 'return 0;'),
                 ('void', 'end', ('u32',), ''),
                 ('void', 'loaded', ('void*', 'u32'), ''),
                 ('void', 'publish', ('u32',), ''),
-                ('void', 'restore', ('u32', 'u32', 'void*'), ''))
+                ('void', 'restore', ('u32', 'u32', 'void*'), ''),
+                # The tracks' kept copies of other players (room, part, kept, words, install).
+                ('u32', 'room', ('u32',), 'return 0;'),
+                ('void', 'part', ('u32',), ''),
+                ('void', 'kept', ('u32', 'const char*', 'u32'), ''),
+                ('void', 'words', (), ''),
+                ('void', 'install', (), ''))
 
 
 def calls(table, wrapper, service, linked):
@@ -58,8 +66,7 @@ def calls(table, wrapper, service, linked):
     return declarations, text
 
 
-def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-           players=False):
+def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (machine_record.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -95,7 +102,8 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         else:
             parameters, body = ', '.join(types), f' {empty} ' if empty else ''
         kept += f'\n{result} sdk_project_locks_{name}({parameters}) {{{body}}}'
-    player_declarations, player_calls = calls(PLAYER_CALLS, 'sdk_project_players_', 'sdk_player_project_', players)
+    # Always the service's: a declared opt-in, stubbed at link time (PLAYER_CALLS).
+    player_declarations, player_calls = calls(PLAYER_CALLS, 'sdk_project_players_', 'sdk_player_project_', True)
     declarations += player_declarations
     kept += player_calls
     if aux:
@@ -128,8 +136,7 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     return source
 
 
-def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
-             players=False):
+def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, players), encoding='utf-8', newline='\n')
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint), encoding='utf-8', newline='\n')
     return destination

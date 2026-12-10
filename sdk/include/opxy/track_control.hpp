@@ -86,6 +86,9 @@ struct Input {
     // track turned keeps its turns between ticks.
     u32 turn_count;
     Turn turns[turn_capacity];
+    // SDK 1.43: during control(), read one saved word of the current
+    // instrument pattern. On failure, leave value untouched.
+    bool (*read_stored)(u32 track, u32 index, i32& value);
 };
 
 // GUI frame on the selected instrument's engine (module 0), envelope (1) or
@@ -130,7 +133,7 @@ struct Overlay {
     // encoders: while it is in effect they edit nothing and arrive in
     // Input::turns instead.
     u32 own_turns;
-    // SDK 1.42: an AUX controller may offer its own registered display for
+    // SDK 1.44: an AUX controller may offer its own registered display for
     // instrument frames. Supply both functions every tick to stay registered.
     InstrumentScreen instrument_screen;
 };

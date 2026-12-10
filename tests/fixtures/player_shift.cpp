@@ -206,6 +206,23 @@ int main() {
     click(3);
     require(in->clicks[3]==3 && values[3]==0);
 
+    // A player menu build (flag 1): the release of the menu's own press lands on the
+    // new player's page, so no click counts on the track for 20 GUI frames; then they do.
+    selected=6;
+    require(sdk_player_build(0,6,1)==slot && in->clicks[1]==0);
+    require(sdk_player_substitute(46)==0);
+    sdk_player_press(1);
+    require(in->clicks[1]==0);
+    for(int i=0;i<18;++i) sdk_player_substitute(46);
+    sdk_player_press(1);
+    require(in->clicks[1]==0);
+    sdk_player_substitute(46);
+    sdk_player_press(1);
+    require(in->clicks[1]==1);
+    // A build that is not the menu's (a project's track update) settles nothing.
+    require(sdk_player_build(0,6,0)==slot && in->clicks[1]==0);
+    sdk_player_press(1);
+    require(in->clicks[1]==1);
     // With "press": "click", each click of encoders 1..4 is counted once and
     // nothing else: stock's toggle no longer flips the switch the player toggles.
     selected=10;
