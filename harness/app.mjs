@@ -18,13 +18,15 @@ import { createControls, editedShown, pressedShown, shownControls, VIEWS } from 
 const controls = createControls(previewManifest.definition);
 const { definition, parameters, positions, defaults, presets, displayValue, makePatch, readPatch, validateParameters, q31 } = controls;
 import { renderScreen as renderBase } from './screen.mjs';
-import { bindKnob, releaseSlidersAfterPointer, takesTyping } from './knobs.mjs';
+import { bindKnob, knobControl, releaseSlidersAfterPointer, takesTyping } from './knobs.mjs';
 import { createAudioActivation } from './audio-activation.mjs';
 import { createOutputMute } from './audio-output.mjs';
 import { PreviewDisplay, SvgDisplay, NoteActivity } from '../sdk/browser/display.mjs';
 import { selectArtwork } from '../sdk/browser/graphics.mjs';
 import { createGraphicsSelector } from './graphics.mjs';
+import { loadArtwork, loadEngine } from './artifacts.mjs';
 import { EncoderActivity } from '../sdk/browser/encoder_activity.mjs';
+import { loadSend, readEffectMember } from './send.mjs';
 const noteActivity = new NoteActivity();
 // An extended display's encoder activity and whole-screen canvas.
 const encoderActivity = new EncoderActivity();
@@ -65,6 +67,9 @@ const keys = ['a', 'w', 's', 'e', 'd', 'f', 't', 'g', 'y', 'h', 'u', 'j', 'k'];
 const black = new Set([1, 3, 6, 8, 10]);
 const status = text => { $('status').textContent = text; };
 const send = message => processor?.port.postMessage(message);
+// The send effect the server serves with --effect, played from the synth; null without one.
+const effect = await loadSend(status).catch(error => { status(`Send unavailable: ${error.message}`); return null; });
+effect?.mount($('send-section'), { presets: $('send-presets') });
 const activation = createAudioActivation({
   isReady: () => context?.state === 'running' && Boolean(audioBackend) && !starting,
   enableAudio,
@@ -85,10 +90,8 @@ function playbackStatus() {
 
 function addControl(param, position, label, edited, slot = null) {
   const id = controlId(param.id);
-  const item = document.createElement('div');
-  item.className = 'control';
+  const item = knobControl(id, label);
   item.dataset.controlPosition = position + 1;
-  item.innerHTML = `<label for="${id}">${label}</label><svg id="knob-${id}" class="dial" viewBox="0 0 60 60" role="slider" tabindex="0" aria-label="${label} knob" aria-valuemin="0" aria-valuemax="1" aria-orientation="vertical"><title>Drag up or down to adjust. Hold Shift for fine control.</title><circle class="dial-ring" cx="30" cy="30" r="27"/><circle class="dial-cap" cx="30" cy="30" r="18"/><line id="dial-${id}" x1="30" y1="16" x2="30" y2="23"/></svg><output id="value-${id}" for="${id}"></output><input id="${id}" type="range" min="0" max="1" step="0.001" aria-label="${label}">`;
   $('controls').append(item);
   // A physical gesture on the control: the display's encoder activity and last control touched.
   const gesture = event => {
@@ -164,12 +167,23 @@ function takeAudio() {
            resetTarget: display?.audioResetTarget() || 1 });
   });
 }
+// The screen in front, one at a time as on the device: the synth's page, or with a send
+// the effect's page on its track. Only the page in front is drawn and takes snapshots.
+let page = 'synth';
 function draw(elapsed = 0) {
   pendingElapsed = Math.min(8192, pendingElapsed + elapsed);
   if (pendingDraw) return;
+  const front = page;
   const apply = taken => {
+    // A frame requested for the page that was in front draws nothing once the other is.
+    if (page !== front) return;
     const dt = pendingElapsed;
     pendingElapsed = 0;
+    if (front === 'send') {
+      effect.tickPage(dt, reducedMotion.matches, taken?.snapshot ?? null);
+      $('screen').innerHTML = effect.screen(view, samples);
+      return;
+    }
     if (display) {
       const words = parameterWords();
       const input = shownControls(words.slice(0, 8), shown);
@@ -186,44 +200,60 @@ function draw(elapsed = 0) {
     }
     $('screen').innerHTML = renderScreen(values, view, samples, scene?.svg() || '');
   };
-  if (display?.audioWords || display?.outputLevels) {
+  if (front === 'send' ? effect.wantsAudio : display?.audioWords || display?.outputLevels) {
     pendingDraw = true;
-    takeAudio().then(apply).catch(error => status(error.message)).finally(() => { pendingDraw = false; });
+    (front === 'send' ? effect.takeAudio() : takeAudio()).then(apply).catch(error => status(error.message))
+      .finally(() => { pendingDraw = false; if (page !== front) draw(); });
   } else apply(null);
 }
+// The effect's own redraws matter only while its page is in front.
+if (effect) effect.redraw = () => { if (page === 'send') draw(); };
 async function loadPreview() {
   const manifest = previewManifest;
-  const paths = ['/preview/engine.wasm', '/preview/panel.svg'];
-  if (manifest.graphics.grayscale_sha256) paths.push('/preview/panel.grayscale.svg');
-  const responses = await Promise.all(paths.map(path => fetch(path)));
-  if (responses.some(response => !response.ok)) throw new Error('Compiled preview or artwork is unavailable.');
-  const [bytes, artwork, grayscale] = await Promise.all(responses.map(response => response.arrayBuffer()));
-  const digestOf = async buffer => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', buffer)),
-    byte => byte.toString(16).padStart(2, '0')).join('');
-  const [digest, artDigest] = await Promise.all([digestOf(bytes), digestOf(artwork)]);
-  if (digest !== manifest.wasm_sha256 || artDigest !== manifest.graphics.asset_sha256) throw new Error('Preview identity mismatch.');
-  if (grayscale && await digestOf(grayscale) !== manifest.graphics.grayscale_sha256) throw new Error('Grayscale preview identity mismatch.');
-  const choice = {artwork:new TextDecoder().decode(artwork), preview:{graphics:manifest.graphics}};
-  if (grayscale) choice.grayscaleArtwork = new TextDecoder().decode(grayscale);
-  const module = await WebAssembly.compile(bytes);
+  const [{ module, digest }, choice] = await Promise.all([loadEngine('/preview/', manifest.wasm_sha256), loadArtwork('/preview/', manifest.graphics)]);
   const readyDisplay = new PreviewDisplay(module);
   const readyScene = new SvgDisplay(selectArtwork(choice, graphicsMode), manifest.graphics);
   artworkChoice = choice;
-  $('graphics').disabled = false;
+  if (page === 'synth') $('graphics').disabled = false;
   display = readyDisplay;
   scene = readyScene;
   displayBackend = { backend: 'cpp-wasm', stateBytes: display.stateBytes, frameBytes: readyDisplay.frame.byteLength, wasmSha256: digest };
   draw();
   return { manifest, digest, module };
 }
+const graphicsStatus = (next, choice) =>
+  next === 'colorful' ? 'Original artwork' : choice.grayscaleArtwork ? 'Grayscale · developer artwork' : 'Grayscale · automatic conversion';
+// Graphics acts on the page in front.
 const graphicsSelect = createGraphicsSelector(next => {
+  if (page === 'send') {
+    if (!effect.display) return;
+    try { effect.setGraphics(next); draw(); status(graphicsStatus(next, effect.artwork)); }
+    catch (error) { graphicsSelect.value = effect.graphicsMode; status('Graphics unchanged: ' + error.message); }
+    return;
+  }
   if (!artworkChoice || !display) return;
   try {
     const replacement = new SvgDisplay(selectArtwork(artworkChoice, next), previewManifest.graphics);
     scene = replacement; graphicsMode = next; draw();
-    status(next === 'colorful' ? 'Original artwork' : artworkChoice.grayscaleArtwork ? 'Grayscale · developer artwork' : 'Grayscale · automatic conversion');
+    status(graphicsStatus(next, artworkChoice));
   } catch (error) { graphicsSelect.value = graphicsMode; status('Graphics unchanged: ' + error.message); }
 });
+// The Synth / Send selector, only with a send. Encoder activity gathered while a page was
+// hidden is not current when it returns.
+function showPage(next) {
+  page = next;
+  encoderActivity.clear();
+  effect?.encoders.clear();
+  for (const name of ['synth', 'send']) $(`page-${name}`).setAttribute('aria-pressed', String(name === page));
+  graphicsSelect.value = page === 'send' ? effect.graphicsMode : graphicsMode;
+  graphicsSelect.disabled = page === 'send' ? !effect.display : !artworkChoice;
+  draw();
+}
+if (effect) {
+  $('screen-pages').hidden = false;
+  for (const name of ['synth', 'send']) $(`page-${name}`).addEventListener('click', () => showPage(name));
+  effect.paged.then(() => { if (page === 'send') showPage('send'); });
+}
 
 let preview;
 function update() {
@@ -280,12 +310,17 @@ async function enableAudio() {
             if (data.error) status(data.error);
           };
         });
+        // Settled later with the effect's start; a failure meanwhile is not unhandled.
+        ready.catch(() => {});
         gain = context.createGain(); gain.gain.value = Number($('monitor').value);
         muteGain = context.createGain();
         outputMute.attach(muteGain.gain, context);
         analyser = context.createAnalyser(); analyser.fftSize = 1024;
         samples = new Float32Array(analyser.fftSize);
-        processor.connect(gain).connect(analyser).connect(muteGain).connect(context.destination);
+        // An effect that cannot start leaves the synth playing dry, with the reason shown.
+        if (effect) await effect.connect(context, processor, gain);
+        else processor.connect(gain);
+        gain.connect(analyser).connect(muteGain).connect(context.destination);
         const activeContext = context;
         context.onstatechange = () => {
           if (context !== activeContext) return;
@@ -296,10 +331,12 @@ async function enableAudio() {
         await Promise.all([context.resume(), ready]);
       }
       await context.resume();
-      status(playbackStatus());
+      status(effect?.failure ?? playbackStatus());
       return true;
     } catch (error) {
       if (context) await context.close().catch(() => {});
+      // The effect's node went with the context.
+      effect?.disconnect();
       outputMute.detach();
       context = processor = gain = muteGain = analyser = samples = null;
       audioBackend = null;
@@ -413,29 +450,45 @@ function download(name, body, type) {
   const anchor = document.createElement('a'); anchor.href = url; anchor.download = name; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-$('export').addEventListener('click', () => download(`${definition.id}.patch.json`, JSON.stringify(makePatch(values, view), null, 2) + '\n', 'application/json'));
-$('svg').addEventListener('click', () => download(`${definition.id}.screen.svg`, renderScreen(values, view, samples, scene?.svg() || ''), 'image/svg+xml'));
+// A patch holds the synth's controls; with a send, its `effect` member holds the effect's.
+const fullPatch = () => ({ ...makePatch(values, view), ...(effect && { effect: effect.patch() }) });
+// Checks a whole patch, then applies it: the synth's controls, and its effect member when it
+// is for the loaded effect. A member for another effect, or with none loaded, is ignored.
+// Returns what was ignored, as a status, or null.
+function loadFullPatch(patch) {
+  const synth = readPatch(patch);
+  const member = readEffectMember(patch.effect, effect);
+  panic(); values = synth.parameters; view = synth.view;
+  const ignored = member && 'ignored' in member;
+  if (member && !ignored) effect.applyPatch(member);
+  update();
+  return ignored ? `Patch imported; the effect settings${member.ignored ? ` for ${member.ignored}` : ''} were ignored` : null;
+}
+$('export').addEventListener('click', () => download(`${definition.id}.patch.json`, JSON.stringify(fullPatch(), null, 2) + '\n', 'application/json'));
+// Export screen SVG exports the page in front.
+$('svg').addEventListener('click', () => page === 'send'
+  ? download(`${effect.controls.definition.id}.screen.svg`, effect.screen(view, samples), 'image/svg+xml')
+  : download(`${definition.id}.screen.svg`, renderScreen(values, view, samples, scene?.svg() || ''), 'image/svg+xml'));
 $('import').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', async () => {
   const file = $('file').files[0];
   if (!file) return;
   try {
     if (file.size > 16384) throw new Error('Patch exceeds 16 KB.');
-    const patch = readPatch(JSON.parse(await file.text()));
-    panic(); values = patch.parameters; view = patch.view; update(); status('Patch imported');
+    status(loadFullPatch(JSON.parse(await file.text())) ?? 'Patch imported');
   } catch (error) { status(`Import rejected: ${error.message}`); }
   finally { $('file').value = ''; }
 });
-$('reset').addEventListener('click', () => { panic(); values = defaults(); shown = [0, 1, 2, 3]; shiftHeld = false; update(); status('Controls reset'); });
+$('reset').addEventListener('click', () => { panic(); values = defaults(); shown = [0, 1, 2, 3]; shiftHeld = false; effect?.resetControls(); update(); status('Controls reset'); });
 // Stable local automation surface: uses the same validation and note lifecycle as UI.
 window.machineLab = Object.freeze({
-  getPatch: () => makePatch(values, view),
-  loadPatch: patch => { const p = readPatch(patch); panic(); values = p.parameters; view = p.view; update(); },
+  getPatch: fullPatch,
+  loadPatch: patch => { const ignored = loadFullPatch(patch); if (ignored) status(ignored); },
   setParameters: next => { values = validateParameters(next); update(); },
   noteOn: (note, velocity = 0.8) => noteOn(`api-${note}`, note, velocity),
   noteOff: note => noteOff(`api-${note}`), panic,
   getStatus: () => ({ audio: context?.state || 'off', muted: outputMute.muted, heldNotes: held.size, sampleRate: context?.sampleRate || null,
-    audioBackend, displayBackend,
+    audioBackend, displayBackend, effectBackend: effect?.backend ?? null, effectDisplayBackend: effect?.displayBackend ?? null,
     visualNotes, noteActivity: { held_notes: display?.input[17] ?? null, note_off_serial: display?.input[18] ?? null },
     rms: !outputMute.muted && samples ? Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length) : 0 }),
 });

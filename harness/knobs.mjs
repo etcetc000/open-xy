@@ -1,3 +1,11 @@
+// A control's markup: its label, knob, value readout and the range input the knob edits.
+// Ids: the range `id`, the knob `knob-<id>`, its pointer `dial-<id>`, the readout `value-<id>`.
+export function knobControl(id, label) {
+  const item = document.createElement('div');
+  item.className = 'control';
+  item.innerHTML = `<label for="${id}">${label}</label><svg id="knob-${id}" class="dial" viewBox="0 0 60 60" role="slider" tabindex="0" aria-label="${label} knob" aria-valuemin="0" aria-valuemax="1" aria-orientation="vertical"><title>Drag up or down to adjust. Hold Shift for fine control.</title><circle class="dial-ring" cx="30" cy="30" r="27"/><circle class="dial-cap" cx="30" cy="30" r="18"/><line id="dial-${id}" x1="30" y1="16" x2="30" y2="23"/></svg><output id="value-${id}" for="${id}"></output><input id="${id}" type="range" min="0" max="1" step="0.001" aria-label="${label}">`;
+  return item;
+}
 // Whether a focused element takes typed letters. A slider or button doesn't, so the computer keyboard keeps playing notes.
 const UNTYPED = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
 export function takesTyping(element) {
