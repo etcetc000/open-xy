@@ -28,8 +28,10 @@
 //   place of the default. Its settings come back with State;
 // - lifecycle, project loads: once stock has published a newly active project (the
 //   call at 8d598aaa, hooked to sdk_life_project), every SDK player is removed as
-//   stock removes one (8d57ed9a) and every kept copy forgotten, so the track update
-//   builds each from zero for the new project: nothing carries between projects;
+//   stock removes one (8d57ed9a) and every kept copy forgotten, then stock's track
+//   update (8d57f004) runs again on each such track, which builds its pattern's player
+//   from zero for the new project (with what the project saved for it): nothing carries
+//   between projects, and every player is in place from boot as stock's own are;
 // - saveShift: Shift + a turn on such a player edits parameter word 4 + k through
 //   stock's player-parameter setter, which stores it in the pattern as it stores
 //   the four controls, instead of the input beside State; the player's own unit
@@ -75,6 +77,9 @@ static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kKeptOffset, "Player lif
 static_assert(kKeptOffset + kOwnedTypes * kKeptStride <= 0x10000, "Kept player states exceed the stock slot");
 const u32 kRemove = 0x8d57ed9a;         // (track): stock's removal, all-notes-off and reset first
 const u32 kActiveProject = 0x8d584210;  // () -> the active project
+// (track): stock's track update, which builds the pattern's player when the track has
+// none and the player is on there (8d57f004, which stock ran just before publishing).
+const u32 kTrackUpdate = 0x8d57f004;
 // Which types' copies hold this boot's state, per track (zero at boot), and which
 // of them hold the parameter words the player menu overwrote.
 u32 kept[kPlayerSlots], kept_words[kPlayerSlots];
@@ -233,24 +238,34 @@ void sdk_life_menu_parameter(u32 track, u32 k, opxy::i32 value) {
 }
 
 // Stock's publication of a newly active project (8d598aaa, after its track updates):
-// every SDK player is removed as stock removes one, and every copy forgotten, so each
-// track's player is built from zero for this project at the track update's next call.
+// every SDK player is removed as stock removes one, and every copy forgotten; then each
+// such track's update runs again and builds its player from zero for this project. Stock
+// would not run it again until the pattern's player changes or the player button builds
+// one, so without it every SDK player stayed off after boot or a project load.
 u32 sdk_life_project() {
     sdk_machine_tables();
     // What was loaded for this project waits for each track's next build before any
     // player is removed, so no build the removal leads to can miss it.
     const u32 project = stock<u32()>(kActiveProject)();
     sdk_project_players_publish(project);
+    u32 removed = 0;
     for (u32 track = 0; track < kPlayerSlots; ++track) {
         for (u32 i = 0; i < sdk_player_count; ++i) {
             const Player* p = sdk_players[i].player();
-            if (p && player_object(track, p->vtable)) { stock<void(u32)>(kRemove)(track); break; }
+            if (p && player_object(track, p->vtable)) {
+                stock<void(u32)>(kRemove)(track);
+                removed |= 1u << track;
+                break;
+            }
         }
         kept[track] = kept_words[track] = 0;
         leaving[track] = menu_from[track] = menu_to[track] = 0;
     }
     // The project's own copies of the players its tracks had (player_project.cpp), if any.
     sdk_project_players_install();
+    // Each track whose player went: built again now, as stock's update just did, from zero.
+    for (u32 track = 0; track < kPlayerSlots; ++track)
+        if (removed >> track & 1) stock<void(u32)>(kTrackUpdate)(track);
     return project;
 }
 

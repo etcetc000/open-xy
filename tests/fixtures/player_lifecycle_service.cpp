@@ -35,9 +35,14 @@ const i32* parameters(u32 track) { require(track==fake_track); return words; }
 void set_parameter(u32 track, u32 at, i32 value) { ++sets; set_track=track; set_slot=at; set_value=value; words[at]=value; }
 u32 removed=0, removed_tracks=0;
 void remove_player(u32 track);
+// Stock's track update (8d57f004): with no player on the track and the pattern's player on,
+// it builds the pattern's type (no flag). Each track's pattern type and the updates' order.
+u32 pattern_type[2]={8,7}, updates=0, updated_tracks=0, installs_at_update=0;
+void track_update(u32 track);
 u32 active_project() { return 0x1234; }
 const void* stock_address(u32 address) {
     if(address==0x8d57ed9a) return reinterpret_cast<const void*>(&remove_player);
+    if(address==0x8d57f004) return reinterpret_cast<const void*>(&track_update);
     if(address==0x8d584210) return reinterpret_cast<const void*>(&active_project);
     if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);
     if(address==0x8d5863d8) return reinterpret_cast<const void*>(&parameters);
@@ -83,6 +88,10 @@ void sdk_project_players_publish(u32 project) { published = project; }
 void sdk_project_players_install() { ++installs; }
 void sdk_project_players_restore(u32, u32 type, void* object) { ++restores; restored_type = type; restored_object = object; }
 void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
+void track_update(u32 track) {
+    ++updates; updated_tracks|=1u<<track; installs_at_update=installs;
+    if(!opxy::platform::tables[track]) sdk_life_build(track,pattern_type[track],0);
+}
 int main() {
     slots=static_cast<char*>(std::calloc(2,0x10000));
     require(slots);
@@ -200,7 +209,18 @@ int main() {
     std::memset(object+0x800,0x5a,16); player_keep_state(object,7);
     sdk_life_build(0,8,1);
     const u32 r0=removed;
+    const u32 b0=builds, s0=restores;
     require(sdk_life_project()==0x1234 && removed==r0+2 && removed_tracks==3 && published==0x1234 && installs==1);
+    // Boot and project loads: each removed track's update runs again, after the project's
+    // copies are installed, and builds its pattern's player from zero, restoring what the
+    // project saved; it is in place without the player button.
+    require(updates==2 && updated_tracks==3 && installs_at_update==1);
+    require(builds==b0+2 && restores==s0+2 && opxy::platform::tables[0]==plain_table && opxy::platform::tables[1]==saved_table);
+    object=slot(1);
+    require(object[0x800]==0);
+    // A project with no SDK player on any track: nothing removed, no update run again.
+    opxy::platform::tables[0]=opxy::platform::tables[1]=nullptr;
+    require(sdk_life_project()==0x1234 && updates==2);
     object=static_cast<char*>(sdk_life_build(1,7,0));
     require(object[0x800]==0);
     object=static_cast<char*>(sdk_life_build(1,7,1));
