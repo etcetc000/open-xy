@@ -6,7 +6,9 @@ from pathlib import Path
 from .formats import require
 
 # (unit, client): the unit that defines the client, a const overlay::Client.
-CLIENTS = ()
+CLIENTS = (
+    ('third_send_marks', 'sdk_third_send_marks'),  # FX III's names on stock's screens
+)
 
 
 def render(units, clients=CLIENTS):

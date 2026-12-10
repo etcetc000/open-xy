@@ -571,8 +571,14 @@ const opxy::platform::ThirdSendHooks hooks = {sdkThirdSendPage,
                                               shiftM1Taken,
                                               sdkThirdSendTurn,
                                               own,
-                                              title};
+                                              title,
+                                              opxy::platform::thirdSendMixerTurn};
 } // namespace
+
+bool opxy::platform::thirdSendOnSend()
+{
+    return onSend();
+}
 
 /// @brief Register the third-send hook table at startup.
 void sdkThirdSendStartup()

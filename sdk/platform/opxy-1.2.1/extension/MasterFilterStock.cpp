@@ -4,6 +4,7 @@
 #include "Stock.hpp"
 #include "StockBrowser.hpp"
 #include "SynthControls.hpp"
+#include "ThirdSend.hpp"
 #include <opxy/q31.hpp>
 
 #include "ProjectCompanion.hpp"
@@ -173,6 +174,9 @@ u32 sdk_master_shift_buttons(void *controller, const u32 *event) { return button
 /// @param position Offset in the current sequence.
 /// @param event Incoming event borrowed until return.
 void sdk_master_turn(void *controller, u32 position, const i32 *event) {
+    // The mixer's turn site is shared: the third send takes Shift + encoder 1 on send.
+    if (sdk_third_send && sdk_third_send->mixerTurn && sdk_third_send->mixerTurn(controller, position, event))
+        return;
     if (controller && event && page(controller) == 1 && position < 8) {
         const u32 encoder = position & 3u;
         if (menu.type) {

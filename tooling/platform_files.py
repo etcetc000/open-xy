@@ -39,7 +39,7 @@ DOMAINS = {
         'MasterFilter.hpp', 'master_filter_hooks.s', 'MasterFilterPanel.cpp', 'MasterFilterState.cpp',
         'MasterFilterStock.cpp', 'MasterProcessor.hpp', 'MasterProcessorPanel.hpp',
         'SampleStudioAudio.cpp', 'sample_studio_hooks.s', 'SampleStudioHost.cpp',
-        'ThirdSend.cpp', 'ThirdSend.hpp', 'third_send_hooks.s', 'third_send_table.cpp.in', 'UsbHost.cpp',
+        'ThirdSend.cpp', 'ThirdSend.hpp', 'ThirdSendMarks.cpp', 'third_send_hooks.s', 'third_send_table.cpp.in', 'UsbHost.cpp',
     ),
     'player/lifecycle': (
         'PlayerLifecycle.cpp', 'player_lifecycle_hooks.s', 'PlayerLoops.cpp', 'PlayerProject.cpp',

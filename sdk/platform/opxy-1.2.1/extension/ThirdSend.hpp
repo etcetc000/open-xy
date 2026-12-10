@@ -34,8 +34,9 @@ const u32 kThirdSendTrack = static_cast<u32>(hardware::AuxId::ExternalAudio);
 /// Track words holding the third send effect's eight controls; its shift row is word 36.
 const u8 kThirdSendWords[8] = {4, 5, 6, 37, 49, 50, 53, 54};
 
-/// Shared hook callbacks for the aux controller's sites and the send pages
-/// (`AuxTracks.cpp`, `AuxMenu.cpp`, `SynthControls.cpp`). Null in a build without it.
+/// Shared hook callbacks for the aux controller's sites, the send pages, and the mixer
+/// (`AuxTracks.cpp`, `AuxMenu.cpp`, `SynthControls.cpp`, `MasterFilterStock.cpp`). Null in a
+/// build without it.
 struct ThirdSendHooks {
     i32 (*page)();                                ///< 8c08f540: page M1 shows on send, or -1.
     u32 (*key)(u32 controller, const u32* event); ///< 8c08fd30: always 0; stock goes on.
@@ -44,7 +45,18 @@ struct ThirdSendHooks {
     u32 (*turn)(u32 controller, u32 encoder, u32 event); ///< 8c08fa14: 1 if encoder turn taken.
     u32 (*own)();                                        ///< Effect whose own page M1 shows, or 0.
     const char* (*title)(u32 index);                     ///< Stock FX page caption, or null.
+    /// 8c093888, shared with the master processor: 1 when it took the mixer's turn.
+    u32 (*mixerTurn)(void* controller, u32 position, const i32* event);
 };
+/// @brief Whether Aux 5 is currently on send (`ThirdSend.cpp`).
+/// @return True while Aux 5's Input is on send.
+bool thirdSendOnSend();
+/// @brief Handle a mixer encoder turn for FX III (`ThirdSendMarks.cpp`).
+/// @param controller Mixer controller object.
+/// @param position Encoder position (0..3).
+/// @param event Raw encoder event.
+/// @return 1 when taken by the third send, 0 to pass to stock.
+u32 thirdSendMixerTurn(void* controller, u32 position, const i32* event);
 } // namespace platform
 } // namespace opxy
 
