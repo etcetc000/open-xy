@@ -127,7 +127,8 @@ MACHINE_TITLE_SDK = (1, 32)
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
 # 1.43 adds Input::read_stored to the GUI track-control callback.
-SDK_VERSION = (1, 43)
+# 1.44 lets an active AUX controller offer its registered screen on instrument frames.
+SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}

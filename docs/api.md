@@ -964,6 +964,40 @@ wait for the next tick for one track only: turning a second track's encoders
 first drops the first track's. A project load or a change of controller hands
 the encoders back to stock until the active controller asks for its own turns.
 
+### An AUX controller's instrument screen
+
+An unmuted, unique AUX controller with a registered display can offer that
+display over the selected instrument's engine, envelope or filter (SDK 1.44).
+In `control()`, set `overlay.instrument_screen = {request, selected};` on
+each tick that should keep the registration. Both callbacks run on the GUI
+thread. Keep them bounded and allocation-free.
+
+```cpp
+static opxy::u32 visible_track = opxy::control::all_tracks;
+
+bool request(const opxy::control::InstrumentFrame& frame) {
+    return frame.held_tracks == (1u << frame.track) && !frame.shift;
+}
+
+void selected(opxy::u32 track, bool shown) {
+    // Keep this in the controller's GUI state for the next input event.
+    visible_track = shown ? track : opxy::control::all_tracks;
+}
+```
+
+`request` receives the selected track (0..7), the selected screen page, the
+instrument module (0 engine, 1 envelope, 2 filter), the numbered-track key
+mask and the physical Shift, Tempo and Instrument key states. Returning true
+offers the controller's own screen at the selected instrument's layer. The SDK
+resolves its page number from the registered machine. An active player page
+has priority. If several AUX hosts register, the lowest host track wins.
+
+`selected(track, shown)` reports the compositor's decision once per frame while
+registered, including on pages where the request is ineligible. Withdrawal,
+a change of provider or a project reset reports `selected(all_tracks, false)`.
+The callbacks handle display selection only. Input handling uses the
+controller's existing control interface.
+
 A unique machine can keep data with each project, such as Morphose's states.
 It adds `"savedBytes": n` (1..8192) to `trackControl` and supplies:
 
@@ -2068,7 +2102,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.43 and builds 1.0 to 1.43 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.44 and builds 1.0 to 1.44 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
