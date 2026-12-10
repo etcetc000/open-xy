@@ -56,9 +56,9 @@ from .player import (
 from .effect import (
     EFFECT_PREVIEW_BUFFER, EFFECT_PREVIEW_FILL, EFFECT_PREVIEW_TICKS, EFFECT_PREVIEW_TRANSPORT,
     EFFECT_STATE_BYTES, FX_BUFFER_DECLS_L2, FX_BUFFER_INIT, FX_BUFFER_INIT_L2, SEND_HOLD_ENDLESS,
-    SEND_HOLD_MARGIN, SEND_HOLD_UNDECLARED, SHIFT_DECLS, SHIFT_PRELUDE, dry_level,
+    SEND_HOLD_MARGIN, SEND_HOLD_UNDECLARED, SHIFT_DECLS, SHIFT_PRELUDE, STOCK_CATALOG, dry_level,
     effect_audio_values, effect_bus_values, effect_preview_audio, generate_effect_preview,
-    generate_fx_object, send_hold
+    generate_fx_object, generate_third_send_table, send_hold, third_send_effects
 )
 from .display import (
     audio_binding, display_extension, display_input_type, drawing_layout, encoder_binding,

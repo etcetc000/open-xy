@@ -370,7 +370,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
-             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
+             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', 'third_send', 'third_send_hooks',
+             'third_send_table')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -508,6 +509,10 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
+# The third send (docs/extensions.md#third-send): Aux 5's send, its effect host and pages, linked only
+# with an extension declaring third_send. Its startup fills in sdk_third_send, through which the aux
+# controller's shared handlers (AuxTracks.cpp, AuxMenu.cpp) and the send pages reach it.
+UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_hooks', 'third_send_table'), 'third_send'))
 # The device identity (SDK 1.30, DeviceIdentity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
@@ -580,6 +585,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                 extra = stage.paths(next(item for item in stage.items if item.name == chosen))
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root), *extra],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'third_send_table':
+            from ..adapters import generate_third_send_table
+            return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
@@ -610,7 +618,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services))
+                                        checkpoint='checkpoint' in services, third_send='third_send' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'runtime/OutputSlack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):

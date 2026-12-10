@@ -212,3 +212,51 @@ def send_hold(definition):
         derived = -(-(resources.get('bufferBytes', EFFECT_STATE_BYTES) // 2) // 64) + SEND_HOLD_MARGIN
         return max(derived, SEND_HOLD_UNDECLARED)
     return -(-tail // 64) + SEND_HOLD_MARGIN
+
+
+# The third send lists stock's send effects and the collection's, at most THIRD_SEND_LIMIT.
+from ..definitions import ROOT as _ROOT
+STOCK_CATALOG = _ROOT / 'profiles/opxy-1.2.1/content/op1_factory.json'
+
+
+def third_send_effects(machines, catalog=None):
+    """The third send's effects as (id expression, ready expression, label, eight Q31 defaults):
+    the stock catalog's fx_types, then each send effect in the collection, in its order."""
+    import json
+    from ..formats import require
+    from ..stock_tables import THIRD_SEND_LIMIT
+    from .registration import catalog_defaults
+    stock = json.loads(catalog if catalog is not None else STOCK_CATALOG.read_bytes())['fx_types']
+    rows = [(str(t['id']), 'nullptr', t['type'], t['default_params']) for t in stock]
+    rows += [(m.prefix + '_fx_id', m.prefix + '_ready', m.native_name, catalog_defaults(m.definition))
+             for m in machines if m.kind == 'effect']
+    require(len(rows) <= THIRD_SEND_LIMIT, 'The third send lists at most %d effects' % THIRD_SEND_LIMIT)
+    result = []
+    for number, ready, label, defaults in rows:
+        label = label[:15]
+        require(label and all(0x20 <= ord(c) < 0x7f for c in label) and len(defaults) == 8 and
+                all(isinstance(v, int) and 0 <= v <= 32767 for v in defaults), 'Invalid third send effect')
+        result.append((number, ready, label, [v << 16 for v in defaults]))
+    return result
+
+
+def generate_third_send_table(directory, machines):
+    """The third send's effect list and the stock table facts it reads (ThirdSend.hpp)."""
+    import json
+    from ..definitions import EFFECT_BUFFER_LIMIT
+    from ..stock_tables import RECORD_BYTES, REGISTRATION as RELOCATED
+    from .common import expand
+    declarations, effects = [], []
+    for number, ready, label, defaults in third_send_effects(machines):
+        stock = ready == 'nullptr'
+        if not stock:
+            declarations += [f'extern const char {number}[] __asm__("{number}");',
+                             f'int {ready}() __asm__("{ready}");']
+        identity = f'reinterpret_cast<const char*>({number})' if stock else number
+        effects.append(f'    {{{identity}, {ready}, {json.dumps(label)}, {{{", ".join(map(str, defaults))}}}}},')
+    return expand('extension/third_send_table.cpp.in',
+                  dict(DECLARATIONS='\n'.join(declarations), EFFECTS='\n'.join(effects),
+                       COUNT=len(effects), EFFECT_RECORDS=RELOCATED['EFFECT_RECORDS'],
+                       RECORD_BYTES=RECORD_BYTES, EFFECT_LIMIT=RELOCATED['EFFECT_LIMIT'],
+                       BUFFER_LIMIT=EFFECT_BUFFER_LIMIT),
+                  Path(directory) / 'third_send_table.cpp')
