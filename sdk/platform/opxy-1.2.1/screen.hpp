@@ -81,11 +81,6 @@ inline void update_controls(Base* o, u32 track, const Parameters* p) {
 inline u32 note_serial(u32 track) { return stock<u32(u32)>(0x8d4d6c08)(track); }
 inline void set_matrix(Leaf* node, const i32* matrix) { stock<void(Leaf*, const i32*)>(0x8d5f06a6)(node, matrix); }
 inline void set_text(Leaf* node, const char* text) { platform::set_text(node, text); }
-// Shows or hides a node and its children: its visibility byte, as stock's own
-// pages set it (the aux track's input icons, 8d5299c2).
-inline void set_shown(void* node, bool shown) {
-    if (node) static_cast<unsigned char*>(node)[0x5c] = shown;
-}
 // Anchors a text leaf at the middle of its x, as text-anchor="middle". Stock keeps the anchor at
 // +96 (0 start, 1 middle, 2 end) and measures the shown text when it draws. The low half of +88 is
 // the x adjustment of an earlier anchor, cleared as the drum page does.
