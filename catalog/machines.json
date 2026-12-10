@@ -2644,6 +2644,30 @@
         "block_percent": 4.470893,
         "peak_percent": 6.953536
       }
+    },
+    {
+      "id": "afterlight",
+      "kind": "effect",
+      "maintainer": "kristapskristaps",
+      "status": "published",
+      "repository": "https://github.com/kristapskristaps/afterlight",
+      "tag": "v1.0.0",
+      "commit": "30f798ed0cdf547104ed5389346f5ba94b487eba",
+      "path": ".",
+      "keywords": [
+        "reverb",
+        "ambient",
+        "modulation"
+      ],
+      "cpu": {
+        "benchmark": "opxy-effect-callback-v2",
+        "commit": "30f798ed0cdf547104ed5389346f5ba94b487eba",
+        "firmware_sha256": "199c748877dc9ffa3867ba572d890154ad7b60d519b4abd45fbddc62f4c3b0ce",
+        "runs": 1,
+        "block_percent": 3.413443,
+        "peak_percent": 3.71252,
+        "report": "https://github.com/kristapskristaps/afterlight/releases/tag/v1.0.0#afterlight-hardware-cpu-measurement"
+      }
     }
   ]
 }
