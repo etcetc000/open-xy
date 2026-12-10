@@ -2523,6 +2523,26 @@
     },
     {
       "kind": "hook",
+      "address": "0x8c0a5944",
+      "file_offset": "0xdcb80",
+      "length": 8,
+      "before": "00de588db0f50000",
+      "symbol": "sdk_sample_slice_octave",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "address": "0x8c0a5950",
+      "file_offset": "0xdcb8c",
+      "length": 8,
+      "before": "00de4d8d986c0000",
+      "symbol": "sdk_sample_slice_key",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c0a5e34",
       "file_offset": "0xdd070",
       "length": 8,
