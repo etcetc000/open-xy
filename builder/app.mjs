@@ -1309,6 +1309,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   };
   $('choose-extensions').onclick = () => { navigate(3); recalculate(); };
   $('build').onclick = () => build();
+  $('show-notices').onclick = () => $('notices-dialog').showModal();
+  $('close-notices').onclick = () => $('notices-dialog').close();
   $('expert-mode').onclick = () => {
     if (!acknowledged || builderPreview || !kit) return;
     expertMode = true;
@@ -1711,7 +1713,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);
     $('notices').textContent = kit.notices;
-    $('notices').closest('details').hidden = false;
+    $('show-notices').hidden = false;
     // The bundles this site lists, unlocked again where this browser kept the key; a kit listing none fetches nothing.
     // The previous collection's are gone before the list is drawn, and its unlocks and forgets still waiting stop.
     siteSource = data; siteBundles = []; unlockedBundles = []; ++bundleEpoch;
