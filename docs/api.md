@@ -1787,7 +1787,7 @@ declared controls. Do not depend on the absolute level of the send buffers.
 `State` is at most `opxy::effect_state_bytes` (476) with alignment at most 4.
 No destructor ever runs, so it holds no resources. The generated adapter
 checks both limits at compile time. Effects use the stock FX page, with any controls after the fourth as
-[alternates](#alternate-controls) or a [second page](#effect-pages-and-shift-rows), and have no browser preview.
+[alternates](#alternate-controls) or a [second page](#effect-pages-and-shift-rows). The [workbench](preview.md#send-effects) previews them beside a synth.
 
 ### Idle sends
 
@@ -1920,9 +1920,10 @@ number, as it gives a synth its own. Stock shows the page an effect's
 record names on M1 of a send, so the page replaces stock's FX page there; its
 header names and captions the effect's controls, or its shift row's while
 Shift is held, and the display reads them all, the shift row too
-([input](display.md#effect-pages-sdk-17)). Effects have no browser preview
-yet. An effect that comes to draw its own page keeps its effect number and is
-given a page in its firmware's layout.
+([input](display.md#effect-pages-sdk-17)). The
+[workbench](preview.md#send-effects) draws it on send track 14. An effect that
+comes to draw its own page keeps its effect number and is given a page in its
+firmware's layout.
 
 ### Effect buffers
 

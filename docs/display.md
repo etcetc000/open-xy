@@ -645,9 +645,9 @@ LFO amplitude stock prepared for the voice being rendered, before velocity and
 output gain; it is null outside an ordinary synth render on the device, in
 browser previews, in `track_process`, and always for an effect. Read it only during that `render` call and never keep the pointer.
 
-Browser previews run synths only, so an effect's snapshot reaches its page on
-the device alone. A host test calls `render` with a context from
-`opxy::HostTelemetryBank` in
+A browser preview gives an effect's page its own audio snapshots, with output
+levels unavailable ([previews](preview.md#send-effects)). A host test calls
+`render` with a context from `opxy::HostTelemetryBank` in
 [`opxy/audio_transport.hpp`](../sdk/include/opxy/audio_transport.hpp), whose
 tracks are 0..7; it tests an effect's `process` with an `opxy::AudioContext` it
 builds over its own words, with track 14 or 15.
