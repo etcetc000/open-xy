@@ -75,7 +75,9 @@ struct Player {
     const PlayerGlobal* global;  // SDK 1.44: its device-wide state's calls, or null
     // SDK 1.44, encoderTurns: the encoders (bit row + k) whose turns, without Shift, the turn
     // entry only counts and does not edit their controls with, now; or null (edits them all).
-    u32 (*turns_only)(const void* state);
+    // Asked of the object, so the player answers from its State and the Controls its next
+    // tick will read (a Shift-row turn not yet applied included).
+    u32 (*turns_only)(void* object);
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;

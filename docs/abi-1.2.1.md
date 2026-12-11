@@ -2658,8 +2658,10 @@ mark beside them (`read`, eight 16-bit words at `+0x106c`) of the counts the
 player's adapter last handed to a press or an update. A player declaring
 `encoderTurns` reads them as `Controls.turns` and, from the mark,
 `Controls.turned` ([api](api.md#a-players-encoder-turns-sdk-144)). Its `Player`
-record's last member (`turns_only`) calls its optional `turns_only(const
-State&)`: an encoder whose bit it sets is counted and the hook returns handled
+record's last member (`turns_only`, called with the object) calls its optional
+`turns_only(const State&, const Controls&)` or `turns_only(const State&)`, the
+Controls built from the object as the next tick will read them: an encoder whose
+bit it sets is counted and the hook returns handled
 without editing its control. Every other player's record leaves it null and its
 code is unchanged, and the hook site and its stock addresses are as before.
 

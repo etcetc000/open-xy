@@ -211,10 +211,12 @@ struct Update {
 // (a lifecycle build that restores State and a project load too) starts the
 // counts and the mark from zero, so a build is never a turn. An
 // optional
-//   u32 turns_only(const State&);
+//   u32 turns_only(const State&, const Controls&);  // or turns_only(const State&)
 // returns the encoders (bit row + k) whose turns without Shift are only
 // counted now: their controls are not edited (e.g. a jog sharing a setting's
-// encoder). The GUI asks it on each such turn. The members exist only for a player declaring
+// encoder). The GUI asks it on each such turn, before the next tick, with the
+// Controls that tick will read (a Shift-row turn not yet applied to State is
+// in shift_value), so a mode entered from the Shift row answers at once. The members exist only for a player declaring
 // resources.encoderTurns: the SDK compiles that player's own units with
 // OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };

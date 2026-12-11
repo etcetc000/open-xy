@@ -8,11 +8,6 @@
 #include <initializer_list>
 #include <new>
 #include <type_traits>
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
 #include "players_under_test.cpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
@@ -88,13 +83,18 @@ const platform::Player* clicker() {
     return &player;
 }
 // A player declaring encoderTurns whose turns_only keeps some encoders to their counts:
-// `only` is what it answers, from its State (the first word, as a player's own would).
+// `only` is what it answers, from its State (the first word, as a player's own would), and
+// encoder 1 as well while its Shift-row entry 1 is past its first choice (a mode its tick
+// enters), read from the input a Shift turn has just written, before any tick.
 const void* const jogger_vtable[16]={};
 u32 turns_only_calls=0;
-u32 jogger_only(const void* state) { ++turns_only_calls; return *static_cast<const u32*>(state); }
+u32 jogger_only(void* object) {
+    ++turns_only_calls;
+    return *static_cast<const u32*>(platform::player_state(object)) | (platform::player_input(object)->shift_value[0] > centre(0,3) ? 1u : 0u);
+}
 const platform::Player* jogger() {
     static const platform::Player player={reinterpret_cast<const char*>(11),"jogger",jogger_vtable,nullptr,nullptr,
-                                          {7,0,0,0},false,false,0,nullptr,nullptr,nullptr,nullptr,&jogger_only};
+                                          {7,0,0,0},false,false,0,&row,nullptr,nullptr,nullptr,&jogger_only};
     return &player;
 }
 }
@@ -122,17 +122,10 @@ const void* stock_address(u32 address) {
     if(address==0x8d57ee6c) return reinterpret_cast<const void*>(&factory);
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
+// Stock's table of each track's player object (read here, not at its OS 1.2.1 address, by
+// the test's copy of players.cpp): track 0 holds the slot.
+void* fixture_player_object(u32 track) { return track==0 ? static_cast<void*>(slot) : nullptr; }
 int main() {
-    // The stock table of each track's player object, at its OS 1.2.1 address.
-    const __UINTPTR_TYPE__ page=0x84ef0000;  // 64 KiB aligned for VirtualAlloc
-#if defined(_WIN32)
-    void* table=VirtualAlloc(reinterpret_cast<void*>(page),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
-    void* table=mmap(reinterpret_cast<void*>(page),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-    if(table==MAP_FAILED) table=nullptr;
-#endif
-    if(table!=reinterpret_cast<void*>(page)) { std::puts("SKIP: the player table address is not mappable here"); return 77; }
-    *reinterpret_cast<void**>(page+0xc768)=slot;
     const volatile platform::PlayerInput* in=platform::player_input(slot);
     const volatile platform::PlayerTurns* tn=platform::player_turns(slot);  // SDK 1.44, after the input
 
@@ -238,6 +231,21 @@ int main() {
         *only=0;
         require(sdk_player_turn(2,still)==1 && continuous_edits==edits+1);
         require(sdk_player_turn(2,two)==1 && continuous_edits==edits+2 && tn->turns[2]==static_cast<i32>(counted3+4));
+        // A Shift turn entering a mode, then a plain turn before any tick has run: the turn
+        // entry asks with the object, so the answer sees the pending Shift row, and the word
+        // stays. Built, the row is back at its defaults and encoder 1 edits.
+        volatile platform::PlayerInput* in=platform::player_input(slot);
+        require(in->shift_value[0]==centre(0,3));
+        const i32 one[3]={0x7fffffff,1,100}, down[3]={0,-1,0};
+        fake_shift=true;
+        require(sdk_player_turn(0,one)==1 && in->shift_value[0]>centre(0,3));
+        fake_shift=false;
+        const u32 held=writes; const i32 kept=values[0], counted1=tn->turns[0];
+        require(sdk_player_turn(0,one)==1 && writes==held && values[0]==kept && tn->turns[0]==counted1+1);
+        fake_shift=true;
+        require(sdk_player_turn(0,down)==1 && in->shift_value[0]==centre(0,3));
+        fake_shift=false;
+        require(sdk_player_turn(0,one)==1 && writes==held+1);
         require(sdk_player_build(0,6,0)==slot && tn->turns[0]==0);
         selected=6;
     }

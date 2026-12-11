@@ -1869,17 +1869,23 @@ def player_global_values(m, values):
 
 def player_turns_values(m, values):
     """A player's encoder turns (SDK 1.44): its Player's last member calls its optional
-    turns_only(const State&), the encoders whose turns the turn entry only counts (0 without
-    one), or nothing, which leaves the generated source of a player without encoderTurns as it
+    turns_only(const State&, const Controls&) or turns_only(const State&) (the first where it has
+    both), the encoders whose turns the turn entry only counts (0 without one), with the Controls
+    its next tick will read, or nothing, which leaves the generated source of a player without encoderTurns as it
     was. The members before it are written out where they were left to their defaults."""
     if not player_turns(m):
         return dict(TURNS_TABLE='', TURNS='')
     # Found through State's namespace (as running() is), so a player without one compiles.
-    table = ('template<class S> auto turns_only_of(const S& s, int) -> decltype(opxy::u32(turns_only(s))) {\n'
-             '    return turns_only(s);\n}\n'
-             'template<class S> opxy::u32 turns_only_of(const S&, long) { return 0; }\n'
-             'static opxy::u32 turns_only_player(const void* s) {\n'
-             '    return turns_only_of(*static_cast<const State*>(s), 0);\n}\n')
+    table = ('template<class S, class C> auto turns_only_of(const S& s, const C& c, int)\n'
+             '    -> decltype(opxy::u32(turns_only(s, c))) { return turns_only(s, c); }\n'
+             'template<class S, class C> auto turns_only_of(const S& s, const C&, long)\n'
+             '    -> decltype(opxy::u32(turns_only(s))) { return turns_only(s); }\n'
+             'template<class S, class C> opxy::u32 turns_only_of(const S&, const C&, ...) { return 0; }\n'
+             '// The controls as its next tick will read them: a Shift-row turn the tick has not yet\n'
+             '// applied to State is in them already.\n'
+             'static opxy::u32 turns_only_player(void* object) {\n'
+             '    const auto controls = OPXY_PLAYER_CONTROLS(object);\n'
+             '    return turns_only_of(static_cast<const State&>(state(object)), controls, 0);\n}\n')
     return dict(TURNS_TABLE=table, TURNS=', &turns_only_player', GLOBAL=values['GLOBAL'] or ', nullptr',
                 LOOP=values['LOOP'] or ', nullptr', SAVED=values['SAVED'] or ', nullptr',
                 BUTTONS=values['BUTTONS'] or ', 0', SHIFT=values['SHIFT'] or ', nullptr')

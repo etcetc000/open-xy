@@ -2,11 +2,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
 #include "players_under_test.cpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
@@ -65,18 +60,10 @@ const void* stock_address(u32 address) {
     if(address==0x8d57ee6c) return reinterpret_cast<const void*>(&build);
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
+// Stock's table of each track's player object (read here, not at its OS 1.2.1 address, by
+// the test's copy of players.cpp): track 0 holds the slot.
+void* fixture_player_object(u32 track) { return track==0 ? static_cast<void*>(slot) : nullptr; }
 int main() {
-    // The stock table of each track's player object, at its OS 1.2.1 address: every turn
-    // of an owned player looks up the track's object there to count its detents.
-    const __UINTPTR_TYPE__ page=0x84ef0000;  // 64 KiB aligned for VirtualAlloc
-#if defined(_WIN32)
-    void* table=VirtualAlloc(reinterpret_cast<void*>(page),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
-    void* table=mmap(reinterpret_cast<void*>(page),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-    if(table==MAP_FAILED) table=nullptr;
-#endif
-    if(table!=reinterpret_cast<void*>(page)) { std::puts("SKIP: the player table address is not mappable here"); return 77; }
-    *reinterpret_cast<void**>(page+0xc768)=slot;  // track 0's object: these players' (null) method table
     const volatile platform::PlayerTurns* counted=platform::player_turns(slot);
     const i32 one[3]={0x7fffffff,1,100}; // huge continuous/acceleration words must not skip enum choices
     require(sdk_player_turn(2,one)==1 && edited==2 && counted->turns[2]==1 && counted->events==1);

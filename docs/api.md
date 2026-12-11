@@ -2025,16 +2025,22 @@ while the player does not read it.
 
 An encoder that should only count for a while (a jog that must not drag the
 control it shares with a setting) is kept from editing its control by an
-optional `u32 turns_only(const State&)` in the player's namespace: bit `row + k`
-set, a turn of encoder k without Shift is counted and edits nothing; the word,
-and the pattern that stores it, stay as they were. The GUI asks it on every
-such turn, reading `State` as the sequencer may be changing it, so answer from
-a single field. A turn of such an encoder edits nothing whether or not it
-carries detents (a continuous control's editor moves its word on motion alone).
-The SDK calls whatever `turns_only(state)` finds through `State`'s namespace,
-taking a `const State&` and returning a value convertible to `u32`; one it
-cannot call that way (another namespace, another parameter) is never asked, as
-if there were none, and every turn edits its control.
+optional `u32 turns_only(const State&, const Controls&)` (or
+`u32 turns_only(const State&)`) in the player's namespace: bit `row + k` set, a
+turn of encoder k without Shift is counted and edits nothing; the word, and the
+pattern that stores it, stay as they were. The GUI asks it on every such turn,
+before the next tick has run, reading `State` as the sequencer may be changing
+it, so answer from a single field. The `Controls` it is handed are the ones that
+tick will read: a Shift-row turn made since the last tick is already in
+`shift_value` (and this turn's detents in `turns`), so a mode the player enters
+from its Shift row on that tick can answer from the control rather than from
+`State`, which has not seen it yet. A turn of such an encoder edits nothing
+whether or not it carries detents (a continuous control's editor moves its word
+on motion alone). The SDK calls whatever `turns_only(state, controls)` finds
+through `State`'s namespace, else whatever `turns_only(state)` finds, returning a
+value convertible to `u32`; one it cannot call either way (another namespace,
+other parameters) is never asked, as if there were none, and every turn edits
+its control.
 They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
 next tick even when its word did not move.
 

@@ -308,7 +308,7 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
             // An encoder the player keeps to its count now (encoderTurns turns_only): handled,
             // and its control is left as it is, detents or not (a continuous control's editor
             // moves its word on motion alone).
-            if (p->turns_only && (p->turns_only(player_state(object)) >> slot & 1)) return 1;
+            if (p->turns_only && (p->turns_only(object) >> slot & 1)) return 1;
         }
     }
     if (p->steps[slot] == 1) return 1;  // an absent slot: the encoder turns nothing

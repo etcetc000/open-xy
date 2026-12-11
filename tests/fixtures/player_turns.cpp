@@ -35,8 +35,8 @@ void update_plan(void*,const player::Update&) {}
 void player_keep_state(void*,u32) {}
 // players.cpp's controls (or the track instrument's), which carry neither presses nor
 // turns: written in place up to the first member the adapter appends, a marker in the
-// first word; past it the adapter's own.
-void base(void* into) {
+// first word, and the shift row from the input, as players.cpp reads it; past it the adapter's own.
+void base(void* object, void* into) {
     ++base_calls;
 #if OPXY_PLAYER_BUTTONS
     std::memset(into, 0, __builtin_offsetof(player::Controls, shift_presses));
@@ -45,11 +45,13 @@ void base(void* into) {
 #endif
     const u32 marker = 0x1234;
     std::memcpy(into, &marker, 4);
+    player::Controls* controls=static_cast<player::Controls*>(into);
+    for (u32 i=0;i<8;++i) controls->shift_value[i]=platform::player_input(object)->shift_value[i];
 }
 #if OPXY_PLAYER_INSTRUMENT
-void sdk_instrument_controls_into(void*, void* into) { base(into); }
+void sdk_instrument_controls_into(void* object, void* into) { base(object, into); }
 #else
-void player_base_controls(void*, void* into) { base(into); }
+void player_base_controls(void* object, void* into) { base(object, into); }
 #endif
 }}
 extern "C" u32 sdk_life_routing(void*) { return 0; }
@@ -151,10 +153,23 @@ int main() {
         require(p->turns_only);
         s.only=0x5;
 #if PROBE_NO_TURNS_ONLY
-        require(p->turns_only(slot+0x800)==0);
+        require(p->turns_only(slot)==0);
 #else
-        require(p->turns_only(slot+0x800)==0x5);
+        require(p->turns_only(slot)==0x5);
 #endif
+        // It is handed the controls the next tick will read: a Shift-row value the turn entry
+        // has written to the input and no tick has applied yet (PROBE_PENDING's two-argument
+        // form answers bit 7 from it; the single-argument form cannot see it).
+        volatile opxy::platform::PlayerInput* input=opxy::platform::player_input(slot);
+        input->shift_value[0]=1;
+#if PROBE_NO_TURNS_ONLY
+        require(p->turns_only(slot)==0);
+#elif PROBE_PENDING
+        require(p->turns_only(slot)==0x85);
+#else
+        require(p->turns_only(slot)==0x5);
+#endif
+        input->shift_value[0]=0;
     }
     std::puts("player encoder turns run through the generated adapter");
 }

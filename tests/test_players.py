@@ -291,9 +291,10 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_owned_turns_never_enter_stock_hold_mode(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -322,8 +323,6 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30)
-        if result.returncode == 77:  # stock's player table address cannot be mapped here
-            self.skipTest(result.stdout.decode(errors='replace').strip())
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
@@ -514,9 +513,10 @@ int main() {
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_shift_layer_turns_flag_and_clicks(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -548,9 +548,17 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         str(ROOT/'tests/fixtures/player_shift.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
-        if result.returncode == 77:
-            self.skipTest(result.stdout.decode(errors='replace').strip())
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+def write_players_under_test(root):
+    """players.cpp as the GUI-editor fixtures compile it: stock's table of each track's player
+    object sits at a fixed device address, so the copy reads the fixture's
+    fixture_player_object(track) instead, and the fixtures run on any host."""
+    source = (PLATFORM / 'players.cpp').read_bytes().decode()
+    table_read = '*reinterpret_cast<void* const volatile*>(kPlayers + 4 * track)'
+    assert source.count(table_read) == 1, 'players.cpp reads the player table elsewhere'
+    (Path(root) / 'players_under_test.cpp').write_bytes(source.replace(table_read, 'fixture_player_object(track)').encode())
+
 
 # stock.hpp's track engine getter, which the host doubles of registration.hpp repeat word for
 # word (PlayerInstrument checks it).
@@ -1770,8 +1778,14 @@ void see(State& s, const opxy::player::Controls& c) {
 #if PROBE_RESET
 void reset(State& s) { ++s.resets; }
 #endif
+#if PROBE_PENDING
+// The encoders whose turns the SDK only counts, now, and encoder 8 while the pending Shift
+// row's first entry is set (a mode the next tick would enter).
+opxy::u32 turns_only(const State& s, const opxy::player::Controls& c) { return s.only | (c.shift_value[0] ? 0x80u : 0u); }
+#endif
 #if !PROBE_NO_TURNS_ONLY
-// The encoders whose turns the SDK only counts, now.
+// The encoders whose turns the SDK only counts, now (with PROBE_PENDING, never asked: the
+// two-argument form is preferred).
 opxy::u32 turns_only(const State& s) { return s.only; }
 #endif
 bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
@@ -1872,6 +1886,7 @@ class PlayerEncoderTurns(unittest.TestCase):
                               ('buttons', (turns, native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
                               ('updates', native.own_unit_defines(m)),
                               ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1')),
+                              ('pending', (turns, '-DPROBE_PENDING=1')),
                               ('own-reset', (turns, '-DPROBE_RESET=1')),
                               ('no-update', (turns, '-DPROBE_NO_UPDATE=1'))):
             with self.subTest(defines=name):
