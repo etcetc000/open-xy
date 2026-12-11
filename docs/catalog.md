@@ -151,7 +151,7 @@ does.
 A machine that changes an SDK object the site already has cannot go in a
 bundle, and a site change that makes the site build such an object needs every
 affected bundle resealed. For example, a note player declaring
-[`projectStateBytes`](api.md#more-room) changes the shared `player_project`
+[`projectStateBytes`](api.md#more-room) or [`stateExtraBytes`](api.md#extra-state) changes the shared `player_project`
 object. A bundle with one seals only against a site without a `projectState`
 player, and adding such a player to the site means resealing the bundle.
 

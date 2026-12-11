@@ -170,7 +170,7 @@ Version 1. `tracks` holds, by instrument track index (`"0"` to `"7"`), what the
 note player on that track kept with the project
 ([projectState](api.md#a-players-project-state-sdk-141)): `player`, its machine
 ID, and `state`, its bytes as base64, 1 to 1024 of them (or 1 to the room a player
-declares, [up to 2048](api.md#more-room)). Only the player's own code knows what
+declares, [up to 4096](api.md#more-room)). Only the player's own code knows what
 they mean.
 
 ```json

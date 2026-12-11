@@ -29,15 +29,31 @@
 //   "<track>:<id>:words:<w0>..<w7>".
 // player_project kept room <room>: the same copies, saved with the kept object given <room>
 //   bytes: prints "room:<answer> written:<section bytes> size:<size()>".
+// Compiled with OPXY_PLAYER_KEPT_POOL, the kept copies are staged in the service's own RAM of that
+// size a track, not in the slot (machines.kept_room).
+// player_project extras [swapped]: compiled with OPXY_PLAYER_PROJECT_EXTRAS naming alpha (extra
+//   state, stateExtraBytes), alpha on tracks 0 and 3 and kept on track 4 (beta's), each track's
+//   extra bytes opening with its State's byte 4; alpha's save checks the extra bytes it is given
+//   (its bank for the save's copy) open with its copy's byte 4. Saves the section, the kept
+//   copies with room for all, and prints
+//   "saves:<n> mismatched:<m>"; with `swapped`, tracks 0 and 3 hold each other's extra bytes.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <project_companion.cpp>
 #include "project_master.hpp"
 // The sequencer's turn in the middle of the save's copy (player_project.cpp copy_state).
 void preempt(unsigned point);
 #define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
 #include <player_project.cpp>
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+// alpha's adapter's extra bytes (player_object.cpp.in): one bank a track, then the save's copy.
+opxy::u8 alpha_extra[opxy::platform::kTracks + 1][16];
+extern "C" opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
+    return alpha_extra[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
+}
+#endif
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
@@ -121,7 +137,17 @@ bool load_named(const char* name, void* state, const u8* in, u32 size) {
 }
 bool load_alpha(void* state, const u8* in, u32 size) { return load_named("alpha", state, in, size); }
 bool load_gamma(void* state, const u8* in, u32 size) { return load_named("gamma", state, in, size); }
-const opxy::platform::PlayerSaved alpha_saved = {"alpha", save, load_alpha};
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+u32 extra_saves = 0, extra_mismatched = 0;
+u32 save_alpha(const void* state, u8* out, u32 capacity) {
+    ++extra_saves;
+    if (alpha_state_extra_bank(opxy::platform::kTracks)[0] != static_cast<const u8*>(state)[4]) ++extra_mismatched;
+    return save(state, out, capacity);
+}
+#else
+u32 save_alpha(const void* state, u8* out, u32 capacity) { return save(state, out, capacity); }
+#endif
+const opxy::platform::PlayerSaved alpha_saved = {"alpha", save_alpha, load_alpha};
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save, load_gamma};
 const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
@@ -355,8 +381,33 @@ int kept(int argc, char** argv, u8* project) {
     return 0;
 }
 
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+int extras(bool swapped) {
+    place(0, alpha, 300, 0x21);
+    place(3, alpha, 200, 0x40);
+    place(4, beta, 50, 3);
+    keep(4, alpha, 100, 0x50, true, false);
+    std::memset(alpha_extra, 0xff, sizeof alpha_extra);
+    alpha_extra[0][0] = state_of(0)[4];
+    alpha_extra[3][0] = state_of(3)[4];
+    alpha_extra[4][0] = kept_area(4, alpha.type())[4];
+    if (swapped) std::swap(alpha_extra[0][0], alpha_extra[3][0]);
+    std::FILE* file = std::fopen("extras.txt", "wb");
+    if (!file) return 2;
+    sdk_player_project_size();
+    sdk_player_project_room(100000);
+    sdk_player_project_write(file);
+    std::fclose(file);
+    std::printf("saves:%u mismatched:%u\n", extra_saves, extra_mismatched);
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+    if (!std::strcmp(argv[1], "extras")) return extras(argc > 2 && !std::strcmp(argv[2], "swapped"));
+#endif
     // A buffer of stock's project size: the reader maps machine numbers in its patterns.
     u8* project = static_cast<u8*>(std::calloc(0x54076c, 1));
     if (!project) return 2;

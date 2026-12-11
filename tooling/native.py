@@ -23,7 +23,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -479,10 +479,12 @@ def controls_defines(m):
     for a player reading its track instrument (adapters.player_instrument: one declaring
     resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
     shiftButtons (adapters.player_buttons, SDK 1.39); Controls.turns for one declaring
-    encoderTurns (adapters.player_turns, SDK 1.44); none otherwise."""
+    encoderTurns (adapters.player_turns, SDK 1.44); opxy::player::state_extra for one declaring
+    stateExtraBytes (adapters.player_state_extra, SDK 1.44); none otherwise."""
     return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
-            ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()))
+            ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
+            (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()))
 
 
 def own_unit_defines(m):
@@ -815,24 +817,38 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
 # The player_project unit of a build with a player declaring a room other than the default
-# (resources.projectStateBytes, SDK 1.44): the most any player gets, which sizes the unit's
-# buffers, and each such player's room by machine ID (OPXY_PROJECT_SIZE(id, bytes),
-# player_project.cpp). Every other build, and every other unit, compiles as without the option.
+# (resources.projectStateBytes, SDK 1.44), a player declaring extra state (stateExtraBytes) or
+# players whose kept copies need more staging room than a track's slot has (machines.kept_room):
+# the most any player gets, which sizes the unit's buffers; each such player's room by machine
+# ID (OPXY_PROJECT_SIZE(id, bytes), player_project.cpp); each player's extra state (OPXY_PROJECT_EXTRA(id,
+# bytes), whose banks its adapter names <id>_state_extra_bank); and the staging room the service then
+# keeps in its own RAM (OPXY_PLAYER_KEPT_POOL). Every other build, and every other unit, compiles
+# as without the options.
 PROJECT_BYTES_DEFINE = '-DOPXY_PLAYER_PROJECT_BYTES='
 PROJECT_SIZES_DEFINE = '-DOPXY_PLAYER_PROJECT_SIZES='
+PROJECT_EXTRAS_DEFINE = '-DOPXY_PLAYER_PROJECT_EXTRAS='
+KEPT_POOL_DEFINE = '-DOPXY_PLAYER_KEPT_POOL='
 
 
 def project_state_sizes(machines):
-    """The player_project unit's extra defines for `machines`: () when none declares a room other than
-    the default, so the unit is the one a build without the option makes. The buffers take the largest
-    room, at least the default every other player still gets."""
-    from .definitions import PROJECT_STATE_DEFAULT
+    """The player_project unit's extra defines for `machines`: () when no player declares a room other
+    than the default or extra state, and the kept copies fit a track's slot, so the unit is the one
+    a build without the options makes. The buffers take the largest room, at least the default every
+    other player still gets."""
+    from .definitions import KEPT_POOL_BYTES, PROJECT_STATE_DEFAULT
+    from .machines import kept_room
     sized = sorted((m.id, player_project_bytes(m)) for m in machines
                    if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
-    if not sized:
+    extras = sorted((m.id, player_state_extra(m)) for m in machines if player_project_bytes(m) and player_state_extra(m))
+    pool = kept_room(machines)
+    if not sized and not extras and pool <= KEPT_POOL_BYTES:
         return ()
     return (PROJECT_BYTES_DEFINE + str(max([PROJECT_STATE_DEFAULT] + [bytes for _id, bytes in sized])),
-            PROJECT_SIZES_DEFINE + ''.join('OPXY_PROJECT_SIZE(%s,%d)' % entry for entry in sized))
+            PROJECT_SIZES_DEFINE + ''.join('OPXY_PROJECT_SIZE(%s,%d)' % entry for entry in sized),
+            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()),
+            *((KEPT_POOL_DEFINE + str(pool),) if pool > KEPT_POOL_BYTES else ()))
+
+
 # A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry
 # in a build without the step-lock handles, only with a player declaring patternLoop.
 UNIT_SERVICES['player_loops'] = 'player_loops'

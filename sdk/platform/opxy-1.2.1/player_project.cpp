@@ -35,8 +35,10 @@
 // (player_kept_pool), and the publication of the project they were loaded for installs them
 // as that project's kept copies (install()), after every old copy is forgotten.
 //
-// Room (SDK 1.44): a player's save gets opxy::player::project_state_bytes (1024), or the more
-// it declares (resources.projectStateBytes, 1 to 2048). A build with such a player compiles
+// Room (SDK 1.44): a player's save gets opxy::player::project_state_bytes (1024), or what
+// it declares (resources.projectStateBytes, 1 to 4096). A player declaring extra state
+// (stateExtraBytes) has its track's extra bytes copied beside each copy of State its save runs
+// on; a collection whose kept copies need more than a track's slot holds stages them here. A build with such a player compiles
 // this unit with OPXY_PLAYER_PROJECT_BYTES, the most any of its players gets, which sizes
 // the buffers, and OPXY_PLAYER_PROJECT_SIZES, each such player's ID and room
 // (tooling/native.py project_state_sizes); every other player is given 1024 and read back to
@@ -67,29 +69,75 @@ void sdk_player_project_install() __asm__("sdk_player_project_install");
 namespace opxy { namespace platform { namespace player_project {
 #ifdef OPXY_PLAYER_PROJECT_SIZES
 const u32 kBytes = OPXY_PLAYER_PROJECT_BYTES;
-static_assert(kBytes >= opxy::player::project_state_bytes && kBytes <= 2048, "The buffers hold 1024 to 2048 bytes");
-// Each player declaring a room other than the default: its machine ID and room.
+static_assert(kBytes >= opxy::player::project_state_bytes && kBytes <= 4096, "The buffers hold 1024 to 4096 bytes");
+bool same_text(const char* a, const char* b) {
+    while (*a && *a == *b) ++a, ++b;
+    return !*a && !*b;
+}
+// Each player declaring a room other than the default: its machine ID and room (then an end).
 struct Sized {
     const char* id;
     u32 bytes;
 };
 #define OPXY_PROJECT_SIZE(id, bytes) {#id, bytes},
-const Sized kSized[] = {OPXY_PLAYER_PROJECT_SIZES};
+const Sized kSized[] = {OPXY_PLAYER_PROJECT_SIZES {nullptr, 0}};
 #undef OPXY_PROJECT_SIZE
 // The most `p`'s save may write: its declared room, else the default.
 u32 room_of(const Player* p) {
-    for (const Sized& sized : kSized) {
-        const char* a = sized.id;
-        const char* b = p->saved->id;
-        while (*a && *a == *b) ++a, ++b;
-        if (!*a && !*b) return sized.bytes;
-    }
+    for (const Sized* sized = kSized; sized->id; ++sized)
+        if (same_text(sized->id, p->saved->id)) return sized->bytes;
     return opxy::player::project_state_bytes;
 }
 #define OPXY_PROJECT_ROOM(p) opxy::platform::player_project::room_of(p)
+// Each player declaring extra state (stateExtraBytes, SDK 1.44): its ID, its adapter's banks (one
+// per instrument track, then the copy beside the save's copy of State) and their bytes.
+#ifndef OPXY_PLAYER_PROJECT_EXTRAS
+#define OPXY_PLAYER_PROJECT_EXTRAS
+#endif
+#define OPXY_PROJECT_EXTRA(id, bytes) extern "C" u8* id##_state_extra_bank(u32) __asm__(#id "_state_extra_bank");
+OPXY_PLAYER_PROJECT_EXTRAS
+#undef OPXY_PROJECT_EXTRA
+struct Extra {
+    const char* id;
+    u8* (*bank)(u32);
+    u32 bytes;
+};
+#define OPXY_PROJECT_EXTRA(id, bytes) {#id, id##_state_extra_bank, bytes},
+const Extra kExtras[] = {OPXY_PLAYER_PROJECT_EXTRAS {nullptr, nullptr, 0}};
+#undef OPXY_PROJECT_EXTRA
+// Set before a copy of a State that has extra state: the track's bytes, copied beside it inside the
+// same unchanged count (copy_state, kept_copy), into the copy save then sees.
+const u8* extra_from;
+u8* extra_to;
+u32 extra_bytes;
+void extra_prepare(const Player* p, u32 track) {
+    extra_bytes = 0;
+    for (const Extra* x = kExtras; x->id; ++x)
+        if (same_text(x->id, p->saved->id)) {
+            extra_from = x->bank(track);
+            extra_to = x->bank(kTracks);
+            extra_bytes = x->bytes;
+        }
+}
+#define OPXY_PROJECT_EXTRA_PREPARE(p, track) opxy::platform::player_project::extra_prepare(p, track)
+#define OPXY_PROJECT_EXTRA_COPY() if (extra_bytes) __builtin_memcpy(extra_to, extra_from, extra_bytes)
 #else
 const u32 kBytes = opxy::player::project_state_bytes;
 #define OPXY_PROJECT_ROOM(p) opxy::platform::player_project::kBytes
+#define OPXY_PROJECT_EXTRA_PREPARE(p, track) (void)0
+#define OPXY_PROJECT_EXTRA_COPY() (void)0
+#endif
+#ifdef OPXY_PLAYER_KEPT_POOL
+// The kept copies' staging room a track's slot does not have (machines.kept_room): the service's own.
+static_assert(OPXY_PLAYER_KEPT_POOL % 4 == 0 && OPXY_PLAYER_KEPT_POOL <= 8192, "A track's staging room");
+alignas(4) u8 kept_pools[kTracks][OPXY_PLAYER_KEPT_POOL];
+u8* pool_of(u32 track, u32& size) {
+    size = track < kTracks ? OPXY_PLAYER_KEPT_POOL : 0;
+    return size ? kept_pools[track] : nullptr;
+}
+#define OPXY_PROJECT_POOL(track, size) opxy::platform::player_project::pool_of(track, size)
+#else
+#define OPXY_PROJECT_POOL(track, size) opxy::platform::player_kept_pool(track, size)
 #endif
 const u32 kIdBytes = 15;  // a machine ID (project_companion.cpp kMachineBytes)
 // The section as the writer puts it: the opening (with the first entry's key quote), each
@@ -178,6 +226,7 @@ bool copy_state(u32 track, const void* const* vtable, void* object) {
         __builtin_memcpy(snapshot, state, half);
         OPXY_PLAYER_PROJECT_POINT(2);
         __builtin_memcpy(snapshot + half, state + half, sizeof snapshot - half);
+        OPXY_PROJECT_EXTRA_COPY();
         OPXY_PLAYER_PROJECT_POINT(3);
         __asm__ volatile("" ::: "memory");
         if (*count != before) continue;
@@ -317,6 +366,7 @@ u32 sorted_players(u32* order) {
 // (a menu build changing the slot throughout).
 bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* words) {
     const volatile u32* writing = &player_life(player_track_slot(track))->writing;
+    OPXY_PROJECT_EXTRA_PREPARE(p, track);
     for (u32 attempt = 0; attempt < kCopyTries; ++attempt) {
         if (player_object(track, p->vtable)) return false;  // the track's own
         const u32 before = *writing;
@@ -326,6 +376,7 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
         const i32* kept;
         if (!player_kept(track, p->type(), &state, &kept)) return false;
         if (state) __builtin_memcpy(snapshot, state, sizeof snapshot);
+        if (state) OPXY_PROJECT_EXTRA_COPY();
         if (kept) __builtin_memcpy(words, kept, kWordBytes);
         __asm__ volatile("" ::: "memory");
         if (*writing != before) continue;
@@ -468,6 +519,7 @@ void sdk_player_project_write(void* file) {
         const bool last = e.stage == pp::kSaved && e.type == p->type();  // the bytes last kept
         const opxy::u8* bytes;
         u32 count;
+        OPXY_PROJECT_EXTRA_PREPARE(p, track);
         if (pp::copy_state(track, p->vtable, object)) {
             count = p->saved->save(pp::snapshot, pp::out, OPXY_PROJECT_ROOM(p));
             if (!count || count > OPXY_PROJECT_ROOM(p)) {  // nothing, or more than fits: none of it
@@ -609,7 +661,7 @@ void sdk_player_project_end(u32 ok) {
 #endif
         const u32 bytes = sizeof(pp::KeptRecord) + ((count + 3) & ~3u);
         u32 size;
-        opxy::u8* pool = opxy::platform::player_kept_pool(track, size);
+        opxy::u8* pool = OPXY_PROJECT_POOL(track, size);
         if (!pool) return;
         // An ID given twice in a track counts once, its last value deciding: the earlier
         // record is dropped (type 0, which install skips).
@@ -689,7 +741,7 @@ void sdk_player_project_install() {
     pp::kept_pending = false;
     for (u32 track = 0; track < kTracks; ++track) {
         u32 size;
-        const opxy::u8* pool = opxy::platform::player_kept_pool(track, size);
+        const opxy::u8* pool = OPXY_PROJECT_POOL(track, size);
         for (u32 at = 0; pool && at + sizeof(pp::KeptRecord) <= pp::pool_used[track];) {
             pp::KeptRecord record;
             __builtin_memcpy(&record, pool + at, sizeof record);

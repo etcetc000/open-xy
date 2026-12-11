@@ -1840,6 +1840,14 @@ def player_project_bytes(m):
     return m.definition['resources'].get('projectStateBytes', PROJECT_STATE_DEFAULT)
 
 
+def player_state_extra(m):
+    """The extra bytes the SDK keeps for a note player on each track beside State
+    (resources.stateExtraBytes, SDK 1.44), 0 for none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return m.definition['resources'].get('stateExtraBytes', 0)
+
+
 def player_pattern_loop(m):
     """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
     SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the

@@ -483,6 +483,62 @@ class PlayerProjectSmallRoom(unittest.TestCase):
             song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
             self.assertIn('5:gamma:100:%d' % player_sum(player_bytes(5, 100)), run('load', str(song)).stdout.splitlines())
 
+class PlayerProjectExtras(unittest.TestCase):
+    """A player declaring extra state (resources.stateExtraBytes, SDK 1.44): its adapter keeps the
+    bytes a track, and the project service copies the track's beside each copy of State its save
+    runs on, live and kept (tooling/native.py project_state_sizes). A collection whose kept copies
+    need more than a track's slot stages them in the service's own RAM (OPXY_PLAYER_KEPT_POOL)."""
+
+    def setUp(self):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        self.temp = tempfile.TemporaryDirectory(prefix='players-extra-')
+        self.addCleanup(self.temp.cleanup)
+
+    def build(self, name, flags):
+        folder = Path(self.temp.name) / name
+        folder.mkdir()
+        return folder, host_writer(folder, 'player_project.cpp', flags)
+
+    def run_in(self, folder, binary, *args):
+        result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def test_each_save_sees_its_tracks_extra_bytes(self):
+        folder, binary = self.build('extras', ROOM_FLAGS + ('-DOPXY_PLAYER_PROJECT_EXTRAS=OPXY_PROJECT_EXTRA(alpha,16)',))
+        # size() saves tracks 0 and 3, room() and write() track 4's kept copy: every one with its own
+        # track's bytes; with tracks 0's and 3's bytes swapped, their saves see the other's.
+        self.assertEqual(self.run_in(folder, binary, 'extras'), ['saves:4 mismatched:0'])
+        self.assertEqual(self.run_in(folder, binary, 'extras', 'swapped'), ['saves:4 mismatched:2'])
+        # The rest of the service is as without the extras.
+        song = folder / 'song.xy'
+        self.run_in(folder, binary, 'save', str(song))
+        self.assertEqual(projects.player_states(projects.parse(song.with_suffix('.oxy').read_bytes()), song.read_bytes(), ROOMS),
+                         {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
+                          5: ('gamma', player_bytes(5, 1024))})
+
+    def test_kept_copies_are_staged_in_the_services_ram_when_declared(self):
+        # Track 4 keeps alpha at 2000 bytes and gamma at 1024 (3112 bytes staged): the slot's room
+        # holds both; a RAM pool of 2048 a track holds only alpha's, so gamma's copy (its state and
+        # words) is left out whole; one of 8192 holds both.
+        def kept(folder, binary):
+            song = folder / 'song.xy'
+            self.run_in(folder, binary, 'kept', 'save', str(song))
+            document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
+            copies = document['sections']['open-xy.players']['kept']['4']
+            copies['alpha']['state'] = base64.b64encode(player_bytes(11, 2000)).decode()
+            copies['gamma']['state'] = base64.b64encode(player_bytes(12, 1024)).decode()
+            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+            return [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
+        both = ['4:alpha:state:2000:%d' % player_sum(player_bytes(11, 2000)),
+                '4:gamma:state:1024:%d' % player_sum(player_bytes(12, 1024)), '4:gamma:words:' + PlayerProjectState.kept_words(None)]
+        self.assertEqual(kept(*self.build('slot', ROOM_FLAGS)), both)
+        self.assertEqual(kept(*self.build('small', ROOM_FLAGS + ('-DOPXY_PLAYER_KEPT_POOL=2048',))), both[:1])
+        self.assertEqual(kept(*self.build('large', ROOM_FLAGS + ('-DOPXY_PLAYER_KEPT_POOL=8192',))), both)
+
+
 class FirmwareWriter(unittest.TestCase):
     def setUp(self):
         from test_sample_services import HOST_CXX

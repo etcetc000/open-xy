@@ -2963,11 +2963,25 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   largest room, at least 1024) and `OPXY_PLAYER_PROJECT_SIZES` (each such player's ID
   and room, `tooling/native.py` `project_state_sizes`); no other unit, adapter or
   fallback changes. The entries, the output buffer and the kept copy being read
-  take the largest room (about 22.3 KiB at 2048); that player's `save` gets its
+  take the largest room (about 22.3 KiB at 2048, 42 KiB at 4096); that player's `save` gets its
   room and its tracks are sized at it (87 bytes plus its room in base64), and an
   entry or kept copy is staged only within its player's room. Every other player
   is given 1024 and read back to 1024. Without such a player the service's
   object is the one built before the option.
+- **Extra state** (SDK 1.44, `stateExtraBytes`). The declaring player's adapter
+  keeps nine banks of its bytes (`<id>_state_extra_bank(i)`: one per instrument
+  track, then the save's copy) and defines `opxy::player::state_extra`, which maps
+  a `State` inside track t's 64 KiB slot (from `0x84efc7a8 + (t << 16)`) to bank t
+  and any other address to the copy's bank. The service, compiled with
+  `OPXY_PLAYER_PROJECT_EXTRAS`, copies the track's bank into the copy's beside each
+  copy of `State` it saves (`copy_state` and `kept_copy`, inside the same writing
+  count check). A project load's `load` runs on the track's slot, so it fills the
+  track's bank.
+- **Kept-copy staging in RAM** (SDK 1.44). A collection whose `projectState`
+  players need more than the slot's 5024 bytes of staging (44 bytes and the room,
+  4-aligned, each) compiles the service with `OPXY_PLAYER_KEPT_POOL` (that need),
+  and the copies are staged in eight such buffers of the service's own instead;
+  the tooling refuses a need above 8192.
 - **Kept copies of other players.** After the locks are sized, the writer passes the
   room left (`sdk_project_players_room`) and the service measures the `kept`
   object within it, then writes exactly that or less; `sdk_companion_reserved`

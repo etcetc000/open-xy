@@ -218,15 +218,23 @@ PLAYER_TURNS_SDK = (1, 44)
 # (tooling/native.py project_state_sizes); every other player gets 1024 as before
 # (docs/api.md#a-players-project-state-sdk-141).
 PROJECT_STATE_DEFAULT = 1024
-PROJECT_STATE_MOST = 2048
+PROJECT_STATE_MOST = 4096
+# SDK 1.44 too: stateExtraBytes, 1 to STATE_EXTRA_MOST, for a note player declaring projectState
+# whose State cannot hold all it keeps: the SDK keeps that many more bytes for it on each
+# instrument track, beside State, which opxy::player::state_extra(&state) gives (player.hpp). They
+# go where State goes: the player's save on the SDK's copy of State sees the copy's, a kept copy's
+# and a restored State's are the track's (docs/api.md#extra-state).
+STATE_EXTRA_MOST = 4096
 # What a project load stages each track's kept copies in (player_lifecycle.cpp kPoolOffset to the
 # slot's end, held there by a static_assert), and what each copy takes besides its bytes
-# (player_project.cpp KeptRecord; the bytes rounded to 4). machines.check_kept_room holds every
-# collection's projectState players, at their rooms, within it.
+# (player_project.cpp KeptRecord; the bytes rounded to 4). A collection whose projectState
+# players, at their rooms, need more stages them in the service's own RAM instead, up to
+# KEPT_POOL_MOST per track (machines.kept_room, native.project_state_sizes); more is refused.
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
+KEPT_POOL_MOST = 8192
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes')
+                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -344,6 +352,11 @@ def validate_definition(value, kind):
                     'projectStateBytes must be 1 to %d' % PROJECT_STATE_MOST)
             require(resources.get('projectState') == 1,
                     'projectStateBytes needs projectState: it is the room of the bytes save writes')
+        if 'stateExtraBytes' in resources:
+            require(1 <= resources['stateExtraBytes'] <= STATE_EXTRA_MOST,
+                    'stateExtraBytes must be 1 to %d' % STATE_EXTRA_MOST)
+            require(resources.get('projectState') == 1,
+                    'stateExtraBytes needs projectState: the extra bytes are saved through save and load')
         require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
         require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
         require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,

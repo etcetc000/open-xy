@@ -1263,9 +1263,9 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertIn('sdk_player_project_size()', without['startup'][1])
 
     def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
-        # resources.projectStateBytes (SDK 1.44): 1 to 2048, with projectState.
+        # resources.projectStateBytes (SDK 1.44): 1 to 4096, with projectState.
         from tooling.definitions import PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST
-        self.assertEqual((PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST), (1024, 2048))
+        self.assertEqual((PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST), (1024, 4096))
         roomy = self.player(name='roomy', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=2048))
         self.assertEqual(adapters.player_project_bytes(roomy), 2048)
         self.assertEqual(adapters.player_project_bytes(self.player()), 1024)
@@ -1277,8 +1277,10 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             self.player(name='roomnone', sdk='1.44', values=dict(lifecycle=1, projectStateBytes=2000))
         small = self.player(name='roomsmall', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=3))
         self.assertEqual(adapters.player_project_bytes(small), 3)
-        for i, value in enumerate((2049, 0, -1)):
-            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1 to 2048'):
+        roomiest = self.player(name='roomiest', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=4096))
+        self.assertEqual(adapters.player_project_bytes(roomiest), 4096)
+        for i, value in enumerate((4097, 0, -1)):
+            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1 to 4096'):
                 self.player(name='roombad%d' % i, sdk='1.44',
                             values=dict(lifecycle=1, projectState=1, projectStateBytes=value))
 
@@ -1321,25 +1323,40 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(bigger,2048)OPXY_PROJECT_SIZE(probesaved,1800)'))
 
     def test_a_collection_whose_kept_copies_could_not_all_be_staged_is_refused(self):
-        # A project load stages a track's kept copies in KEPT_POOL_BYTES (5024), each taking 44 bytes and its
-        # bytes rounded to 4; one that does not fit would be lost. Every projectState player counts at its room.
-        from tooling.definitions import KEPT_POOL_BYTES, KEPT_RECORD_BYTES
-        from tooling.machines import check_kept_room, collection
-        self.assertEqual((KEPT_POOL_BYTES, KEPT_RECORD_BYTES), (5024, 44))
+        # A project load stages a track's kept copies, each taking 44 bytes and its bytes rounded to 4:
+        # up to KEPT_POOL_BYTES (5024) in the track's slot, beyond it in the service's own RAM, up to
+        # KEPT_POOL_MOST (8192). One that does not fit would be lost, so more is refused. Every
+        # projectState player counts at its room.
+        from tooling.definitions import KEPT_POOL_BYTES, KEPT_POOL_MOST, KEPT_RECORD_BYTES
+        from tooling.machines import check_kept_room, collection, kept_room
+        self.assertEqual((KEPT_POOL_BYTES, KEPT_POOL_MOST, KEPT_RECORD_BYTES), (5024, 8192, 44))
         def roomed(name, room):
             values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
             return self.player(name=name, sdk='1.44', values=values)
-        # One 2048-byte player, two at the default and two declaring 3 and 4 bytes: 4324 bytes, which fit.
+        # One 2048-byte player, two at the default and two declaring 3 and 4 bytes: 4324 bytes, which fit
+        # the slot: the unit as without the option but for the sizes.
         fits = [roomed('keptbig', 2048), roomed('keptone', 1024), roomed('kepttwo', 1024),
                 roomed('keptthree', 3), roomed('keptfour', 4)]
         check_kept_room(fits)
+        self.assertEqual(kept_room(fits), 4324)
         self.assertEqual([m.id for m in collection([{'path': str(self.root / m.id)} for m in fits])], [m.id for m in fits])
-        # A third player at the default: 5296 bytes, more than a track has.
-        over = fits[:3] + [roomed('keptmore', 1024)]
+        self.assertNotIn('-DOPXY_PLAYER_KEPT_POOL', ' '.join(native.project_state_sizes(fits)))
+        # A third player at the default: 5296 bytes, more than the slot holds: staged in RAM.
+        more = fits[:3] + [roomed('keptmore', 1024)]
+        check_kept_room(more)
+        self.assertEqual(native.project_state_sizes(more), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=2048', '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptbig,2048)',
+            '-DOPXY_PLAYER_KEPT_POOL=5296'))
+        # Players at the default alone: the sizes define is empty, the pool still declared.
+        five = [roomed('keptd%d' % i, 1024) for i in range(5)]
+        self.assertEqual(native.project_state_sizes(five), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=1024', '-DOPXY_PLAYER_PROJECT_SIZES=', '-DOPXY_PLAYER_KEPT_POOL=5340'))
+        # Two players at 4096: 8280 bytes, more than a track can have.
+        over = [roomed('keptfull', 4096), roomed('keptwide', 4096)]
         with self.assertRaisesRegex(Exception, r'keep more with a project than a track can stage on load: '
-                                               r'keptbig 2048 bytes, .* need 5296 bytes of the 5024'):
+                                               r'keptwide 4096 bytes, keptfull 4096 bytes need 8280 bytes of the 8192'):
             check_kept_room(over)
-        with self.assertRaisesRegex(Exception, 'need 5296 bytes of the 5024'):
+        with self.assertRaisesRegex(Exception, 'need 8280 bytes of the 8192'):
             collection([{'path': str(self.root / m.id)} for m in over])
         # Players without projectState, and other kinds, take none of it.
         check_kept_room(fits + [self.player(name='keptlife', values=dict(lifecycle=1), source=LIFE_PLAYER)])
@@ -1347,6 +1364,77 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(native.project_state_sizes(fits[2:]), (
             '-DOPXY_PLAYER_PROJECT_BYTES=1024',
             '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptfour,4)OPXY_PROJECT_SIZE(keptthree,3)'))
+
+    def test_extra_state_is_declared_with_project_state_on_sdk_1_44(self):
+        # resources.stateExtraBytes (SDK 1.44): 1 to 4096, with projectState.
+        from tooling.definitions import STATE_EXTRA_MOST
+        self.assertEqual(STATE_EXTRA_MOST, 4096)
+        extra = self.player(name='extra', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=1700))
+        self.assertEqual(adapters.player_state_extra(extra), 1700)
+        self.assertEqual(adapters.player_state_extra(self.player()), 0)
+        with self.assertRaisesRegex(Exception, 'extra state'):
+            self.player(name='extraold', sdk='1.43', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
+        with self.assertRaisesRegex(Exception, 'stateExtraBytes needs projectState'):
+            self.player(name='extranone', sdk='1.44', values=dict(lifecycle=1, stateExtraBytes=16))
+        for i, value in enumerate((4097, 0, -1)):
+            with self.assertRaisesRegex(Exception, 'stateExtraBytes must be 1 to 4096'):
+                self.player(name='extrabad%d' % i, sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=value))
+
+    def test_extra_state_changes_only_its_player_and_the_project_unit(self):
+        # The declaring player's units (its own, its preview, its page check) compile with
+        # OPXY_PLAYER_STATE_EXTRA; its adapter's text holds the banks under that define alone. Every
+        # other player compiles as before, and every shared unit but player_project is as without it.
+        saved = self.player()
+        resources = dict(saved.definition['resources'])
+        extra = replace(saved, definition={**saved.definition, 'resources': {**resources, 'stateExtraBytes': 1700}})
+        self.assertEqual(native.controls_defines(extra), native.controls_defines(saved) + ('-DOPXY_PLAYER_STATE_EXTRA=1700',))
+        self.assertEqual(native.own_unit_defines(extra), native.controls_defines(extra) + native.own_unit_defines(saved)[len(native.controls_defines(saved)):])
+        self.assertNotIn('STATE_EXTRA', ' '.join(native.own_unit_defines(saved)))
+        for folder in ('plain', 'extra'):
+            (self.root / folder).mkdir()
+        plain = adapters.generate_player_object(self.root / 'plain', replace(saved, display='stock')).read_text(encoding='utf-8')
+        self.assertEqual(adapters.generate_player_object(self.root / 'extra', replace(extra, display='stock')).read_text(encoding='utf-8'), plain)
+        self.assertIn('#if OPXY_PLAYER_STATE_EXTRA', plain)
+        self.assertEqual(native.project_state_sizes([extra]), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=1024', '-DOPXY_PLAYER_PROJECT_SIZES=',
+            '-DOPXY_PLAYER_PROJECT_EXTRAS=OPXY_PROJECT_EXTRA(probesaved,1700)'))
+        life = self.player(name='extralife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        without, without_fallbacks = self.shared_units([life, saved])
+        with_, with_fallbacks = self.shared_units([life, extra], 'extra')
+        self.assertEqual(set(with_), set(without))
+        for step, made in without.items():
+            if step != 'player_project':
+                self.assertEqual(with_[step], made, step)
+        self.assertEqual(tuple(with_['player_project'][0][3]), tuple(without['player_project'][0][3]) + native.project_state_sizes([extra]))
+        self.assertEqual(with_fallbacks, without_fallbacks)
+
+    def test_a_players_host_code_gets_extra_bytes_of_its_own_per_state(self):
+        # On a host (a player's tests, its page preview) each State address has its own extra bytes,
+        # zeroed at first use, and state_extra_copy gives a copy the original's.
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        probe = self.root / 'extra_host.cpp'
+        probe.write_text(r"""#include <opxy/player.hpp>
+#include <cstdio>
+using namespace opxy;
+int main() {
+    static u32 a[4], b[4];
+    u8* x = player::state_extra(a);
+    for (unsigned i = 0; i < player::state_extra_bytes; ++i) if (x[i]) return 1;
+    x[0] = 7; x[99] = 9;
+    if (player::state_extra(a) != x || player::state_extra(b) == x || player::state_extra(b)[0]) return 2;
+    player::state_extra_copy(b, a);
+    if (player::state_extra(b)[0] != 7 || player::state_extra(b)[99] != 9) return 3;
+    std::puts("ok");
+    return 0;
+}
+""", encoding='utf-8')
+        binary = self.root / ('extra_host' + ('.exe' if os.name == 'nt' else ''))
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DOPXY_PLAYER_STATE_EXTRA=100',
+                                 '-I' + str(ROOT / 'sdk/include'), str(probe), '-o', str(binary)], capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(subprocess.run([str(binary)], capture_output=True, text=True, timeout=60).stdout.strip(), 'ok')
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
@@ -1365,7 +1453,17 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         roomy = replace(saved, definition={**saved.definition, 'resources': resources})
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
                            native.includes(), native.project_state_sizes([roomy]))
-        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o'):
+        # With a player declaring extra state (stateExtraBytes) and a staging pool in RAM: its adapter
+        # (the banks and state_extra) and the service naming them.
+        resources = dict(saved.definition['resources'], projectStateBytes=4096, stateExtraBytes=1700)
+        extra = replace(saved, definition={**saved.definition, 'resources': resources})
+        (folder / 'extra').mkdir()
+        source = adapters.generate_player_object(folder / 'extra', replace(extra, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter_extra.o', native.includes(extra), native.own_unit_defines(extra))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_extra.o',
+                           native.includes(), native.project_state_sizes([extra]) + ('-DOPXY_PLAYER_KEPT_POOL=8192',))
+        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
+                     'adapter_extra.o', 'player_extra.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 
