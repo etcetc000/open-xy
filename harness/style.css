@@ -170,7 +170,9 @@ footer { display:flex; justify-content:space-between; gap:16px; font:12px/1.4 va
   header { padding:10px 24px; }
   main { width:100%; min-height:0; padding:12px 24px; display:grid; grid-template-rows:minmax(0,1fr) auto; gap:8px; }
   .workspace { min-height:0; grid-template-columns:minmax(0,1fr) 300px; gap:24px; }
-  .instrument { min-height:0; padding:16px; display:grid; grid-template-rows:auto auto minmax(0,1fr) auto auto clamp(64px,10vh,96px) auto; }
+  /* The last row is the Send section's, empty without one. With it the screen keeps a least height and the panel scrolls. */
+  .instrument { min-height:0; padding:16px; display:grid; grid-template-rows:auto auto minmax(var(--screen-min,0px),1fr) auto auto clamp(64px,10vh,96px) auto auto; }
+  .instrument:has(> .send:not([hidden])) { --screen-min:220px; overflow-y:auto; }
   .instrument-top { margin-bottom:8px; }
   .screen-toolbar { margin-bottom:6px; }
   .screen-frame { min-height:0; display:flex; align-items:center; justify-content:center; }
@@ -198,7 +200,7 @@ footer { display:flex; justify-content:space-between; gap:16px; font:12px/1.4 va
   footer { margin:0; padding:0; }
 }
 @media (min-width:960px) and (min-height:600px) and (max-height:760px) {
-  .instrument { padding:12px; grid-template-rows:auto auto minmax(0,1fr) auto auto 48px auto; }
+  .instrument { padding:12px; grid-template-rows:auto auto minmax(var(--screen-min,0px),1fr) auto auto 48px auto auto; }
   .instrument-top { margin-bottom:4px; }
   .screen-toolbar { margin-bottom:4px; }
   .segmented button { min-height:28px; padding:4px 8px; }
@@ -211,6 +213,20 @@ footer { display:flex; justify-content:space-between; gap:16px; font:12px/1.4 va
   h2 { font-size:20px; }
   .presets button,.wide { min-height:30px; padding:5px 8px; }
 }
+/* The send (--effect): the effect's controls and the audition's send settings. */
+.send { border-top:1px solid var(--line); margin-top:12px; padding-top:10px; }
+.send-top { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.send h2 { font-size:18px; margin:0; }
+.send-effect { color:var(--muted); }
+.send-settings { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; font:12px/1.4 var(--body); color:var(--muted); }
+.send-settings label { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+.send-settings input[type=range] { width:120px; }
+.send-settings input[type=number] {
+  width:72px; padding:4px 6px; border:1px solid var(--control-line); border-radius:7px;
+  background:var(--panel); color:var(--ink); font:12px/1.4 var(--mono);
+}
+.send-settings output { min-width:4ch; font:12px/1.4 var(--mono); color:var(--ink); }
+.send-presets h3 { margin:12px 0 6px; font-size:13px; font-weight:400; color:var(--muted); }
 /* Hardware encoder shades remain tied to physical positions in either theme. */
 .control[data-control-position="1"] { --dial-fill:#484848; --dial-ink:#f0f0f0; }
 .control[data-control-position="2"] { --dial-fill:#878787; --dial-ink:#171717; }
