@@ -17,17 +17,10 @@
 #include "stock.hpp"
 
 namespace opxy { namespace platform {
-// Controls as players.cpp builds and returns them, without instrument: its first
-// 112 bytes. Returned the same way (in memory the caller provides), whatever the type.
-struct PlainControls { u32 words[28]; };
-// players.cpp's player_controls, declared here with the type it returns in a build that
-// compiles players.cpp (a function's symbol leaves its return type out). This unit does
-// not include players.hpp, whose declaration a declaring player's own units see.
-PlainControls player_controls(void* object);
+// players.cpp's controls, which end before instrument, written to the first bytes of
+// *into (players.hpp, which this unit does not include).
+void player_base_controls(void* object, void* into);
 namespace {
-static_assert(sizeof(PlainControls) == __builtin_offsetof(opxy::player::Controls, instrument),
-              "Controls before instrument");
-static_assert(sizeof(opxy::player::Controls) == sizeof(PlainControls) + 4, "Controls with instrument");
 
 // Stock's drum predicate (1 for its drum sampler, engine 3, or its drum synth, engine 4)
 // on the track's engine (stock's getter). The drums service hooks that predicate's entry
@@ -47,17 +40,22 @@ extern "C" {
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 selected) __asm__("sdk_screen_next");
 opxy::u32 sdk_instrument_next(opxy::platform::ScreenCursor* cursor, opxy::u32 selected) __asm__("sdk_instrument_next");
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
+void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
 }
 
 // The track's controls (players.cpp) with its kind of instrument: OtherInstrument on a
-// track outside the eight instrument tracks.
-opxy::player::Controls sdk_instrument_controls(void* object) {
+// track outside the eight instrument tracks. Written to the first bytes of *into, which
+// a player declaring shiftButtons extends (players.hpp), or returned.
+void sdk_instrument_controls_into(void* object, void* into) {
     using namespace opxy::platform;
-    const PlainControls plain = player_controls(object);
-    opxy::player::Controls controls;
-    __builtin_memcpy(&controls, &plain, sizeof plain);
+    player_base_controls(object, into);
     const opxy::u32 track = *reinterpret_cast<const opxy::u32*>(static_cast<const char*>(object) + 4);
-    controls.instrument = track < kTracks ? instrument_published[track] : opxy::player::OtherInstrument;
+    static_cast<opxy::player::Controls*>(into)->instrument =
+        track < kTracks ? instrument_published[track] : opxy::player::OtherInstrument;
+}
+opxy::player::Controls sdk_instrument_controls(void* object) {
+    opxy::player::Controls controls;
+    sdk_instrument_controls_into(object, &controls);
     return controls;
 }
 

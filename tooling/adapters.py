@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -412,6 +412,26 @@ def player_instrument(m):
     if sdk < TRACK_INSTRUMENT_SDK:
         return sdk >= SDK_1_25
     return bool(m.definition['resources'].get('trackInstrument', 0))
+
+
+def player_lifecycle(m):
+    """A note player's lifecycle options (SDK 1.38) that it declares, in PLAYER_LIFECYCLE_OPTIONS order:
+    its own units compile with their defines and its build links the player_lifecycle service
+    (native.py); a player declaring none, and every other kind, has none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return ()
+    resources = m.definition['resources']
+    return tuple(k for k in PLAYER_LIFECYCLE_OPTIONS if resources.get(k, 0))
+
+
+def player_buttons(m):
+    """The buttons a note player takes with Shift (resources.shiftButtons, SDK 1.39), as a mask by
+    opxy::player's button index (SHIFT_BUTTONS order): its own units compile with
+    OPXY_PLAYER_BUTTONS and its build links the player_buttons service (native.py). 0 for a player
+    declaring none, and for every other kind."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
 
 
 def model_edit(m):
@@ -1295,6 +1315,16 @@ FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay an
     object->buffer = slot == 14 || slot == 15
         ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
 
+# With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
+# lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
+FX_BUFFER_INIT_L2 = '''    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
+    // stock's per-send scratch memory, which stock delay and reverb use (l2_loader.cpp sdk_l2_data_buffer).
+    object->buffer = slot == 14 || slot == 15
+        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;'''
+FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
+extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
+'''
+
 
 def track_control(m):
     """A synth's declared track control (resources.trackControl), or {}."""
@@ -1417,7 +1447,7 @@ SHIFT_PRELUDE = '''    opxy::i32 words[12];
     shift_words(object->slot, parameters, words);'''
 
 
-def generate_fx_object(directory, m, benchmark=False, idle=False):
+def generate_fx_object(directory, m, benchmark=False, idle=False, l2_data=False):
     resources = m.definition['resources']
     bytes_ = resources.get('bufferBytes')
     if bytes_ is None:
@@ -1431,6 +1461,9 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
                       INIT=FX_BUFFER_INIT.format(bytes=bytes_),
                       BUFFER=f'opxy::Buffer{{object->buffer, object->buffer ? {bytes_ // 4}u : 0u}}, ',
                       RESET='    object->buffer = nullptr;')
+        if l2_data:
+            values['OBJECT'] = FX_BUFFER_DECLS_L2.format(prefix=m.prefix) + values['OBJECT']
+            values['INIT'] = FX_BUFFER_INIT_L2.format(prefix=m.prefix, bytes=bytes_)
     # A tempo-aware effect reads the audio clock's transport once per block.
     values['TRANSPORT'] = 'opxy::platform::audio_transport(), ' if resources.get('transport') else ''
     values.update(SHIFT_DECLS='', SHIFT_PRELUDE='', PARAMETERS='parameters')
@@ -1452,12 +1485,23 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
     values.update(effect_audio_values(m, shift))
     if resources.get('busShift') or idle:
         values['OBJECT'] = '#include "send_bus.hpp"\n' + values['OBJECT']
+    if m.dry_parameter is not None or m.dry_level is not None:
+        values['OBJECT'] = '#include "send_fade.hpp"\n' + values['OBJECT']
     path = expand('fx_object.cpp.in', dict(values, PREFIX=m.prefix, NAMESPACE=m.definition['id'],
-                                           NAME=m.native_name, LABELS=stock_labels(m),
-                                           DRY_LEVEL=f'parameters[{m.dry_parameter}]' if m.dry_parameter is not None
-                                           else f'{m.dry_level:#x}' if m.dry_level is not None else '0x7fffffff'),
+                                           NAME=m.native_name, LABELS=stock_labels(m), DRY_LEVEL=dry_level(m)),
                   Path(directory) / f'fx_object_{m.prefix}.cpp')
     return append_callback(path, m) if benchmark else path
+
+
+def dry_level(m):
+    """The effect's answer to stock's dry-level query: its declared Dry control or fixed
+    dryLevel, faded with the send's return on an effect change (send_fade.hpp), or unity
+    when it declares neither (no fade needed: the faded answer starts and ends at unity)."""
+    if m.dry_parameter is not None:
+        return f'opxy::platform::send_fade::dry(self, parameters[{m.dry_parameter}])'
+    if m.dry_level is not None:
+        return f'opxy::platform::send_fade::dry(self, {m.dry_level:#x})'
+    return '0x7fffffff'
 
 
 def effect_audio_values(m, shift=()):
@@ -1586,8 +1630,13 @@ def aux_preset_files(m):
 
 
 def catalog_defaults(definition):
-    """Eight Q15 stock parameter defaults from normalized definition defaults."""
+    """Eight Q15 stock parameter defaults from normalized definition defaults. A note player
+    declaring saveShift (SDK 1.38) keeps its shift row in words 4..7: their defaults are the
+    row's, so selecting the player stores them as it stores the four controls'."""
     defaults = [math.floor(p['default'] * 32767 + 0.5) for p in definition['parameters']]
+    if definition['resources'].get('saveShift'):
+        defaults += [0] * (4 - len(defaults))
+        defaults += [math.floor(p['default'] * 32767 + 0.5) for p in shift_parameters(definition)]
     return defaults + [0] * (8 - len(defaults))
 
 
@@ -1618,6 +1667,13 @@ def generate_player_object(directory, m):
     steps = [1 if p.get('absent') else enum_steps(p) for p in m.definition['parameters']]
     values['STEPS'] = ', '.join(map(str, steps + [1] * (8 - len(steps))))
     values.update(player_shift_values(m))
+    # Its Shift buttons (SDK 1.39), in the record's padding before the shift row: written only
+    # where the row follows or the player declares some, so any other player's source stays as it was.
+    buttons = player_buttons(m)
+    values['BUTTONS'] = ', %d' % buttons if buttons or values['SHIFT'] else ''
+    if buttons and not values['SHIFT']:
+        values['SHIFT'] = ', nullptr'
+    values.update(player_saved_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1683,6 +1739,29 @@ def player_shift_values(m):
     table = (f'static const opxy::platform::PlayerShift player_shift = {{{len(shift)}, '
              f'{{{", ".join(map(str, choices))}}}, {{{", ".join(map(str, defaults))}}}}};\n')
     return dict(SHIFT_TABLE=table, SHIFT=', &player_shift')
+
+
+def player_project_state(m):
+    """Whether a note player keeps its own bytes with the project (resources.projectState, SDK 1.41):
+    its Player then names its save and load (player_project.cpp) and its build links the
+    player_project service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
+
+
+def player_saved_values(m, values):
+    """A player's project state calls (SDK 1.41) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_project_state(m):
+        return dict(SAVED_TABLE='', SAVED='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 saved_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    return {namespace}::load(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerSaved player_saved = {{"{m.id}", &saved_save, &saved_load}};\n')
+    return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_row(m):

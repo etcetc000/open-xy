@@ -19,7 +19,7 @@ struct Page {
     static const char* const ids[@ID_COUNT@];
     static const char* const titles[8];
     static const void* const* vtable() { return @PREFIX@_player_vtable; }
-    static opxy::player::Controls controls(void* object) { return opxy::platform::player_controls(object); }
+    static opxy::player::Controls controls(void* object) { return OPXY_PLAYER_CONTROLS(object); }
     static void bind(Retained::Object* object) { @BIND@ }
     static void reset(DisplayState& display, Frame& frame) {
         @NAMESPACE@::display_reset(display);

@@ -15,7 +15,7 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
   function createGraphicsOverride(machine, refresh) {
     const label = node('label', undefined, 'machine-graphics-control');
     label.append(node('span', 'Screen appearance'));
-    const select = node('select'); select.setAttribute('aria-label', machine.name + ' screen appearance');
+    const select = node('select'); select.setAttribute('aria-label', (machine.title ?? machine.name) + ' screen appearance');
     for (const [value, text] of [['grayscale', 'Enforce grayscale'], ['colorful', 'Keep original design']]) {
       const option = node('option', text); option.value = value; select.append(option);
     }
@@ -64,7 +64,7 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
       const figure = node('figure', undefined, 'selected-machine-preview');
       const screen = node('div', undefined, 'selected-machine-screen');
       const caption = node('figcaption', m.artwork ? '' : 'Stock screen · kept unchanged');
-      figure.append(node('h3', m.name), screen, caption);
+      figure.append(node('h3', m.title ?? m.name), screen, caption);
       $('selected-previews-list').append(figure);
       if (!m.artwork) {
         screen.append(node('p', 'This machine uses a stock screen. A browser preview is not available.'));
@@ -87,7 +87,7 @@ export function createGraphicsDialog({elements, configuration, snapshots, onChan
           currentSvg = svg;
           if (staticUrl) { urlApi.revokeObjectURL(staticUrl); urls.delete(staticUrl); }
           staticUrl = urlApi.createObjectURL(new Blob([svg], {type:'image/svg+xml'})); urls.add(staticUrl);
-          const image = node('img'); image.src = staticUrl; image.alt = m.name + ' display preview'; screen.replaceChildren(image);
+          const image = node('img'); image.src = staticUrl; image.alt = (m.title ?? m.name) + ' display preview'; screen.replaceChildren(image);
         };
         try {
           const effective = configuration.modeFor(m);

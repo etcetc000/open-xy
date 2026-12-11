@@ -27,6 +27,7 @@ from tooling.firmware import active_services, decode_branch, hook_symbol, patch_
 from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
+from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 import test_service_links
@@ -146,11 +147,14 @@ class TrackCall(unittest.TestCase):
         # Every other hook enters its own symbol, whatever is linked, but the compositor's loop
         # advance, which the track instrument's entry replaces (tests/test_players.py), and the
         # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
-        # background service's tick, which the on-chip loader shares (test_l2_loader.py).
-        everything = set(profile['services']) - {'track_instrument'}
+        # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
+        # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
+        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
             if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4'):
-                if p['symbol'] != 'sdk_screen_advance':
+                if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
@@ -211,8 +215,9 @@ class TrackCall(unittest.TestCase):
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
-        # service's tick and the two shared aux menu hooks.
-        self.assertEqual(len(edits), 6)
+        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
+        # dispatch (extensions and players' Shift buttons).
+        self.assertEqual(len(edits), 9)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
@@ -244,7 +249,8 @@ class Plan(unittest.TestCase):
     def test_without_per_key_sends_the_handler_resets_nothing(self):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
-                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}})
+                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 

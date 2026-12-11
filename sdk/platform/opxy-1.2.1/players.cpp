@@ -44,7 +44,6 @@ const u32 kParameters = 0x8d5863d8;    // (track) -> the track's eight parameter
 const u32 kArpeggio = 2, kMaestro = 4, kStockTypes = 5;
 const u32 kPlayers = 0x84efc768;       // each track's player object, or null
 const u32 kPlayerSlots = 16;           // one per track
-const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg)
 const u32 kContinue = 0xffffffffu;
 
 // OS 1.2.1 Maestro object fields: chord records from +0x10c, count at +0x34c.
@@ -62,14 +61,15 @@ const u32 kInputOffset = kStateOffset + opxy::player::state_bytes;
 static_assert(kInputOffset + sizeof(PlayerInput) <= 0x10000, "Player input exceeds the stock slot");
 
 // Published by the GUI once per compositor frame (sdk_player_substitute):
-// whether Shift is held, and the page stock selected.
-volatile u32 shift_published, page_selected;
+// whether Shift is held (and, players.hpp, the page stock selected).
+volatile u32 shift_published;
 
 char* bytes(void* object) { return static_cast<char*>(object); }
+}
 
 // Stock builds and names players as it loads a project, which may come before startup
 // has built the machine tables: these lookups build them first (once).
-const Player* owned(u32 type) {
+const Player* player_owned(u32 type) {
     sdk_machine_tables();
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
@@ -77,6 +77,8 @@ const Player* owned(u32 type) {
     }
     return nullptr;
 }
+
+namespace {
 
 // The first parameter each track's page shows, 0 or 4. A player starts on its
 // first page whenever it is built.
@@ -88,18 +90,30 @@ u8 rows[kTracks];
 // the first four, so such a player keeps one page: its press switches nothing,
 // encoder 4's click stays stock's and its encoders edit the first four.
 const Player* paged(u32 track) {
-    const Player* p = track < kTracks ? owned(stock<u32()>(kSelectedType)()) : nullptr;
+    const Player* p = track < kTracks ? player_owned(stock<u32()>(kSelectedType)()) : nullptr;
     return p && p->paged && p->page_ready && p->page_ready() == 1 ? p : nullptr;
 }
+
+// The player menu's own encoder press must not reach a player as its click. Stock counts
+// a click as the encoder is released, and the menu builds the chosen player as it takes
+// the press, so the release of that press lands on the new player's page: stock records
+// it there as a click the player never saw pressed (a player that clears on a click
+// lost its content to every menu switch). So no click counts on a track for
+// kSettleFrames GUI frames after a menu build there.
+const u32 kSettleFrames = 20;
+volatile u32 gui_frames;  // GUI frames so far (sdk_player_substitute)
+volatile u32 settle_until[kTracks];
 
 // Counts a click of encoder 0..3 (stock records only clicks released without a
 // turn and without Shift) for the selected track's player while the last frame
 // selected the Maestro page, which its own page replaces.
 void count_click(u32 encoder) {
-    if (encoder >= 4 || page_selected != kMaestroPage) return;
-    const Player* p = owned(stock<u32()>(kSelectedType)());
+    if (encoder >= 4 || player_page_selected != kMaestroPage) return;
+    const Player* p = player_owned(stock<u32()>(kSelectedType)());
     const u32 track = selected_track();
     if (!p || track >= kTracks) return;
+    const u32 now = gui_frames;
+    if (static_cast<opxy::i32>(now - settle_until[track]) < 0) return;
     if (void* object = player_object(track, p->vtable)) {
         volatile PlayerInput* input = player_input(object);
         input->clicks[encoder] = static_cast<opxy::u8>(input->clicks[encoder] + 1);
@@ -128,6 +142,8 @@ bool equal(const StockString* string, const char* name) {
     return true;
 }
 }
+
+volatile u32 player_page_selected;
 
 void* player_state(void* object) { return bytes(object) + kStateOffset; }
 volatile PlayerInput* player_input(void* object) {
@@ -171,6 +187,12 @@ opxy::player::Controls player_controls(void* object) {
     return controls;
 }
 
+// Only a player declaring shiftButtons, or the track instrument, calls this one; every
+// other player's controls keep the direct path above.
+void player_base_controls(void* object, void* into) {
+    *static_cast<opxy::player::Controls*>(into) = player_controls(object);
+}
+
 void play_plan(void* object, u32 root, const Plan& plan) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root
@@ -198,8 +220,9 @@ using opxy::u32;
 
 // An owned type becomes a stock Maestro without the selection flag, which
 // would reset the track's recorded Maestro chord, then takes its own methods.
-void* sdk_player_build(u32 track, u32 type, u32) {
-    const Player* p = owned(type);
+void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if (flag && track < kTracks) settle_until[track] = gui_frames + kSettleFrames;  // a menu build
+    const Player* p = player_owned(type);
     if (!p) return reinterpret_cast<void*>(kContinue);
     void* object = stock<void*(u32, u32, u32)>(kFactory)(track, kMaestro, 0);
     if (object) {
@@ -209,7 +232,7 @@ void* sdk_player_build(u32 track, u32 type, u32) {
             input->shift_value[i] = p->shift && i < p->shift->count ? p->shift->defaults[i] : 0;
             input->shift_turns[i] = 0;
         }
-        for (u32 i = 0; i < 4; ++i) input->clicks[i] = 0;
+        for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -217,14 +240,14 @@ void* sdk_player_build(u32 track, u32 type, u32) {
 }
 
 // Stock replaces a loaded type of 1 or at least 5 with Arpeggio.
-u32 sdk_player_keep(u32 type) { return owned(type) != nullptr; }
+u32 sdk_player_keep(u32 type) { return player_owned(type) != nullptr; }
 
 // An owned type uses Maestro's controller. Any other type outside the stock
 // table uses Arpeggio's, as a loaded project would.
 u32 sdk_player_ui_type() {
     const u32 type = stock<u32()>(kSelectedType)();
     if (type < kStockTypes) return type;
-    return owned(type) ? kMaestro : kArpeggio;
+    return player_owned(type) ? kMaestro : kArpeggio;
 }
 
 // Maestro's GUI turn handler supplies (controller, index, event). The turn
@@ -245,7 +268,7 @@ u32 sdk_player_ui_type() {
 // shift row, or without Shift, turns are handled as before.
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
-    const Player* p = owned(stock<u32()>(kSelectedType)());
+    const Player* p = player_owned(stock<u32()>(kSelectedType)());
     if (!p) return 0;
     const u32 track = selected_track();
     const u32 row = paged(track) ? player_row(track) : 0;
@@ -286,12 +309,12 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
 u32 sdk_player_click() {
     const u32 track = selected_track();
     if (paged(track)) return 1;
-    const Player* p = track < kTracks ? owned(stock<u32()>(kSelectedType)()) : nullptr;
+    const Player* p = track < kTracks ? player_owned(stock<u32()>(kSelectedType)()) : nullptr;
     return p && p->clicks ? 1 : 0;
 }
 
 const char* sdk_player_name(u32 type) {
-    const Player* p = owned(type);
+    const Player* p = player_owned(type);
     return p ? p->name : nullptr;
 }
 
@@ -312,8 +335,9 @@ u32 sdk_player_substitute(u32 selected) {
     // and every player the Shift state (Controls.shift). A player's track
     // instrument (Controls.instrument) is published by track_instrument.cpp.
     refresh_keyboard_octaves();
+    gui_frames = gui_frames + 1;
     shift_published = shift_held() ? 1 : 0;
-    page_selected = selected;
+    player_page_selected = selected;
     if (selected != kMaestroPage) return 0;
     const u32 track = selected_track();
     for (u32 i = 0; i < sdk_player_count; ++i) {

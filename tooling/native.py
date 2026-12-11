@@ -6,9 +6,12 @@ names are part of the published browser kit (its linker orders objects by name),
 so their naming scheme is fixed.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import copy
+import functools
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -16,25 +19,26 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_instrument, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_project_state, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
 from .contributors import validate_source_boundary
-from .definitions import device_identity as declares_device_identity, extended_display, paged, synth_shift
+from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
 from .machines import (COLLECTION_INPUTS, FIXED_NUMBERS, site_features, by_kind, collection, layout_document, layout_memory, read_collection, read_layout,
                        sample_path, tree)
 from .memory import CHOICES as MEMORY_CHOICES, EXPANDED, EXPANDED_SCRIPT, STANDARD, linker_text, memory_of, memory_profile
-from .memory import summary as memory_label
+from .memory import mib_name as memory_label_size, summary as memory_label
 from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_patch_boundaries, child, config, document, execute,
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
-from .startup import LOCK_CALLS, generate as generate_startup
+from .startup import LOCK_CALLS, PLAYER_CALLS, generate as generate_startup
 
 LINKER = 'linker/opxy-1.2.1.ld'
 TARGET = 'opxy-1.2.1'
@@ -99,8 +103,8 @@ def build_settings(machines):
 
 
 # Build capabilities that choose an SDK unit's source (the registry's "units", docs/cpu-capabilities.md):
-# set to 1, the unit compiles from the file named here; at 0 (the default), and in every build that does
-# not select the capability, from its plain source (RUNTIME_ASM, RUNTIME_CXX). The object keeps its name
+# in a build that selects the capability, the unit compiles from the file named here; in every other, from
+# its plain source (RUNTIME_ASM, RUNTIME_CXX). The object keeps its name
 # and its place in the link order. fast_helpers: the hand-written fill and copy (memory) and the divide
 # steps (divide); the plain files are public's, and the host and browser preview never use these.
 UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',
@@ -118,10 +122,9 @@ def check_unit_sources():
 
 def unit_sources(machines, profile):
     """SDK unit -> the source a unit capability chooses for it in this build: only those whose
-    capability the build selects with its setting at 1 (none otherwise)."""
-    services, settings = active_services(profile, service_users(machines)), build_settings(machines)
-    return {unit: source for name, units in UNIT_SOURCES.items() if name in services and settings.get(name, 0) == 1
-            for unit, source in units.items()}
+    capability the build selects (none otherwise)."""
+    services = active_services(profile, service_users(machines))
+    return {unit: source for name, units in UNIT_SOURCES.items() if name in services for unit, source in units.items()}
 
 
 # The plain source of each SDK unit a unit capability can choose another source for.
@@ -130,16 +133,28 @@ PLAIN_SOURCES = {'divide': RUNTIME_ASM, 'memory': RUNTIME_CXX}
 
 def hot_code_on(machines, profile):
     """Whether a build runs the hot_code step and places its audio code (docs/cpu-capabilities.md#hot_code):
-    an extension selects the capability with its setting at 1. At 0 (the default) nothing of it runs."""
-    return hot_code_offered(machines, profile) and build_settings(machines).get(hot_code.SERVICE, 0) == 1
+    an extension selects the capability and the collection names its plan (hot_code_offered)."""
+    return hot_code_offered(machines, profile)
+
+
+# The SDK's own CPU extension (extensions/cpu): it always builds hot code with the SDK's shipped plan (configuration).
+CPU_EXTENSION = 'cpu'
+
+
+def shipped_hot_code_plan(profile):
+    """The SDK's own hot-code plan for this firmware (profiles/<firmware>-hot-code.json, as tooling/catalog.py
+    HOT_CODE_PLAN names it for 1.2.1), or None when the SDK ships none for it: the cpu extension, and a collection
+    that selects hot_code and names no plan, build with it (configuration)."""
+    path = ROOT / 'profiles' / (profile['id'] + '-hot-code.json')
+    return path if path.is_file() else None
 
 
 def hot_code_offered(machines, profile):
-    """Whether a collection offers hot_code: an extension selects the capability (at 0 or 1) and the collection
-    names its plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM,
-    -ffunction-sections for machines' own units), at 0 as at 1, so one set of objects serves both settings; only
-    the relink that places audio code and the step after the link run at 1 alone. Every other collection compiles
-    as without the capability."""
+    """Whether a collection offers hot_code: an extension selects the capability and the collection names its
+    plan. Such a collection compiles every unit for it (HOT_CODE_DEFINE, HOT_CODE_ASM, -ffunction-sections for
+    machines' own units), so one set of objects serves the builds with and without it (a browser kit links both);
+    only the relink that places audio code and the step after the link run with it. Every other collection
+    compiles as without the capability."""
     return (hot_code.SERVICE in active_services(profile, service_users(machines)) and
             hot_code.SERVICE in collection_inputs(machines))
 
@@ -177,9 +192,9 @@ def compile_unit_source(gcc, tools, source, obj, defines):
 
 def unit_variants(directory, tools, compiler, profile, machines):
     """For a browser kit (tooling/browser_kit.py): each unit capability the collection's extensions
-    declare -> each value of its setting -> {object name: bytes} of the units it chooses the source
-    of, compiled and normalized as compile_collection compiles them for a build at that value (0:
-    the plain sources, 1: UNIT_SOURCES). Empty for a collection that declares none."""
+    declare -> 0 (a build without it: the plain sources) and 1 (a build with it: UNIT_SOURCES) ->
+    {object name: bytes} of the units it chooses the source of, compiled and normalized as
+    compile_collection compiles them for that build. Empty for a collection that declares none."""
     declared = {c for e in extensions_of(machines) for c in e.capabilities}
     gcc, defines = compiler_paths(compiler), sdk_unit_defines(profile, machines)
     variants = {}
@@ -200,7 +215,7 @@ def unit_variants(directory, tools, compiler, profile, machines):
 
 def layout_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
     """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder's
-    experimental 4 MiB layout links in place of the native build's `objects` (by name): the
+    experimental larger layout links in place of the native build's `objects` (by name): the
     placement-shaped units (voice_heap.PLACED_STEPS) of each synth whose voices that layout keeps
     in module memory rather than the stock heap (voice_heap.moves), compiled and normalized as
     compile_collection compiles them. Each is rebuilt for the standard layout too, which must give
@@ -212,23 +227,25 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
     offered = hot_code_offered(machines, profile)
-    built = {}
-    for memory in (voice_heap.STANDARD, voice_heap.EXPANDED):
-        for m in moved:
-            for step in voice_heap.PLACED_STEPS:
-                name = f'{m.id}/{step}.o'
-                require(name in objects, f'The native build has no {name}')
-                obj = child(Path(directory) / memory, name)
-                obj.parent.mkdir(parents=True, exist_ok=True)
-                source = adapter_source(obj.parent, m, step, sweep, services, memory)
-                compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
-                obj.write_bytes(finish_machine_object(read(obj), m, step))
-                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
-                if memory == voice_heap.STANDARD:
-                    require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
-                else:
-                    built[name] = read(obj)
-    return built
+    def build(unit):
+        memory, m, step = unit
+        name = f'{m.id}/{step}.o'
+        require(name in objects, f'The native build has no {name}')
+        obj = child(Path(directory) / memory, name)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        source = adapter_source(obj.parent, m, step, sweep, services, memory)
+        compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
+        obj.write_bytes(finish_machine_object(read(obj), m, step))
+        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        if memory == voice_heap.STANDARD:
+            require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
+
+    # Each synth's units for one layout in order in one job (they share its generated-source folder), the jobs side by
+    # side (in_parallel); the result in the same order as built one at a time.
+    layouts = (voice_heap.STANDARD, voice_heap.EXPANDED)
+    in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
+    return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
+            for m in moved for step in voice_heap.PLACED_STEPS}
 
 
 def fixed_after(patch, services, profiling, chosen):
@@ -249,10 +266,12 @@ def subset(machines, chosen, chosen_extensions=None):
                       collection_inputs(machines))
 
 
-def configuration(entries=None, layout=None, memory=STANDARD):
+def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
-    Entries are machines.read_collection's."""
+    Entries are machines.read_collection's. `late`: a hardware-profiling package's late-block
+    counter (the late_blocks service), which the manifest records."""
+    require(type(late) is bool, 'Late blocks must be a boolean')
     profile = config()
     stock_tables.check_profile(profile)
     stock_limits.check_profile(profile)
@@ -266,24 +285,38 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     require([p['kind'] for p in profile['patches']].count('startup') == 1, 'Expected one startup label edit')
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
-        {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
+        {**{key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e},
+         **({LATE_BLOCKS: True} if late else {})})
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
             'fast_memory and the deprecated idle cannot be built together: the idle send hook reads the data '
             'fast_memory moves where stock keeps it')
-    # hot_code at 1 needs the collection's plan; a plan needs an extension that selects hot_code (at 0 or 1: the
-    # collection then offers it, hot_code_offered).
-    selected = hot_code.SERVICE in active_services(profile, service_users(machines))
-    at_one = selected and build_settings(machines).get(hot_code.SERVICE, 0) == 1
-    require((not at_one or hot_code.SERVICE in machines.inputs) and
-            (selected or hot_code.SERVICE not in machines.inputs),
-            'The hot_code capability at 1 needs the collection\'s hot-code plan ({"hot_code": "<plan>"}), and a '
-            'plan needs a settings extension that selects hot_code (docs/cpu-capabilities.md#hot_code)')
+    # hot_code never builds without its step: selected, it runs with a plan or the build stops (the step itself stops
+    # on a plan that does not match the stock firmware). The SDK's cpu extension always runs with the SDK's shipped
+    # plan for the firmware (shipped_hot_code_plan): a plan the collection names is ignored, said on stderr when it
+    # differs (a fetched catalog names the shipped one). Another extension selecting hot_code runs with the
+    # collection's plan, else the shipped one. A plan offers hot_code only with an extension that selects it
+    # (hot_code_offered); without one it is unused, so a fetched catalog builds without the cpu extension as before.
+    if hot_code.SERVICE in active_services(profile, service_users(machines)):
+        shipped, named = shipped_hot_code_plan(profile), machines.inputs.get(hot_code.SERVICE)
+        cpu = any(e.id == CPU_EXTENSION for e in machines.extensions if hot_code.SERVICE in e.capabilities)
+        require(shipped is not None or (named is not None and not cpu),
+                f'hot_code is selected but the SDK ships no hot-code plan for {profile["id"]} '
+                f'(profiles/{profile["id"]}-hot-code.json){"" if cpu else " and the collection names none"}: '
+                'the build stops rather than run without hot code (docs/cpu-capabilities.md#hot_code)')
+        if cpu or named is None:
+            if named is not None and document(Path(named)) != document(shipped):  # same plan, any spelling
+                print(f'WARNING: the cpu extension always builds hot code with the SDK plan: ignoring the '
+                      f'collection plan {named} (docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            elif named is None:
+                print(f'INFO: hot_code runs with the SDK plan, {shipped.relative_to(ROOT).as_posix()} '
+                      '(docs/cpu-capabilities.md#hot_code)', file=sys.stderr)
+            machines.inputs[hot_code.SERVICE] = str(shipped)
     # The reviewed profile passes every check above; the larger layout moves only the module
     # base and the heap edits' immediates.
     # With it, a heap synth keeps its voices in module memory (voice_heap.on_heap), as the
-    # builder's 4 MiB option links its units built for it (builder/core.mjs memoryKit).
+    # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
     profile = memory_profile(profile, memory)
     definitions = dict(DEFINITIONS)
     if audio_telemetry.users(machines):
@@ -378,33 +411,123 @@ MASTER_SHARED_DEFINE = '-DOPXY_MASTER_SHARED=1'
 # or SDK 1.25 to 1.30, alone: its Controls.instrument (opxy/player.hpp), which the track_instrument service's
 # unit gives it (track_instrument.cpp). No SDK unit, and no other machine's, compiles with it.
 PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
+# Defined for the own units of a note player declaring resources.shiftButtons (SDK 1.39):
+# its Controls.shift_presses (opxy/player.hpp), which players.hpp appends to its controls;
+# the player_buttons service counts them (player_buttons.cpp). No SDK unit, and no other
+# machine's, compiles with it.
+PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
 MODEL_EDIT_DEFINE = '-DOPXY_MODEL_EDIT=1'
 # Defined for every SDK unit, C++ and assembly, of a collection that offers hot_code (hot_code_offered: it
-# names a plan, at 0 or 1): each reference SDK code makes to stock's L1 code is then one whole load
+# names a plan): each reference SDK code makes to stock's L1 code is then one whole load
 # (stock.hpp stock_whole, `Pn = imm32` in assembly) that the step reads exactly. The same objects serve the
-# setting at 0 and at 1. Every other build compiles those units as before, so its image is the one without
-# the capability.
+# builds with and without the step. Every other build compiles those units as before, so its image is the one
+# without the capability.
 HOT_CODE_DEFINE = '-DOPXY_HOT_CODE=1'
 HOT_CODE_ASM = ('--defsym', 'OPXY_HOT_CODE=1')
 # The l2_loader unit of a build with l2_wide: its second range (tooling/l2_loader.py arena, l2_loader.hpp kRanges).
 L2_WIDE_DEFINE = '-DOPXY_L2_WIDE=1'
+# The late-block counter (late_blocks.hpp, docs/profiling.md#late-blocks-while-you-play): its service and user, and
+# the define output_slack.cpp takes beside it to stamp each delivery.
+LATE_BLOCKS = 'late_blocks'
+LATE_BLOCKS_USER = 'lateBlocks'
+LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
+# The l2_loader unit of a profiling build with the mixed workload: its cache-aware placement and the workload's loads
+# (l2_loader.hpp spread_place, l2_loader.cpp sdk_l2_mix_load), off except while the workload loads a group. Every other
+# build compiles the loader without them.
+L2_PLACEMENT_DEFINE = '-DOPXY_L2_PLACEMENT=1'
+# The l2_loader and benchmark units of a build with l2_data (l2_data.hpp): the loader's data placement and the
+# benchmark's report of where an effect run's buffer was. Every other build compiles them without it.
+L2_DATA_DEFINE = '-DOPXY_L2_DATA=1'
+
+
+def l2_data_unit(folder, machines):
+    """A build with l2_data: its loader unit, the effects' buffer table (each effect declaring bufferBytes, by its
+    number: its `<prefix>_fx_id` symbol, weak so an effect a link leaves out names 0) and then l2_loader.cpp."""
+    effects = [m for m in machines if m.kind == 'effect' and m.definition['resources'].get('bufferBytes')]
+    lines = ['// Generated: the l2_data capability\'s effect buffers, then the on-chip loader (tooling/native.py l2_data_unit).',
+             '#include "l2_loader.hpp"', 'extern "C" {']
+    lines += [f'extern const char {m.prefix}_fx_id[] __asm__("{m.prefix}_fx_id") __attribute__((weak));' for m in effects]
+    lines += ['}', 'namespace {',
+              'const opxy::platform::l2_loader::data::Effect sdk_l2_effect_list[] = {']
+    lines += [f'    {{{m.prefix}_fx_id, {m.definition["resources"]["bufferBytes"]}u}},   // {m.id}' for m in effects]
+    lines += ['    {nullptr, 0u}', '};', '}',
+              'extern "C" const opxy::platform::l2_loader::data::Effects sdk_l2_effects __asm__("sdk_l2_effects") = '
+              f'{{{len(effects)}u, sdk_l2_effect_list}};',
+              '#include "l2_loader.cpp"']
+    path = Path(folder) / 'l2_loader_data.cpp'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8', newline='\n')
+    return path
+
+
+# Defined for the own units of a note player declaring the lifecycle option (SDK 1.38,
+# adapters.player_lifecycle): player_object.cpp.in's code for it. saveShift's is the shift
+# row's length (1..4). No SDK unit, and no other machine's, compiles with them.
+PLAYER_LIFECYCLE_DEFINES = {'controlUpdates': '-DOPXY_PLAYER_CONTROL_UPDATES=1',
+                            'lifecycle': '-DOPXY_PLAYER_LIFECYCLE=1', 'saveShift': '-DOPXY_PLAYER_SAVE_SHIFT=%d'}
+
+
+def controls_defines(m):
+    """The defines that shape a note player's Controls (opxy/player.hpp), for every unit that
+    compiles its code (its own units, its preview and its page check): Controls.instrument
+    for a player reading its track instrument (adapters.player_instrument: one declaring
+    resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
+    shiftButtons (adapters.player_buttons, SDK 1.39); none otherwise."""
+    return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
+            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()))
 
 
 def own_unit_defines(m):
     """The defines machine `m`'s own units compile with, whatever else its build holds: a
-    player that reads its track instrument (adapters.player_instrument: one declaring
-    resources.trackInstrument, or SDK 1.25 to 1.30), Controls.instrument; none otherwise."""
-    return (PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()
+    player's Controls defines (controls_defines); a player's lifecycle options
+    (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
+    lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
+                      else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
+    # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
+    if PLAYER_LIFECYCLE_DEFINES['lifecycle'] in lifecycle and m.sdk >= PLAYER_TIMED_STEP_SDK:
+        lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
+    # projectState (SDK 1.41): its adapter marks each change of State for the project save.
+    saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
+    return controls_defines(m) + lifecycle + saved
+
+
+def build_jobs():
+    """How many compiler jobs run side by side: OPXY_BUILD_JOBS, else the processor count (at most 8)."""
+    value = os.environ.get('OPXY_BUILD_JOBS')
+    if value is not None:
+        require(value.isdigit() and int(value) >= 1, 'OPXY_BUILD_JOBS is a whole number of jobs, 1 or more')
+        return int(value)
+    return max(1, min(8, os.cpu_count() or 1))
+
+
+def in_parallel(groups, work, jobs=None):
+    """Run `work` on each item of each group: a group's items in order, the groups side by side (build_jobs). Every
+    group runs to its end or its first failure; then the first failure in group order is raised, so a build fails
+    with the same message whatever the timing."""
+    groups = [g for g in groups if g]
+    jobs = build_jobs() if jobs is None else jobs
+
+    def run(group):
+        for item in group:
+            work(item)
+
+    if jobs == 1 or len(groups) < 2:
+        for group in groups:
+            run(group)
+        return
+    with ThreadPoolExecutor(max_workers=min(jobs, len(groups))) as pool:
+        futures = [pool.submit(run, group) for group in groups]
+    for future in futures:
+        future.result()
 
 
 def compile_machine_cxx(gcc, tools, m, source, obj, offered):
     """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
     its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
     one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
-    and layout_objects both compile machine units with it, so the 4 MiB layout's rebuild for standard memory
+    and layout_objects both compile machine units with it, so the larger layout's rebuild for standard memory
     gives back the native build's object. Returns compile_cxx's result."""
     return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
                        (hot_functions(m) or ()) if offered else None)
@@ -429,6 +552,12 @@ def sdk_defines(machines):
     return (MODEL_EDIT_DEFINE,) if any(model_edit(m) for m in machines) or 'model_edit' in site_features() else ()
 
 
+@functools.lru_cache(maxsize=1024)
+def include_folder(path):
+    """An include path as the compiler is given it, resolved once per build (each unit names the same few)."""
+    return str((ROOT / path).resolve())
+
+
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
@@ -444,7 +573,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     assembly = obj.with_suffix('.s')
     generated = Path(source).is_absolute()
     flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
-             *('-I' + str((ROOT / path).resolve()) for path in includes), '-fstack-usage']
+             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
     subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
                    cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
                    timeout=300, **hidden_process())
@@ -604,7 +733,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
              'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
-             'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'stock_browser',
+             'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
+             'stock_browser',
              'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
@@ -617,7 +747,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
-             'track_instrument', 'track_instrument_hooks',
+             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -661,6 +791,15 @@ UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
 # A note player's track instrument (SDK 1.31, track_instrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('track_instrument', 'track_instrument_hooks'), 'track_instrument'))
+# A note player's lifecycle (SDK 1.38, player_lifecycle.cpp): the factory's and the turn's entries
+# and the kept copies, only with a player declaring controlUpdates, lifecycle or saveShift.
+UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'), 'player_lifecycle'))
+# A note player's Shift buttons (SDK 1.39, player_buttons.cpp): the queued key dispatch's entry,
+# only with a player declaring shiftButtons.
+UNIT_SERVICES['player_buttons'] = 'player_buttons'
+# Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
+# companion's open-xy.players, only with a player declaring projectState.
+UNIT_SERVICES['player_project'] = 'player_project'
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -714,6 +853,11 @@ UNIT_SERVICES['idle_cut'] = 'idle'
 UNIT_SERVICES.update(dict.fromkeys(('track_hooks', 'floor_hooks'), 'block_trims'))
 # The DSP board's per-block hook and the output slack it arms.
 UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks'), 'output_slack'))
+# A hardware-profiling build's late-block counter (late_blocks.hpp): never a machine's or an extension's choice, so
+# no other build (a kit, the builder, sdk.py build --profiling off) links it or changes a byte for it.
+UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
+# The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
+UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
@@ -730,8 +874,10 @@ def service_users(machines):
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
     or ampEnvelope, and 'ampEnvelope' one declaring ampEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
-    deviceIdentity; 'trackInstrument': a note player declaring it;
+    deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
+    'saveShift', 'shiftButtons': a note player declaring them;
     'romFloat': a machine of any kind declaring romFloat),
+    'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
     settings extensions link none), the capabilities they declare ('master_filter',
     'drumline_page', 'sampleStudio': a sample_studio extension, which needs a sample-family
@@ -758,13 +904,17 @@ def service_users(machines):
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
+            [k for m in machines for k in player_lifecycle(m)] +
+            ['shiftButtons' for m in machines if player_buttons(m)] +
+            ['projectState' for m in machines if player_project_state(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
-            [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)])
+            [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)] +
+            ([LATE_BLOCKS_USER] if collection_inputs(machines).get(LATE_BLOCKS) else []))
 
 
 def module_bytes(profile):
@@ -784,13 +934,14 @@ def object_memory(data):
     return initialized, state
 
 
-def memory_by_owner(directory, machines, profile=None, runtime_members=()):
+def memory_by_owner(directory, machines, profile=None, runtime_members=(), *, variants=None):
     """Bytes each machine (and 'sdk' for shared code, the selection's records object included)
     places in the module, before alignment."""
     usage = {}
+    variants = variants or {}
     loader = {l2_loader.RECORDS_OBJECT: None} if l2_loader.SERVICE in active_services(profile or config(), service_users(machines)) else {}
     for name, owner in {**object_owners(machines, profile, runtime_members), records.OBJECT: None, **loader}.items():
-        initialized, state = object_memory(read(Path(directory) / name))
+        initialized, state = object_memory(read(Path(directory) / variants.get(name, name)))
         share = usage.setdefault(owner or 'sdk', dict(initialized_bytes=0, state_bytes=0))
         share['initialized_bytes'] += initialized
         share['state_bytes'] += state
@@ -823,6 +974,16 @@ def plain_extension_variants(services):
     if 'motion_runtime' in services:
         variants.update({f'sdk/{name}.o': 'motion_runtime' for name in
                          ('extension_runtime', 'extension_collection', 'extension_stock')})
+    return variants
+
+
+def selection_variants(services, selected_services):
+    """Object paths for a selection that drops input services the collection compiled."""
+    variants = {name: 'sdk/plain/' + Path(name).name
+                for name, service in plain_extension_variants(services).items()
+                if service not in selected_services}
+    if {'aux', 'input_overlay'} <= services and 'input_overlay' not in selected_services:
+        variants.update({f'sdk/{step}.o': f'sdk/{step}_plain.o' for step in ('aux_tracks', 'aux_hooks')})
     return variants
 
 
@@ -871,6 +1032,11 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
                       'sdk_drum_amp_tick')
 
 
+# Players' project state's entry points startup.cpp calls in every build (startup.PLAYER_CALLS): a
+# selection without the player_project service resolves each to kit_absent, which answers 0.
+PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
+
+
 def service_fallbacks(services, shared=False):
     """What a selection that does not use a service gets for the service's entry points
     that shared objects (startup's included) import: kit_absent, which answers 0. Track
@@ -885,7 +1051,9 @@ def service_fallbacks(services, shared=False):
     device identity, the master processor's receiver, which the identity's receiver
     then replaces with stock's own setter (device_identity.cpp). In a collection with both
     Sample Studio and a master processor (`shared`, master_shared), the master bus's shared
-    handler's calls into each (master_bus.cpp), which then runs stock's own code in its place."""
+    handler's calls into each (master_bus.cpp), which then runs stock's own code in its place.
+    In every collection, players' project state's entry points (PLAYER_PROJECT_FALLBACKS), which
+    startup.cpp calls whether or not a machine declares projectState, so it is one object."""
     fallbacks = {}
     if 'control' in services:
         fallbacks['control'] = dict.fromkeys(('sdk_control_kept_write', 'sdk_control_kept_load'), 'kit_absent')
@@ -904,6 +1072,8 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
+    # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
+    fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:
@@ -925,6 +1095,11 @@ def service_fallbacks(services, shared=False):
         # (device_identity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
+    if 'player_buttons' in services:
+        # The queued key dispatch's next step after a player's Shift buttons (player_buttons.cpp):
+        # the extensions' router when the build links it; kit_absent tells it to call stock's
+        # own dispatcher instead.
+        fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
@@ -998,8 +1173,9 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     # Entry points of services the whole collection's shared objects (startup's
     # included) call into but this selection doesn't link, as the builder resolves them.
     used = active_services(profile, service_users(chosen))
-    for service, fallbacks in service_fallbacks(active_services(profile, service_users(machines)),
-                                                master_shared(machines)).items():
+    services = active_services(profile, service_users(machines))
+    variants = selection_variants(services, used)
+    for service, fallbacks in service_fallbacks(services, master_shared(machines)).items():
         if service not in used:
             aliases.update(fallbacks)
     # The data symbols SDK code names stock data through (data_symbols): every link defines them, at stock's
@@ -1013,7 +1189,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     command = [tools['ld'], '-T', script or linker_script(directory, profile), f'-Map={name}.map', '-o', f'{name}.elf',
                *(f'--defsym={key}={value:#x}' for key, value in definitions.items()),
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
-               *(object_name for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
+               *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
                *(runtime.object_name(member) for member in runtime_members), *loader]
     try:
         subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120)
@@ -1022,7 +1198,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
         overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
         if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
             raise
-        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members), module_bytes(profile)
+        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
         total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
         return memory_summary(usage, total, limit)
     return None
@@ -1030,9 +1206,9 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
 
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
     """The machines the module links: all of them when they fit. Otherwise, a collection
-    holding Open-XY's own machines links those and every extension, and each other
-    machine, and each extension, must fit beside those machines alone, as the builder
-    offers each one; people choose which they install."""
+    holding Open-XY's own machines links those and every extension; each other machine
+    must fit on its own, and each extension beside those machines. People choose which
+    machines they install, and the builder refuses a selection that does not fit."""
     from .catalog import OFFICIAL
     overflow = link(directory, tools, profile, definitions, machines, machines, runtime_members=runtime_members)
     if overflow is None:
@@ -1042,9 +1218,8 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
             'Machines exceed the shared module memory, ' + overflow)
     for m in machines:
         if m not in core:
-            beside = link(directory, tools, profile, definitions, machines,
-                          [x for x in machines if x in core or x is m], 'fit', runtime_members, ())
-            require(beside is None, f'{m.id} does not fit beside the official machines, ' + str(beside))
+            alone = link(directory, tools, profile, definitions, machines, [m], 'fit', runtime_members, ())
+            require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
         beside = link(directory, tools, profile, definitions, machines, core, 'fit', runtime_members, (e,))
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
@@ -1225,7 +1400,8 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
         return folder / 'display_binding.cpp'
     return {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
-            'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services),
+            'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
+                                                    l2_data=l2_loader.DATA_SERVICE in services),
             'registration': lambda: generate_registration(folder, m, memory),
             'control': lambda: generate_control(folder, m),
             'sample_voice': lambda: generate_sample_voice(folder, m, benchmark=True),
@@ -1234,11 +1410,15 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
-                       sweep=False):
+                       sweep=False, mix=False):
     """Compile every machine and link those that fit (linked_machines), labelled with the
-    release version; return the module bytes, report and patched profile."""
-    require(type(profiling) is bool and type(sweep) is bool, 'Profiling and sweep must be booleans')
+    release version; return the module bytes, report and patched profile. With `mix` the
+    diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
+    it the runner is compiled as before."""
+    require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
+            'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
+    require(profiling or not mix, 'The mixed workload needs a profiling build')
     directory = Path(directory)
     for m in machines:
         if m.display != 'stock':
@@ -1266,34 +1446,36 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # OPXY_KIT_CONTROLS, and of a build with a modelEdit kit OPXY_MODEL_EDIT; a machine's
     # own units never do. A machine's own units take its own defines alone (own_unit_defines):
     # a player declaring trackInstrument, Controls.instrument.
-    # A collection offering hot_code (hot_code_offered, at 0 or 1): each machine function in a section of its own,
-    # which audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of
-    # objects for both settings. Placement and the step run at 1 alone. Every other build compiles as without it.
+    # A collection offering hot_code (hot_code_offered): each machine function in a section of its own, which
+    # audio code placement can move, and every SDK unit with OPXY_HOT_CODE (HOT_CODE_DEFINE), one set of objects
+    # for builds with and without the step. Every other build compiles as without it.
     offered = hot_code_offered(machines, profile)
     placing = hot_code_on(machines, profile)
     defines = sdk_unit_defines(profile, machines)
     sdk_unit = sdk_unit_source(machines, defines, shared_headers(machines),
-                               active_services(profile, service_users(machines)), version, chosen_sources)
+                               active_services(profile, service_users(machines)), version, chosen_sources, mix=mix)
     sdk_asm = sdk_assembler_flags(defines)
 
     # In such a collection, a machine listing hot functions (hot_functions): the names each of its units defines,
     # checked once all are built. Without the plan, its list is not read.
     hot_found = {}
+    hot_lock = threading.Lock()
 
     def cxx(source, obj, m):
         # A machine unit of a collection offering hot_code: one section per function, its listed ones renamed.
         found = compile_machine_cxx(gcc, tools, m, source, obj, offered)
         if offered and hot_functions(m):
-            names, functions = hot_found.setdefault(m.id, (set(), set()))
-            names.update(found[0])
-            functions.update(found[1])
+            with hot_lock:
+                names, functions = hot_found.setdefault(m.id, (set(), set()))
+                names.update(found[0])
+                functions.update(found[1])
 
     services = active_services(profile, service_users(machines))
     input_features = 'motion_runtime' in services
     overlay = 'input_overlay' in services
     plain_sdk_unit = sdk_unit_source(machines, defines,
                                      shared_headers(machines),
-                                     services, version, chosen_sources, input_features=False)
+                                     services, version, chosen_sources, input_features=False, mix=mix)
 
     def build_plain_aux(step, obj):
         obj.parent.mkdir(parents=True, exist_ok=True)
@@ -1314,12 +1496,29 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             return check_native_object(execute([tools['objdump'], '-h', '-t', obj]), unit, f'{m.id}/native/{unit.name}.s')
         return cxx(str(adapter_source(folder, m, step, sweep, data_services, memory)), obj, m)
 
-    for name, m, step in plan(machines, profile):
+    # The SDK units' sources first, one at a time (some are generated into the shared sdk folder); then each SDK
+    # unit compiles on its own, and each machine's units in order in one job (they share its generated-source
+    # folder). The jobs run side by side (build_jobs); every object is the same as built one at a time.
+    units = plan(machines, profile)
+    sdk_how = {}
+    for name, m, step in units:
+        if m is None:
+            obj = directory / name
+            obj.parent.mkdir(parents=True, exist_ok=True)
+            sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
+
+    def finished_unit(name, m, step):
         obj = directory / name
-        build_unit(obj, m, step)
+        if m is None:
+            build_sdk_unit(gcc, tools, sdk_how[name], obj, sdk_asm)
+        else:
+            build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
         require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+
+    in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
+                lambda unit: finished_unit(*unit))
     for m in machines:
         if offered and hot_functions(m) is not None:
             check_hot_functions(m, *hot_found.get(m.id, (set(), set())))
@@ -1364,8 +1563,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     require(provenance(machines) == before, 'Sources changed during compilation')
     report = dict(schema=1, target=TARGET, status='experimental-unqualified', sources=before,
                   host=host_platform(), tools=host_pins('tools')[0], compiler=host_pins('compiler')[0],
-                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep),
-                  **({'benchmark_sweep': True} if sweep else {}),
+                  cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep, mix, loader_on),
+                  **({'benchmark_sweep': True} if sweep else {}), **({'benchmark_mix': True} if mix else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
@@ -1398,12 +1597,18 @@ def check_l2_services(services):
     """l2_wide only widens the on-chip loader's range: on without l2_loader it would edit stock's page tables for
     nothing (docs/cpu-capabilities.md#l2_wide), so such a build is refused before anything compiles."""
     require(l2_loader.SERVICE in services or l2_loader.WIDE_SERVICE not in services,
-            'l2_wide needs l2_loader: set On-chip L2 to 1 as well, or l2_wide to 0')
+            'l2_wide needs l2_loader: an extension that declares l2_wide declares l2_loader too')
+    require(l2_loader.DATA_SERVICE not in services or {l2_loader.SERVICE, l2_loader.WIDE_SERVICE} <= services,
+            'l2_data needs l2_loader and l2_wide: an extension that declares l2_data declares both too')
 
 
 def l2_wide_on(profile, machines):
-    """Whether a build of `machines` has the l2_wide capability (the loader's second range)."""
-    return l2_loader.WIDE_SERVICE in active_services(profile, service_users(machines))
+    """A build of `machines`'s loader range (tooling/l2_loader.py arena): False without l2_wide, True with it (the
+    whole wide page, as before l2_data), l2_loader.DATA with l2_data too (the wide page up to CODE_END)."""
+    services = active_services(profile, service_users(machines))
+    if l2_loader.WIDE_SERVICE not in services:
+        return False
+    return l2_loader.DATA if l2_loader.DATA_SERVICE in services else True
 
 
 def write_l2_records(directory, tools, blobs, wide=False):
@@ -1496,15 +1701,19 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
-    a native build with it on compiles them ({object name: bytes}), and every served machine's plan and table
-    verdicts, from the package's own link and, for a machine the package does not link, from a link of that
-    machine alone. Returns (objects, {'plans', 'left', 'verdicts'})."""
+    a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
+    and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
+    that machine alone. `layout_dir`: where layout_objects built the units of the larger layout (its EXPANDED folder,
+    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout). With
+    `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
+    under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
+    {'plans', 'left', 'verdicts'}, wide objects)."""
     directory, package = Path(directory), Path(package)
     shutil.copytree(package / 'analysis', directory, dirs_exist_ok=True)
     gcc = compiler_paths(compiler)
-    services = active_services(profile, service_users(machines)) | {l2_loader.SERVICE}
+    services = (active_services(profile, service_users(machines)) - {l2_loader.WIDE_SERVICE}) | {l2_loader.SERVICE}
     source = sdk_unit_source(machines, sdk_unit_defines(profile, machines),
                              shared_headers(machines), services, version,
                              unit_sources(machines, profile))
@@ -1525,16 +1734,72 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     for m in machines:
         if m.id in report['linked'] or m.kind not in l2_loader.SERVED_KINDS:
             continue
-        # The package checked that it fits beside the official machines (linked_machines).
+        # Beside the official machines when it fits there; otherwise on its own, as the package checked it fits
+        # (linked_machines).
         chosen = core + [m]
-        overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
-        require(overflow is None, f'{m.id} does not fit beside the official machines, ' + str(overflow))
+        if link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+            chosen = [m]
+            overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+            require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
         found, why, proven = l2_loader_plans(directory, tools, profile, subset(machines, chosen, ()),
                                              runtime_members, 'l2alone')
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
-    return objects, dict(plans=plans, left=left, verdicts=verdicts)
+    if layout_dir is not None:
+        verdicts.update(l2_loader_layout(directory, Path(layout_dir), tools, profile, definitions, machines,
+                                         [m for m in machines if m.id in report['linked']], core, runtime_members,
+                                         plans))
+    wide_objects = {}
+    if wide:
+        # After every link above, which read the scratch folder's units: the wide unit is built where they were.
+        source = sdk_unit_source(machines, sdk_unit_defines(profile, machines), shared_headers(machines),
+                                 services | {l2_loader.WIDE_SERVICE}, version, unit_sources(machines, profile))
+        obj = directory / 'sdk' / 'l2_loader.o'
+        build_sdk_unit(gcc, tools, source(obj.parent, 'l2_loader'), obj)
+        obj.write_bytes(normalize_object(read(obj)))
+        wide_objects['sdk/l2_loader.o'] = read(obj)
+        require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
+    return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
+
+
+def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machines, linked, core, runtime_members, plans):
+    """The table verdicts of the larger layout's units (layout_objects, built in `layout_dir` with their assembly),
+    which the builder links in place of the standard units of the same names (builder/core.mjs memoryKit). A verdict's
+    key names the object's bytes (l2_loader._site_key), so the standard units' verdicts never stand for these: these
+    come from links of that layout, as sdk.py build --memory expanded links it, of the package's machines and of each
+    other heap synth beside the official machines. Each such machine's plan there must be its plan in `plans` (the
+    one the kit carries for both layouts). Returns {site key: verdict} for those units' sites alone."""
+    units = sorted(p.relative_to(layout_dir).as_posix() for p in layout_dir.rglob('*.o'))
+    if not units:
+        return {}
+    owners = {name.split('/')[0] for name in units}
+    expanded = directory.parent / (directory.name + '-' + EXPANDED)
+    shutil.copytree(directory, expanded, dirs_exist_ok=True)
+    for name in units:
+        for path in (Path(name), Path(name).with_suffix('.s')):
+            shutil.copyfile(layout_dir / path, child(expanded, path.as_posix()))
+    larger = memory_profile(profile, EXPANDED)
+    groups = [linked] if any(m.id in owners for m in linked) else []
+    groups += [core + [m] for m in machines if m.id in owners and m not in linked]
+    verdicts = {}
+    for n, chosen in enumerate(groups):
+        name = f'l2layout{n}'
+        overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+        require(overflow is None, 'The larger layout does not fit its machines, ' + str(overflow))
+        program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
+                                                       runtime_members, name)
+        found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
+        for owner in owners & set(found):
+            require(found[owner] == plans.get(owner),
+                    f'{owner}: its on-chip L2 plan differs between the two memory layouts')
+        for p in found.values():
+            l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
+        mine = {view.identity(n) for n in units}
+        for owner in owners & set(found):
+            verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
+                             if k.split('|')[0] in mine})
+    return verdicts
 
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
@@ -1542,12 +1807,13 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
 SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
 
 
-def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None):
+def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
+                    mix=False):
     """How a build makes each of its SDK units: (folder, step) -> ('cxx', source, include
     paths, defines) or ('as', source), writing a generated source into `folder`. `defines` are
     its SDK units' (sdk_unit_defines), `headers` the header-tied units its machines include
     (SHARED_HEADERS), `services` those it links and `chosen_sources` a unit capability's sources
-    (unit_sources)."""
+    (unit_sources); with `mix`, the diagnostic runner has the mixed workload (benchmark.mix_unit)."""
     chosen_sources = chosen_sources or {}
     # A build offering hot_code (its SDK units take HOT_CODE_DEFINE, sdk_unit_defines) compiles the audio snapshot
     # transport's units one section per function, whatever its machines list, so the audio code placement takes only
@@ -1571,6 +1837,11 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
+        data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
+        if step == 'benchmark' and mix:
+            return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
+        if step == 'benchmark' and data:
+            return 'cxx', TEMPLATES + 'benchmark.cpp', includes(), (*defines, *data)
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -1609,8 +1880,15 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
-        if step == 'l2_loader' and l2_loader.WIDE_SERVICE in services:
-            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (*defines, L2_WIDE_DEFINE)
+        if step == 'output_slack' and LATE_BLOCKS in services:
+            return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
+        if step == 'l2_loader' and data:
+            return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
+                *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
+        if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
+            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
+                *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
+                *((L2_PLACEMENT_DEFINE,) if mix else ()))
         if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
             return cxx(TEMPLATES + step + '.cpp')
         return 'as', TEMPLATES + step + '.s'
@@ -2305,8 +2583,12 @@ def package_memory(package):
     manifest = document(Path(package) / 'manifest.json')
     if 'memory' not in manifest:
         return STANDARD
-    require(manifest['memory'] == EXPANDED and manifest.get('reserved_bytes') ==
-            config().get('experimental_memory', {}).get('reserved_bytes'), 'Invalid package memory')
+    reserved = manifest.get('reserved_bytes')
+    require(manifest['memory'] == EXPANDED and type(reserved) is int and reserved > 0, 'Invalid package memory')
+    # A package from an earlier experimental size (the first one was 4 MiB) cannot be rebuilt at this one.
+    require(reserved == config().get('experimental_memory', {}).get('reserved_bytes'),
+            f'{package} was built with {memory_label_size(reserved)} experimental memory, which this SDK does not offer: '
+            'build it again')
     return EXPANDED
 
 
@@ -2348,7 +2630,8 @@ def hot_code_step(directory, stock, linked, profile, patch_profile, machines, pl
     """The hot_code capability's post-link step (tooling/hot_code.py) on the assembled image: the image to install
     and the analysis files that record it (the image before the step, the plan as read (HOT_CODE_PLAN), and the
     pinned plan, report and verification). `plan`: the plan file, by default the collection's; sdk.py verify
-    passes the package's copy. With the capability off (not selected, or at 0): the image unchanged, and no files."""
+    passes the package's copy. With the capability off (not selected, or no plan): the image unchanged, and no files."""
+
     if not hot_code_on(machines, profile):
         return linked, {}
     plan = Path(plan or collection_inputs(machines)[hot_code.SERVICE])
@@ -2366,12 +2649,17 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     require(type(profiling) is bool, 'Manifest profiling must be a boolean')
     sweep = manifest.get('benchmark_sweep', False)
     require(sweep is True or 'benchmark_sweep' not in manifest, 'Manifest benchmark_sweep must be true when present')
+    mix = manifest.get('benchmark_mix', False)
+    require(mix is True or 'benchmark_mix' not in manifest, 'Manifest benchmark_mix must be true when present')
     memory = package_memory(package)
-    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory)
+    late = manifest.get('late_blocks', False)
+    require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
+    profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
-                                                           definitions, package_version(package), profiling, sweep)
+                                                           definitions, package_version(package), profiling, sweep,
+                                                           mix)
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
@@ -2410,17 +2698,20 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
-          overwrite=False, memory=STANDARD):
+          overwrite=False, memory=STANDARD, late=False, mix=False):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard, or the builder's experimental larger memory, which the manifest and
     layout.json then record as the builder records it. Only a
     package for hardware profiling sweeps synth controls: `sdk.py build` turns it on with
     profiling; release kits leave it off, so their sweep tables are empty and their voices
-    never check the sweep override."""
+    never check the sweep override. `late`: with profiling, the late-block counter
+    (docs/profiling.md#late-blocks-while-you-play), which `sdk.py build` turns on with profiling.
+    Likewise only such a package ends its diagnostic with the mixed workload (`mix`, docs/profiling.md)."""
     require(type(profiling) is bool, 'Profiling must be a boolean')
+    require(profiling or not late, 'The late-block counter needs a profiling build')
     entries = [] if entries is None else entries
-    profile, machines, definitions = configuration(entries, layout, memory)
+    profile, machines, definitions = configuration(entries, layout, memory, late)
     require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
     stock = read(stock_os)
     require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
@@ -2431,7 +2722,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     analysis.mkdir()
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
-                                                       definitions, version, profiling, sweep)
+                                                       definitions, version, profiling, sweep, mix)
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
@@ -2449,6 +2740,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         tracked.append('runtime.LICENSE')
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,
                                              **({'benchmark_sweep': True} if sweep else {}),
+                                             **({'late_blocks': True} if late else {}),
+                                             **({'benchmark_mix': True} if mix else {}),
                                              **({'layout': layout} if layout else {}),
                                              **({'memory': EXPANDED, 'reserved_bytes': profile['reserved_bytes']}
                                                 if memory == EXPANDED else {}),
@@ -2501,11 +2794,14 @@ def main(argv=None, command=None):
         parser.add_argument('--sweep', choices=('on', 'off'),
                             help='time each synth control through its positions on the device '
                                  '(docs/profiling.md; default: on with profiling)')
+        parser.add_argument('--mix', choices=('on', 'off'),
+                            help='end the diagnostic with several synths rendering together, and each alone '
+                                 '(docs/profiling.md; default: on with profiling)')
         add_collection_arguments(parser)
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,
-                            help='module memory: standard (2 MiB), or expanded, the experimental 4 MiB the browser '
+                            help='module memory: standard (2 MiB), or expanded, the experimental 3.8 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use (default: what --layout records, else standard)')
     args = parser.parse_args(argv)
@@ -2515,6 +2811,8 @@ def main(argv=None, command=None):
         if command != 'verify':
             sweep = (args.sweep or args.profiling) == 'on'
             require(args.profiling == 'on' or not sweep, 'A control sweep needs --profiling on')
+            mix = (args.mix or args.profiling) == 'on'
+            require(args.profiling == 'on' or not mix, 'The mixed workload needs --profiling on')
         if command == 'verify':
             require_release_host()  # only its tools reproduce published package bytes
         if command != 'compile':
@@ -2527,7 +2825,11 @@ def main(argv=None, command=None):
         # An explicit --memory wins; otherwise a layout's build keeps the memory it used.
         memory = (package_memory(args.package) if command == 'verify' else
                   args.memory or (layout_memory(args.layout) if args.layout else STANDARD))
-        profile, machines, definitions = configuration(entries, layout, memory)
+        # A hardware-profiling build counts late blocks while a project plays (late_blocks.hpp); a package records it.
+        # `compile` (the module alone, as the builder links it) never has it.
+        late = (document(args.package / 'manifest.json').get('late_blocks', False) if command == 'verify' else
+                command == 'build' and args.profiling == 'on')
+        profile, machines, definitions = configuration(entries, layout, memory, late)
         if memory == EXPANDED:
             print('Experimental: ' + memory_label(profile))
         tools = resolve_toolchain(args.toolchain, args.compiler)
@@ -2538,7 +2840,7 @@ def main(argv=None, command=None):
             output = fresh_output(args.out, args.overwrite, [*tools, *(m.root for m in machines)])
             _module, report, _patches = compile_collection(output, *tools, profile, machines, definitions,
                                                            startup_label.release_version(), args.profiling == 'on',
-                                                           sweep)
+                                                           sweep, mix)
             print(json.dumps(report['sizes'], indent=2))
             print('Memory ' + memory_summary(report['memory'], report['sizes']['allocated_span_bytes'],
                                             report['module_bytes']))
@@ -2547,7 +2849,7 @@ def main(argv=None, command=None):
                     f'{name} {size / 1024:.1f} KiB' for name, size in report['heap_voices'].items()))
             if len(report['linked']) < len(machines):
                 print('Not every machine fits at once: linked the official machines and the extensions; '
-                      'each other machine, and each extension, fits beside the official machines.')
+                      'each other machine fits on its own, and each extension beside the official machines.')
             print('Non-bootable development module; not an OS image.')
         elif command == 'verify':
             stock, catalog = read(args.stock_os), read(args.stock_content / 'op1_factory.json')
@@ -2555,7 +2857,7 @@ def main(argv=None, command=None):
             print(json.dumps(verification(stock, catalog, args.package.resolve(), *tools), indent=2))
         else:
             output, result = build(args.out, *tools, args.stock_os, args.stock_content, entries, layout,
-                                   args.profiling == 'on', sweep, args.overwrite, memory)
+                                   args.profiling == 'on', sweep, args.overwrite, memory, late, mix)
             print(json.dumps(result, indent=2))
             print('Local experimental package: ' + str(output))
             candidate = output / 'candidate'

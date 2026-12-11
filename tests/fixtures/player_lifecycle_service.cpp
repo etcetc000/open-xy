@@ -1,0 +1,212 @@
+// The player_lifecycle service (player_lifecycle.cpp, SDK 1.38) against doubles of
+// players.cpp and stock: the factory entry's lifecycle words and kept copies, and the
+// turn entry's Shift row in parameter words 4..7.
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "lifecycle_under_test.cpp"
+#define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
+using opxy::u32;
+using opxy::i32;
+namespace {
+// Each track's 64 KiB slot (two tracks): stock's object below 0x480, State at 0x800.
+char* slots;
+char* slot(u32 track) { return slots + 0x10000 * track; }
+u32 builds=0, passed_turns=0, selected=0, sets=0, set_track=99, set_slot=99;
+i32 set_value=0, words[8]={0,0,0,0, 0x40000000,0x10000000,0,0};
+// Two owned players with a two-entry shift row: type 7 keeps it in words 4..7
+// (its routing method is the service's), type 8 in its input.
+const void* saved_table[16], * plain_table[16];
+u32 plain_routing(void*) { return 0; }
+const opxy::platform::PlayerShift row={2,{3,4},{0,0}};
+const opxy::platform::Player saved={reinterpret_cast<const char*>(7),"Saved",saved_table,nullptr,nullptr,{},false,false,0,&row};
+const opxy::platform::Player plain={reinterpret_cast<const char*>(8),"Plain",plain_table,nullptr,nullptr,{},false,false,0,&row};
+const opxy::platform::Player* first() { return &saved; }
+const opxy::platform::Player* second() { return &plain; }
+const opxy::platform::PlayerEntry entries[2]={{first},{second}};
+}
+const opxy::platform::PlayerEntry* sdk_players=entries;
+u32 sdk_player_count=2;
+void sdk_machine_tables() {}
+u32 fake_track=1;
+bool fake_shift=false;
+u32 selected_type() { return selected; }
+const i32* parameters(u32 track) { require(track==fake_track); return words; }
+void set_parameter(u32 track, u32 at, i32 value) { ++sets; set_track=track; set_slot=at; set_value=value; words[at]=value; }
+u32 removed=0, removed_tracks=0;
+void remove_player(u32 track);
+u32 active_project() { return 0x1234; }
+const void* stock_address(u32 address) {
+    if(address==0x8d57ed9a) return reinterpret_cast<const void*>(&remove_player);
+    if(address==0x8d584210) return reinterpret_cast<const void*>(&active_project);
+    if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);
+    if(address==0x8d5863d8) return reinterpret_cast<const void*>(&parameters);
+    require(address==0x8d586474); return reinterpret_cast<const void*>(&set_parameter);
+}
+namespace opxy { namespace platform {
+void* player_state(void* object) { return static_cast<char*>(object)+0x800; }
+volatile PlayerInput* player_input(void* object) {
+    return reinterpret_cast<volatile PlayerInput*>(static_cast<char*>(object)+0x800+player::state_bytes);
+}
+// Each track's method table, kept beside the slots: a host pointer is wider than the
+// device's word before the track at +4.
+const void* const* tables[2];
+void* player_object(u32 track, const void* const* vtable) {
+    return track<2 && tables[track]==vtable ? slot(track) : nullptr;
+}
+}}
+// players.cpp's build of an owned type (6..31 here): State zeroed, the input at its
+// defaults, the track at +4 and the type's table; -1 for any other type. As on the
+// device, it builds the Maestro through stock's factory, whose entry is the service's
+// hook: sdk_life_build is entered again from inside its own build (type 4, no flag).
+u32 maestro_builds=0;
+void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if(type==4 && !flag) { ++maestro_builds; return reinterpret_cast<void*>(0xffffffffu); }
+    ++builds;
+    if(type<6 || type>31) return reinterpret_cast<void*>(0xffffffffu);
+    const u32 before=maestro_builds;
+    require(sdk_life_build(track,4,0)==reinterpret_cast<void*>(0xffffffffu) && maestro_builds==before+1);
+    char* object=slot(track);
+    std::memset(object+0x800,0,opxy::player::state_bytes);
+    volatile opxy::platform::PlayerInput* input=opxy::platform::player_input(object);
+    for(u32 i=0;i<8;++i) { input->shift_value[i]=0; input->shift_turns[i]=0; }
+    for(u32 i=0;i<4;++i) input->clicks[i]=0;
+    *reinterpret_cast<u32*>(object+4)=track;
+    opxy::platform::tables[track]=type==7 ? saved_table : plain_table;
+    return object;
+}
+u32 sdk_player_turn(u32, const i32*) { ++passed_turns; return 5; }
+// What startup.cpp gives a build without players' project state: the publication and each build pass.
+u32 published = 0, restores = 0, restored_type = 0, installs = 0;
+void* restored_object = nullptr;
+void sdk_project_players_publish(u32 project) { published = project; }
+void sdk_project_players_install() { ++installs; }
+void sdk_project_players_restore(u32, u32 type, void* object) { ++restores; restored_type = type; restored_object = object; }
+void remove_player(u32 track) { ++removed; removed_tracks|=1u<<track; opxy::platform::tables[track]=nullptr; }
+int main() {
+    slots=static_cast<char*>(std::calloc(2,0x10000));
+    require(slots);
+    saved_table[3]=reinterpret_cast<const void*>(&sdk_life_routing);
+    plain_table[3]=reinterpret_cast<const void*>(&plain_routing);
+    using opxy::platform::player_life;
+    using opxy::platform::player_keep_state;
+    // A build of an owned type clears its lifecycle words; any other continues stock.
+    std::memset(slot(1)+0x1080,0xff,0x80);
+    char* object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(object==slot(1) && player_life(object)->quiet==0 && player_life(object)->seen==0);
+    require(sdk_life_build(1,3,1)==reinterpret_cast<void*>(0xffffffffu) && builds==2);
+    // The Maestro build inside an owned one restores nothing (the project's bytes for the
+    // track stay for the owned type) and leaves the rebuild count odd until the outer ends.
+    {
+        const u32 r=restores, before=player_life(object)->writing;
+        require((before&1)==0 && sdk_life_build(1,7,0)==object);
+        require(restores==r+1 && restored_type==7 && restored_object==object);
+        require(player_life(object)->writing==before+2);
+    }
+    // Reset or all-notes-off keeps a copy of State and input; selecting the type again
+    // from the player menu (the factory's flag) restores it.
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    std::memset(object+0x800,0x5a,opxy::player::state_bytes);
+    opxy::platform::player_input(object)->shift_turns[1]=-3;
+    opxy::platform::player_input(object)->clicks[2]=9;
+    player_keep_state(object,7);
+    sdk_life_build(1,8,1);   // another owned type: nothing kept for it
+    require(static_cast<unsigned char>(object[0x800])==0 && opxy::platform::player_input(object)->clicks[2]==0);
+    player_keep_state(object,8);
+    sdk_life_build(1,3,1);   // a stock type: the copies stay
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    for(u32 i=0;i<opxy::player::state_bytes;++i) require(static_cast<unsigned char>(object[0x800+i])==0x5a);
+    require(opxy::platform::player_input(object)->shift_turns[1]==-3 && opxy::platform::player_input(object)->clicks[2]==9);
+    require(player_life(object)->quiet==0 && player_life(object)->seen==0);
+    // Another track keeps its own, and a build without the flag (the track update
+    // building a pattern's other player) restores the track's copy as the menu does.
+    char* other=static_cast<char*>(sdk_life_build(0,7,1));
+    require(other==slot(0) && other[0x800]==0);
+    sdk_life_build(1,3,0);   // a pattern with a stock player: the copies stay
+    object=static_cast<char*>(sdk_life_build(1,7,0));
+    for(u32 i=0;i<opxy::player::state_bytes;++i) require(static_cast<unsigned char>(object[0x800+i])==0x5a);
+    require(opxy::platform::player_input(object)->clicks[2]==9);
+    require(player_life(object)->quiet==0 && player_life(object)->seen==0);
+    // The copy is the latest reset's: a later keep replaces it for every build.
+    object[0x800]=0x11; player_keep_state(object,7);
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    require(object[0x800]==0x11 && static_cast<unsigned char>(object[0x801])==0x5a);
+    object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(object[0x800]==0x11);
+    // Types outside the owned range are never kept.
+    *reinterpret_cast<u32*>(object+4)=1;
+    player_keep_state(object,5); player_keep_state(object,32);
+    // Shift + a turn on a saveShift player edits word 4 + k through stock's setter, one
+    // choice a detent, and sums its detents as players.cpp does; nothing else passes on.
+    // (The restored input's Shift turns start from zero here.)
+    for(u32 i=0;i<8;++i) opxy::platform::player_input(object)->shift_turns[i]=0;
+    selected=7; fake_shift=true;
+    const i32 up[3]={0x7fffffff,1,100}, none[3]={0x7fffffff,0,100};
+    require(sdk_life_turn(1,up)==1 && sets==1 && set_track==1 && set_slot==5 && passed_turns==0);
+    require(opxy::platform::player_enum_turn(0x10000000,4,1)==set_value && opxy::player::choice(words[5],4)==1);
+    require(opxy::platform::player_input(object)->shift_turns[1]==1);
+    require(sdk_life_turn(5,up)==1 && sets==2 && set_slot==5 && opxy::player::choice(words[5],4)==2);
+    require(sdk_life_turn(0,up)==1 && sets==3 && set_slot==4 && opxy::player::choice(words[4],3)==2);
+    require(sdk_life_turn(0,up)==1 && opxy::player::choice(words[4],3)==2);   // clamped at the last choice
+    // Past the row: counted only. A motion without detents changes nothing.
+    require(sdk_life_turn(2,up)==1 && sets==4 && set_slot==4 && opxy::platform::player_input(object)->shift_turns[2]==1);
+    require(sdk_life_turn(1,none)==1 && sets==4);
+    require(passed_turns==0);
+    // Without Shift, on a player keeping its row in its input, or past the indices, players.cpp's turn.
+    fake_shift=false; require(sdk_life_turn(1,up)==5 && passed_turns==1);
+    fake_shift=true; selected=8; sdk_life_build(1,8,1);
+    require(sdk_life_turn(1,up)==5 && passed_turns==2 && sets==4);
+    selected=7; sdk_life_build(1,7,1);
+    require(sdk_life_turn(8,up)==5 && sdk_life_turn(1,nullptr)==5 && passed_turns==4);
+    require(sdk_life_routing(object)==0);
+    // The player menu's defaults (8c0af380): the leaving lifecycle player's words are
+    // kept with its copy before they are overwritten, and come back in place of the
+    // defaults when it is chosen again; a player never switched away from gets them.
+    fake_shift=false;
+    const i32 own[8]={11,12,13,14,15,16,17,18}, defaults[8]={1,2,3,4,5,6,7,8};
+    auto menu=[&](u32 type) {
+        sdk_life_build(1,type,1);
+        for(u32 k=0;k<8;++k) sdk_life_menu_parameter(1,k,defaults[k]);
+    };
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    for(u32 k=0;k<8;++k) words[k]=own[k];
+    player_keep_state(object,7);           // stock's removal resets the leaving player
+    menu(8);
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    player_keep_state(object,8);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    player_keep_state(object,7);
+    menu(3);                               // a stock player: defaults, and 7's words kept again
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    // The same player chosen again keeps its words, even the first time.
+    sdk_life_build(1,8,1); player_keep_state(object,8);
+    for(u32 k=0;k<8;++k) words[k]=own[k]+1;
+    menu(8);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]+1);
+    player_keep_state(object,8);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==own[k]);
+    // A build without the flag (a pattern's player) leaves the words to the pattern.
+    words[0]=99; player_keep_state(object,7);
+    sdk_life_build(1,7,0);
+    sdk_life_menu_parameter(1,0,defaults[0]);
+    require(words[0]==defaults[0]);
+    // A newly active project (8d598aaa): every SDK player removed as stock removes one,
+    // every copy forgotten; stock's own answer passed on.
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    std::memset(object+0x800,0x5a,16); player_keep_state(object,7);
+    sdk_life_build(0,8,1);
+    const u32 r0=removed;
+    require(sdk_life_project()==0x1234 && removed==r0+2 && removed_tracks==3 && published==0x1234 && installs==1);
+    object=static_cast<char*>(sdk_life_build(1,7,0));
+    require(object[0x800]==0);
+    object=static_cast<char*>(sdk_life_build(1,7,1));
+    require(object[0x800]==0);
+    menu(7);
+    for(u32 k=0;k<8;++k) require(words[k]==defaults[k]);
+    std::free(slots);
+    std::puts("player lifecycle service: builds, kept copies, menu words, project loads and the saved shift row");
+}

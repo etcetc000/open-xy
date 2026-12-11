@@ -167,7 +167,11 @@ class ServiceLinks(unittest.TestCase):
                             bytes=base64.b64encode((out / name).read_bytes()).decode('ascii'))
                        for name, owner in owners.items()]
             entries = [browser_kit.machine_entry(m, profile, {}, Path(folder), 'clang++') for m in machines]
-            kit = dict(version='0.0.0', profile=profile, fixed=FIXED_NUMBERS, machines=entries,
+            # The fallbacks the export writes (browser_kit.write): a site that declares kit_controls
+            # (site_features) builds the shared drum units calling the kit controls in every build.
+            fallbacks = native.service_fallbacks(native.active_services(profile, native.service_users(machines)),
+                                                 native.master_shared(machines))
+            kit = dict(version='0.0.0', profile=profile, fixed=FIXED_NUMBERS, machines=entries, serviceFallbacks=fallbacks,
                        definitions={key: value for key, value in definitions.items() if key in native.DEFINITIONS})
             script = """
 import {linkKit, readObject} from %s;

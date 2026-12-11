@@ -1,5 +1,7 @@
 """The independent release checker honors selected extension services and settings."""
 import json
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -11,7 +13,27 @@ from tooling.pipeline import config
 from tools import check_browser_firmware as release
 
 
+def _divide(context, result):
+    """A check for the pool test: fails on 0."""
+    if result == 0:
+        raise ValueError('check failed')
+
+
+def _seed_worker():
+    release._worker['context'] = 2
+
+
 class BrowserFirmware(unittest.TestCase):
+    def test_selection_checks_run_in_spawned_workers_and_stop_at_a_failure(self):
+        # Spawn, as on Windows and macOS: the worker imports the check by name and gets its context from its own start.
+        with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context('spawn'), initializer=_seed_worker) as pool:
+            release.each(pool, _divide, None, [1, 2, 4])
+            with self.assertRaisesRegex(ValueError, 'check failed'):
+                release.each(pool, _divide, None, [1, 0, *[1] * 50])
+        release.each(None, _divide, 2, [1])
+        with self.assertRaisesRegex(ValueError, 'check failed'):
+            release.each(None, _divide, 2, [0])
+
     def test_drumline_services_apply_only_when_its_extension_is_selected(self):
         kit = {'profile': config(), 'machines': [{'id': 'synth', 'kind': 'synth'}],
                'extensions': [{'id': 'drumline_page', 'drumline_page': {'label': 'Drumline'}}]}
@@ -19,7 +41,7 @@ class BrowserFirmware(unittest.TestCase):
         self.assertEqual(release.selection_services(kit, result), set())
         result['extensions'] = ['drumline_page']
         self.assertEqual(release.selection_services(kit, result),
-                         {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline'})
+                         {'extensions', 'samples', 'drums', 'octaves', 'mixer', 'drum_sends', 'track_call', 'drum_locks', 'drumline', 'control_keys'})
         self.assertEqual(release.selection_settings(kit, result), {})
 
     def test_a_sample_studio_extension_adds_its_services(self):
@@ -102,6 +124,14 @@ class BrowserFirmware(unittest.TestCase):
                         release.check_expanded(directory, kit, b'stock', b'label', {}, {})
         self.assertEqual(release.hot_stepped(kit, b'stock', b'image', Path('x'), config(), {}, set(),
                                              {'hot_code': 0}), b'image')
+
+    def test_release_jobs_are_bounded_and_validated(self):
+        self.assertTrue(1 <= release.release_jobs({}) <= 8)
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '3'}), 3)
+        self.assertEqual(release.release_jobs({'OPXY_RELEASE_JOBS': '64'}), 8)  # each worker holds the whole kit
+        for jobs in ('0', 'two', '-1', '\u00b2', ''):
+            with self.assertRaisesRegex(Exception, 'OPXY_RELEASE_JOBS'):
+                release.release_jobs({'OPXY_RELEASE_JOBS': jobs})
 
     def test_a_shared_hook_enters_the_handler_of_its_active_service(self):
         """A hook several services share enters the handler the builder links for the active one

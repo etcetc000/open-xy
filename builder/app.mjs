@@ -12,7 +12,7 @@ import * as Bundles from './site-bundle.mjs';
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
-  audition, supportsBrowser = supportsDeviceApis} = {}) {
+  audition, supportsBrowser = supportsDeviceApis, generatedStore = null} = {}) {
   const $ = id => document.getElementById(id);
   document.querySelectorAll('[data-icon]').forEach(el => el.append(visuals.icon(el.dataset.icon)));
   document.querySelectorAll('[data-device-art]').forEach(el => el.append(visuals.device()));
@@ -26,7 +26,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('risk-acknowledgement').disabled = !browserAllowed;
   $('risk-continue').disabled = true;
   const colors = ['var(--machine-1)', 'var(--machine-2)', 'var(--machine-3)', 'var(--machine-4)'];
-  const kib = n => (n / 1024).toFixed(1) + ' KiB', mib = n => n / 1024 ** 2 + ' MiB';
+  // MiB to one decimal: the experimental 3981312 bytes read as 3.8 MiB, an earlier 4194304 as 4 MiB (tooling.memory.mib_name).
+  const kib = n => (n / 1024).toFixed(1) + ' KiB', mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
   const cpuWarning = 'Uses more CPU than usual. This may reduce the total number of voices you can play at once.';
   let cpuTooltip;
   function cpuBadge(badge, high) {
@@ -56,9 +57,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental 4 MiB module memory (core.memoryKit), chosen on the machines page.
-  // Off for every collection until chosen; restoring a 4 MiB build or its layout
-  // turns it on. The checkbox is the state; expandedKit is derived once per
+  // Experimental larger module memory (about 3.8 MiB) (core.memoryKit), chosen on the machines page.
+  // On for a browser with no saved selection; a saved selection keeps its own choice,
+  // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.
   let expandedKit = null;
   const memoryInput = $('expanded-memory');
@@ -70,32 +71,30 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // the selection would fit it (any failure there means no hint).
   // Only after a selection fails to fit: one more in-browser link, under a millisecond.
   const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions, capabilitySettings(extensions))); }
+    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions)); }
     catch { return false; }
   };
   // No hint while an OS is being checked: it sets the option itself.
   const roomHint = (message, then, ...selection) => (/[.!?]$/.test(message) ? message : message + '.') +
     (!checkingOs && fitsLarger(...selection) ? ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.` : '');
-  let kit, stock, catalog, selected = [], selectedExtensions = [], extensionSettings = {}, inspected, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
+  let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
   // the bundles it lists; those unlocked here; and the tail of the queue unlocks and forgets run in, one at a time.
   let siteSource = null, siteBundles = [], unlockedBundles = [], bundleQueue = Promise.resolve(), bundleEpoch = 0;
-  // The settings chosen for the selected extensions' capabilities: the link (a unit capability
-  // chooses objects) and the OS edits both take them.
-  const capabilitySettings = extensions => Object.fromEntries(Object.entries(extensionSettings).filter(([c]) =>
-    (kit.extensions ?? []).some(e => extensions.includes(e.id) && e.settings?.[c])));
   // The machine numbers of this person's firmware (core.mjs assignNumbers): from their
   // last build here, or a layout.json they load. Kept in this browser as a convenience;
   // the layout.json in every download is the record.
-  const editedExtensionSettings = new Set();
   const NUMBERS_KEY = 'open-xy-machine-numbers';
   const SELECTION_KEY = 'open-xy-selection';
+  // Ticked for a browser with no saved selection (for now, the CPU extension: ticked, every speed-up it names is
+  // on, as it has no settings); a saved selection keeps its own extensions.
+  const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
   function rememberSelection() {
     selectionRemembered = true;
     try {
       localStorage.setItem(SELECTION_KEY, JSON.stringify({format:'opxy-selection/1', profile:kit.profile.id,
-        selected, extensions:selectedExtensions}));
+        selected, extensions:selectedExtensions, expandedMemory:expandedMemory()}));
       $('selection-memory').textContent = 'Selections are saved automatically in this browser.';
     } catch {
       $('selection-memory').textContent = 'Browser storage is unavailable. Selections will not survive a refresh.';
@@ -109,7 +108,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // How the machine list is searched, filtered and sorted (core.browseMachines).
   // Favorites are kept in this browser only, by machine ID.
   const FAVORITES_KEY = 'open-xy-favorite-machines';
-  const browsing = {query: '', kind: 'all', keywords: [], favoritesOnly: false, sort: 'featured'};
+  // Sources are toggled each on its own, as keywords are: none shown means all.
+  const browsing = {query: '', kind: 'all', keywords: [], favoritesOnly: false, sort: 'featured', sources: []};
+  // The sources toggled on and the sections folded, kept for this browser session only.
+  const GALLERY_KEY = 'open-xy-gallery-view';
+  let folded = new Set();
+  try {
+    const stored = JSON.parse(sessionStorage.getItem(GALLERY_KEY) ?? '{}');
+    if (Array.isArray(stored.sources)) browsing.sources = stored.sources.filter(source => typeof source === 'string');
+    if (Array.isArray(stored.folded)) folded = new Set(stored.folded.filter(source => typeof source === 'string'));
+  } catch {}
+  function rememberGallery() {
+    try { sessionStorage.setItem(GALLERY_KEY, JSON.stringify({sources: browsing.sources, folded: [...folded]})); } catch {}
+  }
   let favorites = new Set();
   try {
     const stored = JSON.parse(localStorage.getItem(FAVORITES_KEY) ?? '[]');
@@ -118,6 +129,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function toggleFavorite(id) {
     if (!favorites.delete(id)) favorites.add(id);
     try { localStorage.setItem(FAVORITES_KEY, JSON.stringify([...favorites])); } catch {}
+  }
+  // What changed since this browser last opened these machines (core.machineNews): a New or Updated tag on cards.
+  const SEEN_KEY = 'open-xy-seen-machines';
+  let news = new Map();
+  function noteNews() {
+    let stored = null;
+    try { stored = JSON.parse(localStorage.getItem(SEEN_KEY) ?? 'null'); } catch {}
+    const result = core.machineNews(kit.machines, stored, Date.now());
+    news = result.news;
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(result.seen)); } catch {}
   }
   // Named machine selections, kept in this browser only (core.readPresets). A preset
   // chooses machines; their numbers still come from the layout.
@@ -156,6 +177,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (!acknowledged) { showEntryGate(); return; }
     }
     wizard.navigate(step);
+    closeDrawer(false);
     if ([2, 3].includes(step)) $(step === 2 ? 'machine-capacity-host' : 'extension-capacity-host').append($('selection-capacity'));
     document.querySelectorAll('[data-page]').forEach(p => p.hidden = Number(p.dataset.page) !== step);
     document.querySelectorAll('.steps button').forEach(b => {
@@ -225,7 +247,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         navigate(match[1] === 'expert' ? 5 : match[1] === 'machines' ? 2 : 3);
         if (kit) {
           if (match[1] !== 'machines') inspectExtension(kit.extensions?.find(e => e.id === match[2])?.id ?? kit.extensions?.[0]?.id);
-          else inspect(kit.machines.find(m => m.id === match[2])?.id ?? kit.machines[0].id);
+          else {
+            inspect(kit.machines.find(m => m.id === match[2])?.id ?? kit.machines[0].id);
+            if (match[2]) cards.get(match[2])?.card.scrollIntoView?.({block: 'center'});
+          }
           recalculate();
         }
       } else {
@@ -289,12 +314,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function graphicsChanged(machine) {
     updateOverrideCount(); invalidate(); ready();
+    if (kit) renderMachines();  // the cards' screens follow each machine's graphics
     if (inspected && (!machine || inspected === machine.id)) inspect(inspected);
   }
+  // Machine screens, for the gallery's cards and the graphics dialog.
+  const snapshots = createSnapshotService();
   const graphicsDialog = createGraphicsDialog({
     elements:Object.fromEntries(['selected-previews', 'selected-previews-list', 'selected-previews-count',
       'close-selected-previews', 'graphics-all-grayscale', 'graphics-all-original'].map(id => [id, $(id)])),
-    configuration:graphicsConfiguration, snapshots:createSnapshotService(), onChange:graphicsChanged, beforeOpen:() => stopAudio(),
+    configuration:graphicsConfiguration, snapshots, onChange:graphicsChanged, beforeOpen:() => stopAudio(),
   });
   window.addEventListener('pagehide', graphicsDialog.clear);
   $('preview-selected').onclick = () => graphicsDialog.open({machines:selectedMachines(), screenTemplate:kit?.screenTemplate});
@@ -326,9 +354,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
           renderMachines();
         }
-        for (const [capability, value] of Object.entries(recovered.settings ?? {})) {
-          if (!editedExtensionSettings.has(capability)) extensionSettings[capability] = value;
-        }
+        // The capability values recovery reports (recovered.settings) are not carried: an extension has no
+        // settings here, so the next build turns on everything its extensions declare.
         renderExtensions();
         $('firmware-result').textContent = (selectionRemembered
           ? '✓ open-xy OS verified · your saved choices are kept'
@@ -377,10 +404,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ' · ', link(core.sourceName(source), source.repository),
       ' · ', link('Source at ' + source.tag, core.sourceUrl(source))];
   }
+  const KIND_TITLES = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'};
+  const KIND_NAMES = {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'};
   function describeMachine(target, m) {
     const part = name => target.querySelector('.' + name);
     // A builder title (SDK 1.32) names the machine here; the OP–XY shows its name.
-    part('detail-kind').textContent = {synth: 'Synthesizer', effect: 'Send effect', drum: 'Synthesis drum kit', sample: 'Sample engine', player: 'Note player'}[m.kind] +
+    part('detail-kind').textContent = KIND_TITLES[m.kind] +
       (m.title ? ' · “' + m.name + '” on the OP–XY' : '');
     part('detail-name').textContent = m.title ?? m.name; part('detail-description').textContent = m.description;
     // Each catalog keyword lists every machine that shares it.
@@ -389,7 +418,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const button = node('button', keyword, 'tag'); button.type = 'button';
       button.setAttribute('aria-label', 'Show all ' + keyword + ' machines');
       button.onclick = () => {
-        Object.assign(browsing, {query: '', kind: 'all', keywords: [keyword], favoritesOnly: false});
+        Object.assign(browsing, {query: '', kind: 'all', keywords: [keyword], favoritesOnly: false, sources: []});
+        rememberGallery();
         syncBrowsing(); renderMachines();
       };
       return button;
@@ -399,13 +429,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     part('detail-cpu-high').hidden = !high;
     cpuBadge(part('detail-cpu-high'), high);
     part('community-notice').hidden = m.origin !== 'catalog';
+    // A site bundle's machine carries its bundle's tag.
+    const bundle = bundleOf(m.id);
+    part('detail-bundle').hidden = !bundle;
+    part('detail-bundle').textContent = bundle ? Bundles.bundleTag(bundle) : '';
+    part('detail-locked').hidden = true;
     // Credit the catalog's maintainer and repository, with the exact release source;
     // Open-XY's own catalog machines (core.ORIGINS) name the project instead.
     if (m.origin === 'catalog') {
       part('detail-source').replaceChildren(...sourceLinks(m.source));
     } else if (m.origin === 'official') {
       part('detail-source').replaceChildren('Open-XY machine', ...sourceLinks(m.source).slice(2));
-    } else part('detail-source').textContent = 'Your machine, from this kit';
+    } else part('detail-source').textContent = bundle ? 'From ' + bundle.listing.title + ', unlocked in this browser'
+      : 'Your machine, from this kit';
   }
   function sizeMachineSummary() {
     // Overlapping, inert copies let CSS reserve the tallest summary in this kit,
@@ -425,8 +461,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   async function inspect(id) {
     stopPreview();
     const ticket = ++previewRevision;
-    inspected = id; const m = kit.machines.find(x => x.id === id);
-    describeMachine($('machine-summary'), m);
+    inspected = id; inspectedLocked = null; const m = kit.machines.find(x => x.id === id);
+    describeMachine($('machine-summary'), m); renderInspectorUnlock();
+    $('preview-controls-panel').hidden = $('machine-details').hidden = false;
+    showInspected();
     $('art-preview').replaceChildren();
     $('audition-controls').replaceChildren();
     stopAudio = () => {};
@@ -447,7 +485,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ...(own => ({[m.kind === 'player' ? 'Player type' : m.kind === 'effect' ? 'Effect number' : 'Engine number']: own.player ?? own.effect ?? own.engine ?? 'When selected',
         'Page': own.page ?? 'When selected'}))(linked?.numbers?.[m.id] ?? m.identity),
       ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {})});
-    document.querySelectorAll('#machines button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
     if (m.preview) {
       try {
         const wasm = core.decode64(m.preview.wasm);
@@ -457,7 +494,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const display = new retained.PreviewDisplay(compiled);
         const renderer = new retained.SvgDisplay(core.selectArtwork(m, graphicsConfiguration.modeFor(m)), m.preview.graphics);
         const ns = 'http://www.w3.org/2000/svg', canvas = document.createElementNS(ns, 'svg');
-        canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', m.name + ' display preview');
+        canvas.setAttribute('viewBox', '0 0 480 220'); canvas.setAttribute('aria-label', core.machineTitle(m) + ' display preview');
         // The device page: the stock four-control header under the machine's drawing,
         // which can cover it, as on the device.
         const header = document.createElementNS(ns, 'g');
@@ -634,7 +671,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         const trigger = () => { serial = serial + 1 >>> 0; frame(0); };
         // A player's page sees notes only from its keys, as on the device: its screen triggers nothing.
         if (!player) {
-          canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + m.name + ' display preview');
+          canvas.setAttribute('role', 'button'); canvas.setAttribute('tabindex', '0'); canvas.setAttribute('aria-label', 'Trigger ' + core.machineTitle(m) + ' display preview');
           canvas.onclick = trigger; canvas.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); trigger(); } };
         }
         frame(0); if (!player) trigger();
@@ -699,8 +736,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if ($('keyword-filters').clientWidth !== keywordsWidth) fitKeywords();
   }).observe($('keyword-filters'));
   function clearBrowsing() {
-    Object.assign(browsing, {query: '', kind: 'all', keywords: [], favoritesOnly: false});
-    syncBrowsing(); renderMachines();
+    Object.assign(browsing, {query: '', kind: 'all', keywords: [], favoritesOnly: false, sources: []});
+    rememberGallery(); syncBrowsing(); renderMachines();
   }
   // Kinds and keywords this kit has: the others are not offered as filters.
   function renderBrowsing() {
@@ -726,106 +763,403 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('keyword-filters').append(more);
     syncBrowsing();
   }
+  // The machines as a gallery: a section per source (Core, each site bundle, Community, then your own), each a grid
+  // of cards, its heading folding it away. Clicking a card shows it in the side panel; only its check box, or the panel's button, selects it.
+  // Cards are cheap to make; their screen previews render one at a time as they scroll into view.
+  const SOURCE_NAMES = {core: 'Core', community: 'Community', personal: 'Yours'};
+  // A padlock, drawn like visuals.icon's glyphs.
+  const LOCK = 'M14 22v-6a9 9 0 0 1 18 0v6M10 22h26v20H10zM23 30v5';
+  let cards = new Map(), lockedCards = new Map(), sectionSelects = [], ownSizes = new Map(), sizesOf = null;
+  // The unlocked site bundle a machine of the kit came from, if any.
+  const bundleOf = id => unlockedBundles.find(b => b.listing.machines.some(m => m.id === id));
+  const listedBundles = () => siteBundles.filter(b => b.listing);
+  const sourceOf = m => {
+    const bundle = bundleOf(m.id);
+    return bundle ? 'bundle:' + bundle.id : m.origin === 'catalog' ? 'community' : m.origin === 'personal' ? 'personal' : 'core';
+  };
+  // The site's own machines, then its bundles' (the site offers them, locked or not), before the community's.
+  const sourceOrder = () => ['core', ...listedBundles().map(b => 'bundle:' + b.id), 'community', 'personal'];
+  // The sources toggled on that this collection offers (renderSources); a toggled source it lacks, such as a bundle
+  // still loading, is kept for when it is offered.
+  let shownSources = [];
+  const showsSource = source => !shownSources.length || shownSources.includes(source);
+  const sourceBundle = source => listedBundles().find(b => 'bundle:' + b.id === source);
+  const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+  // Screen previews: the machine's default page (machine-snapshots.mjs), as an image, kept per machine and artwork.
+  const screens = new WeakMap(), waiting = new WeakMap();
+  let screenQueue = Promise.resolve();
+  const screenObserver = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const entry of entries) if (entry.isIntersecting) { screenObserver.unobserve(entry.target); drawScreen(entry.target); }
+  }, {rootMargin: '300px 0px'}) : null;
+  function showScreen(element, m, url) {
+    const image = node('img'); image.src = url; image.alt = ''; image.decoding = 'async';
+    element.replaceChildren(image); element.dataset.drawn = 'true';
+  }
+  function lazyScreen(element, m) {
+    element.append(visuals.icon(m.kind, m.icon));
+    if (!m.preview) return;
+    const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m)), kept = screens.get(m);
+    if (kept?.artwork === artwork) return showScreen(element, m, kept.url);
+    waiting.set(element, m);
+    screenObserver?.observe(element);
+  }
+  function drawScreen(element) {
+    const m = waiting.get(element);
+    if (!m) return;
+    waiting.delete(element);
+    screenQueue = screenQueue.then(async () => {
+      if (!element.isConnected || !kit.machines.includes(m)) return;
+      const artwork = core.selectArtwork(m, graphicsConfiguration.modeFor(m));
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(await snapshots.render(m, artwork));
+      screens.set(m, {artwork, url});
+      if (element.isConnected) showScreen(element, m, url);
+      // A turn of the event loop between screens, so scrolling and clicks are never held up.
+      await new Promise(resolve => setTimeout(resolve));
+    }).catch(() => {});  // A screen that cannot render keeps its icon; the side panel says why.
+  }
+  // A card's face, the button that shows the machine in the side panel: its screen, name, author, kind and size,
+  // and its tags.
+  function cardFace(m, {bundle = null, size = '', locked = false} = {}) {
+    const face = node('button', undefined, 'card-open'); face.type = 'button'; face.dataset.id = m.id;
+    face.setAttribute('aria-pressed', 'false');
+    const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
+    if (locked) {
+      screen.append(visuals.icon(m.kind));
+      const lock = node('span', undefined, 'card-lock'); lock.append(visuals.icon('lock', LOCK)); screen.append(lock);
+    } else lazyScreen(screen, m);
+    const meta = node('span', undefined, 'card-meta');
+    meta.append(...[core.machineAuthor(m), KIND_NAMES[m.kind], size].filter(Boolean).map(text => node('span', text)));
+    const tags = node('span', undefined, 'card-tags');
+    tags.append(node('span', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[sourceOf(m)], 'tag card-origin'));
+    const status = !locked && news.get(m.id);
+    if (status) tags.append(node('span', status === 'new' ? 'New' : 'Updated', 'tag card-news'));
+    const high = !locked && core.cpuHigh(m);
+    if (high) tags.append(node('span', 'CPU-high', 'tag card-cpu-high'));
+    if (locked) tags.append(node('span', 'Locked', 'tag'));
+    face.append(screen, node('span', m.title ?? m.name, 'card-name'), meta, tags);
+    const badge = high && tags.children.at?.(-1);
+    if (badge) cpuBadge(badge, high);
+    return face;
+  }
+  // On narrow screens the side panel is a drawer, which a card's info button opens.
+  function infoButton(m, show) {
+    const info = node('button', 'i', 'card-info'); info.type = 'button';
+    info.setAttribute('aria-label', 'Details for ' + (m.title ?? m.name));
+    info.onclick = () => { show(); openDrawer(info); };
+    return info;
+  }
+  function machineCard(m, index) {
+    const card = node('article', undefined, 'machine-card'), bundle = bundleOf(m.id);
+    card.dataset.card = m.id; card.dataset.origin = m.origin;
+    card.style.setProperty('--machine', colors[index % colors.length]);
+    const face = cardFace(m, {bundle, size: kib(ownSizes.get(m.id) ?? 0)});
+    face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
+    const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
+    check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
+    check.onchange = () => setSelected([m.id], check.checked);
+    // Outlined or filled, so its state does not rest on colour alone. A card stays listed when unstarred under
+    // Favorites, until the list changes, so a mistaken click can be undone in place.
+    const star = node('button', undefined, 'card-favorite'); star.type = 'button';
+    star.setAttribute('aria-label', 'Favorite ' + core.machineTitle(m));
+    const showFavorite = () => {
+      star.textContent = favorites.has(m.id) ? '★' : '☆';
+      star.setAttribute('aria-pressed', String(favorites.has(m.id)));
+    };
+    showFavorite();
+    star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
+    card.append(face, star, infoButton(m, () => inspect(m.id)), check);
+    cards.set(m.id, {card, check, face});
+    return card;
+  }
+  // Where a locked bundle's unlock file goes: its section's banner and the side panel, each taking the file dropped
+  // on it or opening the file chooser when clicked, and each of its locked cards, which takes a dropped file. Any of
+  // them unlocks the whole bundle. `variant` is banner (the section's) or panel (the side panel's).
+  // Each status line shown, the gallery's remade with it (renderMachines), the panel's with its targets.
+  const unlockStatus = new WeakMap();
+  let galleryStatus = [], panelStatus = [];
+  function acceptUnlockDrop(target, bundle) {
+    target.ondragover = e => { e.preventDefault(); e.stopPropagation(); target.dataset.drag = 'true'; };
+    target.ondragleave = e => { if (!target.contains?.(e.relatedTarget)) target.dataset.drag = 'false'; };
+    target.ondrop = e => {
+      e.preventDefault(); e.stopPropagation(); target.dataset.drag = 'false';
+      // A bundle with generated content takes a dropped folder (Bundles.folderFromEntry); any bundle takes a file.
+      const entry = bundle.listing.unlock.folder !== undefined ? e.dataTransfer?.items?.[0]?.webkitGetAsEntry?.() : null;
+      if (entry?.isDirectory) return unlockBundle(bundle, {folder: Bundles.folderFromEntry(entry), name: entry.name});
+      const dropped = e.dataTransfer?.files?.[0];
+      return dropped ? unlockBundle(bundle, dropped) : undefined;
+    };
+  }
+  function unlockZone(bundle, variant, statuses = galleryStatus) {
+    const label = bundle.listing.unlock.label, tag = Bundles.bundleTag(bundle);
+    // A bundle with generated content asks for a folder: the chooser picks one, and only the files it needs are read.
+    const asksFolder = bundle.listing.unlock.folder !== undefined;
+    const zone = node('label', undefined, 'unlock-zone unlock-' + variant);
+    const file = node('input', undefined, 'unlock-file'); file.type = 'file';
+    if (asksFolder) file.webkitdirectory = true;
+    file.setAttribute('aria-label', 'Choose ' + label + ' to unlock ' + bundle.listing.title);
+    file.onchange = e => {
+      const chosen = [...(e.target.files ?? [])]; e.target.value = '';
+      if (!chosen.length) return undefined;
+      return asksFolder ? unlockBundle(bundle, {folder: Bundles.folderFromFiles(chosen),
+        name: (chosen[0].webkitRelativePath || chosen[0].name).split('/')[0]}) : unlockBundle(bundle, chosen[0]);
+    };
+    const lock = node('span', undefined, 'unlock-icon'); lock.setAttribute('aria-hidden', 'true');
+    lock.append(visuals.icon('lock', LOCK));
+    const count = bundle.listing.machines.length;
+    const text = node('span', undefined, 'unlock-text');
+    text.append(node('strong', 'Unlock ' + (variant === 'panel' ? tag : plural(count, 'machine'))),
+      node('span', 'Drop ' + label + ' here, or click to choose it.', 'unlock-what'),
+      node('span', asksFolder ? 'Only the files these machines need are read, and nothing leaves this computer; this browser keeps the unlock.'
+        : 'It stays on this computer; this browser keeps the unlock.', 'unlock-note'));
+    const status = node('span', unlockStatus.get(bundle) ?? '', 'unlock-status');
+    status.setAttribute('aria-hidden', 'true');  // #bundle-result announces it.
+    statuses.push({bundle, status});
+    text.append(status);
+    zone.append(lock, text, node('span', asksFolder ? 'Choose folder…' : 'Choose file…', 'secondary unlock-choose'), file);
+    acceptUnlockDrop(zone, bundle);
+    return zone;
+  }
+  // How to get a bundle's unlock file, when its listing says (unlock.help): steps beside its drop target, as text,
+  // with only its https:// URLs as links; open under a section's heading, folded in the side panel.
+  function unlockHelp(bundle, open = false) {
+    const help = bundle.listing.unlock.help;
+    if (!help) return [];
+    const details = node('details', undefined, 'unlock-help');
+    if (open) details.open = true;
+    const steps = node('ol');
+    steps.append(...help.map(step => {
+      const item = node('li');
+      item.append(...Bundles.helpParts(step).map(({text, url}) => {
+        if (!url) return text;
+        const link = node('a', text);
+        link.href = url; link.target = '_blank'; link.rel = 'noopener noreferrer';
+        return link;
+      }));
+      return item;
+    }));
+    details.append(node('summary', 'How do I get this?'), steps);
+    return [details];
+  }
+  // What the last unlock of a bundle said, beside each of its drop targets as well as above the gallery.
+  function sayUnlock(bundle, text) {
+    $('bundle-result').textContent = text;
+    unlockStatus.set(bundle, text);
+    for (const shown of [...galleryStatus, ...panelStatus]) if (shown.bundle === bundle) shown.status.textContent = text;
+  }
+  // A site bundle's machine before it is unlocked: shown in the side panel, never selected; its file dropped on it
+  // unlocks its bundle, which a hint says on hover and while a file is dragged over it.
+  function lockedCard({bundle, ...m}) {
+    const card = node('article', undefined, 'machine-card locked');
+    card.dataset.card = m.id; card.dataset.origin = 'locked';
+    const face = cardFace(m, {bundle, locked: true}), show = () => inspectLocked(bundle, m);
+    face.onclick = () => { show(); if (narrow()) openDrawer(face); };
+    card.dataset.hint = 'Drop ' + bundle.listing.unlock.label + ' here to unlock';
+    card.title = 'Drop ' + bundle.listing.unlock.label + ' here to unlock ' + bundle.listing.title;
+    card.append(face, infoButton(m, show));
+    acceptUnlockDrop(card, bundle);
+    lockedCards.set(bundle.id + '/' + m.id, {card, face});
+    return card;
+  }
+  // The side panel's unlock target: only while it shows a locked machine, for that machine's bundle.
+  // Remade only when it changes, so a drag over the panel is not cut short by the gallery redrawing.
+  let inspectorUnlocks = null;
+  function renderInspectorUnlock() {
+    const locked = listedBundles().filter(b => !unlockedBundles.includes(b));
+    const shown = inspectedLocked ? locked.filter(b => inspectedLocked.startsWith(b.id + '/')) : [];
+    if (inspectorUnlocks && inspectorUnlocks.length === shown.length && shown.every((b, i) => inspectorUnlocks[i] === b)) return;
+    inspectorUnlocks = shown;
+    panelStatus = [];
+    $('inspector-unlock').replaceChildren(...shown.flatMap(b => [unlockZone(b, 'panel', panelStatus), ...unlockHelp(b)]));
+    $('inspector-unlock').hidden = !shown.length;
+  }
+  // One source's section: its heading, which folds it, and count; for a locked bundle one unlock banner, the whole
+  // section taking the dropped file; for an unlocked one, Select all and Forget unlock, shown whatever the filters show.
+  function machineSection(source, rows, closed) {
+    const bundle = sourceBundle(source), unlocked = bundle && unlockedBundles.includes(bundle);
+    // An unlocked bundle's machines, all of them, as Select all takes them.
+    const ids = unlocked ? kit.machines.filter(m => bundleOf(m.id) === bundle).map(m => m.id) : [];
+    const count = rows.length + closed.length;
+    const section = node('section', undefined, 'machine-section'); section.dataset.source = source;
+    const open = !folded.has(source);
+    section.dataset.folded = String(!open);
+    const head = node('div', undefined, 'section-head');
+    const fold = node('button', undefined, 'section-fold'); fold.type = 'button';
+    fold.setAttribute('aria-expanded', String(open));
+    const chevron = node('span', undefined, 'section-chevron'); chevron.setAttribute('aria-hidden', 'true');
+    fold.append(chevron, node('span', bundle ? bundle.listing.title : SOURCE_NAMES[source], 'section-title'));
+    fold.onclick = () => {
+      if (!folded.delete(source)) folded.add(source);
+      rememberGallery(); renderMachines();
+    };
+    const title = node('h2', undefined, 'section-heading'); title.append(fold);
+    head.append(title,
+      node('span', (unlocked && count < ids.length ? count + ' of ' + plural(ids.length, 'machine') + ' shown'
+        : plural(count, 'machine')) + (closed.length ? ' · locked' : ''), 'section-count'));
+    section.append(head);
+    if (unlocked) {
+      // Every machine of the bundle, whatever memory they need: the memory warning says when they do not fit.
+      const choose = node('button', undefined, 'secondary section-select'); choose.type = 'button';
+      choose.onclick = () => setSelected(ids, !ids.every(id => selected.includes(id)));
+      const forget = node('button', 'Forget unlock', 'text-button section-forget'); forget.type = 'button';
+      forget.onclick = () => forgetBundle(bundle);
+      head.append(choose, forget);
+      sectionSelects.push({choose, ids});
+    }
+    // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
+    // heading's divider, folded or not.
+    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle, true)); }
+    if (!open) return section;
+    if (closed.length) section.append(unlockZone(bundle, 'banner'));
+    const grid = node('div', undefined, 'machine-grid');
+    grid.append(...rows.map(({m, index}) => machineCard(m, index)), ...closed.map(lockedCard));
+    section.append(grid);
+    return section;
+  }
+  function renderSources() {
+    const all = [...kit.machines.map(sourceOf), ...Bundles.lockedMachines(siteBundles, unlockedBundles).map(m => 'bundle:' + m.bundle.id)];
+    const offered = sourceOrder().filter(source => all.includes(source));
+    shownSources = browsing.sources.filter(source => offered.includes(source));
+    $('source-filters').hidden = !offered.length;
+    $('source-filters').replaceChildren(...offered.map(source => {
+      const bundle = sourceBundle(source), count = all.filter(s => s === source).length;
+      const chip = node('button', bundle ? Bundles.bundleTag(bundle) : SOURCE_NAMES[source], 'keyword-filter source-filter');
+      chip.type = 'button'; chip.dataset.source = source;
+      chip.setAttribute('aria-pressed', String(browsing.sources.includes(source)));
+      chip.setAttribute('aria-label', (bundle ? bundle.listing.title : SOURCE_NAMES[source]) + ', ' + plural(count, 'machine'));
+      const counted = node('span', String(count), 'keyword-count'); counted.setAttribute('aria-hidden', 'true');
+      chip.append(counted);
+      chip.onclick = () => {
+        browsing.sources = browsing.sources.includes(source) ? browsing.sources.filter(s => s !== source) : [...browsing.sources, source];
+        rememberGallery(); renderMachines();
+      };
+      return chip;
+    }));
+  }
   function renderMachines() {
-    $('machines').style.setProperty('--machine-count', kit.machines.length);
-    $('machines').replaceChildren();
-    // Each row keeps its collection index, and so its memory-map colour, in any order.
-    const rows = core.browseMachines(kit.machines, {...browsing, favorites: browsing.favoritesOnly ? favorites : null});
-    const filtered = Boolean(browsing.query.trim() || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly);
+    if (sizesOf !== kit) {
+      // Each machine's own code, data and working memory; shared code is counted in the memory bar.
+      sizesOf = kit; ownSizes = new Map();
+      for (const o of kit.objects) if (o.owner) ownSizes.set(o.owner, (ownSizes.get(o.owner) ?? 0) +
+        o.sections.filter(s => s.group).reduce((total, s) => total + s.size, 0));
+    }
+    renderSources();
+    // The cards drawn before go: their screens are no longer watched.
+    screenObserver?.disconnect();
+    // Each card keeps its collection index, and so its memory-map colour, in any order.
+    const rows = core.browseMachines(kit.machines, {...browsing, favorites: browsing.favoritesOnly ? favorites : null})
+      .filter(({m}) => showsSource(sourceOf(m)));
+    // Locked machines are found by kind and words alone: they have no keywords and cannot be favorites yet.
+    const words = browsing.query.toLocaleLowerCase().split(/\s+/).filter(Boolean);
+    const everyLocked = Bundles.lockedMachines(siteBundles, unlockedBundles);
+    const locked = everyLocked.filter(m => !browsing.favoritesOnly && !browsing.keywords.length &&
+      (browsing.kind === 'all' || browsing.kind === m.kind) && showsSource('bundle:' + m.bundle.id) &&
+      words.every(word => [m.title ?? '', m.name, m.description, m.bundle.listing.title, Bundles.bundleTag(m.bundle)]
+        .join('\n').toLocaleLowerCase().includes(word)));
+    const filtered = Boolean(words.length || browsing.kind !== 'all' || browsing.keywords.length || browsing.favoritesOnly || shownSources.length);
     const hiddenSelected = selected.filter(id => !rows.some(({m}) => m.id === id)).length;
-    $('browse-result').textContent = !filtered ? '' : rows.length + ' of ' + kit.machines.length + ' machines' +
-      (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
-    if (!rows.length) {
+    $('browse-result').textContent = !filtered ? '' : rows.length + locked.length + ' of ' +
+      plural(kit.machines.length + everyLocked.length, 'machine') + (hiddenSelected ? ' · ' + hiddenSelected + ' selected not shown' : '');
+    cards = new Map(); lockedCards = new Map(); sectionSelects = []; galleryStatus = [];
+    // An unlocked bundle's section stays, so its Forget unlock does, when the filters show none of its machines.
+    const sections = sourceOrder().map(source => [source, rows.filter(({m}) => sourceOf(m) === source),
+      locked.filter(m => 'bundle:' + m.bundle.id === source)]).filter(([source, own, closed]) => own.length ||
+        closed.length || unlockedBundles.includes(sourceBundle(source)))
+      .map(([source, own, closed]) => machineSection(source, own, closed));
+    if (!rows.length && !locked.length) {
       const empty = node('p', browsing.favoritesOnly && !favorites.size ? 'No favorites yet. Star a machine to keep it here.'
         : 'No machines match.', 'machine-empty');
       const clear = node('button', 'Clear filters', 'text-button'); clear.type = 'button';
       clear.onclick = () => { clearBrowsing(); $('machine-search').focus(); };
-      empty.append(' ', clear); $('machines').append(empty);
+      empty.append(' ', clear); sections.unshift(empty);
     }
-    rows.forEach(({m, index}) => {
-      const row = node('article', undefined, 'machine' + (selected.includes(m.id) ? ' selected' : ''));
-      row.dataset.origin = m.origin;
-      row.style.setProperty('--machine', colors[index % colors.length]);
-      const label = node('label'), input = node('input'); input.type = 'checkbox'; input.checked = selected.includes(m.id);
-      input.setAttribute('aria-label', 'Include ' + (m.title ?? m.name)); label.append(input);
-      const button = node('button'); button.dataset.id = m.id; button.setAttribute('aria-pressed', String(inspected === m.id));
-      const name = node('span', m.title ?? m.name, 'machine-name');
-      // Its catalog maintainer, beside the name; a personal kit's own machines have none.
-      if (core.machineAuthor(m)) name.append(' ', node('span', '(' + core.machineAuthor(m) + ')', 'machine-author'));
-      button.append(name, node('span', m.description, 'machine-desc'));
-      const meta = node('span', undefined, 'machine-meta');
-      meta.append(node('span', {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'}[m.kind]), node('span', m.controls.length + (m.controls.length === 1 ? ' control' : ' controls')));
-      const ownBytes = kit.objects.filter(o => o.owner === m.id)
-        .flatMap(o => o.sections.filter(s => s.group)).reduce((total, s) => total + s.size, 0);
-      const memory = node('span', kib(ownBytes), 'machine-memory');
-      memory.title = 'Code, data and working memory. Shared code is counted separately below.';
-      meta.append(memory);
-      const originLabel = {bundled: 'Core', official: 'Core', catalog: 'Community', personal: 'Yours'}[m.origin];
-      meta.append(node('span', originLabel, 'machine-origin'));
-      const high = core.cpuHigh(m);
-      if (high) {
-        const badge = node('span', 'CPU-high', 'machine-cpu-high');
-        meta.append(badge);
-      }
-      button.append(meta);
-      const cpuMark = meta.querySelector('.machine-cpu-high');
-      if (cpuMark) cpuBadge(cpuMark, high);
-      button.onclick = () => inspect(m.id);
-      input.onchange = () => {
-        selected = input.checked ? [...selected, m.id] : selected.filter(id => id !== m.id);
-        rememberSelection();
-        row.classList.toggle('selected', input.checked); invalidate(); recalculate();
-      };
-      const glyph = node('span', undefined, 'machine-icon');
-      glyph.append(visuals.icon(m.kind, m.icon));
-      // A row stays listed when unstarred under Favorites, until the list changes, so a
-      // mistaken click can be undone in place.
-      // Outlined or filled, so its state does not rest on colour alone.
-      const star = node('button', undefined, 'machine-favorite'); star.type = 'button';
-      star.setAttribute('aria-label', 'Favorite ' + m.name);
-      const showFavorite = () => {
-        star.textContent = favorites.has(m.id) ? '★' : '☆';
-        star.setAttribute('aria-pressed', String(favorites.has(m.id)));
-      };
-      showFavorite();
-      star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
-      row.append(label, glyph, button, star); $('machines').append(row);
-    });
-    renderLockedMachines();
+    $('machines').replaceChildren(...sections);
+    showInspected();
+    renderInspectorUnlock();
   }
-  // A site bundle's machines, locked: listed as the filters find them, never selectable or inspected, with the
-  // file that unlocks them. Once unlocked they are the kit's own machines, listed above.
-  function renderLockedMachines() {
-    const query = browsing.query.trim().toLowerCase();
-    for (const {bundle, ...m} of Bundles.lockedMachines(siteBundles, unlockedBundles)) {
-      if (browsing.favoritesOnly || browsing.keywords.length || browsing.kind !== 'all' && browsing.kind !== m.kind ||
-        query && !((m.title ?? m.name) + ' ' + m.name + ' ' + m.description).toLowerCase().includes(query)) continue;
-      const row = node('article', undefined, 'machine locked');
-      row.dataset.origin = 'locked';
-      const label = node('label'), input = node('input'); input.type = 'checkbox'; input.disabled = true;
-      input.setAttribute('aria-label', (m.title ?? m.name) + ' is locked'); label.append(input);
-      const info = node('div', undefined, 'machine-locked-info');
-      info.append(node('span', m.title ?? m.name, 'machine-name'), node('span', m.description, 'machine-desc'));
-      const meta = node('span', undefined, 'machine-meta');
-      meta.append(node('span', {synth: 'Synth', effect: 'Effect', drum: 'Drum kit', sample: 'Sample', player: 'Player'}[m.kind]),
-        node('span', 'Locked', 'machine-origin'));
-      info.append(meta, node('span', 'Drop ' + bundle.listing.unlock.label + ' here to unlock ' + bundle.listing.title + '.',
-        'machine-unlock-prompt'));
-      const file = node('input'); file.type = 'file'; file.hidden = true;
-      file.onchange = e => { const chosen = e.target.files[0]; e.target.value = ''; return chosen ? unlockBundle(bundle, chosen) : undefined; };
-      const unlock = node('button', 'Unlock', 'machine-unlock'); unlock.type = 'button';
-      unlock.setAttribute('aria-label', 'Choose ' + bundle.listing.unlock.label + ' to unlock ' + (m.title ?? m.name));
-      unlock.onclick = () => file.click();
-      row.ondragover = e => e.preventDefault();
-      row.ondrop = e => { e.preventDefault(); const dropped = e.dataTransfer?.files?.[0]; if (dropped) unlockBundle(bundle, dropped); };
-      const glyph = node('span', undefined, 'machine-icon');
-      glyph.append(visuals.icon(m.kind));
-      row.append(label, glyph, info, unlock, file); $('machines').append(row);
+  // The cards, section buttons and side panel, matched to the selection and the machine shown.
+  function showInspected() {
+    for (const [id, {card, check, face}] of cards) {
+      const on = selected.includes(id);
+      check.checked = on; card.dataset.selected = String(on);
+      check.title = on ? 'Remove from selection' : 'Add to selection';
+      face.setAttribute('aria-pressed', String(!inspectedLocked && inspected === id));
     }
+    for (const [key, {face}] of lockedCards) face.setAttribute('aria-pressed', String(inspectedLocked === key));
+    for (const {choose, ids} of sectionSelects)
+      choose.textContent = ids.every(id => selected.includes(id)) ? 'Deselect all' : 'Select all ' + ids.length;
+    const button = $('inspect-select'), on = selected.includes(inspected);
+    button.hidden = Boolean(inspectedLocked) || !inspected;
+    button.textContent = on ? 'Remove from selection' : 'Add to selection';
+    button.className = (on ? 'secondary' : 'primary') + ' inspect-select';
   }
+  function setSelected(ids, on) {
+    selected = on ? [...selected, ...ids.filter(id => !selected.includes(id))] : selected.filter(id => !ids.includes(id));
+    rememberSelection(); invalidate(); recalculate(); showInspected();
+  }
+  $('inspect-select').onclick = () => { if (inspected && !inspectedLocked) setSelected([inspected], !selected.includes(inspected)); };
+  // A locked machine in the side panel: what its listing says, and how to unlock it.
+  function inspectLocked(bundle, m) {
+    stopPreview(); ++previewRevision; stopAudio(); stopAudio = () => {};
+    inspectedLocked = bundle.id + '/' + m.id;
+    const part = name => $('machine-summary').querySelector('.' + name);
+    $('detail-kind').textContent = KIND_TITLES[m.kind];
+    $('detail-name').textContent = m.title ?? m.name; $('detail-description').textContent = m.description;
+    $('detail-keywords').hidden = true; $('detail-keywords').replaceChildren();
+    part('detail-cpu-high').hidden = true; $('community-notice').hidden = true;
+    part('detail-bundle').hidden = false; part('detail-bundle').textContent = Bundles.bundleTag(bundle);
+    part('detail-locked').hidden = false;
+    $('detail-source').textContent = 'From ' + bundle.listing.title + '. Drop ' + bundle.listing.unlock.label +
+      ' below, on this card or on its section, to unlock it.';
+    $('art-preview').replaceChildren(node('span', 'Unlock to audition this machine.', 'art-placeholder'));
+    $('art-caption').textContent = ''; $('audition-controls').replaceChildren(); $('controls').replaceChildren();
+    $('preview-controls-panel').hidden = $('machine-details').hidden = true;
+    showInspected(); renderInspectorUnlock();
+  }
+  // Below 1000 px (style.css) the side panel is a drawer: a modal dialog, named by the machine it shows, opened from a
+  // card. Tab stays inside it; Escape or Close closes it and gives focus back to what opened it.
+  const narrow = () => typeof matchMedia === 'function' && matchMedia('(max-width: 999px)').matches;
+  let drawerOpener = null;
+  function drawerOpen() { return $('machine-inspector').dataset.open === 'true'; }
+  function openDrawer(opener) {
+    const drawer = $('machine-inspector');
+    drawerOpener = opener;
+    drawer.dataset.open = 'true';
+    drawer.setAttribute('role', 'dialog'); drawer.setAttribute('aria-modal', 'true');
+    drawer.setAttribute('aria-labelledby', 'detail-name');
+    $('inspector-close').focus();
+  }
+  function closeDrawer(returnFocus = true) {
+    const drawer = $('machine-inspector');
+    if (!drawerOpen()) return;
+    drawer.dataset.open = 'false';
+    drawer.removeAttribute('role'); drawer.removeAttribute('aria-modal'); drawer.removeAttribute('aria-labelledby');
+    const opener = drawerOpener;
+    drawerOpener = null;
+    if (returnFocus && opener?.isConnected) opener.focus();
+  }
+  // What Tab can reach in the drawer, in order: its visible controls.
+  const drawerStops = () => [...$('machine-inspector').querySelectorAll(
+    'button, [href], input, select, summary, [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && el.getClientRects().length);
+  $('inspector-close').onclick = () => closeDrawer();
+  document.addEventListener('keydown', event => {
+    if (!drawerOpen()) return;
+    if (event.key === 'Escape') { closeDrawer(); return; }
+    if (event.key !== 'Tab') return;
+    const stops = drawerStops();
+    if (!stops.length) return;
+    const first = stops[0], last = stops.at(-1), inside = $('machine-inspector').contains(document.activeElement);
+    if (event.shiftKey ? !inside || document.activeElement === first : !inside || document.activeElement === last) {
+      event.preventDefault(); (event.shiftKey ? last : first).focus();
+    }
+  });
+  // Focus that leaves the open drawer some other way (a click outside it) closes it.
+  document.addEventListener('focusin', event => {
+    if (drawerOpen() && !$('machine-inspector').contains(event.target)) closeDrawer(false);
+  });
   function selectionNames() {
-    return [...kit.machines.filter(m => selected.includes(m.id)),
-      ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id))].map(item => item.name);
+    return [...kit.machines.filter(m => selected.includes(m.id)).map(core.machineTitle),
+      ...(kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name)];
   }
   function renderExtensions() {
     const entries = kit.extensions ?? [];
@@ -878,22 +1212,18 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-description').textContent = extension.description;
     $('extension-note').textContent = extension.note ?? '';
     $('extension-note').hidden = !extension.note;
-    // Capability settings: one slider each, written into the OS when it is built.
-    $('extension-settings').replaceChildren();
-    for (const [capability, setting] of Object.entries(extension.settings ?? {})) {
-      const label = node('label', undefined, 'extension-setting'), input = node('input'), value = node('output');
-      const show = () => { value.textContent = input.value + ' ' + setting.unit; };
-      input.type = 'range'; input.min = setting.minimum; input.max = setting.maximum; input.step = 1;
-      input.value = extensionSettings[capability] ?? setting.value;
-      input.disabled = !selectedExtensions.includes(extension.id);
-      input.oninput = () => { editedExtensionSettings.add(capability); extensionSettings[capability] = Number(input.value); show(); };
-      input.onchange = () => { invalidate(); recalculate(); };
-      show();
-      label.append(node('span', setting.label), input, value);
-      $('extension-settings').append(label);
-    }
-    $('extension-settings').hidden = !extension.settings;
     document.querySelectorAll('#extensions button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.id === id)));
+  }
+  // Why the selection cannot be built, beside the memory bar, which stays in view as the gallery scrolls. A screen
+  // reader hears it once, when the selection stops fitting, not again as each machine changes the list.
+  let overLimit = false;
+  function warnSelection() {
+    const warning = $('selection-warning');
+    if (warning.textContent !== selectionError) warning.textContent = warning.title = selectionError;
+    if (Boolean(selectionError) !== overLimit) {
+      overLimit = Boolean(selectionError);
+      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; why is shown beside the memory bar.' : '';
+    }
   }
   function recalculate() {
     selectionError = '';
@@ -902,10 +1232,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
     try {
-      if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); ready(); return; }
+      if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
-      linked = core.linkKit(memory, selected, numbers, selectedExtensions, capabilitySettings(selectedExtensions));
-      const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: m.name,
+      linked = core.linkKit(memory, selected, numbers, selectedExtensions);
+      const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
         size: linked.segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
         color: colors[kit.machines.indexOf(m) % colors.length]}));
       allocations.push({name: 'Shared', size: linked.sizes.allocated - allocations.reduce((n, a) => n + a.size, 0), color: 'var(--shared)'},
@@ -927,8 +1257,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (error.capacity === true && !expandedMemory())
         error.message = roomHint(error.message, 'to make room', selected, numbers, selectedExtensions);
       selectionError = error.message;
-      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = error.message; fail(error);
+      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = error.message;
+      // On the machines page, not fitting is said beside the memory bar alone, not again at the top.
+      if (error.capacity === true && !document.querySelector('[data-page="2"]').hidden) status(); else fail(error);
     }
+    warnSelection();
     ready();
   }
   async function build(showOutput = true) {
@@ -937,10 +1270,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const ticket = revision; $('build').disabled = true; status('Linking and checking your build…');
     try {
       const selection = [...selected], settings = graphicsConfiguration.settings(selectedMachines()), extensions = core.extensionSelection(kit, selectedExtensions);
-      const chosen = capabilitySettings(extensions);
-      const expanded = expandedMemory(), memory = kitFor(expanded), result = core.linkKit(memory, selection, numbers, extensions, chosen);
+      const expanded = expandedMemory(), memory = kitFor(expanded), result = core.linkKit(memory, selection, numbers, extensions);
       const files = await core.buildAssets(memory, selection, catalog, result.numbers, settings, result.extensions);
-      files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false, settings: chosen});
+      files['os.ldr'] = await core.patchFirmware(memory, result, stock, {profiling: false});
       const hashes = {};
       for (const [name, bytes] of Object.entries(files)) hashes[name] = await core.sha256(bytes);
       // Every number this firmware has given out, for the next build (core.readLayout).
@@ -949,7 +1281,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const encode = value => new TextEncoder().encode(JSON.stringify(value, null, 2) + '\n');
       files['layout.json'] = encode(nextLayout);
       files['build.json'] = encode({format: 'opxy-kit-build/1', version: kit.version, source_sha256: kit.profile.stock_sha256,
-        settings, capability_settings: chosen, sizes: result.sizes, ...(expanded ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
+        settings, sizes: result.sizes, ...(expanded ? {reserved_bytes: memory.profile.reserved_bytes} : {}), files: hashes, hardware_qualified: false, cpu_measured: false});
       const zip = core.zipFiles(files);
       if (ticket !== revision) return false;
       layout = nextLayout; built = files; rememberNumbers(result.numbers); downloadUrl = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
@@ -1020,7 +1352,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   memoryInput.onchange = () => {
     setExpandedMemory(memoryInput.checked);
-    invalidate(); recalculate();
+    rememberSelection(); invalidate(); recalculate();
   };
   $('firmware').onchange = e => acceptFirmware(e.target.files[0]);
   const drop = $('firmware-drop');
@@ -1047,7 +1379,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       choose.append(node('span', preset.name, 'preset-name'),
         node('span', offered.length + (offered.length === 1 ? ' machine' : ' machines') +
           (missing.length ? ' · ' + missing.length + ' not here' : ''), 'preset-count'));
-      choose.title = [...offered.map(id => kit?.machines.find(m => m.id === id)?.name ?? id), ...missing].join(', ');
+      choose.title = [...offered.map(id => (m => m ? core.machineTitle(m) : id)(kit?.machines.find(m => m.id === id))),
+        ...missing].join(', ');
       choose.onclick = () => choosePreset(preset);
       // Saves the current selection into this preset; nothing to do when it already matches.
       const update = node('button', 'Update', 'preset-update'); update.type = 'button';
@@ -1130,8 +1463,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ? `This layout used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer. ` : '';
       let wanted = loaded.selected && !loaded.memoryUnavailable ? loaded.expanded === true : expandedMemory(), grown = false;
       if (loaded.selected) {
-        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions,
-          capabilitySettings(extensions));
+        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions);
         try { link(wanted); }
         catch (error) {
           if (error.capacity !== true) throw error;
@@ -1174,6 +1506,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // Site bundles. Every unlock and forget runs in one queue, so the kit one makes is never replaced by another's
   // older one; a new collection (bundleEpoch) drops whatever is still queued.
   const bundleStorage = () => { try { return localStorage; } catch { return null; } };
+  // What generated-content bundles made here, kept for their kept unlocks (Bundles.generatedStore, IndexedDB).
+  let contentStore = generatedStore, partsPruned = false;
+  const keptContent = () => contentStore ??= Bundles.generatedStore((() => { try { return indexedDB; } catch { return null; } })());
   function queueBundles(operation) {
     const epoch = bundleEpoch, run = bundleQueue.then(() => epoch === bundleEpoch ? operation() : undefined);
     bundleQueue = run.catch(() => {});
@@ -1194,7 +1529,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       wizard.setFirmwareState('empty'); $('firmware-result').textContent = 'OS not loaded';
       $('firmware').value = '';
     }
-    kit = value; unlockedBundles = unlocked;
+    kit = value; unlockedBundles = unlocked; noteNews();
     expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
     selected = selected.filter(id => kit.machines.some(m => m.id === id));
     try {
@@ -1207,15 +1542,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     inspect(kit.machines.some(m => m.id === inspected) ? inspected : kit.machines[0].id);
     renderBundles();
   }
-  // The bundles unlocked here, each with Forget unlock, and listed bundles left out with the reason.
+  // Listed bundles left out, with the reason. (Each bundle's section offers its unlock, or Forget unlock.)
   function renderBundles() {
-    const rows = siteBundles.filter(b => b.listing && unlockedBundles.includes(b)).map(bundle => {
-      const row = node('p', bundle.listing.title + ' is unlocked in this browser. ', 'site-bundle');
-      const forget = node('button', 'Forget unlock', 'secondary'); forget.type = 'button';
-      forget.onclick = () => forgetBundle(bundle);
-      row.append(forget);
-      return row;
-    });
+    const rows = [];
     const missing = siteBundles.filter(b => b.error).length;
     if (missing) rows.push(node('p', `${missing} listed ${missing === 1 ? 'bundle' : 'bundles'} could not be loaded and ` +
       `${missing === 1 ? 'is' : 'are'} left out: ` + siteBundles.filter(b => b.error).map(b => b.error).join('; '), 'site-bundle'));
@@ -1224,33 +1553,62 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // The dropped file is read here only: its digest makes the key (Bundles.bundleKey), which this browser keeps
   // for the bundle's salt; the file and its digest are never kept.
-  function unlockBundle(bundle, file) {
-    $('bundle-result').textContent = 'Checking ' + file.name + '…';
+  // `source` is the dropped or chosen file, or {folder, name} for a folder (a bundle with generated content: its
+  // unlock file is the one at the listing's path in it, and its content is made from the folder's files and kept in
+  // this browser's generated store, never the files themselves).
+  function unlockBundle(bundle, source) {
+    sayUnlock(bundle, 'Checking ' + source.name + '…');
     return queueBundles(async () => {
       // A collection loaded during any wait below is left alone: this unlock was for the one before it.
       const epoch = bundleEpoch;
       try {
-        const contents = await readBounded(file, Bundles.UNLOCK_LIMIT);
+        const folder = source.folder ?? null, at = bundle.listing.unlock.folder;
+        if (folder) await folder.find(at);
+        const contents = folder ? (await Bundles.readFolder(folder, [at])).get(at) : await readBounded(source, Bundles.UNLOCK_LIMIT);
         if (epoch !== bundleEpoch) return;
         const key = await Bundles.bundleKey(bundle, contents);
         if (epoch !== bundleEpoch) return;
-        const payload = await Bundles.openBundle(bundle, key);
+        let payload = await Bundles.openBundle(bundle, key), keepable = true;
         if (epoch !== bundleEpoch) return;
+        if (payload.generated !== undefined) {
+          const digests = Bundles.generatedDigests(payload);
+          let content = await keptContent().get(digests);
+          if (digests.some(d => !content.has(d))) {
+            core.requireThat(folder, 'Choose the folder that holds ' + at + ' (' + bundle.listing.unlock.label +
+              '): these machines are made from files in it.');
+            sayUnlock(bundle, 'Making ' + bundle.listing.title + ' from ' + source.name + '…');
+            content = await Bundles.makeGenerated(payload, await Bundles.readFolder(folder, Object.keys(payload.generated.files)));
+            if (epoch !== bundleEpoch) return;
+          }
+          payload = await Bundles.fillGenerated(payload, content);
+          // Which parts this unlock uses is written before they are kept, so no forget can remove them meanwhile.
+          // Either failing (storage full or refused) means this unlock is not kept: it works until the page reloads.
+          keepable = Bundles.rememberBundleParts(bundleStorage(), bundle, digests) && await keptContent().put(content);
+          if (epoch !== bundleEpoch) return;
+        }
         bundle.payload = payload;
         const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle], value = await bundledKit(unlocked);
         if (epoch !== bundleEpoch) return;
         useBundledKit(value, unlocked);
-        const kept = Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
-        $('bundle-result').textContent = `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them in the list. ` +
-          (kept ? 'This browser keeps the unlock; Forget unlock removes it.' : 'This browser cannot keep the unlock: drop the file again after reloading.');
-      } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
+        if (!keepable) Bundles.forgetBundleKey(bundleStorage(), bundle);
+        const kept = keepable && Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
+        const again = bundle.listing.unlock.folder === undefined ? 'drop the file' : 'choose the folder';
+        sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them below. ` +
+          (kept ? 'This browser keeps the unlock; Forget unlock removes it.'
+            : `This browser could not keep the unlock, so it lasts until this page is reloaded: then ${again} again.`));
+      } catch (error) { if (epoch === bundleEpoch) sayUnlock(bundle, error.message || String(error)); }
     });
   }
   function forgetBundle(bundle) {
-    // The key goes at once, so a reload never reopens the bundle, whatever is still queued.
+    // The key goes at once, so a reload never reopens the bundle, whatever is still queued; what was made goes in turn.
     Bundles.forgetBundleKey(bundleStorage(), bundle);
     return queueBundles(async () => {
       const epoch = bundleEpoch;
+      // Again after any unlock of it queued before, which kept its key; then its list and the parts no other list
+      // names.
+      Bundles.forgetBundleKey(bundleStorage(), bundle);
+      const unused = Bundles.forgetBundleParts(bundleStorage(), bundle);
+      if (unused.length) await keptContent().remove(unused);
       try {
         const unlocked = unlockedBundles.filter(b => b !== bundle);
         const value = unlocked.length ? await bundledKit(unlocked) : await core.openKit(siteSource);
@@ -1260,36 +1618,66 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
   }
-  // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept: one whose kept key
-  // no longer opens it has that key dropped and stays locked.
+  // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept. A kept key that no
+  // longer opens its bundle (the cipher refuses it) is dropped, and the bundle stays locked; any other failure keeps
+  // the key for the next load. Either is said.
   function listBundles(data) {
     return queueBundles(async () => {
       const epoch = bundleEpoch, listed = await Bundles.fetchBundles(data);
       if (epoch !== bundleEpoch) return;
       siteBundles = listed;
-      const opened = [];
+      // Once a visit: lists left by unlocks whose key is gone, and the parts no list names, are dropped.
+      if (!partsPruned) {
+        partsPruned = true;
+        await keptContent().retain?.(() => Bundles.prunedBundleParts(bundleStorage()));
+        if (epoch !== bundleEpoch) return;
+      }
+      const opened = [], notes = [];
       for (const bundle of listed.filter(b => b.listing)) {
         const key = Bundles.keptBundleKey(bundleStorage(), bundle);
         if (!key) continue;
-        try { bundle.payload = await Bundles.openBundle(bundle, key); opened.push(bundle); }
-        catch { Bundles.forgetBundleKey(bundleStorage(), bundle); }
+        try {
+          let payload = await Bundles.openBundle(bundle, key);
+          if (payload.generated !== undefined) {
+            const digests = Bundles.generatedDigests(payload);
+            payload = await Bundles.fillGenerated(payload, await keptContent().get(digests));
+            if (!Bundles.rememberBundleParts(bundleStorage(), bundle, digests)) {
+              // Its parts are no longer safe from another bundle's forget: open this visit only.
+              Bundles.forgetBundleKey(bundleStorage(), bundle);
+              notes.push(`This browser could not keep the unlock of ${bundle.listing.title}, so it lasts until this ` +
+                `page is reloaded: then choose ${bundle.listing.unlock.label} again.`);
+            }
+          }
+          bundle.payload = payload; opened.push(bundle);
+        } catch (error) {
+          if (error.missing === true)
+            notes.push(`This browser no longer has what was made for ${bundle.listing.title}. Choose ` +
+              `${bundle.listing.unlock.label} again.`);
+          else if (error.wrongKey === true) {
+            Bundles.forgetBundleKey(bundleStorage(), bundle);
+            notes.push(`This browser's kept unlock no longer opens ${bundle.listing.title}. Drop ` +
+              `${bundle.listing.unlock.label} again.`);
+          } else notes.push(`${bundle.listing.title} could not be opened with this browser's kept unlock, which is ` +
+            `kept: ${error.message || String(error)}`);
+        }
       }
       if (epoch !== bundleEpoch) return;
+      const say = () => { $('bundle-result').textContent = notes.join(' '); };
       if (opened.length) {
         try {
           const value = await bundledKit(opened);
           if (epoch !== bundleEpoch) return;
-          useBundledKit(value, opened); return;
-        } catch (error) { if (epoch !== bundleEpoch) return; $('bundle-result').textContent = error.message || String(error); }
+          useBundledKit(value, opened); say(); return;
+        } catch (error) { if (epoch !== bundleEpoch) return; notes.push(error.message || String(error)); }
       }
-      renderMachines(); renderBundles();
+      say(); renderMachines(); renderBundles();
     });
   }
   async function loadCollectionData(data) {
     const next = await core.openKit(data);
     const hadOs = stock != null || checkingOs;
-    invalidate(); stock = null; kit = next;
-    selectionRemembered = false; selectedExtensions = []; extensionSettings = {}; editedExtensionSettings.clear();
+    invalidate(); stock = null; kit = next; noteNews();
+    selectionRemembered = false; selectedExtensions = [];
     $('selection-memory').textContent = '';
     // A loaded or still-checking OS was for the previous collection: it is loaded again.
     if (hadOs) {
@@ -1314,6 +1702,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (saved) {
         const restored = core.readSelection(kit, saved);
         selected = restored.selected; selectedExtensions = restored.extensions; selectionRemembered = true;
+        // The memory choice is saved with the selection, so machines that need it come back with it.
+        if (saved.expandedMemory === true) setExpandedMemory(true);
+      } else {
+        selectedExtensions = DEFAULT_EXTENSIONS.filter(id => (kit.extensions ?? []).some(e => e.id === id));
+        setExpandedMemory(true);
       }
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);

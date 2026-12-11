@@ -1,7 +1,7 @@
 // The hot_code capability's post-link step in the browser builder: the same step as sdk.py build's
 // (tooling/hot_code.py, tooling/l1_decode.py), line for line, on the image patchFirmware assembles, so the
-// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export.py). Every check of the
-// Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
+// site's OS file is sdk.py build's byte for byte (tests/test_browser_kit_export_hot_code.py). Every check
+// of the Python step is here too and refuses the build the same way; see tooling/hot_code.py for what each proves.
 // readLdr and header are core.mjs's, passed in (no import cycle).
 
 const FORMAT = 'opxy-hot-code/1';
@@ -11,6 +11,10 @@ const EDIT_KINDS = ['hook', 'limit', 'move'];
 const HOOK_FORMS = {'4,false': 'jumpl', '4,true': 'call', '8,false': 'jumpa', '8,true': 'calla'};
 
 function require(ok, message) { if (!ok) throw new Error('hot_code: ' + message); }
+// A refusal of the Drumline move that comes from what the module holds, not from the plan, the firmware or the SDK's
+// edits (tooling/hot_code.py LeftOut): hotCodeStep then leaves the step out, as sdk.py build does.
+class LeftOut extends Error {}
+function leaveOut(message) { throw new LeftOut('hot_code: ' + message); }
 const hex = v => '0x' + (v >>> 0).toString(16);
 const h = v => { require(typeof v === 'string' && /^0x[0-9a-f]+$/i.test(v), 'invalid address ' + v); return parseInt(v, 16); };
 const u16 = (bytes, at) => bytes[at] | bytes[at + 1] << 8;
@@ -316,8 +320,12 @@ export function constants(read, start, span = 0x4000) {
       else if (!(hws[0] & 0x40)) lows.push([pc, hws[0] & 0x1f, hws[1]]);
     } else if (['imm64', 'jumpa', 'calla', 'jumpl', 'call', 'jumps'].includes(k) && a !== null) out.add(a);
   }
+  // A half pairs only with one of the other kind that no load of the same half of that register overwrites
+  // between them (tooling/l1_decode.py constants).
+  const between = (loads, reg, a, b) => loads.some(([pc, r]) => r === reg && Math.min(a, b) < pc && pc < Math.max(a, b));
   for (const [ph, reg, hi] of highs) for (const [pl, r, lo] of lows)
-    if (r === reg && Math.abs(pl - ph) <= 16) out.add(hi * 65536 + lo);
+    if (r === reg && Math.abs(pl - ph) <= 16 && !between(lows, reg, pl, ph) && !between(highs, reg, pl, ph))
+      out.add(hi * 65536 + lo);
   return out;
 }
 
@@ -587,7 +595,15 @@ function stockSelfNames(stockInfo) {
   return out;
 }
 
+// tooling/hot_code.py analyse: refuses any hit of the image-wide scan (scanWindows); place leaves such a region out.
 function analyse(view, stock, regs, facts, sha) {
+  const windows = checkRegions(view, stock, regs, facts, sha);
+  const [dismissed, bad] = scanWindows(view, regs, windows, facts);
+  require(!bad.length, 'references into entry windows: ' + JSON.stringify(bad.slice(0, 6).map(b => b.slice(0, 3))));
+  return [windows, dismissed];
+}
+
+function checkRegions(view, stock, regs, facts, sha) {
   const vread = view.read.bind(view), sread = stock.read.bind(stock);
   const diff = new Set();
   for (const [lo, hi] of facts.stock_code) {
@@ -621,6 +637,12 @@ function analyse(view, stock, regs, facts, sha) {
   for (let i = 1; i < ws.length; i++) require(ws[i] - ws[i - 1] >= 8, 'entry windows ' + hex(ws[i - 1]) + ' and ' + hex(ws[i]) + ' overlap');
   const spans = regs.map(r => [r.entry, r.end]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   for (let i = 1; i < spans.length; i++) require(spans[i - 1][1] <= spans[i][0], 'regions ' + hex(spans[i - 1][0]) + ' and ' + hex(spans[i][0]) + ' overlap');
+  return windows;
+}
+
+// tooling/hot_code.py scan_windows: [dismissed, bad], each bad hit [kind, at, value, region entry].
+function scanWindows(view, regs, windows, facts) {
+  const vread = view.read.bind(view);
   const targets = new Set();
   for (const s of windows.keys()) for (const d of [2, 4, 6]) targets.add(s + d);
   const all = new Set(targets);
@@ -630,17 +652,45 @@ function analyse(view, stock, regs, facts, sha) {
   for (const [k, at, v] of hits) {
     if (!targets.has(v)) {
       const r = regs.find(r => r.entry <= v && v < r.end);
-      if (k === 'lsetup' && !r.cover.has(at)) bad.push(['loop into a region', hex(at), hex(v)]);
+      if (k === 'lsetup' && !r.cover.has(at)) bad.push(['loop into a region', hex(at), hex(v), r.entry]);
       continue;
     }
     const s = Math.max(...[...windows.keys()].filter(x => x <= v && v < x + 8));
     if (windows.get(s).cover.has(at) && k !== 'ldimm') continue;
     const w = (windows.get(s).dismissed ?? []).filter(x => h(x.at) === at && (x.kind ?? 'short') === k).map(x => h(x.witness));
     if (k === 'short' && w.length && operandHit(vread, at, w[0])) { dismissed.push({at: hex(at), value: hex(v), witness: hex(w[0])}); continue; }
-    bad.push([k, hex(at), hex(v)]);
+    bad.push([k, hex(at), hex(v), windows.get(s).entry]);
   }
-  require(!bad.length, 'references into entry windows: ' + JSON.stringify(bad.slice(0, 6)));
-  return [windows, dismissed];
+  return [dismissed, bad];
+}
+
+// tooling/hot_code.py leave_out: the regions this build copies, and each one something in the image could reach other
+// than through its entry, left in DDR untouched with the hits that left it out.
+function leaveRegionsOut(view, regs, windows, facts) {
+  let [dismissed, bad] = scanWindows(view, regs, windows, facts);
+  const out = new Set(bad.map(b => b[3]));
+  const left = regs.filter(r => out.has(r.entry)).map(r => ({entry: hex(r.entry), end: hex(r.end),
+    hits: bad.filter(b => b[3] === r.entry).map(b => b.slice(0, 3))}));
+  regs = regs.filter(r => !out.has(r.entry));
+  windows = new Map([...windows].filter(([, r]) => !out.has(r.entry)));
+  dismissed = dismissed.filter(d => [...windows.keys()].some(s => s <= h(d.value) && h(d.value) < s + 8));
+  return [regs, windows, dismissed, left];
+}
+
+// tooling/hot_code.py group_interior: the moved group's addresses inside one of its instructions, never at a start.
+export function groupInterior(stock, facts) {
+  const [lo, hi] = facts.slot, read = stock.read.bind(stock);
+  const starts = new Map(), seen = new Set(), work = [facts.method_entry, ...facts.jump_entries];
+  while (work.length) {
+    const e = work.pop();
+    if (seen.has(e) || !(lo <= e && e < hi)) continue;
+    seen.add(e);
+    for (const [pc, n] of walk(read, e)) starts.set(pc, n);
+    for (const a of constants(read, e)) if (lo <= a && a < hi) work.push(a);
+  }
+  const inside = new Set();
+  for (const [pc, n] of starts) for (let i = 1; i < n; i++) if (lo <= pc + i && pc + i < hi && !starts.has(pc + i)) inside.add(pc + i);
+  return inside;
 }
 
 function layout(regs, windows, facts) {
@@ -726,7 +776,7 @@ export function moduleLoad(view, at, functions, module = null) {
 export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {readLdr, header}, sha, claims) {
   const [loSlot, hiSlot] = facts.slot;
   const view = new View(raw, readLdr), stock = new View(stockRaw, readLdr), vread = view.read.bind(view);
-  const regs = plan.regions.map(r => ({entry: h(r.entry), end: h(r.end), subs: (r.subs ?? []).map(h), sha256: r.sha256,
+  let regs = plan.regions.map(r => ({entry: h(r.entry), end: h(r.end), subs: (r.subs ?? []).map(h), sha256: r.sha256,
     dismissed: r.dismissed ?? []}));
 
   // 1. What this step replaces holds stock's bytes.
@@ -740,10 +790,10 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
   const WHOLE = 'so the address it makes cannot be read. Load a stock L1 address whole: stock.hpp ' +
     'stock_whole<Function, address>() in C++, Pn = imm32 in assembly';
   for (const [at, , page] of pageHighHalves(view, facts.reservation[0], facts.reservation[1], facts.pages))
-    require(false, 'possible reference into Drumline: the module loads the high half ' + hex(page) +
+    leaveOut('possible reference into Drumline: the module loads the high half ' + hex(page) +
       ' of the moved group\'s L1 page at ' + hex(at) + ', ' + WHOLE);
   for (const [at, , value] of pageLowLoads(view, facts.reservation[0], facts.reservation[1], facts.slot))
-    require(false, 'possible reference into Drumline: the module loads an immediate at ' + hex(at) + ' that shifted left makes ' +
+    leaveOut('possible reference into Drumline: the module loads an immediate at ' + hex(at) + ' that shifted left makes ' +
       hex(value) + ' inside the moved group, ' + WHOLE);
   const refs = references(view, new Set(range(loSlot, hiSlot)),
     [[facts.l1_code[0], loSlot], [hiSlot, facts.l1_code[1]], ...facts.stock_code, facts.module]);
@@ -755,11 +805,14 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
   for (const at of loads) allowed.add(at);
   const stray = refs.filter(([, at]) => !(loSlot <= at && at < hiSlot) && !allowed.has(at));
   const editOperand = at => edits.some(pa => pa < at && at < pa + 8 && at < pa + decode(vread, pa)[0]);
+  // A value inside one of the group's instructions names nothing that runs (groupInterior).
+  const interior = groupInterior(stock, facts);
   for (const [k, at, v] of stray) {
-    if (k === 'short')
-      require(facts.l1_code[0] <= at && at < facts.l1_code[1] && equalBytes(view.read(at - at % 2, 2), stock.read(at - at % 2, 2)) ||
-        editOperand(at), 'short branch pattern into Drumline at ' + hex(at));
-    else require(false, 'reference into Drumline: ' + k + ' ' + hex(at) + ' ' + hex(v));
+    if (interior.has(v)) continue;
+    if (k === 'short') {
+      if (!(facts.l1_code[0] <= at && at < facts.l1_code[1] && equalBytes(view.read(at - at % 2, 2), stock.read(at - at % 2, 2)) ||
+        editOperand(at))) leaveOut('short branch pattern into Drumline at ' + hex(at));
+    } else leaveOut('reference into Drumline: ' + k + ' ' + hex(at) + ' ' + hex(v));
   }
 
   // 2. The home for Drumline: a new loader record in the module reservation's free tail.
@@ -782,8 +835,10 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
   }
   facts.near_targets.forEach((t, i) => moved.set(jumpAbsolute(t), (hiSlot - loSlot) + 8 * i));
 
-  // 3. The regions: static checks, then clones and bridges in the slot.
-  const [windows, dismissed] = analyse(view, stock, regs, facts, sha);
+  // 3. The regions: static checks, then clones and bridges in the slot; a region the image-wide scan finds reachable
+  // other than through its entry is left out of this build, never copied (tooling/hot_code.py leave_out).
+  const [placedRegs, windows, dismissed, left] = leaveRegionsOut(view, regs, checkRegions(view, stock, regs, facts, sha), facts);
+  regs = placedRegs;
   for (const r of regs) r.data = view.read(r.entry, r.end - r.entry).slice();
   const [slot, clone, fixups, pool, used] = layout(regs, windows, facts);
 
@@ -833,7 +888,7 @@ export function place(raw, stockRaw, symbols, functions, plan, facts, edits, {re
       sha256: r.sha256, local_bridges: Object.fromEntries([...r.local_at].map(([t, v]) => [hex(t), hex(v)]))})),
     entry_jumps: Object.fromEntries([...clone].sort((a, b) => a[0] - b[0]).map(([s, c]) => [hex(s), hex(c)])),
     bridges: Object.fromEntries([...pool].sort((a, b) => a[0] - b[0]).map(([t, v]) => [hex(t), hex(v)])),
-    fixups, dismissed_operand_patterns: dismissed,
+    fixups, dismissed_operand_patterns: dismissed, left_out: left,
     direct_calls: direct.map(d => ({at: hex(d.at), kind: d.kind, target: hex(d.target), via: hex(d.via), caller: hex(d.caller)})),
     direct_callers: plan.direct_calls ?? []};
   return [image, report];
@@ -902,9 +957,14 @@ export function verify(before, after, stockRaw, rep, facts, pinned, readLdr, cla
   placed.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   require(placed.every(([lo, hi]) => loSlot <= lo && hi <= hiSlot), 'verify: something placed outside the slot');
   for (let i = 1; i < placed.length; i++) require(placed[i - 1][1] <= placed[i][0], 'verify: placed things overlap');
+  const left = rep.left_out ?? [], leftEntries = new Set(left.map(r => r.entry));
   if (pinned) {
     const shape = rs => JSON.stringify(rs.map(r => [r.entry, r.end, [...(r.subs ?? [])].sort()]));
-    require(shape(regs) === shape(pinned.regions), 'verify: the regions reported are not the pinned plan regions');
+    require(JSON.stringify(left.map(r => [r.entry, r.end])) ===
+      JSON.stringify(pinned.regions.filter(r => leftEntries.has(r.entry)).map(r => [r.entry, r.end])),
+      'verify: the regions left out are not pinned plan regions');
+    require(shape(regs) === shape(pinned.regions.filter(r => !leftEntries.has(r.entry))),
+      'verify: the regions reported are not the pinned plan regions');
   }
   const slotAfter = A.read(loSlot, hiSlot - loSlot), usedBytes = new Uint8Array(hiSlot - loSlot);
   for (const [lo, hi] of placed) usedBytes.fill(1, lo - loSlot, hi - loSlot);
@@ -949,6 +1009,12 @@ export function verify(before, after, stockRaw, rep, facts, pinned, readLdr, cla
     }
   }
   require(nfix === fixed.size, 'verify: fix-up count ' + nfix + ', report ' + fixed.size);
+  // A region left out keeps its DDR original as the linked image holds it: no entry jump, no copy.
+  for (const r of left) {
+    const e = h(r.entry), end = h(r.end);
+    require(equalBytes(A.read(e, end - e), B.read(e, end - e)), 'verify: region ' + hex(e) + ' is left out but changed');
+    require(![...cloneEntries.values()].includes(e), 'verify: region ' + hex(e) + ' is left out but copied');
+  }
   const origToClone = new Map([...cloneEntries].map(([c, s]) => [s, c]));
   const reported = new Map(rep.direct_calls.map(d => [h(d.at), d])), seen = new Set();
   for (const dc of rep.direct_callers) {
@@ -980,9 +1046,19 @@ export function verify(before, after, stockRaw, rep, facts, pinned, readLdr, cla
     bridges: Object.keys(rep.bridges).length, fixups: nfix, direct_calls: seen.size, drumline_home: hex(home), checks: 'all passed'};
 }
 
+// The module's whole loads (`Rn = imm32`, decoded as such) of `render`, the moved render's address, in the module
+// reservation outside the moved group's own record `home`: the loads place pointed there (module_loads).
+function moduleRenderLoads(view, facts, home, render) {
+  const read = view.read.bind(view);
+  return [...new Set(references(view, new Set([render]), []).filter(([k, at]) => k === 'imm64' &&
+    facts.module[0] <= at && at < facts.module[1] && !(home.target <= at && at < home.target + home.count) &&
+    decode(read, at)[1] === 'imm64').map(([, at]) => at))];
+}
+
 // The image the step started from, from one it made with `plan` (tooling/hot_code.py unplace): the moved group back
 // in the slot, its near calls as stock has them; each entry window back from its copy, the copy's transfers pointed
-// where the original's go; each direct call back to its entry; the method slot and jump table back; the group's
+// where the original's go; each direct call back to its entry; the module's whole loads of the render back to
+// stock's render; the method slot and jump table back; the group's
 // record (the last before FINAL) dropped. recoverFirmware reads stock from it.
 export function unplace(image, plan, profile, {readLdr, header}) {
   const facts = new Facts(profile), [loSlot, hiSlot] = facts.slot;
@@ -996,7 +1072,9 @@ export function unplace(image, plan, profile, {readLdr, header}) {
     require(k === 'jumpa' && loSlot <= t && t < hiSlot, 'no jump into the slot at ' + hex(at));
     return t;
   };
-  const regions = plan.regions.map(r => [h(r.entry), h(r.end), (r.subs ?? []).map(h)]);
+  // A region the build left out (place's leaveRegionsOut) has no entry jump: it holds the bytes the step started from.
+  const copied = at => { const [, k, t] = decode(read, at); return k === 'jumpa' && loSlot <= t && t < hiSlot; };
+  const regions = plan.regions.map(r => [h(r.entry), h(r.end), (r.subs ?? []).map(h)]).filter(([e]) => copied(e));
   const cloneOf = new Map(regions.flatMap(([e, , subs]) => [e, ...subs].map(s => [jumpIntoSlot(s), s])));
   const out = image.slice();
   const put = (address, payload) => {
@@ -1027,6 +1105,12 @@ export function unplace(image, plan, profile, {readLdr, header}) {
   for (const d of plan.direct_calls ?? [])
     for (const [pc, k, t] of region(read, h(d.caller), h(d.end)).out)
       if ((k === 'calla' || k === 'jumpa') && cloneOf.has(t)) put(pc, encAbs(k === 'calla' ? 0xde00 : 0xdc00, cloneOf.get(t)));
+  // The module's whole loads of the render, which place pointed at its new place (module_loads), back to stock's.
+  // Only a rebuild that makes this image again is accepted (recoverFirmware), so a load named here that place did not
+  // point can only fail the recovery, never pass a wrong one.
+  const render = home.target + facts.method_entry - loSlot;
+  for (const at of moduleRenderLoads(view, facts, home, render))
+    put(at + 2, le16(facts.method_entry >>> 16, facts.method_entry & 0xffff));
   put(facts.method_slot, le32(facts.method_entry));
   put(facts.jump_table, le32(...facts.jump_entries));
   put(loSlot, slot);
@@ -1047,7 +1131,15 @@ export function hotCodeStep(linked, stockRaw, plan, profile, patches, symbols, s
   const [pinned, pins] = pin(plan, view, stock, facts, patches, symbols, sha);
   const edits = patches.filter(p => EDIT_KINDS.includes(p.kind) && p.after !== p.before &&
     toHex(view.read(h(p.address), p.length)) === p.after).map(p => h(p.address)).sort((a, b) => a - b);
-  const [image, report] = place(linked, stockRaw, symbols, functions, pinned, facts, edits, ldr, sha, claims);
+  let image, report;
+  try {
+    [image, report] = place(linked, stockRaw, symbols, functions, pinned, facts, edits, ldr, sha, claims);
+  } catch (e) {
+    // The module holds something the Drumline move cannot be proved safe with: the OS is the linked image, as
+    // sdk.py build's (tooling/hot_code.py run).
+    if (!(e instanceof LeftOut)) throw e;
+    return {image: linked, record: {format: 'opxy-hot-code-record/1', pinned, pins, left_out: e.message.replace(/^hot_code: /, '')}};
+  }
   const checked = verify(linked, image, stockRaw, report, facts, pinned, ldr.readLdr, claims);
   return {image, record: {format: 'opxy-hot-code-record/1', pinned, pins, report, verification: checked}};
 }
