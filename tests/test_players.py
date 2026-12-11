@@ -1366,6 +1366,40 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(native.project_state_sizes(fits[4:]), (
             '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptfour,4)OPXY_PROJECT_SIZE(keptthree,3)',))
 
+    def test_a_whole_extra_state_player_compiles_for_the_device(self):
+        # Every unit of a player declaring a big room and extra state, at the device's flags
+        # (sdk.py compile): its adapter and the units the SDK compiles for it (its catalog record
+        # among them), which see the state_extra declaration but not the adapter's definition. The
+        # build's memory report
+        # (the site's and the builder's per-machine figure) counts the buffers and banks as its own.
+        import sys
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        def build(name, values):
+            # A drawing player, as a whole build has one (its page and display among its units).
+            source = SAVED_PLAYER.replace('bool release(', 'void display(const State&, const opxy::player::Controls&, '
+                                          'opxy::player::Display&) {}\nbool release(')
+            self.player(name=name, sdk='1.44', values=values, source=source)
+            folder = self.root / name
+            (folder / 'panel.svg.fragment').write_text(
+                f'<g id="{name}_panel">' + ''.join(
+                    f'<circle id="{name}_dot_{i}" transform="matrix(1 0 0 1 20 80)" r="4" fill="#000000" '
+                    'stroke="#000000" stroke-width="1"/>' for i in range(24)) +
+                f'<text id="{name}_text" transform="matrix(1 0 0 1 240 215)" fill="#FFFFFF" '
+                'font-family="UniversNextPro-Light" font-size="22">probe</text></g>', encoding='utf-8')
+            out = self.root / (name + '-module')
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--machine', str(folder),
+                                     '--toolchain', str(compiler.parent), '--compiler', str(compiler.parent.parent),
+                                     '--out', str(out)], capture_output=True, text=True, timeout=900)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            return json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))['memory']
+        plain = build('wholeplain', dict(lifecycle=1, projectState=1))
+        big = build('wholebig', dict(lifecycle=1, projectState=1, projectStateBytes=3728, stateExtraBytes=1696))
+        room = 10 * 3728 + 8 * (44 + 3728)
+        self.assertEqual(big['wholebig']['state_bytes'] - plain['wholeplain']['state_bytes'], room + 9 * 1696)
+        self.assertLess(abs(big['sdk']['state_bytes'] - plain['sdk']['state_bytes']), 256)
+
     def test_a_big_rooms_memory_is_its_own_machines(self):
         # The site and the builder count each machine's memory by the objects it owns
         # (native.memory_by_owner, builder core.mjs). A room above the default puts the project
