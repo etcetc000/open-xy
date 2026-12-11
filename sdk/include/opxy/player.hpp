@@ -95,7 +95,7 @@ struct Plan {
 // runs on a copy of State that no change of it overlapped; a track whose player
 // stays inside a change throughout the save keeps the bytes it last saved or loaded
 // (or none), never half-changed ones. SDK 1.44: a player declaring
-// resources.projectStateBytes (1024 to 2048) gets that as `capacity` instead, and up to
+// resources.projectStateBytes (1 to 2048) gets that as `capacity` instead, and up to
 // that many bytes back; every other player keeps 1024.
 const unsigned project_state_bytes = 1024;
 

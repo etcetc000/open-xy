@@ -99,6 +99,8 @@ const u32 kSlotBase = 0x84efc7a8;
 char* slot_base(u32 track) { return stock<char>(kSlotBase + (track << 16)); }
 const u32 kPoolOffset = kKeptOffset + kOwnedTypes * kKeptStride;
 static_assert(kPoolOffset <= 0x10000 && (kPoolOffset & 3) == 0, "No room for a project's copies past the kept ones");
+// What tooling/definitions.py KEPT_POOL_BYTES holds every collection's projectState players within.
+static_assert(0x10000 - kPoolOffset == 5024, "tooling/definitions.py KEPT_POOL_BYTES");
 
 bool keepable(u32 track, u32 type) {
     return track < kPlayerSlots && type >= kFirstOwned && type - kFirstOwned < kOwnedTypes;

@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -140,8 +140,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # of its page's turns without Shift as wrapping counts that never stop at a control's ends
 # (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); a drum kit
 # take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py);
-# and a projectState player declare more room than 1024 bytes for its save, up to 2048
-# (resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py).
+# and a projectState player declare its save's room, 1 to 2048 bytes in place of 1024
+# (resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py), a collection's players
+# together within each track's kept-copy room (check_kept_room).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -1387,7 +1388,29 @@ def collection(entries=None, layout=None):
     # Heap voices are reserved at boot, so their budget is checked here. Sample analyses
     # come and go: the device shares one allowance among them (sample_cache.cpp).
     voice_heap.check_budget(machines)
+    check_kept_room(machines)
     return machines
+
+
+def project_room(m):
+    """The most a projectState player's save may write (resources.projectStateBytes, else the
+    default); 0 for any other machine (adapters.player_project_bytes, without importing it)."""
+    resources = m.definition.get('resources', {}) if m.kind == 'player' else {}
+    return resources.get('projectStateBytes', PROJECT_STATE_DEFAULT) if resources.get('projectState') else 0
+
+
+def check_kept_room(machines):
+    """A project load stages each track's kept copies of projectState players in a fixed room
+    (KEPT_POOL_BYTES), and leaves out whole a copy that does not fit: that player's state on
+    the track would be lost. A collection whose players, each at its declared room, could not
+    all fit is refused (docs/api.md#more-room)."""
+    rooms = sorted(((project_room(m), m.id) for m in machines if project_room(m)), reverse=True)
+    need = sum(KEPT_RECORD_BYTES + (room + 3) // 4 * 4 for room, _id in rooms)
+    require(need <= KEPT_POOL_BYTES,
+            'These note players keep more with a project than a track can stage on load: '
+            + ', '.join(f'{name} {room} bytes' for room, name in rooms)
+            + f' need {need} bytes of the {KEPT_POOL_BYTES} each track has ({KEPT_RECORD_BYTES} per player plus its '
+              'room). Declare smaller rooms with resources.projectStateBytes, or select fewer of these players')
 
 
 def by_kind(machines, *kinds):

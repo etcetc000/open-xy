@@ -2959,8 +2959,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
   12.3 KiB of the service's own data.
 - **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
-  more than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_BYTES` (the
-  largest room declared) and `OPXY_PLAYER_PROJECT_SIZES` (each such player's ID
+  a room other than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_BYTES` (the
+  largest room, at least 1024) and `OPXY_PLAYER_PROJECT_SIZES` (each such player's ID
   and room, `tooling/native.py` `project_state_sizes`); no other unit, adapter or
   fallback changes. The entries, the output buffer and the kept copy being read
   take the largest room (about 22.3 KiB at 2048); that player's `save` gets its

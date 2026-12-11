@@ -1263,7 +1263,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertIn('sdk_player_project_size()', without['startup'][1])
 
     def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
-        # resources.projectStateBytes (SDK 1.44): 1024 to 2048, with projectState.
+        # resources.projectStateBytes (SDK 1.44): 1 to 2048, with projectState.
         from tooling.definitions import PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST
         self.assertEqual((PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST), (1024, 2048))
         roomy = self.player(name='roomy', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=2048))
@@ -1275,8 +1275,10 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             self.player(name='roomold', sdk='1.43', values=dict(lifecycle=1, projectState=1, projectStateBytes=2000))
         with self.assertRaisesRegex(Exception, 'projectStateBytes needs projectState'):
             self.player(name='roomnone', sdk='1.44', values=dict(lifecycle=1, projectStateBytes=2000))
-        for i, value in enumerate((1023, 2049, 0)):
-            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1024 to 2048'):
+        small = self.player(name='roomsmall', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=3))
+        self.assertEqual(adapters.player_project_bytes(small), 3)
+        for i, value in enumerate((2049, 0, -1)):
+            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1 to 2048'):
                 self.player(name='roombad%d' % i, sdk='1.44',
                             values=dict(lifecycle=1, projectState=1, projectStateBytes=value))
 
@@ -1317,6 +1319,34 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(project_state_sizes([roomy, other]), (
             '-DOPXY_PLAYER_PROJECT_BYTES=2048',
             '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(bigger,2048)OPXY_PROJECT_SIZE(probesaved,1800)'))
+
+    def test_a_collection_whose_kept_copies_could_not_all_be_staged_is_refused(self):
+        # A project load stages a track's kept copies in KEPT_POOL_BYTES (5024), each taking 44 bytes and its
+        # bytes rounded to 4; one that does not fit would be lost. Every projectState player counts at its room.
+        from tooling.definitions import KEPT_POOL_BYTES, KEPT_RECORD_BYTES
+        from tooling.machines import check_kept_room, collection
+        self.assertEqual((KEPT_POOL_BYTES, KEPT_RECORD_BYTES), (5024, 44))
+        def roomed(name, room):
+            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
+            return self.player(name=name, sdk='1.44', values=values)
+        # One 2048-byte player, two at the default and two declaring 3 and 4 bytes: 4324 bytes, which fit.
+        fits = [roomed('keptbig', 2048), roomed('keptone', 1024), roomed('kepttwo', 1024),
+                roomed('keptthree', 3), roomed('keptfour', 4)]
+        check_kept_room(fits)
+        self.assertEqual([m.id for m in collection([{'path': str(self.root / m.id)} for m in fits])], [m.id for m in fits])
+        # A third player at the default: 5296 bytes, more than a track has.
+        over = fits[:3] + [roomed('keptmore', 1024)]
+        with self.assertRaisesRegex(Exception, r'keep more with a project than a track can stage on load: '
+                                               r'keptbig 2048 bytes, .* need 5296 bytes of the 5024'):
+            check_kept_room(over)
+        with self.assertRaisesRegex(Exception, 'need 5296 bytes of the 5024'):
+            collection([{'path': str(self.root / m.id)} for m in over])
+        # Players without projectState, and other kinds, take none of it.
+        check_kept_room(fits + [self.player(name='keptlife', values=dict(lifecycle=1), source=LIFE_PLAYER)])
+        # Rooms below the default: the buffers keep the default, each player its own room.
+        self.assertEqual(native.project_state_sizes(fits[2:]), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=1024',
+            '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptfour,4)OPXY_PROJECT_SIZE(keptthree,3)'))
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):

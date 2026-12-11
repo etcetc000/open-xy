@@ -36,8 +36,8 @@
 // as that project's kept copies (install()), after every old copy is forgotten.
 //
 // Room (SDK 1.44): a player's save gets opxy::player::project_state_bytes (1024), or the more
-// it declares (resources.projectStateBytes, up to 2048). A build with such a player compiles
-// this unit with OPXY_PLAYER_PROJECT_BYTES, the most any of its players declares, which sizes
+// it declares (resources.projectStateBytes, 1 to 2048). A build with such a player compiles
+// this unit with OPXY_PLAYER_PROJECT_BYTES, the most any of its players gets, which sizes
 // the buffers, and OPXY_PLAYER_PROJECT_SIZES, each such player's ID and room
 // (tooling/native.py project_state_sizes); every other player is given 1024 and read back to
 // 1024 as before. Without them this unit is the one it was before the option.
@@ -67,8 +67,8 @@ void sdk_player_project_install() __asm__("sdk_player_project_install");
 namespace opxy { namespace platform { namespace player_project {
 #ifdef OPXY_PLAYER_PROJECT_SIZES
 const u32 kBytes = OPXY_PLAYER_PROJECT_BYTES;
-static_assert(kBytes > opxy::player::project_state_bytes && kBytes <= 2048, "A player's room is 1024 to 2048 bytes");
-// Each player declaring more room than the default: its machine ID and room.
+static_assert(kBytes >= opxy::player::project_state_bytes && kBytes <= 2048, "The buffers hold 1024 to 2048 bytes");
+// Each player declaring a room other than the default: its machine ID and room.
 struct Sized {
     const char* id;
     u32 bytes;
@@ -273,6 +273,7 @@ struct KeptRecord {
     u32 has_words;
     i32 words[8];
 };
+static_assert(sizeof(KeptRecord) == 44, "tooling/definitions.py KEPT_RECORD_BYTES");
 u32 pool_used[kTracks];
 bool kept_staged, kept_pending;
 // The kept copy being read: its track (kTracks for none), its player and bytes.

@@ -814,8 +814,8 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
-# The player_project unit of a build with a player declaring more room than the default
-# (resources.projectStateBytes, SDK 1.44): the most any of them declares, which sizes the unit's
+# The player_project unit of a build with a player declaring a room other than the default
+# (resources.projectStateBytes, SDK 1.44): the most any player gets, which sizes the unit's
 # buffers, and each such player's room by machine ID (OPXY_PROJECT_SIZE(id, bytes),
 # player_project.cpp). Every other build, and every other unit, compiles as without the option.
 PROJECT_BYTES_DEFINE = '-DOPXY_PLAYER_PROJECT_BYTES='
@@ -823,14 +823,15 @@ PROJECT_SIZES_DEFINE = '-DOPXY_PLAYER_PROJECT_SIZES='
 
 
 def project_state_sizes(machines):
-    """The player_project unit's extra define for `machines`: () when none declares more room than
-    the default, so the unit is the one a build without the option makes."""
+    """The player_project unit's extra defines for `machines`: () when none declares a room other than
+    the default, so the unit is the one a build without the option makes. The buffers take the largest
+    room, at least the default every other player still gets."""
     from .definitions import PROJECT_STATE_DEFAULT
     sized = sorted((m.id, player_project_bytes(m)) for m in machines
-                   if player_project_bytes(m) > PROJECT_STATE_DEFAULT)
+                   if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
     if not sized:
         return ()
-    return (PROJECT_BYTES_DEFINE + str(max(bytes for _id, bytes in sized)),
+    return (PROJECT_BYTES_DEFINE + str(max([PROJECT_STATE_DEFAULT] + [bytes for _id, bytes in sized])),
             PROJECT_SIZES_DEFINE + ''.join('OPXY_PROJECT_SIZE(%s,%d)' % entry for entry in sized))
 # A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry
 # in a build without the step-lock handles, only with a player declaring patternLoop.
