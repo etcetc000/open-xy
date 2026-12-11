@@ -1760,13 +1760,16 @@ TURNS_PLAYER = r"""#include <opxy/player.hpp>
 namespace probeturns {
 // A minimal test player: it records the first control word and encoder 1's and the second
 // page's encoder 4's turns each press and update() sees, and counts update() calls.
-struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates, built, only; };
+struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates; opxy::i32 turned; opxy::u32 only, resets; };
 void see(State& s, const opxy::player::Controls& c) {
     s.marker = static_cast<opxy::u32>(c.value[0]);
     s.first = c.turns[0];
     s.last = c.turns[7];
-    s.built = c.built;
+    s.turned += c.turned[0];  // every detent once, across a press and the updates after it
 }
+#if PROBE_RESET
+void reset(State& s) { ++s.resets; }
+#endif
 #if !PROBE_NO_TURNS_ONLY
 // The encoders whose turns the SDK only counts, now.
 opxy::u32 turns_only(const State& s) { return s.only; }
@@ -1775,7 +1778,9 @@ bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy
     plan.count = 0; see(s, c); return true;
 }
 bool release(State&, opxy::u32) { return true; }
+#if !PROBE_NO_UPDATE
 bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) { ++s.updates; see(s, c); return false; }
+#endif
 }
 """
 
@@ -1861,7 +1866,9 @@ class PlayerEncoderTurns(unittest.TestCase):
                               ('instrument', (turns, native.PLAYER_INSTRUMENT_DEFINE)),
                               ('buttons', (turns, native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
                               ('updates', native.own_unit_defines(m)),
-                              ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1'))):
+                              ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1')),
+                              ('own-reset', (turns, '-DPROBE_RESET=1')),
+                              ('no-update', (turns, '-DPROBE_NO_UPDATE=1'))):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),

@@ -239,9 +239,7 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
         volatile PlayerTurns* turns = player_turns(object);
         for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
         turns->events = 0;
-        // A new generation, never 0 (a State built from zero holds 0, so it always differs).
-        const u32 builds = turns->builds + 1;
-        turns->builds = builds ? builds : 1;
+        for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }

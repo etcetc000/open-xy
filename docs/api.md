@@ -1968,30 +1968,30 @@ without a shift row), summed and wrapping, where
 `row` is 0 on the first page and 4 on the second (as `shift_turns` for Shift +
 turns). The encoder still edits its control as before; the count moves with
 every detent whatever the control does, including an absent slot's encoder.
-Keep the last count in `State` and act on the difference:
+
+`Controls.turned[row + k]` is what most players want: the detents since the
+counts the player was last handed in a `press` or an `update` (`update` only
+where the player defines one; the first `update` of a drain, after which the
+rest of that drain see 0, so each detent arrives once), within ±32767. Act on
+it in each of them and keep nothing in `State`:
 
 ```cpp
-const i32 now = controls.turns[0];
-const i32 detents = static_cast<i32>(static_cast<u32>(now) - static_cast<u32>(state.last_turns));
-state.last_turns = now;
+if (const i32 detents = controls.turned[0]) jog(state, detents);
 ```
 
-The counts live beside `State` and start at zero at every build of the player:
-chosen, a project loading, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
-also a build that restores `State`. They are not saved, and unlike the shift
-row and clicks they are not kept with a lifecycle player's `State`, so a
-restored `State` holds a copy from before the build. `Controls.built` tells a
-build apart: a generation that every build moves (never to 0) and nothing else
-does, not a Stop, all-notes-off or `reset`. Keep it with the copy and take the
-counts as the reference, not as turns, whenever it differs:
-
-```cpp
-if (controls.built != state.built) { state.built = controls.built; state.last_turns = controls.turns[0]; }
-```
-
-A `State` built from zero holds 0, so its first read always takes the counts.
-Act on a difference only within the detents a read can plausibly see (clamp
-it), since a count can move far while the player does not read it.
+The SDK keeps that mark beside `State`, outside it, so nothing that changes
+`State` changes it: a Stop or all-notes-off (the player's `reset`, or the SDK
+zeroing a `State` without one), a lifecycle restore, a project's saved bytes.
+Every build of the player (chosen, a project loading, and with
+[`lifecycle`](#a-players-lifecycle-sdk-138) a build that restores `State`)
+starts the counts and the mark from zero, so a build is never a turn, and a
+turn after a Stop always arrives. `display` gets the turns not yet taken in
+`turned` and takes none, so a page can show them ahead of the sequencer. A
+player that ignores `turned` in a `press` (or an `update`) loses those detents:
+the next one counts from there. The counts and the mark are not saved; a player
+that keeps its own copy of `turns` must not save it either (the next build
+starts from zero), and should clamp a difference, since a count can move far
+while the player does not read it.
 
 An encoder that should only count for a while (a jog that must not drag the
 control it shares with a setting) is kept from editing its control by an
@@ -1999,13 +1999,15 @@ optional `u32 turns_only(const State&)` in the player's namespace: bit `row + k`
 set, a turn of encoder k without Shift is counted and edits nothing; the word,
 and the pattern that stores it, stay as they were. The GUI asks it on every
 such turn, reading `State` as the sequencer may be changing it, so answer from
-a single field.
+a single field. Only that exact form is called: a function of another form (or
+in another namespace) is never asked, as if there were none, and every turn
+edits its control.
 They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
 next tick even when its word did not move.
 
 `turns` follows `shift_presses` where the player declares
 [`shiftButtons`](#a-players-shift-buttons-sdk-139), else `clicks` or
-`instrument`, followed by `built`, the last member of `Controls`. They exist only for a player
+`instrument`, followed by `turned`, the last member of `Controls`. They exist only for a player
 declaring `encoderTurns`: the SDK compiles that player's own code (and its
 preview and page check) with it. The SDK's turn entry counts the turns for
 every player (beside `State`, after the input,

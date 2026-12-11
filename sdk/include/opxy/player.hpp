@@ -199,13 +199,16 @@ struct Update {
 // has them): turns[row + k] sums the signed detents of every turn of encoder k
 // without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where row is 0 on the first
 // page and 4 on the second, whatever the encoder's control does: an enum's word
-// stops at its first and last choice, the count never does. Compare with a copy
-// kept in State to see new detents, as for shift_turns: an endless jog, a
-// crank, a relative edit. Counted beside State, from zero at every build (a
-// lifecycle build that restores State too: they are not kept with it), not
-// saved. built is the build generation: every build moves it (never to 0) and
-// nothing else does (not a Stop, all-notes-off or reset()), so whenever it
-// differs from a copy kept in State, take the counts as the reference. An
+// stops at its first and last choice, the count never does. turned[row + k] is
+// the detents of those turns since the counts the player was last handed in a
+// press or an update (update only where the player defines one, the first of a
+// drain: the rest of that drain see 0; display never takes them), within
+// +-32767: act on it in each of them (an endless jog, a
+// crank, a relative edit) and keep nothing in State. The SDK keeps that mark
+// beside State, outside it: a Stop, all-notes-off, reset() (its own or the
+// SDK's zeroing) and a project's saved bytes never touch it, and every build
+// (a lifecycle build that restores State and a project load too) starts the
+// counts and the mark from zero, so a build is never a turn. An
 // optional
 //   u32 turns_only(const State&);
 // returns the encoders (bit row + k) whose turns without Shift are only
@@ -231,7 +234,7 @@ struct Controls {
 #endif
 #if OPXY_PLAYER_TURNS
     i32 turns[8];
-    u32 built;
+    i32 turned[8];
 #endif
 };
 

@@ -65,14 +65,14 @@ int main() {
         + 4
 #endif
         ;
-    require(__builtin_offsetof(Controls, turns)==before && __builtin_offsetof(Controls, built)==before+32 &&
-            sizeof(Controls)==before+36);
+    require(__builtin_offsetof(Controls, turns)==before && __builtin_offsetof(Controls, turned)==before+32 &&
+            sizeof(Controls)==before+64);
     // The counts follow the input but are not part of it: the input, and so every kept
     // copy and the room past them, is as without the counts (player_lifecycle.cpp).
     static_assert(sizeof(opxy::platform::PlayerInput)==72, "input");
-    static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==40 &&
+    static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==52 &&
                   __builtin_offsetof(opxy::platform::PlayerTurns, events)==32 &&
-                  __builtin_offsetof(opxy::platform::PlayerTurns, builds)==36, "turn counts");
+                  __builtin_offsetof(opxy::platform::PlayerTurns, read)==36, "turn counts");
     static_assert(__builtin_offsetof(opxy::platform::PlayerLife, turns_seen)==120 &&
                   sizeof(opxy::platform::PlayerLife)==124, "lifecycle words");
     const void* const* vt=probeturns_player_vtable;
@@ -99,18 +99,51 @@ int main() {
     require(active(slot)==0 && s.updates==u+2);
     require(active(slot)==0 && s.updates==u+2);
 #endif
-    // The build generation arrives as Controls.built; a Stop (stock reset) and all-notes-off
-    // leave it and the counts alone, so a player keeps its baselines across them.
+    // Controls.turned: the detents since the counts a press (or an update the player defines)
+    // was last handed, kept by the adapter outside State. A Stop (stock reset) and all-notes-off,
+    // whether the player's reset() keeps State or the SDK zeroes it, take nothing: the first turn
+    // after them arrives whole. A display-only look takes nothing either.
     {
         volatile opxy::platform::PlayerTurns* counted=opxy::platform::player_turns(slot);
-        counted->builds=41; counted->turns[0]=9;
-        require(on(slot,60,0,0,100)==1 && s.built==41 && s.first==9);
+        counted->turns[0]=100; counted->read[0]=0;
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.first==100 && s.turned==100);
+        require(counted->read[0]==100);
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.turned==0);                // nothing new
         auto reset=reinterpret_cast<void(*)(void*)>(const_cast<void*>(vt[7]));
         auto all_off=reinterpret_cast<void(*)(void*)>(const_cast<void*>(vt[10]));
         reset(slot);
         all_off(slot);
-        require(counted->builds==41 && counted->turns[0]==9);
-        require(on(slot,60,0,0,100)==1 && s.built==41 && s.first==9);
+#if PROBE_RESET
+        require(s.resets==2);                                           // the player's own reset
+#else
+        require(s.marker==0 && s.updates==0);                           // the SDK zeroed State
+#endif
+        require(counted->read[0]==100 && counted->turns[0]==100);
+        counted->turns[0]=102;                                          // +2 after the Stop
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.turned==2);
+        // An update the player defines takes them too; a player without update() takes them
+        // only in press, so a drain (here release's) leaves its mark.
+        counted->turns[0]=105;
+        s.turned=0;
+        auto release=reinterpret_cast<void(*)(void*,u32)>(const_cast<void*>(vt[6]));
+        release(slot,60);
+#if PROBE_NO_UPDATE
+        require(counted->read[0]==102);
+        require(s.turned==0 && on(slot,60,0,0,100)==1 && s.turned==3);
+#else
+        require(counted->read[0]==105 && s.turned==3);
+#endif
+        // Wrapping: the 16-bit difference, either way.
+        counted->turns[0]=static_cast<i32>(0x80000000u+5u);
+        counted->read[0]=static_cast<opxy::u16>(0xfffe);
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.turned==7);
+        counted->turns[0]=static_cast<i32>(static_cast<u32>(counted->turns[0])-300u);
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.turned==-300);
     }
     // turns_only reaches the turn entry through the Player: the player's own, or 0 without one.
     {
