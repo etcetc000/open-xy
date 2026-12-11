@@ -49,7 +49,7 @@ const i32* const kKitFadeSteps = reinterpret_cast<const i32*>(0x840512e4);
 // decay by decay >> 24, release mirrored by 127 - (release >> 24).
 const i32* const kKitDecaySteps = reinterpret_cast<const i32*>(0x8404670c);
 // A trackEnvelope note's stages, as stock's stepper numbers its own: attack, decay,
-// sustain, release; then done, silent and freed.
+// sustain, release, and done (silent, the voice freed).
 const u8 kAdsrAttack = 1, kAdsrDecay = 2, kAdsrSustain = 3, kAdsrRelease = 4, kAdsrDone = 5;
 
 template <u32 Controls, bool Choke> struct DrumKitVoice {

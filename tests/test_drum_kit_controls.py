@@ -362,6 +362,24 @@ int main() {
     while (is_active(1) && blocks < 200) { track_block(1, marked_key, output); ++blocks; }
     CHECK(!is_active(1) && blocks > 3 && blocks < 200);
     for (unsigned i = 0; i < 64; ++i) CHECK(output[i] == 0);
+    // The sustain moved mid-note (M2 or a step lock): the level follows it up, then down.
+    auto near_level = [&](opxy::i32 level) { return output[63] > level - one / 40 && output[63] < level + one / 40; };
+    adsr(0, 1 << 24, 0x20000000, 0);
+    note(1, 53);
+    for (unsigned b = 0; b < 60; ++b) track_block(1, marked_key, output);
+    CHECK(near_level(one / 4));
+    adsr(0, 1 << 24, 0x60000000, 0);
+    for (unsigned b = 0; b < 60; ++b) track_block(1, marked_key, output);
+    CHECK(is_active(1) && near_level(one / 4 * 3));
+    adsr(0, 1 << 24, 0x20000000, 0);
+    for (unsigned b = 0; b < 60; ++b) track_block(1, marked_key, output);
+    CHECK(is_active(1) && near_level(one / 4));
+    // A release below 256 (top byte 0) is release 0: a note-off does nothing.
+    adsr(0, 0, 0x7fff0000, 0x00ff0000);
+    note(1, 53);
+    sdk_drum_released = 1;
+    for (unsigned b = 0; b < 40; ++b) CHECK(track_flat(1, marked_key) == one);
+    CHECK(is_active(1));
     // The envelope is the track's: a key's own values (an ampEnvelope kit's low halves) do nothing.
     adsr(0, 0, 0x7fff0000, 0);
     opxy::i32 key[8];
@@ -493,7 +511,7 @@ class Validation(unittest.TestCase):
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):
                 self.assertEqual(sorted(machine_at(folder).presets), ['cuts', 'rings'])
-            self.assertIn('presets cuts have amp release 32767', stderr.getvalue())
+            self.assertIn('preset(s) cuts keep amp release 32767', stderr.getvalue())
             self.assertNotIn('rings', stderr.getvalue())
             stderr = io.StringIO()
             with contextlib.redirect_stderr(stderr):

@@ -1418,7 +1418,7 @@ they are set on Shift.
   the values are the track's and saved with the project. Presets should carry
   them and steps lock them as a synth's; neither is checked on the device yet.
   As on a synth, a larger release is a shorter one, except that at its lowest
-  setting (the page's longest) a note-off does nothing and the hit plays out;
+  setting (the page's longest; stored values 0 to 255) a note-off does nothing and the hit plays out;
   the note-off stays pending, so a release raised later (by hand, a step lock
   or the LFO) releases the note then. Envelope copy and paste on the page may
   still treat the kit's envelope as a drum's (not yet checked). At an attack of 0, a
