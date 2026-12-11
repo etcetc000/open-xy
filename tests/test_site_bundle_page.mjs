@@ -92,6 +92,8 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
     b.sha256 = await Core.sha256(b.bytes);
     if (!b.missing) files.set(b.url, b);
   }
+  const listeners = new Map();
+  let hash = '';
   const globals = {
     document: {getElementById: $, addEventListener() {}, createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()}),
       baseURI: 'https://site.test/',
@@ -102,7 +104,13 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
         const page = /data-page="(\d)"/.exec(selector);
         return page ? pages[Number(page[1]) - 1] : new Element();
       }},
-    window: {addEventListener() {}}, location: {hash: '', pathname: '/', search: ''}, history: {replaceState() {}},
+    window: {addEventListener(name, callback) { listeners.set(name, callback); }},
+    location: {pathname: '/', search: '', get hash() { return hash; }, set hash(value) {
+      if (value === hash) return;
+      hash = value;
+      queueMicrotask(() => listeners.get('hashchange')?.());
+    }},
+    history: {replaceState(_state, _title, url) { hash = new URL(url, 'https://site.test').hash; }},
     localStorage: {getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)),
       removeItem: key => storage.delete(key)},
     sessionStorage: {getItem: key => sessionStore.get(key) ?? null, setItem: (key, value) => sessionStore.set(key, String(value)),
@@ -204,6 +212,7 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   // On the machines page; a search that shows one of the bundle's machines, then none: Select all still takes the
   // whole bundle, and the section, with Forget unlock, stays.
   page.steps[1].onclick();
+  await page.tick(); // The browser navigates through hashchange when no OS is loaded.
   const search = query => page.$('machine-search').oninput({target: {value: query}});
   search('wisp');
   assert.equal(page.ofClass(page.section('Bundle A'), 'section-count')[0].textContent, '1 of 2 machines shown');

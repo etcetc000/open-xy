@@ -4,6 +4,15 @@ Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
 single `opxy-builder.html` file, including offline from `file://`. Firmware never
 leaves the browser.
 
+## Just browsing
+
+To look through the machines without an OS file, choose **Just browsing**, either
+on the risk notice or next to **Expert mode**. It opens the machine collection
+in audition preview at `#preview/machines`: you can search, filter and play the
+machines, but not build or install. **Go to OS setup** or the **OS** button
+returns to the normal builder. Until an OS is loaded, **Machines** and
+**Extensions** in the sidebar open this preview again.
+
 ## Expert mode
 
 After acknowledging the notice, choose **Expert mode** for a compact build panel.
