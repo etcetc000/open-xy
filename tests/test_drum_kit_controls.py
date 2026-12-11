@@ -358,6 +358,38 @@ int main() {
     for (unsigned i = 0; i < 8; ++i) key[i] = marked_key[i];
     note(1, 53);
     CHECK(track_flat(1, key) == one && model() == 5);
+    // Stock's table mapping, with tables whose entries differ (stock's decay table rises
+    // from its fastest factor at entry 0): a release word's top byte counts down the table
+    // (127 - top), so a larger release is a shorter one; decay 0 steps as decay 1 (the
+    // table's second entry is the floor); the attack's top byte indexes the attack table.
+    for (unsigned i = 0; i < 128; ++i) host_decay_steps[i] = 0x7c000000 + static_cast<opxy::i32>(i) * 0x80000;
+    auto release_blocks = [&](opxy::i32 release) {
+        adsr(0, 0, 0x7fff0000, release);
+        note(1, 53);
+        track_block(1, marked_key, output);
+        sdk_drum_released = 1;
+        unsigned n = 0;
+        while (is_active(1) && n < 2000) { track_block(1, marked_key, output); ++n; }
+        return n;
+    };
+    const unsigned fast = release_blocks(0x7f000000), middle = release_blocks(0x40000000), slow = release_blocks(0x01000000);
+    CHECK(fast < middle && middle < slow && slow < 2000);
+    auto decayed = [&](opxy::i32 decay) {
+        adsr(0, decay, 0, 0);
+        note(1, 53);
+        for (unsigned b = 0; b < 3; ++b) track_block(1, marked_key, output);
+        return output[63];
+    };
+    CHECK(decayed(0) == decayed(1 << 24) && decayed(1 << 24) < decayed(64 << 24));
+    host_attack_steps[1] = 0x00400000; host_attack_steps[2] = 0x00800000;
+    adsr(1 << 24, 0, 0x7fff0000, 0);
+    note(1, 53);
+    track_block(1, marked_key, output);
+    const opxy::i32 slower = output[0];
+    adsr(2 << 24, 0, 0x7fff0000, 0);
+    note(1, 53);
+    track_block(1, marked_key, output);
+    CHECK(slower > 0 && output[0] > slower + slower / 2);
     return 0;
 }
 '''
@@ -569,6 +601,14 @@ class Adapter(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_shapes_every_note_by_the_tracks_adsr_and_is_neutral_at_its_defaults(self):
         self.run_kit(TRACK_DRIVER, trackEnvelope=1)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_track_envelope_plays_the_same_beside_the_other_controls(self):
+        # The driver's keys carry no random, so padRandom leaves every value the same, and
+        # chokeSameKey's cut never meets the envelope's own freeing. (padVolume scales by the key's
+        # stored level, which the driver's keys do not set to 0 dB; a note the envelope has
+        # finished returns before that scaling, as an ampEnvelope note's fade does.)
+        self.run_kit(TRACK_DRIVER, trackEnvelope=1, padRandom=1, chokeSameKey=1)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):

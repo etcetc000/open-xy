@@ -1,4 +1,4 @@
-// The drum-kit controls' audio side (SDK 1.23, drum_kit_controls.hpp), which a kit's
+// The drum-kit controls' audio side (SDK 1.23; trackEnvelope's ADSR SDK 1.44; drum_kit_controls.hpp), which a kit's
 // voice adapter (drum_voice.cpp.in) calls at fixed points of every note. A kit
 // declaring none of them gets DrumKitVoice<0, ...> and an empty DrumKitState: every
 // call is an empty inline function, so its adapter compiles to the code it had

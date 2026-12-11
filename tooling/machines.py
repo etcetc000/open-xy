@@ -133,7 +133,7 @@ MACHINE_TITLE_SDK = (1, 32)
 # (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
 # projectState player keep device-wide bytes in user storage (resources.globalState; the
 # player_global service); and a lifecycle player defining running() keep stepping after
-# stock's reset or all-notes-off (resources.runAfterReset); and lets a drum kit declare
+# stock's reset or all-notes-off (resources.runAfterReset). It also gives a drum kit
 # trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
@@ -774,10 +774,11 @@ def machine_at(root, identity=None):
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
-    if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
-        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope, trackEnvelope)')
+    # trackEnvelope's own gate first: its 1.44 is the version such a kit needs.
     if kind == 'drum' and definition['resources'].get('trackEnvelope'):
         require_sdk(version, TRACK_ENVELOPE_SDK, "A drum kit's track envelope (trackEnvelope)")
+    if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
+        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope)')
     if definition['resources'].get('parameterEdit'):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):

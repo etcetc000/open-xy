@@ -1390,8 +1390,8 @@ they are set on Shift.
   `random`. The generator is the SDK's own and runs on the audio side only.
 - **`ampEnvelope`** (not with `trackEnvelope`): M2 shows the drum sampler's amp
   page for the kit (start, attack, hold, decay), and each key keeps its own four
-  values: selecting a key
-  puts its values on the page, and turning M2 stores them to that key alone.
+  values: selecting a key puts its values on the page, and turning M2 stores
+  them to that key alone.
   The adapter shapes each note with them after stock's gain, as stock's drum
   sampler shapes a sample: the attack is a linear fade-in by stock's own step
   table (0 starts at full); the hold is when the fade-out begins, hold × 2 s
@@ -1415,9 +1415,9 @@ they are set on Shift.
   stock's attack step table, the decay falls toward the sustain level, and a
   note-off releases from any stage; a note released to silence, or held at a
   sustain of 0 once it gets there, is freed. Nothing is kept per key; the
-  values are the track's and saved with the project. That presets carry them
-  and steps lock them as a synth's is not yet checked on the device. As on a synth, a larger
-  release is a shorter one, except that at its lowest setting (the page's
+  values are the track's and saved with the project. Presets should carry them
+  and steps lock them as a synth's; neither is checked on the device yet. As
+  on a synth, a larger release is a shorter one, except that at its lowest setting (the page's
   longest) a note-off does nothing and the hit plays out. At an attack of 0, a
   full sustain and a release of 0 (`presetDefaults.amp`: `attack` 0, `sustain`
   32767, `release` 0) every note plays exactly as without the envelope. Such a
