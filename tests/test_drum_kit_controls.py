@@ -502,6 +502,28 @@ class Validation(unittest.TestCase):
             # The init preset carries the kit's presetDefaults.amp, release 0 included.
             from tooling.adapters import default_preset
             self.assertEqual(default_preset(loaded)['envelope']['amp'], record['presetDefaults']['amp'])
+            # Declared as 0 it still needs 1.44, as the other 1.44 options.
+            definition['resources']['trackEnvelope'] = 0
+            (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            record['sdk'] = '1.43'
+            (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'track envelope'):
+                machine_at(folder)
+        # A kit without trackEnvelope keeps its presets at 32767 without a word.
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / 'probekit23'
+            shutil.copytree(FOLDER / 'probekit23', folder)
+            (folder / 'presets').mkdir()
+            (folder / 'presets' / 'cuts.json').write_text(json.dumps(
+                {'version': 4, 'platform': 'OP-XY', 'type': 'probekit23', 'engine': {'params': [16384] * 8},
+                 'envelope': {'amp': amp(32767)}, 'regions': []}), encoding='utf-8')
+            record = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+            record['presets'] = 'presets'
+            (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(sorted(machine_at(folder).presets), ['cuts'])
+            self.assertEqual(stderr.getvalue(), '')
 
 
 class Generation(unittest.TestCase):

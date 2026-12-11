@@ -980,7 +980,7 @@ def machine_at(root, identity=None):
             cutting = sorted(name for name, preset in presets.items()
                              if preset.get('envelope', {}).get('amp', {}).get('release') == 32767)
             if cutting and (identity, tuple(cutting)) not in _WARNED_RELEASE:
-                _WARNED_RELEASE.add((identity, tuple(cutting)))   # once a process, however often it is read
+                _WARNED_RELEASE.add((identity, tuple(cutting)))   # once a process per kit and set of such presets
                 print(f'{identity}: presets {", ".join(cutting)} have amp release 32767, the shortest: with trackEnvelope '
                       'every hit is cut at its note-off (0 lets hits play out)', file=sys.stderr)
     if samples:
