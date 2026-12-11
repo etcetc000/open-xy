@@ -1963,7 +1963,8 @@ crank, a cursor, a pen) from the change in a word therefore stops seeing turns
 in one direction once the word reaches that end, however far the thing it moves
 still has to go. A player declaring `"resources": {"encoderTurns": 1}` (`"sdk":
 "1.44"` or later) gets `Controls.turns[row + k]` instead: the signed detents of
-every turn of encoder k without Shift on its page, summed and wrapping, where
+every turn of encoder k without Shift on its page (every turn, on a player
+without a shift row), summed and wrapping, where
 `row` is 0 on the first page and 4 on the second (as `shift_turns` for Shift +
 turns). The encoder still edits its control as before; the count moves with
 every detent whatever the control does, including an absent slot's encoder.
@@ -1975,12 +1976,18 @@ const i32 detents = static_cast<i32>(static_cast<u32>(now) - static_cast<u32>(st
 state.last_turns = now;
 ```
 
-The counts live beside `State`, start at zero when the player is built (chosen,
-or a project loads), are not saved, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
-are kept and restored with it: a player loading its own bytes
-([project state](#a-players-project-state-sdk-141)) should take the first counts
-it sees after a load as its reference. They arrive like the other controls; with
-[`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
+The counts live beside `State` and start at zero at every build of the player:
+chosen, a project loading, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
+also a build that restores `State`. They are not saved, and unlike the shift
+row and clicks they are not kept with a lifecycle player's `State`, so a
+restored `State` holds a copy from before the build. Take the counts a read
+sees after a build as the reference, not as turns: a lifecycle player clears a
+flag in `reset` (which runs before its `State` is kept) and takes the counts
+as they stand at the next read while it is clear; a player loading its own
+bytes ([project state](#a-players-project-state-sdk-141)) does the same after a
+load. Act on a difference only within the detents a read can plausibly see
+(clamp it), since a count can move far while the player does not read it.
+They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
 next tick even when its word did not move.
 
 `turns` follows `shift_presses` where the player declares
@@ -1988,7 +1995,7 @@ next tick even when its word did not move.
 `instrument`, and is the last member of `Controls`. It exists only for a player
 declaring `encoderTurns`: the SDK compiles that player's own code (and its
 preview and page check) with it. The SDK's turn entry counts the turns for
-every player (in the input beside `State`,
+every player (beside `State`, after the input,
 [firmware](abi-1.2.1.md#note-players)), so the declaration links nothing; every
 other player keeps its `Controls` and its code exactly as without it.
 

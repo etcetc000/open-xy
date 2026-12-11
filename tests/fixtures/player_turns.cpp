@@ -66,15 +66,17 @@ int main() {
 #endif
         ;
     require(__builtin_offsetof(Controls, turns)==before && sizeof(Controls)==before+32);
-    static_assert(sizeof(opxy::platform::PlayerInput)==108, "input");
-    static_assert(__builtin_offsetof(opxy::platform::PlayerInput, turns)==72, "input turns");
-    static_assert(__builtin_offsetof(opxy::platform::PlayerInput, turn_events)==104, "input turn events");
+    // The counts follow the input but are not part of it: the input, and so every kept
+    // copy and the room past them, is as without the counts (player_lifecycle.cpp).
+    static_assert(sizeof(opxy::platform::PlayerInput)==72, "input");
+    static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==36 &&
+                  __builtin_offsetof(opxy::platform::PlayerTurns, events)==32, "turn counts");
     static_assert(__builtin_offsetof(opxy::platform::PlayerLife, turns_seen)==120 &&
                   sizeof(opxy::platform::PlayerLife)==124, "lifecycle words");
     const void* const* vt=probeturns_player_vtable;
     auto on=reinterpret_cast<u32(*)(void*,u32,u32,u32,u32)>(const_cast<void*>(vt[5]));
     probeturns::State& s=*reinterpret_cast<probeturns::State*>(slot+0x800);
-    volatile opxy::platform::PlayerInput* input=opxy::platform::player_input(slot);
+    volatile opxy::platform::PlayerTurns* input=opxy::platform::player_turns(slot);
     input->turns[0]=-3; input->turns[7]=0x7fffffff;
     // A press sees the base's controls and the counted turns.
     require(on(slot,60,0,0,100)==1 && s.marker==0x1234 && s.first==-3 && s.last==0x7fffffff && base_calls>=1);
@@ -87,11 +89,11 @@ int main() {
     require(active(slot)==0);
     const u32 u=s.updates;
     require(active(slot)==0 && s.updates==u);
-    input->turns[0]=-4; input->turn_events=input->turn_events+1;
+    input->turns[0]=-4; input->events=input->events+1;
     require(active(slot)==0 && s.updates==u+1 && s.first==-4);
     require(active(slot)==0 && s.updates==u+1);
     // A count the drain saw without its event (written between) still drains once the event lands.
-    input->turn_events=input->turn_events+1;
+    input->events=input->events+1;
     require(active(slot)==0 && s.updates==u+2);
     require(active(slot)==0 && s.updates==u+2);
 #endif

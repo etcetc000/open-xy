@@ -197,12 +197,14 @@ struct Update {
 //
 // SDK 1.44, appended last (after shift_presses, or instrument, where a player
 // has them): turns[row + k] sums the signed detents of every turn of encoder k
-// without Shift on the player's page (wrapping), where row is 0 on the first
+// without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where row is 0 on the first
 // page and 4 on the second, whatever the encoder's control does: an enum's word
 // stops at its first and last choice, the count never does. Compare with a copy
 // kept in State to see new detents, as for shift_turns: an endless jog, a
-// crank, a relative edit. Counted beside State, from zero when the player is
-// built, not saved. The member exists only for a player declaring
+// crank, a relative edit. Counted beside State, from zero at every build (a
+// lifecycle build that restores State too: they are not kept with it, so take
+// the first counts after a build as the reference, e.g. with a flag reset()
+// clears), not saved. The member exists only for a player declaring
 // resources.encoderTurns: the SDK compiles that player's own units with
 // OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };

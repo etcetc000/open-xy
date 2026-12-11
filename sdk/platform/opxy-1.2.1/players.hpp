@@ -13,18 +13,31 @@ struct PlayerShift {
     i32 defaults[8];         // each default choice's centre word
 };
 // GUI-written input beside a player's State (players.cpp): the shift row's
-// words, Shift+turn detent sums, encoder click counts, (SDK 1.39, the
-// player_buttons service) Shift + button press counts and (SDK 1.44) the
-// detent sums of turns without Shift, with a count of the turns that moved
-// them. Written only by the GUI and read on any role.
+// words, Shift+turn detent sums, encoder click counts and (SDK 1.39, the
+// player_buttons service) Shift + button press counts. Written only by the
+// GUI and read on any role.
 struct PlayerInput {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
     u8 shift_presses[4];
-    i32 turns[8];            // SDK 1.44: Controls.turns, for a player declaring encoderTurns
-    u32 turn_events;         // SDK 1.44: wrapping, one per turn with detents counted in turns
 };
+// SDK 1.44: the detent sums of every encoder's turns without Shift (players.cpp's
+// turn entry), with a count of the turns that moved them: Controls.turns, for a
+// player declaring encoderTurns. Written only by the GUI and read on any role.
+// They follow the input but are not part of it: the lifecycle's kept copies
+// (player_lifecycle.cpp) hold State and the input only, so their room is as it
+// was without the counts, and every build, a restoring one too, zeroes them.
+struct PlayerTurns {
+    i32 turns[8];
+    u32 events;              // wrapping, one per turn with detents counted in turns
+};
+const u32 kPlayerTurnsOffset = 0x1048;
+static_assert(0x800 + opxy::player::state_bytes + sizeof(PlayerInput) <= kPlayerTurnsOffset,
+              "The turn counts overlap the player's input");
+inline volatile PlayerTurns* player_turns(void* object) {
+    return reinterpret_cast<volatile PlayerTurns*>(static_cast<char*>(object) + kPlayerTurnsOffset);
+}
 // SDK 1.41: a player declaring projectState (player_project.cpp): its machine ID and its
 // adapter's calls of its own save and load on a State (opxy/player.hpp).
 struct PlayerSaved {
@@ -111,17 +124,18 @@ opxy::player::Controls player_controls(void* object);
 // OPXY_PLAYER_BUTTONS (tooling/native.py), and SDK 1.44: one declaring
 // resources.encoderTurns with OPXY_PLAYER_TURNS. Its controls are those above, filled
 // in place, with the members it declares appended from the input beside State: the
-// Shift + button presses (player_buttons.cpp counts them), then the turns without
-// Shift (players.cpp's turn entry counts them).
+// Shift + button presses (player_buttons.cpp counts them), then the turn counts
+// after the input (players.cpp's turn entry counts them).
 static inline opxy::player::Controls controls_with_presses(void* object) {
     opxy::player::Controls controls;
     own_base_controls(object, &controls);
-    const volatile PlayerInput* input = player_input(object);
 #if OPXY_PLAYER_BUTTONS
+    const volatile PlayerInput* input = player_input(object);
     for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
 #endif
 #if OPXY_PLAYER_TURNS
-    for (u32 i = 0; i < 8; ++i) controls.turns[i] = input->turns[i];
+    const volatile PlayerTurns* turns = player_turns(object);
+    for (u32 i = 0; i < 8; ++i) controls.turns[i] = turns->turns[i];
 #endif
     return controls;
 }
@@ -164,10 +178,13 @@ struct PlayerLife {
     // SDK 1.44, globalState: the stored bytes' generation State took last (player_global.cpp),
     // 0 after a build (player_lifecycle.cpp), so the player takes them again.
     u32 global_seen;
-    // SDK 1.44, encoderTurns with controlUpdates: the input's turn_events the last drain read.
+    // SDK 1.44, encoderTurns with controlUpdates: the turn counts' events the last drain
+    // read, 0 after a build (player_lifecycle.cpp), as the events are.
     u32 turns_seen;
 };
 const u32 kPlayerLifeOffset = 0x1080;
+static_assert(kPlayerTurnsOffset + sizeof(PlayerTurns) <= kPlayerLifeOffset,
+              "The turn counts overlap the lifecycle words");
 inline volatile PlayerLife* player_life(void* object) {
     return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
 }

@@ -236,8 +236,9 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
             input->shift_turns[i] = 0;
         }
         for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
-        for (u32 i = 0; i < 8; ++i) input->turns[i] = 0;
-        input->turn_events = 0;
+        volatile PlayerTurns* turns = player_turns(object);
+        for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
+        turns->events = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -271,7 +272,8 @@ u32 sdk_player_ui_type() {
 // word, in the input beside State. Whether stock's Maestro controller reaches
 // this hook while Shift is held has not been observed on a device. Without a
 // shift row, or without Shift, turns are handled as before, and (SDK 1.44)
-// each adds its detents to turns[row + k] in the input, whatever its control
+// each adds its detents to turns[row + k] in the counts after the input (players.hpp
+// PlayerTurns), whatever its control
 // does (an enum's word stops at its ends, the wrapping count never does; an
 // absent slot's encoder counts too), with one more turn event: Controls.turns
 // for a player declaring encoderTurns.
@@ -297,9 +299,9 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     const u32 slot = index + row;
     if (event[1] && track < kTracks) {
         if (void* object = player_object(track, p->vtable)) {
-            volatile PlayerInput* input = player_input(object);
-            input->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(input->turns[slot]) + static_cast<u32>(event[1]));
-            input->turn_events = input->turn_events + 1;
+            volatile PlayerTurns* turns = player_turns(object);
+            turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
+            turns->events = turns->events + 1;
         }
     }
     if (p->steps[slot] == 1) return 1;  // an absent slot: the encoder turns nothing

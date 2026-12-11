@@ -2622,10 +2622,12 @@ stock's bucket counts or continuous editor. Both preserve pattern storage and
 dirty state. Stock players replay the displaced step-count query and continue stock.
 From SDK 1.44 the hook also adds each turn's signed detents without Shift (or
 on a player without a shift row) to the encoder's wrapping count in the
-player's input (`PlayerInput::turns[row + k]`, `+0x1048`, and one more
-`turn_events`, `+0x1068`), before the edit and whatever the control does: an
-enum's word stops at its ends, the count never does, and an absent slot's
-encoder counts too. `sdk_player_build` zeroes them. A player declaring
+player's slot (`PlayerTurns::turns[row + k]`, `+0x1048`, right after the
+input, and one more `events`, `+0x1068`), before the edit and whatever the
+control does: an enum's word stops at its ends, the count never does, and an
+absent slot's encoder counts too. They are not part of the input: the
+lifecycle's kept copies leave them out, so their room is unchanged, and
+`sdk_player_build` zeroes them at every build, a restoring one too. A player declaring
 `encoderTurns` reads them as `Controls.turns`
 ([api](api.md#a-players-encoder-turns-sdk-144)); every other player's code is
 unchanged, and the hook site and its stock addresses are as before.
@@ -2711,13 +2713,14 @@ player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
 The service keeps 124 bytes of words at `+0x1080` of the track's 64 KiB slot
-(120 before SDK 1.44's encoder turns appended the turn events a drain read, 116 before SDK 1.44 appended the global state's generation, 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+(120 before SDK 1.44's encoder turns appended the turn events a drain read; 116
+before the global state's generation, also SDK 1.44; 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
-input (which ends at `+0x106c`; `+0x1048` before SDK 1.44 appended the turn
-counts, `+0x1044` before SDK 1.39 appended
-`shift_presses`), and from `+0x1100` one copy of `State`, the input and the
-eight parameter words the menu overwrote (2188 bytes, at a 2192-byte stride) per
-owned type 6..31, the last of which ends at `+0xef9c` (`+0xefa0` by stride). Stock objects end below `+0x480`, and the factory
+input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
+`shift_presses`) and the turn counts (`+0x1048` to `+0x106c`, SDK 1.44), and
+from `+0x1100` one copy of `State`, the input and the
+eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
+owned type 6..31, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
 
 - **Stock's question `+0x2c`.** Stock's per-track player clock `8d57e9fc` calls
@@ -2931,10 +2934,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a
   companion is read, valid copies are staged in the track's slot past the kept
-  copies (`+0xefa0` to the slot's end, 4192 bytes, 5024 before SDK 1.44's
-  encoder turns lengthened the input: a 44-byte header and the bytes,
-  4-aligned, each, so three copies of the full 1024 bytes, four before); one
-  that does not fit is dropped, and an ID given
+  copies (`+0xec60` to the slot's end, 5024 bytes: a 44-byte header and the
+  bytes, 4-aligned, each); one that does not fit is dropped, and an ID given
   twice in a track keeps its last value. Publication makes
   them pending only for the project they were loaded for, and
   `sdk_life_project`, after forgetting every copy, installs them

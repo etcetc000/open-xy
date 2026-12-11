@@ -103,6 +103,16 @@ int main() {
     std::memset(slot(1)+0x1080,0xff,0x80);
     char* object=static_cast<char*>(sdk_life_build(1,7,0));
     require(object==slot(1) && player_life(object)->quiet==0 && player_life(object)->seen==0);
+    require(player_life(object)->global_seen==0 && player_life(object)->turns_seen==0);
+    // The kept copies hold State, the 72-byte input and eight words: SDK 1.44's turn counts
+    // follow the input outside it, so every player keeps the room it had before them,
+    // five full 1024-byte project copies' worth past the last kept copy.
+    static_assert(sizeof(opxy::platform::PlayerInput)==72 && opxy::platform::kKeptStride==2160 &&
+                  opxy::platform::kPoolOffset==0xec60 && 0x10000-opxy::platform::kPoolOffset==5024,
+                  "kept copies and the staging room are as before the turn counts");
+    static_assert(opxy::platform::kPlayerTurnsOffset>=0x800+opxy::player::state_bytes+sizeof(opxy::platform::PlayerInput) &&
+                  opxy::platform::kPlayerTurnsOffset+sizeof(opxy::platform::PlayerTurns)<=0x1080,
+                  "the turn counts sit between the input and the lifecycle words");
     require(sdk_life_build(1,3,1)==reinterpret_cast<void*>(0xffffffffu) && builds==2);
     // The Maestro build inside an owned one restores nothing (the project's bytes for the
     // track stay for the owned type) and leaves the rebuild count odd until the outer ends.
@@ -118,7 +128,9 @@ int main() {
     std::memset(object+0x800,0x5a,opxy::player::state_bytes);
     opxy::platform::player_input(object)->shift_turns[1]=-3;
     opxy::platform::player_input(object)->clicks[2]=9;
+    opxy::platform::player_turns(object)->turns[0]=5;
     player_keep_state(object,7);
+    opxy::platform::player_turns(object)->turns[0]=-1;  // counted after the copy
     sdk_life_build(1,8,1);   // another owned type: nothing kept for it
     require(static_cast<unsigned char>(object[0x800])==0 && opxy::platform::player_input(object)->clicks[2]==0);
     player_keep_state(object,8);
@@ -126,6 +138,8 @@ int main() {
     object=static_cast<char*>(sdk_life_build(1,7,1));
     for(u32 i=0;i<opxy::player::state_bytes;++i) require(static_cast<unsigned char>(object[0x800+i])==0x5a);
     require(opxy::platform::player_input(object)->shift_turns[1]==-3 && opxy::platform::player_input(object)->clicks[2]==9);
+    // The turn counts are not in the copy: the restore leaves them as the build made them.
+    require(opxy::platform::player_turns(object)->turns[0]==-1);
     require(player_life(object)->quiet==0 && player_life(object)->seen==0);
     // Another track keeps its own, and a build without the flag (the track update
     // building a pattern's other player) restores the track's copy as the menu does.

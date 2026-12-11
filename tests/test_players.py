@@ -321,7 +321,10 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
-        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30)
+        if result.returncode == 77:  # stock's player table address cannot be mapped here
+            self.skipTest(result.stdout.decode(errors='replace').strip())
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_optional_update_and_reset_callbacks(self):

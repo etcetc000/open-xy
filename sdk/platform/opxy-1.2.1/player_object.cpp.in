@@ -77,7 +77,7 @@ bool unread(void* object, const opxy::player::Controls& c) {
         if (life->shift_presses[i] != c.shift_presses[i]) return true;
 #endif
 #if OPXY_PLAYER_TURNS
-    if (life->turns_seen != opxy::platform::player_input(object)->turn_events) return true;
+    if (life->turns_seen != opxy::platform::player_turns(object)->events) return true;
 #endif
     return false;
 }
@@ -143,7 +143,7 @@ void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
 #if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
     // Taken before the controls: a turn counted after them leaves the drain owed.
-    const u32 events = opxy::platform::player_input(object)->turn_events;
+    const u32 events = opxy::platform::player_turns(object)->events;
 #endif
     const auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
