@@ -1,7 +1,7 @@
 // Execute the actual player bridge's Shift layer (players.cpp) with stock
 // calls replaced by fakes: shift-row turns, Shift turn sums, the published
-// Shift flag and encoder clicks, all beside State in the player object, and
-// how they meet a paged player's two pages.
+// Shift flag, encoder clicks and (SDK 1.44) the turn sums without Shift, all
+// beside State in the player object, and how they meet a paged player's two pages.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -129,11 +129,15 @@ int main() {
     {
         volatile platform::PlayerInput* left=platform::player_input(slot);
         for(u32 i=0;i<4;++i) { left->clicks[i]=static_cast<u8>(0xa5+i); left->shift_presses[i]=static_cast<u8>(0xb5+i); }
+        for(u32 i=0;i<8;++i) left->turns[i]=static_cast<i32>(0x100+i);
+        left->turn_events=77;
     }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);
     require(in->shift_turns[1]==0 && in->clicks[2]==0);
     for(u32 i=0;i<4;++i) require(in->clicks[i]==0 && in->shift_presses[i]==0);
+    for(u32 i=0;i<8;++i) require(in->turns[i]==0);
+    require(in->turn_events==0);
 
     // Shift is published once per compositor frame.
     fake_shift=true;
@@ -167,11 +171,29 @@ int main() {
             c.shift_turns[3]==2 && c.shift_turns[0]==10);
     // A player of one page never reaches the second half of the row.
     for(u32 i=4;i<8;++i) require(in->shift_value[i]==0 && in->shift_turns[i]==0 && c.shift_turns[i]==0);
+    // Shift + turns of a player with a shift row are not turns without Shift.
+    for(u32 i=0;i<8;++i) require(in->turns[i]==0);
+    require(in->turn_events==0);
 
-    // Without Shift, turns edit the four controls as before.
+    // Without Shift, turns edit the four controls as before, and (SDK 1.44) sum their
+    // detents in turns, one turn event each; a motion without detents counts nothing.
     fake_shift=false;
     require(sdk_player_turn(0,two)==1 && writes==1 && player::choice(values[0],4)==2);
-    require(sdk_player_turn(4,two)==0);
+    require(in->turns[0]==2 && in->turn_events==1);
+    require(sdk_player_turn(0,still)==1 && in->turns[0]==2 && in->turn_events==1);
+    require(sdk_player_turn(4,two)==0 && in->turns[0]==2 && in->turns[4]==0 && in->turn_events==1);
+    // The word stops at its last choice; the sum goes on, and back through 0 the other way.
+    for(int i=0;i<10;++i) sdk_player_turn(0,two);
+    require(player::choice(values[0],4)==3 && in->turns[0]==22 && in->turn_events==11);
+    for(int i=0;i<30;++i) sdk_player_turn(0,back);
+    require(player::choice(values[0],4)==0 && in->turns[0]==-8 && in->turn_events==41);
+    // It wraps rather than stopping at the ends of a word.
+    {
+        volatile platform::PlayerInput* edge=platform::player_input(slot);
+        edge->turns[2]=0x7fffffff;
+    }
+    require(sdk_player_turn(2,two)==1 && in->turns[2]==static_cast<i32>(0x80000001u));
+    require(sdk_player_turn(2,back)==1 && sdk_player_turn(2,back)==1 && in->turns[2]==0x7fffffff);
 
     // Every player's page registration installs the frame publication and the
     // press dispatch, whether or not stock placed the page.
@@ -251,6 +273,7 @@ int main() {
     fake_shift=false;
     const u32 before=writes;
     require(sdk_player_turn(1,two)==1 && writes==before);  // absent: the encoder turns nothing
+    require(in->turns[1]==2 && in->turn_events==1);        // but its turns count
     require(sdk_player_turn(5,two)==0);
 
     // A player without a shift row keeps today's turns, even with Shift held.
@@ -259,6 +282,7 @@ int main() {
     fake_shift=true;
     require(sdk_player_turn(1,two)==1 && writes==before+1 && values[1]!=0);
     require(sdk_player_turn(5,two)==0 && in->shift_turns[1]==0);
+    require(in->turns[1]==2 && in->turn_events==1);  // a turn as without Shift: it counts as one
     fake_shift=false;
 
     // A paged player: its row's entry row + k sits under encoder k of the page shown.
@@ -279,6 +303,11 @@ int main() {
     require(platform::player_row(0)==0 && in->clicks[3]==0);
     sdk_player_press(3);
     require(platform::player_row(0)==4);
+    // On the second page a turn without Shift counts under 4 + k.
+    {
+        const u32 events=in->turn_events;
+        require(sdk_player_turn(2,back)==1 && in->turns[6]==-1 && in->turns[2]==0 && in->turn_events==events+1);
+    }
     // On the second page Shift + encoder k turns entry 4 + k.
     fake_shift=true;
     require(sdk_player_turn(1,two)==1 && player::choice(in->shift_value[5],7)==2 && in->shift_turns[5]==2);

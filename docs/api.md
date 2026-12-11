@@ -1599,6 +1599,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
+| `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns`: wrapping detent counts of the page's turns without Shift, which never stop at a control's ends ([encoder turns](#a-players-encoder-turns-sdk-144)) | |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
@@ -1953,6 +1954,45 @@ void load_global(State& state, const u8* in, u32 size);
 The service keeps about 10.5 KiB of RAM for one declaring player (two copies of
 the bytes, a `State` copy and an output buffer), 4 KiB more for a second; a
 build holds at most two.
+
+#### A player's encoder turns (SDK 1.44)
+
+A control word stops at its ends: an enum's at its first and last choice,
+any other mapping at 0 and 1. A player that reads turns as movement (a jog, a
+crank, a cursor, a pen) from the change in a word therefore stops seeing turns
+in one direction once the word reaches that end, however far the thing it moves
+still has to go. A player declaring `"resources": {"encoderTurns": 1}` (`"sdk":
+"1.44"` or later) gets `Controls.turns[row + k]` instead: the signed detents of
+every turn of encoder k without Shift on its page, summed and wrapping, where
+`row` is 0 on the first page and 4 on the second (as `shift_turns` for Shift +
+turns). The encoder still edits its control as before; the count moves with
+every detent whatever the control does, including an absent slot's encoder.
+Keep the last count in `State` and act on the difference:
+
+```cpp
+const i32 now = controls.turns[0];
+const i32 detents = static_cast<i32>(static_cast<u32>(now) - static_cast<u32>(state.last_turns));
+state.last_turns = now;
+```
+
+The counts live beside `State`, start at zero when the player is built (chosen,
+or a project loads), are not saved, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
+are kept and restored with it: a player loading its own bytes
+([project state](#a-players-project-state-sdk-141)) should take the first counts
+it sees after a load as its reference. They arrive like the other controls; with
+[`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
+next tick even when its word did not move.
+
+`turns` follows `shift_presses` where the player declares
+[`shiftButtons`](#a-players-shift-buttons-sdk-139), else `clicks` or
+`instrument`, and is the last member of `Controls`. It exists only for a player
+declaring `encoderTurns`: the SDK compiles that player's own code (and its
+preview and page check) with it. The SDK's turn entry counts the turns for
+every player (in the input beside `State`,
+[firmware](abi-1.2.1.md#note-players)), so the declaration links nothing; every
+other player keeps its `Controls` and its code exactly as without it.
+
+Not verified on a device: none of it has run on an OP-XY.
 
 ## Effect pages and shift rows
 
@@ -2592,7 +2632,8 @@ once per sequencer tick whether it holds one, playing or stopped. With
 and with `lifecycle` not running), the SDK drains `update` before answering
 whenever the controls it reads (`value`, `shift_value`, `shift_turns`,
 `clicks` and, with [Shift buttons](#a-players-shift-buttons-sdk-139),
-`shift_presses`) differ from those the last drain read, and once after the player is
+`shift_presses`, with [encoder turns](#a-players-encoder-turns-sdk-144), any
+turn) differ from those the last drain read, and once after the player is
 built, before any turn. With no record held an update can release nothing, so
 such a drain only reads; a player stock steps keeps draining right before each
 step, as without the option. No step is added and no tone moves: stock's clock,

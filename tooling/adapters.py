@@ -434,6 +434,13 @@ def player_buttons(m):
     return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
 
 
+def player_turns(m):
+    """Whether a note player reads Controls.turns (resources.encoderTurns, SDK 1.44): its own units
+    compile with OPXY_PLAYER_TURNS (native.py). players.cpp counts the turns for every player, so
+    no service is linked and no other unit of its build changes. False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('encoderTurns', 0))
+
+
 def model_edit(m):
     """Whether a drum kit declares modelEdit (SDK 1.25): its edit_model_parameter may move a key to
     another model. A build with one compiles its SDK units with OPXY_MODEL_EDIT (native.py)."""

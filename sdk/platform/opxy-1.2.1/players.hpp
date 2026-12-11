@@ -13,14 +13,17 @@ struct PlayerShift {
     i32 defaults[8];         // each default choice's centre word
 };
 // GUI-written input beside a player's State (players.cpp): the shift row's
-// words, Shift+turn detent sums, encoder click counts and (SDK 1.39, the
-// player_buttons service) Shift + button press counts. Written only by the
-// GUI and read on any role.
+// words, Shift+turn detent sums, encoder click counts, (SDK 1.39, the
+// player_buttons service) Shift + button press counts and (SDK 1.44) the
+// detent sums of turns without Shift, with a count of the turns that moved
+// them. Written only by the GUI and read on any role.
 struct PlayerInput {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
     u8 shift_presses[4];
+    i32 turns[8];            // SDK 1.44: Controls.turns, for a player declaring encoderTurns
+    u32 turn_events;         // SDK 1.44: wrapping, one per turn with detents counted in turns
 };
 // SDK 1.41: a player declaring projectState (player_project.cpp): its machine ID and its
 // adapter's calls of its own save and load on a State (opxy/player.hpp).
@@ -93,26 +96,33 @@ const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), wh
 // the first bytes of *into, as player_base_controls.
 void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
 static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
-#if !OPXY_PLAYER_BUTTONS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
 #endif
 #else
 static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
-#if !OPXY_PLAYER_BUTTONS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
 opxy::player::Controls player_controls(void* object);
 #endif
 #endif
-#if OPXY_PLAYER_BUTTONS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
-// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above, filled in
-// place, with the Shift + button presses counted in the input beside State appended
-// (player_buttons.cpp counts them).
+// OPXY_PLAYER_BUTTONS (tooling/native.py), and SDK 1.44: one declaring
+// resources.encoderTurns with OPXY_PLAYER_TURNS. Its controls are those above, filled
+// in place, with the members it declares appended from the input beside State: the
+// Shift + button presses (player_buttons.cpp counts them), then the turns without
+// Shift (players.cpp's turn entry counts them).
 static inline opxy::player::Controls controls_with_presses(void* object) {
     opxy::player::Controls controls;
     own_base_controls(object, &controls);
     const volatile PlayerInput* input = player_input(object);
+#if OPXY_PLAYER_BUTTONS
     for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
+#endif
+#if OPXY_PLAYER_TURNS
+    for (u32 i = 0; i < 8; ++i) controls.turns[i] = input->turns[i];
+#endif
     return controls;
 }
 #endif
@@ -154,6 +164,8 @@ struct PlayerLife {
     // SDK 1.44, globalState: the stored bytes' generation State took last (player_global.cpp),
     // 0 after a build (player_lifecycle.cpp), so the player takes them again.
     u32 global_seen;
+    // SDK 1.44, encoderTurns with controlUpdates: the input's turn_events the last drain read.
+    u32 turns_seen;
 };
 const u32 kPlayerLifeOffset = 0x1080;
 inline volatile PlayerLife* player_life(void* object) {

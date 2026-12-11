@@ -13,6 +13,10 @@
 // SDK 1.39: a player declaring shiftButtons compiles this unit with OPXY_PLAYER_BUTTONS
 // (its Controls carry shift_presses, players.hpp controls_with_presses) and its build
 // links the player_buttons service, which counts the presses; likewise conditional.
+//
+// SDK 1.44: a player declaring encoderTurns compiles this unit with OPXY_PLAYER_TURNS (its
+// Controls carry turns, which players.cpp's turn entry counts for every player); likewise
+// conditional.
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
@@ -22,7 +26,7 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if OPXY_PLAYER_BUTTONS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
@@ -71,6 +75,9 @@ bool unread(void* object, const opxy::player::Controls& c) {
 #if OPXY_PLAYER_BUTTONS
     for (u32 i = 0; i < 4; ++i)
         if (life->shift_presses[i] != c.shift_presses[i]) return true;
+#endif
+#if OPXY_PLAYER_TURNS
+    if (life->turns_seen != opxy::platform::player_input(object)->turn_events) return true;
 #endif
     return false;
 }
@@ -134,12 +141,19 @@ void take_global(void* object) {
 #endif
 void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
+#if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
+    // Taken before the controls: a turn counted after them leaves the drain owed.
+    const u32 events = opxy::platform::player_input(object)->turn_events;
+#endif
     const auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
     for (u32 i = 0; i < 8 && next_update(state(object), controls, change, 0); ++i)
         opxy::platform::update_plan(object, change);
 #if OPXY_PLAYER_CONTROL_UPDATES
     note_read(object, controls);
+#if OPXY_PLAYER_TURNS
+    opxy::platform::player_life(object)->turns_seen = events;
+#endif
 #endif
 }
 }

@@ -57,7 +57,7 @@ int main() {
 #else
     static_assert(sizeof(Controls)==116 && __builtin_offsetof(Controls, shift_presses)==112, "layout");
 #endif
-    static_assert(sizeof(opxy::platform::PlayerInput)==72, "input");
+    static_assert(sizeof(opxy::platform::PlayerInput)==108, "input");   // 72 before SDK 1.44's turns
     static_assert(__builtin_offsetof(opxy::platform::PlayerInput, shift_presses)==68, "input presses");
     // The record names the buttons it takes (minus and plus here) where padding was.
     const opxy::platform::Player* p=probebuttons_player();
