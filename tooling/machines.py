@@ -15,10 +15,11 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
+from .memory import LAYOUT_STEP, mib_name
 from . import track_stage, voice_heap
 from .pipeline import config
 
@@ -109,14 +110,24 @@ PLAYER_DRAWING_SDK = (1, 26)
 # renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
 MACHINE_TITLE_SDK = (1, 32)
 # 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
-# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py). 1.33 is
-# left to open drafts that claim it.
+# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py).
 # 1.35 removes machine packs (sdk.py kit --machine-pack and the builder's machine ZIP import): unused,
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
-# 1.37 adds live note input and press/release routing for aux track controls.
-SDK_VERSION = (1, 37)
+# 1.37 adds live note input and press/release routing for aux track controls (trackControl.inputNotes).
+# 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
+# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). Players that declare none build as before.
+# 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
+# Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
+# 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
+# the player_project service; PLAYER_PROJECT_STATE_SDK in definitions.py). 1.40 is unused: the
+# numbering skips it. Players that declare none build as before.
+# 1.42 lets a lifecycle player define void step(State&), run once per sequencer step
+# (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
+# scope, and one without lifecycle defines none (player_steps).
+# 1.43 adds Input::read_stored to the GUI track-control callback.
+SDK_VERSION = (1, 43)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -598,6 +609,99 @@ def reads_track_instrument(root):
                if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
 
 
+# A player's running(const State&) (opxy/player.hpp, lifecycle), outside comments.
+RUNNING = re.compile(r'\bbool\s+running\s*\(\s*const\s+State\s*&')
+
+
+def defines_running(root):
+    """Whether a machine's own C++, its tests and tools aside, defines running(const State&), which
+    the SDK asks only of a player declaring resources.lifecycle."""
+    return any(RUNNING.search(COMMENTS.sub(' ', path.read_text(encoding='utf-8', errors='replace')))
+               for path in tree(root)
+               if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
+
+
+# A player's step(State&) (opxy/player.hpp, SDK 1.42): the one form the SDK calls, the whole
+# declaration from its first word to its body or semicolon, spaces collapsed.
+TIMED_STEP = re.compile(r'(?:(?:static|inline)\s+)*void\s+step\s*\(\s*(?:::)?(?:\w+::)*State\s*&\s*\w*\s*\)\s*(?:noexcept\s*)?[{;]')
+# Every name `step` that is not a member access or a qualified name's last part.
+STEP_NAME = re.compile(r'(?<![\w.:>])(?<!->)step\b')
+# What namespace_steps blanks before reading: preprocessor lines, string and character literals.
+PREPROCESSOR = re.compile(r'^[ \t]*#(?:[^\n]*\\\n)*[^\n]*', re.M)
+LITERALS = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])+\'')
+# The words before a brace that open a namespace (group 2 its name, none for an unnamed one), an
+# inline namespace (group 1) or an extern "C" block.
+NAMESPACE_BLOCK = re.compile(r'(?:^|\s)(inline\s+)?namespace(?:\s+([\w:]+))?\s*$|(?:^|\s)extern\s*""\s*$')
+UNNAMED = '(unnamed)'
+
+
+def namespace_steps(text):
+    """Each name `step` at namespace scope in C++ `text`, comments already blanked: (its
+    namespace as a tuple of names, () for the global namespace and UNNAMED for an unnamed one;
+    its declaration from its first word to its `{` or `;`, spaces collapsed). Names inside a
+    class, enum, function body or parentheses are not at namespace scope and are skipped; so are
+    member accesses and qualified names. An inline namespace and an extern "C" block belong to
+    the namespace around them."""
+    text = LITERALS.sub('""', PREPROCESSOR.sub(' ', text))
+    found = []
+    scopes = []  # per open brace: its namespace, or None for a class, function or other block
+    parens = 0
+    start = 0  # where the current declaration starts: after the last ; { or } outside parentheses
+    events = sorted([(m.start(), m.group()) for m in re.finditer(r'[{}();]', text)] +
+                    [(m.start(), 'step') for m in STEP_NAME.finditer(text)])
+    for at, token in events:
+        outer = scopes[-1] if scopes else ()
+        if token == '(':
+            parens += 1
+        elif token == ')':
+            parens = max(parens - 1, 0)
+        elif parens:
+            continue
+        elif token == '{':
+            opened = NAMESPACE_BLOCK.search(text[start:at])
+            if outer is None or opened is None:
+                scopes.append(None)
+            elif opened.group(1) or opened.group(0).strip().startswith('extern'):
+                scopes.append(outer)
+            else:
+                scopes.append(outer + (tuple(opened.group(2).split('::')) if opened.group(2) else (UNNAMED,)))
+            start = at + 1
+        elif token == '}':
+            if scopes:
+                scopes.pop()
+            start = at + 1
+        elif token == ';':
+            start = at + 1
+        elif outer is not None:
+            end = re.compile(r'[{;]').search(text, at)
+            found.append((outer, ' '.join(text[start:end.end() if end else len(text)].split())))
+    return found
+
+
+def player_steps(root):
+    """Each name `step` at namespace scope in a machine's own C++, its tests and tools aside, as
+    namespace_steps gives them."""
+    return [found for path in tree(root)
+            if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools')
+            for found in namespace_steps(COMMENTS.sub(' ', path.read_text(encoding='utf-8', errors='replace')))]
+
+
+def check_player_steps(root, namespace, lifecycle):
+    """From SDK 1.42 the adapter of a player declaring lifecycle calls a void step(State&) found
+    in its State's namespace (`namespace`, its definition id) once per sequencer step, and quietly
+    calls nothing when there is none. So a 1.42 player names nothing else step at namespace scope:
+    a step of another form, or in another namespace (an unnamed one inside its own included),
+    would never run, and is refused; and a player without lifecycle, which the SDK never steps,
+    defines none."""
+    for scope, declaration in player_steps(root):
+        require(scope == (namespace,) and TIMED_STEP.fullmatch(declaration) is not None,
+                'A note player targeting SDK %d.%d names step at namespace scope only for its once-per-step '
+                'callback, exactly void step(State&) in namespace %s; the SDK would never call this one: %s'
+                % (*PLAYER_TIMED_STEP_SDK, namespace, declaration))
+        require(lifecycle, 'A note player defining step(State&) declares resources.lifecycle (SDK %d.%d): '
+                'without it the SDK never calls step' % PLAYER_TIMED_STEP_SDK)
+
+
 # The device identity's reader by name: code that declares it itself, without the header.
 DEVICE_IDENTITY_READER = re.compile(r'\bopxy_device_identity\b')
 
@@ -668,6 +772,22 @@ def machine_at(root, identity=None):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):
         require_sdk(version, SDK_1_25, 'Drum value editing across models (modelEdit)')
+    # A player's lifecycle options (SDK 1.38): the declarations themselves, even as 0.
+    if kind == 'player' and any(k in definition['resources'] for k in PLAYER_LIFECYCLE_OPTIONS):
+        require_sdk(version, PLAYER_LIFECYCLE_SDK, "A note player's lifecycle (controlUpdates, lifecycle, saveShift)")
+    # running() keeps a player stepping only with lifecycle: without it the SDK would never ask.
+    require(kind != 'player' or definition['resources'].get('lifecycle', 0) == 1 or not defines_running(root),
+            'A note player defining running(const State&) declares resources.lifecycle (SDK %d.%d)' % PLAYER_LIFECYCLE_SDK)
+    # step() (SDK 1.42) runs only in its one form, only with lifecycle; before 1.42 the SDK never calls
+    # it, so a player's own step is its own business there.
+    if kind == 'player' and version >= PLAYER_TIMED_STEP_SDK:
+        check_player_steps(root, definition['id'], definition['resources'].get('lifecycle', 0) == 1)
+    # A player's Shift buttons (SDK 1.39): the declaration itself.
+    if kind == 'player' and 'shiftButtons' in definition['resources']:
+        require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
+    # A player's project state (SDK 1.41): the declaration itself, even as 0.
+    if kind == 'player' and 'projectState' in definition['resources']:
+        require_sdk(version, PLAYER_PROJECT_STATE_SDK, "A note player's project state (projectState)")
     # The declaration itself, even as 0, needs 1.31.
     if 'trackInstrument' in definition['resources']:
         require_sdk(version, TRACK_INSTRUMENT_SDK, "A note player's track instrument (trackInstrument)")
@@ -988,7 +1108,7 @@ def read_layout(path):
     # Earlier profiles with the same identity rules number machines the same way.
     require(value.get('profile') in (profile['id'], *profile.get('layout_profiles', ())),
             f"{path} is a layout for {value.get('profile')}, not {profile['id']}")
-    # The builder's and sdk.py build's experimental 4 MiB memory (profile experimental_memory).
+    # The builder's and sdk.py build's experimental larger memory (profile experimental_memory).
     # The same shape the builder accepts (builder/core.mjs readLayout): neither member, or both,
     # reserved_bytes read as JavaScript's JSON.parse reads it (a double, e.g. 4194304.0).
     reserved = value.get('reserved_bytes')
@@ -998,7 +1118,7 @@ def read_layout(path):
         reserved = None  # JavaScript reads it as Infinity
     require(('memory' not in value and 'reserved_bytes' not in value) or
             (value.get('memory') == 'expanded' and reserved is not None and reserved.is_integer() and
-             reserved > 0 and reserved % (1024 * 1024) == 0),
+             reserved > 0 and reserved % LAYOUT_STEP == 0),
             f'{path} has an invalid memory choice')
     return check_layout_numbers(value['machines'], 'the layout')
 
@@ -1013,7 +1133,7 @@ def layout_memory(path):
         return 'standard'
     offered = config().get('experimental_memory', {}).get('reserved_bytes')
     require(offered is not None and value['reserved_bytes'] == offered,
-            f"{path} is from a build with {value['reserved_bytes'] / (1024 * 1024):g} MiB experimental memory, which this SDK "
+            f"{path} is from a build with {mib_name(value['reserved_bytes'])} experimental memory, which this SDK "
             'does not offer: pass --memory standard or --memory expanded to choose one')
     return 'expanded'
 
@@ -1101,8 +1221,8 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     # Such a machine, in this build or not, keeps its page and is given an engine number
     # from its own place, in ID order, before any machine new to the layout. A project
     # saved with its old number reopens through the project's companion (tooling/projects.py).
-    for n, name in released.items():
-        require(('engine', n) not in holders, f'{name} and {holders.get(("engine", n))} both hold engine {n} in this layout')
+    # The number may be held as an effect's (a site's reserved effect, or one the layout gives):
+    # effects have those numbers to themselves, so the machine moves all the same.
     for name in sorted(moved):
         n = next((n for n in preferred(pools['engine'], name) if free('engine', n)), None)
         require(n is not None, f'No free engine number for {name}: every one is held in this layout')
@@ -1203,11 +1323,11 @@ COLLECTION_INPUTS = ('hot_code',)
 def collection(entries=None, layout=None):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection."""
-    entries = [e for e in ([] if entries is None else entries) if 'path' in e]
-    require(isinstance(entries, list) and entries,
-            'Collection needs machines: pass --machine <folder>, or --collection local/catalog/collection.json '
-            'after python sdk.py catalog fetch')
-    machines = [machine_at(e['path']) for e in entries]
+    entries = entries or []
+    require(any('path' in e or 'extension' in e for e in entries),
+            'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
+            'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
+    machines = [machine_at(e['path']) for e in entries if 'path' in e]
     identities = [m.id for m in machines]
     require(len(set(identities)) == len(identities), 'Collection needs distinct machines')
     machines, _numbers = assign_numbers(machines, layout)

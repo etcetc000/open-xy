@@ -10,6 +10,7 @@ loading or arbitrary hooks.
 from dataclasses import dataclass, field
 from pathlib import Path
 import re
+import sys
 import base64
 import hashlib
 from .contributors import validate_source_boundary
@@ -85,57 +86,38 @@ def capabilities():
     hooks into SDK code its service links, or data moves (fast_memory: tooling/data_moves.py,
     whose edits only a build capability has). Each of its fixed-byte (limit) edits is marked
     `"build": true` in the firmware profile, so the profile itself tells it apart from an image
-    capability's (load_governor has only such edits). A build capability has no setting, except one with
-    `units` (fast_helpers), which has no edit at all: its setting, 0 (off, the default) or 1,
-    chooses the source of the SDK units it names (tooling/native.py UNIT_SOURCES); no stock
-    byte depends on it. A hook build capability whose service also changes the code generated
-    for every machine (idle: the voice and effect adapters) says so with `"adapters": true`:
-    a browser kit, whose objects serve every selection, refuses it (adapter_capabilities).
-    A step capability (`"step": true`, hot_code) has no edit either: its setting, 0 (off, the
-    default) or 1, runs a step of the SDK's own on the built image (step_capabilities). A switch (`"switch":
-    true`, l2_loader) is a hook build capability with a setting, 0 (off, the default) or 1: its edits and units are
-    the build's only at 1, so an extension may carry it switched off (switch_capabilities, active_capabilities)."""
+    capability's (load_governor has only such edits). A build capability has no setting: it is on in
+    every build whose extensions declare it, and off in every other. One with `units` (fast_helpers)
+    has no edit at all: on, it chooses the source of the SDK units it names (tooling/native.py
+    UNIT_SOURCES); no stock byte depends on it. A hook build capability whose service also changes
+    the code generated for every machine (idle: the voice and effect adapters) says so with
+    `"adapters": true`: a browser kit, whose objects serve every selection, refuses it
+    (adapter_capabilities). A step capability (`"step": true`, hot_code) has no edit either: on, it
+    runs a step of the SDK's own on the built image (step_capabilities). A switch (`"switch": true`,
+    l2_loader) is a hook build capability whose edits and units a browser kit carries beside the build
+    without it (switch_capabilities)."""
     data, firmware = document(ROOT / PROFILE)['capabilities'], document(ROOT / FIRMWARE_PROFILE)
     require(isinstance(data, dict) and len(data) <= 32, 'Capabilities are a registry')
     for name, capability in data.items():
         edits = [p for p in firmware['patches'] if p.get('service') == name]
         require(NAME.fullmatch(name) and firmware['services'].get(name) == [name], 'Invalid capability: ' + name)
         if capability.get('step') is not None:
-            # A build capability whose work is a step after the link: no edit, a setting that is
-            # exactly off (0, the default) or on (1).
-            spec = capability.get('setting')
-            require(capability.get('build') is True and capability.get('step') is True and
-                    set(capability) == {'build', 'step', 'setting'} and not edits and
-                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
-                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
-                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
-                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
-                    'Invalid build capability: ' + name)
+            # A build capability whose work is a step after the link: no edit, no setting.
+            require(capability == {'build': True, 'step': True} and not edits, 'Invalid build capability: ' + name)
             continue
         if capability.get('build') is not None and 'units' in capability:
-            # A build capability that only chooses SDK units' sources: no edit, units by name,
-            # a setting that is exactly off (0, the default) or on (1).
-            units, spec = capability['units'], capability.get('setting')
-            require(capability.get('build') is True and set(capability) == {'build', 'units', 'setting'} and
+            # A build capability that only chooses SDK units' sources: no edit, units by name, no setting.
+            units = capability['units']
+            require(capability.get('build') is True and set(capability) == {'build', 'units'} and
                     not edits and isinstance(units, list) and units and len(set(units)) == len(units) and
-                    all(isinstance(u, str) and NAME.fullmatch(u) for u in units) and
-                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
-                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
-                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
-                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
+                    all(isinstance(u, str) and NAME.fullmatch(u) for u in units),
                     'Invalid build capability: ' + name)
             continue
         if capability.get('switch') is not None:
-            # A switch: hooks and build-marked fixed bytes, as below, applied only at its setting 1.
-            spec = capability.get('setting')
-            require(capability.get('build') is True and capability.get('switch') is True and
-                    set(capability) == {'build', 'switch', 'setting'} and edits and
+            # A switch: hooks and build-marked fixed bytes, as below; no setting.
+            require(capability == {'build': True, 'switch': True} and edits and
                     all((p['kind'] == 'hook' or p['kind'] == 'limit' and p.get('build') is True) and
-                        'choices' not in p and 'setting' not in p for p in edits) and
-                    isinstance(spec, dict) and set(spec) == {'label', 'unit', 'minimum', 'maximum', 'default'} and
-                    all(isinstance(spec[k], str) and 0 < len(spec[k]) <= 24 for k in ('label', 'unit')) and
-                    [spec[k] for k in ('minimum', 'maximum', 'default')] == [0, 1, 0] and
-                    all(type(spec[k]) is int for k in ('minimum', 'maximum', 'default')),
+                        'choices' not in p and 'setting' not in p for p in edits),
                     'Invalid build capability: ' + name)
             continue
         if capability.get('build') is not None:
@@ -188,19 +170,19 @@ def adapter_capabilities():
 
 def step_capabilities():
     """The registry's build capabilities whose work is a step of the SDK's own after the link (`"step":
-    true`, hot_code): set to 1, tooling/native.py runs it; a browser kit cannot (tooling/browser_kit.py)."""
+    true`, hot_code): declared, tooling/native.py runs it, and the builder with the kit's plan (builder/hot_code.mjs)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('step'))
 
 
 def switch_capabilities():
-    """The registry's switches (`"switch": true`, l2_loader): hook build capabilities on only at setting 1."""
+    """The registry's switches (`"switch": true`, l2_loader): hook build capabilities whose units a browser kit
+    carries beside the build without them (kit.switches, kit.switchUnits)."""
     return tuple(name for name, c in document(ROOT / PROFILE)['capabilities'].items() if c.get('switch'))
 
 
 def active_capabilities(extension):
-    """The capabilities an extension turns on: those it declares, a switch only at its setting 1."""
-    switches = switch_capabilities()
-    return tuple(c for c in extension.capabilities if c not in switches or extension.settings.get(c, 0) == 1)
+    """The capabilities an extension turns on: every one it declares (a build capability has no setting)."""
+    return tuple(extension.capabilities)
 
 
 def unit_capabilities():
@@ -336,8 +318,17 @@ def extension_at(folder):
             all(isinstance(c, str) and c in known for c in declared) and ('capabilities' not in data or declared),
             f'{name}: unknown or repeated capability; the SDK declares them in {PROFILE}')
     settings, specs = data.get('settings', {}), capability_settings()
-    require(isinstance(settings, dict) and ('settings' not in data or settings) and
-            all(c in declared and c in specs and type(v) is int and specs[c]['minimum'] <= v <= specs[c]['maximum']
+    require(isinstance(settings, dict) and ('settings' not in data or settings),
+            f'{name}: settings choose a value within range for a capability it declares that has a setting')
+    # A build capability has no setting: declared, it is on. An extension.json written when some had one
+    # (extensions/cpu's, with "fast_helpers": 0 and the like) still loads; its values are ignored, so a copy of it
+    # can never build with a speed-up off.
+    ignored = sorted(c for c in settings if c in build_capabilities())
+    if ignored:
+        print(f'WARNING: {name}: ignoring settings for {", ".join(ignored)}: build capabilities have no setting; '
+              'each one declared is on (docs/cpu-capabilities.md)', file=sys.stderr)
+        settings = {c: v for c, v in settings.items() if c not in ignored}
+    require(all(c in declared and c in specs and type(v) is int and specs[c]['minimum'] <= v <= specs[c]['maximum']
                 for c, v in settings.items()),
             f'{name}: settings choose a value within range for a capability it declares that has a setting')
     if not linked:
@@ -479,10 +470,12 @@ def events():
 
 
 def check_profile(profile):
-    """Every extension hook names the events it feeds, and every event has a site."""
+    """Every extension hook names the events it feeds, and every event has a site. A site the
+    extensions share with another service (the queued key dispatch, which a note player's Shift
+    buttons also need) is theirs through its `symbols`."""
     known, fed = set(events()), set()
     for patch in profile['patches']:
-        if patch.get('service') == 'extensions':
+        if patch.get('service') == 'extensions' or 'extensions' in patch.get('symbols', {}):
             listed = patch.get('events')
             require(patch['kind'] == 'hook' and isinstance(listed, list) and listed and
                     len(set(listed)) == len(listed) and set(listed) <= known,

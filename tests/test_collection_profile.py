@@ -21,10 +21,10 @@ class CollectionProfile(unittest.TestCase):
             (root / 'manifest.json').write_text(json.dumps(dict(expanded_memory=True)))
             numbers = {'kept': {'engine': 80, 'page': 90}}
             def configure(entries, layout, *, loader, expanded_memory=False):
-                return ({'reserved_bytes': 4194304 if expanded_memory else 2080768}, entries, layout)
+                return ({'reserved_bytes': 3981312 if expanded_memory else 2080768}, entries, layout)
             with patch.object(native, 'configuration', side_effect=configure):
                 profile, entries, layout = worker.configuration(root, ['kept', 'new'], numbers)
-            self.assertEqual(profile['reserved_bytes'], 4194304)
+            self.assertEqual(profile['reserved_bytes'], 3981312)
             self.assertEqual(entries, ['kept', 'new'])
             self.assertEqual(layout, numbers)
 
@@ -48,7 +48,7 @@ class CollectionProfile(unittest.TestCase):
     def test_frozen_sdk_owns_embedded_kernel_configuration(self):
         from tools import profile_collection as worker
         from tooling import native
-        expected = ({'reserved_bytes': 4194304}, ['embedded'], {})
+        expected = ({'reserved_bytes': 3981312}, ['embedded'], {})
         with patch.object(native, 'package_configuration', return_value=expected, create=True) as configured:
             self.assertEqual(worker.configuration(Path('/kernel')), expected)
         configured.assert_called_once_with(Path('/kernel'))

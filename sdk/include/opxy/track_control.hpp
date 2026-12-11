@@ -95,6 +95,9 @@ struct Input {
     u32 note_count;
     u32 note_overflow;
     InputNote notes[input_note_capacity];
+    // SDK 1.43: during control(), read one saved word of the current
+    // instrument pattern. On failure, leave value untouched.
+    bool (*read_stored)(u32 track, u32 index, i32& value);
 };
 
 // What the machine returns each tick. An overlay entry for the machine's own

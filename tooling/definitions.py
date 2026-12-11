@@ -161,7 +161,35 @@ SDK_1_25 = (1, 25)
 # exists only for a player declaring it. A renumber changes this line, SDK_VERSION and its
 # history (tooling/machines.py) and the "1.31" text in the docs and fixtures.
 TRACK_INSTRUMENT_SDK = (1, 31)
-PLAYER_OPTIONS = ('trackInstrument',)
+# SDK 1.38: a note player's lifecycle options, each 0 or 1 (the player_lifecycle service,
+# docs/api.md#a-players-lifecycle-sdk-138): controlUpdates, update() reads control changes
+# with nothing held; lifecycle, all-notes-off clears the chord records, an optional running()
+# and State kept per track across a switch to another player and back (menu or pattern); saveShift, the shift row saved with
+# the pattern in parameter words 4..7 (a one-page player). A renumber changes this line,
+# SDK_VERSION and its history (tooling/machines.py) and the "1.38" text in the docs and tests.
+PLAYER_LIFECYCLE_SDK = (1, 38)
+PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
+# SDK 1.39: shiftButtons, the buttons a note player takes while Shift is held, by name, in
+# opxy::player's button order (minus_button, plus_button): their presses on its page count in
+# Controls.shift_presses and never reach stock (the player_buttons service,
+# docs/api.md#a-players-shift-buttons-sdk-139). A renumber changes this line, SDK_VERSION and its
+# history (tooling/machines.py) and the "1.39" text in the docs, the headers and tests.
+PLAYER_BUTTONS_SDK = (1, 39)
+SHIFT_BUTTONS = ('minus', 'plus')
+# SDK 1.41: projectState, 0 or 1, for a note player declaring lifecycle that keeps its own bytes
+# with the project (its save and load, opxy/player.hpp; the player_project service,
+# docs/api.md#a-players-project-state-sdk-141). 1.40 is unused: the numbering skips it. A
+# renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the "1.41"
+# text in the docs, the headers and tests.
+PLAYER_PROJECT_STATE_SDK = (1, 41)
+# SDK 1.42: a note player declaring lifecycle may define void step(State&) in its State's
+# namespace, run once per sequencer step (opxy/player.hpp; tooling/native.py own_unit_defines
+# compiles its adapter with OPXY_PLAYER_TIMED_STEP). From this version a player names nothing
+# else step at namespace scope, and one without lifecycle defines none (tooling/machines.py
+# player_steps). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py)
+# and the "1.42" text in the docs, the headers and tests.
+PLAYER_TIMED_STEP_SDK = (1, 42)
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -265,10 +293,23 @@ def validate_definition(value, kind):
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
     keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
-                                                                   'tailFrames', 'trackStage')),
+                                                                   'tailFrames', 'trackStage', 'shiftButtons')),
             'Numeric resource requirements must be integers')
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
+        for flag in PLAYER_LIFECYCLE_OPTIONS:
+            require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
+        require(resources.get('projectState', 0) in (0, 1), 'projectState must be 0 or 1')
+        require(not resources.get('projectState') or resources.get('lifecycle') == 1,
+                'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
+        if resources.get('saveShift'):
+            require(value.get('shift') and not paged(value),
+                    'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')
+        if 'shiftButtons' in resources:
+            buttons = resources['shiftButtons']
+            require(isinstance(buttons, list) and buttons and all(b in SHIFT_BUTTONS for b in buttons) and
+                    len(set(buttons)) == len(buttons),
+                    'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if kind == 'synth':

@@ -11,6 +11,10 @@ void sdk_slack_block(u32 tx, u32 rx) __asm__("sdk_slack_block");
 u32 sdk_slack_prepare(u32 tx, u32 rx) __asm__("sdk_slack_prepare");
 // The per-block hook's arming step (dsp_block.cpp).
 void sdk_slack_tick() __asm__("sdk_slack_tick");
+#ifdef OPXY_LATE_BLOCKS
+// A build with the late_blocks service: when the delivered block reached the DMA (late_blocks.cpp).
+void sdk_late_delivered() __asm__("sdk_late_delivered");
+#endif
 }
 
 namespace {
@@ -45,5 +49,8 @@ u32 sdk_slack_prepare(u32 tx, u32 rx) {
     ssync();
     word(os::kDmaStart) = tx;
     ssync();
+#ifdef OPXY_LATE_BLOCKS
+    sdk_late_delivered();
+#endif
     return reinterpret_cast<u32>(queue);
 }

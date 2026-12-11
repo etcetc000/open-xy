@@ -127,8 +127,9 @@ class EffectAudio(unittest.TestCase):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
-            # The transport's headers beside it, so their own "stock.hpp" is the substituted one.
-            for name in ('audio_transport_native.hpp', 'audio_telemetry.hpp', 'telemetry/protocol.hpp'):
+            # The transport's and the faded dry's headers beside it, so their own "stock.hpp" is the
+            # substituted one.
+            for name in ('audio_transport_native.hpp', 'audio_telemetry.hpp', 'telemetry/protocol.hpp', 'send_fade.hpp'):
                 (folder / name).parent.mkdir(exist_ok=True)
                 (folder / name).write_bytes((platform / name).read_bytes())
             # A link-time number is a symbol's address on the device; the host maps the symbol to it.

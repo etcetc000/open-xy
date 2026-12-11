@@ -102,8 +102,11 @@ bool muted(u32 track) {
 i32 shown(u32 track, u32 index) {
     return stock<i32(u32, u32, u32, u32)>(0x8d5ac9dc)(kProject, track, index, 1);
 }
+i32 stored_word(u32 block, u32 index) {
+    return static_cast<i32>(word(block + 0x3864 + index * 4));
+}
 i32 base(u32 track, u32 index) {
-    return static_cast<i32>(word(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4));
+    return stored_word(stock<u32(u32)>(0x8d587708)(track), index);
 }
 
 // One overlaid parameter: the value written, stock's own value beneath it,
@@ -119,6 +122,16 @@ Wanted wanted[kAppliedCapacity];
 u32 wanted_count;
 control::Input input;
 control::Overlay overlay;
+
+bool read_stored(u32 track, u32 index, i32& value) {
+    if (!input.read_stored || track >= control::tracks || index >= control::track_parameters ||
+        word(kProjectLoading)) return false;
+    const u32 block = stock<u32(u32)>(0x8d587708)(track);
+    if (!block) return false;
+    value = stored_word(block, index);
+    return true;
+}
+
 // Every track, aux tracks included, can host a machine; kNoTrack is none.
 const u32 kNoTrack = control::all_tracks;
 // The machine each track ran last tick, to reset a copy that arrives, and
@@ -575,7 +588,9 @@ extern "C" void sdk_gui_tick() {
         overlay.own_turns = 0;
         overlay.input_route = 0;
         for (u32 i = 0; i < control::display_words; ++i) overlay.display[i] = 0;
+        input.read_stored = read_stored;
         m->control(copy, &input, &overlay);
+        input.read_stored = nullptr;
         owning[t] = overlay.own_turns != 0;
         if (input.muted) {
             overlay.note_count = 0;

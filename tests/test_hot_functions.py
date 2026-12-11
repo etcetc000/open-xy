@@ -107,7 +107,7 @@ class Compile(unittest.TestCase):
         source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
         self.assertIn("offered = hot_code_offered(machines, profile)", source)
         self.assertIn("(hot_functions(m) or ()) if offered else None)", source)
-        # Every build of a machine unit takes that form: the native build's and the 4 MiB layout's rebuild.
+        # Every build of a machine unit takes that form: the native build's and the larger layout's rebuild.
         self.assertIn("found = compile_machine_cxx(gcc, tools, m, source, obj, offered)", source)
         self.assertIn("compile_machine_cxx(gcc, tools, m, str(source), obj, offered)", source)
         self.assertEqual(source.count('includes(m), own_unit_defines(m)'), 1)
@@ -139,7 +139,8 @@ class Offered(unittest.TestCase):
     def test_an_offering_collection_compiles_its_sdk_units_with_the_hot_code_define(self):
         from test_hot_code import PLAN, collection_file
         from tooling.machines import read_collection
-        for capabilities, plan, offered in ((['hot_code'], PLAN, True), (['hot_code'], None, False), ([], None, False)):
+        # Declared without a plan, the SDK's shipped plan is taken: offered too.
+        for capabilities, plan, offered in ((['hot_code'], PLAN, True), (['hot_code'], None, True), ([], None, False)):
             with self.subTest(capabilities=capabilities, plan=plan is not None):
                 profile, machines, _defs = native.configuration(read_collection(collection_file(self, capabilities,
                                                                                                 None, plan)))

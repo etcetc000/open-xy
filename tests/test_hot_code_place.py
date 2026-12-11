@@ -7,11 +7,16 @@ code region of NOPs ending in RTS, and a module reservation zero-filled by stock
 image adds a module record; place moves the group to the reservation's free tail and clones the region into
 the slot.
 """
+import contextlib
 import hashlib
+import io
 import json
+from pathlib import Path
 import struct
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 
 from tooling import hot_code
 from tooling.formats import header
@@ -258,6 +263,8 @@ class StrictPage(unittest.TestCase):
         self.assertEqual(hot_code.hc.decode(after.read, MODULE)[1:3], ('imm64', home))
         self.assertEqual(after.read(MODULE + 8, 4), H(0x0062, 0x0010))
         hot_code.verify(linked, placed, self.stock, report, self.facts, PINNED)
+        # unplace points the load back at stock's render: recovery gets back the module the step started from.
+        self.assertEqual(hot_code.unplace(placed, PINNED, PROFILE), linked)
         # verify: the load must be the moved render's, and was the render's.
         moved = bytearray(placed)
         for offset, lo, n in after.pieces(MODULE + 4, 2):
@@ -279,7 +286,7 @@ class StrictPage(unittest.TestCase):
         code = H(0xda0a, SLOT >> 16, SLOT & 0xffff, 0, 0x0062, 0x0010)
         linked = image(code + bytes(0x100 - len(code)))
         placed, report = self.place(linked, functions=frozenset({MODULE}))
-        script = ("import {place, verify, Facts, sha256Sync, View} from './builder/hot_code.mjs';\n"
+        script = ("import {place, verify, unplace, Facts, sha256Sync, View} from './builder/hot_code.mjs';\n"
                   "import {readLdr, header} from './builder/core.mjs';\n"
                   "const [linked, stock, symbols, functions, plan, profile] = JSON.parse(process.argv[1]);\n"
                   "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex'));\n"
@@ -291,16 +298,19 @@ class StrictPage(unittest.TestCase):
                   "for (const [o, lo, n] of view.pieces(at + 4, 2)) moved.set([0x34, 0x12].slice(lo - at - 4, lo - at - 4 + n), o);\n"
                   "let refused = '';\n"
                   "try { verify(raw, moved, stockRaw, report, facts, plan, readLdr); } catch (e) { refused = e.message; }\n"
-                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.drumline.module_loads, refused]));")
+                  "const back = unplace(image, plan, profile, {readLdr, header});\n"
+                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.drumline.module_loads, refused,"
+                  " Buffer.from(back).toString('hex')]));")
         profile = dict(PROFILE, module_base=MODULE)
         result = subprocess.run(['node', '--input-type=module', '-e', script,
                                  json.dumps([linked.hex(), self.stock.hex(), SYMBOLS, [MODULE], PINNED, profile])],
                                 cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr[-2000:])
-        image_hex, loads, refused = json.loads(result.stdout)
+        image_hex, loads, refused, back = json.loads(result.stdout)
         self.assertEqual(bytes.fromhex(image_hex), placed)
         self.assertEqual(loads, report['drumline']['module_loads'])
         self.assertIn('is not of the moved render', refused)
+        self.assertEqual(bytes.fromhex(back), linked)
 
     def test_a_split_load_written_the_old_way_is_refused_and_says_what_to_do(self):
         # sdk_sample_slice_send as GCC compiled a cast integer: P2.H = 0x11a0; R2 = R1 + R3; P2.L = 0x0ec0;
@@ -318,16 +328,22 @@ class StrictPage(unittest.TestCase):
                      'stock_whole<Function, address>()', 'Pn = imm32'):
             self.assertIn(part, message)
 
-    def test_an_entry_window_pair_the_old_proof_dismissed_is_refused(self):
+    def test_an_entry_window_pair_the_old_proof_dismissed_is_never_dismissed(self):
         # Module code P1.H = 0x8d50; P1.L = 0x3904; P1.H = 0x8d46; P1.L = 0x0002; JUMP (P1): the scan pairs
         # 0x8d50 with 0x0002, the region entry + 2. Two different loads that never meet (the old dead-pair
-        # proof dismissed it with the module function as witness); now no LDIMM hit is ever dismissed.
+        # proof dismissed it with the module function as witness); now no LDIMM hit is ever dismissed: the region
+        # is left out of the build, its DDR original untouched.
         at = MODULE + 0x40
         code = bytes(0x40) + H(0xe149, CODE >> 16, 0xe109, 0x3904, 0xe149, 0x8d46, 0xe109, (CODE + 2) & 0xffff, 0x0051)
         plan = {'regions': [dict(PINNED['regions'][0], dismissed=[dict(kind='ldimm', at=hex(at), value=hex(CODE + 2),
                                                                          witness=hex(at))])]}
-        with self.assertRaisesRegex(ValueError, 'references into entry windows'):
-            hot_code.place(image(code + bytes(0x100 - len(code))), self.stock, SYMBOLS, frozenset({at}), plan, self.facts)
+        linked = image(code + bytes(0x100 - len(code)))
+        placed, report = hot_code.place(linked, self.stock, SYMBOLS, frozenset({at}), plan, self.facts)
+        self.assertEqual(report['regions'], [])
+        self.assertEqual(report['left_out'], [dict(entry=hex(CODE), end=PINNED['regions'][0]['end'],
+                                                   hits=[['ldimm', hex(at), hex(CODE + 2)]])])
+        self.assertEqual(report['dismissed_operand_patterns'], [])
+        hot_code.verify(linked, placed, self.stock, report, self.facts, plan)
 
 
 # A slot holding an address the compiler builds from a 16-bit immediate and a shift: 0x11a06000 = 36099 (Z) << 13.
@@ -390,6 +406,161 @@ class ShiftBuilt(unittest.TestCase):
             with self.subTest(name):
                 placed, _report = self.place(code)
                 self.assertTrue(placed)
+
+
+# Two stock regions of 32 bytes, at CODE and CODE + 0x40 (NOP x15, RTS each).
+TWO = [dict(entry=hex(CODE + o), end=hex(CODE + o + len(REGION)), subs=[], sha256=hashlib.sha256(REGION).hexdigest(),
+            dismissed=[]) for o in (0, 0x40)]
+
+
+def two_regions(module=b''):
+    """image() with a second stock region at CODE + 0x40."""
+    code = REGION + bytes(0x40 - len(REGION)) + REGION
+    records = [(L1, bytes(0x100) + GROUP + bytes(0x400 - 0x100 - len(GROUP))),
+               (METHOD, struct.pack('<4I', SLOT, 0, 0, 0) + struct.pack('<I', SLOT + 4) + bytes(12)),
+               (CODE, code + bytes(0x100 - len(code)))]
+    body = header(0x0104, MODULE, 0x10000, 0) + b''.join(header(1, a, len(d), 0) + d for a, d in records)
+    if module:
+        body += header(4, MODULE, len(module), 0) + module
+    body += header(0x8004, 0, 0, 0)
+    return header(0x5004, 0x1000, 0, len(body)) + body
+
+
+def pcrel24(at, target, op=0xe200):
+    """JUMP.L (or CALL) at `at` to `target`, as bytes: the pattern a machine's data can hold by chance."""
+    return hot_code.hc.enc_pcrel24(op, at, target)
+
+
+def run_builder(script, *args):
+    result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(args)], cwd=ROOT, capture_output=True,
+                            text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+    return json.loads(result.stdout)
+
+
+class LeftOut(unittest.TestCase):
+    """A hit of the image-wide entry-window scan leaves that one region out of the build (its DDR original untouched,
+    so whatever reaches it runs stock's bytes as before) instead of stopping the build; a value inside one of the moved
+    group's instructions is no reference to it; and a refused Drumline move leaves the whole step out, the OS the linked
+    image byte for byte. In Python and in the builder (builder/hot_code.mjs), with the same bytes."""
+
+    def setUp(self):
+        self.stock, self.facts = two_regions(), hot_code.Facts(PROFILE)
+        # A data table whose words read as JUMP.L into the second region's entry window (entry + 2): what a machine's
+        # packed tables held in a 24-machine build, wherever the link put them.
+        at = MODULE + 0x20
+        self.module = bytes(0x20) + pcrel24(at, CODE + 0x42) + bytes(0x100 - 0x24)
+        self.linked = two_regions(self.module)
+
+    def test_a_pattern_into_an_entry_window_leaves_only_that_region_out(self):
+        placed, report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), {'regions': TWO}, self.facts)
+        self.assertEqual([r['entry'] for r in report['regions']], [hex(CODE)])
+        self.assertEqual(report['left_out'], [dict(entry=hex(CODE + 0x40), end=hex(CODE + 0x60),
+                                                   hits=[['pcrel24', hex(MODULE + 0x20), hex(CODE + 0x42)]])])
+        self.assertEqual(set(report['entry_jumps']), {hex(CODE)})
+        after = hot_code.hc.View(placed, hot_code.ldr)
+        self.assertEqual(after.read(CODE + 0x40, len(REGION)), REGION)       # left in DDR as stock has it
+        hot_code.verify(self.linked, placed, self.stock, report, self.facts, {'regions': TWO})
+        self.assertEqual(hot_code.unplace(placed, {'regions': TWO}, PROFILE), self.linked)
+        # analyse, which reads one region set as given, still refuses it.
+        with self.assertRaisesRegex(ValueError, 'references into entry windows'):
+            regs = [dict(entry=int(r['entry'], 16), end=int(r['end'], 16), subs=[], sha256=r['sha256'], dismissed=[])
+                    for r in TWO]
+            hot_code.analyse(hot_code.hc.View(self.linked, hot_code.ldr), hot_code.hc.View(self.stock, hot_code.ldr),
+                             regs, self.facts)
+
+    def test_verify_refuses_a_left_out_region_that_changed_or_is_not_the_plans(self):
+        placed, report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), {'regions': TWO}, self.facts)
+        view = hot_code.hc.View(placed, hot_code.ldr)
+        changed = bytearray(placed)
+        for offset, lo, n in view.pieces(CODE + 0x44, 2):
+            changed[offset:offset + n] = H(0x0010)[lo - (CODE + 0x44):lo - (CODE + 0x44) + n]
+        with self.assertRaisesRegex(ValueError, 'changed outside the overlay|left out but changed'):
+            hot_code.verify(self.linked, bytes(changed), self.stock, report, self.facts, {'regions': TWO})
+        bogus = dict(report, left_out=[dict(report['left_out'][0], entry=hex(CODE + 0x80))])
+        with self.assertRaisesRegex(ValueError, 'left out are not pinned plan regions'):
+            hot_code.verify(self.linked, placed, self.stock, bogus, self.facts, {'regions': TWO})
+
+    def test_the_builder_leaves_the_same_region_out(self):
+        placed, report = hot_code.place(self.linked, self.stock, SYMBOLS, frozenset(), {'regions': TWO}, self.facts)
+        script = ("import {place, verify, unplace, Facts, sha256Sync} from './builder/hot_code.mjs';\n"
+                  "import {readLdr, header} from './builder/core.mjs';\n"
+                  "const [linked, stock, symbols, plan, profile] = JSON.parse(process.argv[1]);\n"
+                  "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex')), facts = new Facts(profile);\n"
+                  "const [image, report] = place(bytes(linked), bytes(stock), new Map(Object.entries(symbols)), new Set(),"
+                  " plan, facts, [], {readLdr, header}, sha256Sync, []);\n"
+                  "verify(bytes(linked), image, bytes(stock), report, facts, plan, readLdr);\n"
+                  "const back = unplace(image, plan, profile, {readLdr, header});\n"
+                  "console.log(JSON.stringify([Buffer.from(image).toString('hex'), report.left_out,"
+                  " Buffer.from(back).toString('hex')]));")
+        image_hex, left, back = run_builder(script, self.linked.hex(), self.stock.hex(), SYMBOLS, {'regions': TWO},
+                                            dict(PROFILE, module_base=MODULE))
+        self.assertEqual(bytes.fromhex(image_hex), placed)
+        self.assertEqual(left, report['left_out'])
+        self.assertEqual(bytes.fromhex(back), self.linked)
+
+    # The moved group starting R0 = 0x1234 (X); RTS: SLOT + 2 lies inside its first instruction; SLOT + 4 starts one.
+    WIDE = H(0xe120, 0x1234) + struct.pack('<H', 0x0010) * 126
+
+    def drumline(self, value):
+        """The stock image and a linked one whose module holds a data word `value`, with the WIDE group."""
+        data = H(0x0010, 0) + struct.pack('<I', value)                   # RTS, then a table word
+        return image(group=self.WIDE), image(data + bytes(0x100 - len(data)), group=self.WIDE)
+
+    def test_a_value_inside_a_group_instruction_is_not_a_reference(self):
+        # Decoded from the render (SLOT) and the jump table's entry (SLOT + 4, RTS): the bytes after each start.
+        self.assertEqual(hot_code.group_interior(hot_code.hc.View(image(group=self.WIDE), hot_code.ldr), self.facts),
+                         {SLOT + 1, SLOT + 2, SLOT + 3, SLOT + 5})
+        for value in (SLOT + 2, SLOT + 3):
+            with self.subTest(value=hex(value)):
+                stock, linked = self.drumline(value)
+                placed, report = hot_code.place(linked, stock, SYMBOLS, frozenset(), PINNED, self.facts)
+                self.assertIn(['word', hex(MODULE + 4), hex(value)], [list(x) for x in report['drumline']['scan_hits_ignored']])
+                hot_code.verify(linked, placed, stock, report, self.facts, PINNED)
+        stock, linked = self.drumline(SLOT + 4)                               # an instruction start: refused
+        with self.assertRaises(hot_code.LeftOut) as refused:
+            hot_code.place(linked, stock, SYMBOLS, frozenset(), PINNED, self.facts)
+        self.assertIn('reference into Drumline: word %#x %#x' % (MODULE + 4, SLOT + 4), str(refused.exception))
+
+    def step(self, linked, stock):
+        """tooling/hot_code.py run on a synthetic build (its ELF and map stood in for) and builder/hot_code.mjs
+        hotCodeStep on the same: each one's (image, record)."""
+        plan = dict(format=hot_code.FORMAT, firmware='synthetic', regions=[
+            dict(entry=PINNED['regions'][0]['entry'], end=PINNED['regions'][0]['end'], stock_sha256=PINNED['regions'][0]['sha256'])])
+        profile = dict(PROFILE, id='synthetic')
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'plan.json'
+            path.write_text(json.dumps(plan), encoding='utf-8')
+            with mock.patch.object(hot_code, 'elf_symbols', return_value=SYMBOLS), \
+                    mock.patch.object(hot_code, 'elf_functions', return_value=frozenset()), \
+                    contextlib.redirect_stdout(io.StringIO()) as said:
+                python = hot_code.run(linked, stock, Path(temporary) / 'module.elf', path, profile, {'patches': []})
+        script = ("import {hotCodeStep, sha256Sync} from './builder/hot_code.mjs';\n"
+                  "import {readLdr, header} from './builder/core.mjs';\n"
+                  "const [linked, stock, plan, profile, symbols] = JSON.parse(process.argv[1]);\n"
+                  "const bytes = x => Uint8Array.from(Buffer.from(x, 'hex'));\n"
+                  "const r = hotCodeStep(bytes(linked), bytes(stock), plan, profile, [], new Map(Object.entries(symbols)),"
+                  " sha256Sync, {readLdr, header}, [], new Set());\n"
+                  "console.log(JSON.stringify([Buffer.from(r.image).toString('hex'), r.record.left_out ?? null]));")
+        image_hex, left = run_builder(script, linked.hex(), stock.hex(), plan, dict(profile, module_base=MODULE), SYMBOLS)
+        return python, (bytes.fromhex(image_hex), left), said.getvalue()
+
+    def test_a_refused_drumline_move_leaves_the_step_out_on_both_sides(self):
+        stock, linked = self.drumline(SLOT + 4)
+        (image_, record), (js_image, js_left), said = self.step(linked, stock)
+        self.assertEqual(image_, linked)
+        self.assertEqual(js_image, linked)
+        self.assertIn('reference into Drumline: word', record['left_out'])
+        self.assertTrue(record['left_out'].startswith(js_left), (js_left, record['left_out']))   # Python names the object
+        self.assertNotIn('report', record)
+        self.assertIn('WARNING: hot_code left out of this build', said)
+        # And with nothing refused, the step runs on both sides, to the same bytes.
+        stock, linked = self.drumline(SLOT + 2)
+        (image_, record), (js_image, js_left), _said = self.step(linked, stock)
+        self.assertNotEqual(image_, linked)
+        self.assertEqual(js_image, image_)
+        self.assertIsNone(js_left)
+        self.assertEqual(record['verification']['checks'], 'all passed')
 
 
 if __name__ == '__main__':
