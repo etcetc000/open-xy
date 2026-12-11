@@ -27,10 +27,13 @@ struct PlayerInput {
 // player declaring encoderTurns. Written only by the GUI and read on any role.
 // They follow the input but are not part of it: the lifecycle's kept copies
 // (player_lifecycle.cpp) hold State and the input only, so their room is as it
-// was without the counts, and every build, a restoring one too, zeroes them.
+// was without the counts, and every build, a restoring one too, zeroes them and
+// moves the build generation (Controls.built), which nothing else changes, so a
+// player tells a build (its counts restarted) from a Stop (they run on).
 struct PlayerTurns {
     i32 turns[8];
     u32 events;              // wrapping, one per turn with detents counted in turns
+    u32 builds;              // the build generation: never 0, changed only by a build
 };
 const u32 kPlayerTurnsOffset = 0x1048;
 static_assert(0x800 + opxy::player::state_bytes + sizeof(PlayerInput) <= kPlayerTurnsOffset,
@@ -68,6 +71,9 @@ struct Player {
     const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
     void (*loop)(void* object, u32 start);  // SDK 1.44: its loop() on the object (start: a transport start), or null
     const PlayerGlobal* global;  // SDK 1.44: its device-wide state's calls, or null
+    // SDK 1.44, encoderTurns: the encoders (bit row + k) whose turns, without Shift, the turn
+    // entry only counts and does not edit their controls with, now; or null (edits them all).
+    u32 (*turns_only)(const void* state);
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;
@@ -136,6 +142,7 @@ static inline opxy::player::Controls controls_with_presses(void* object) {
 #if OPXY_PLAYER_TURNS
     const volatile PlayerTurns* turns = player_turns(object);
     for (u32 i = 0; i < 8; ++i) controls.turns[i] = turns->turns[i];
+    controls.built = turns->builds;
 #endif
     return controls;
 }

@@ -1753,6 +1753,7 @@ def generate_player_object(directory, m):
     values.update(player_saved_values(m, values))
     values.update(player_loop_values(m, values))
     values.update(player_global_values(m, values))
+    values.update(player_turns_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1862,6 +1863,24 @@ def player_global_values(m, values):
     return dict(GLOBAL_TABLE=table, GLOBAL=', &player_global', LOOP=values['LOOP'] or ', nullptr',
                 SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
                 SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_turns_values(m, values):
+    """A player's encoder turns (SDK 1.44): its Player's last member calls its optional
+    turns_only(const State&), the encoders whose turns the turn entry only counts (0 without
+    one), or nothing, which leaves the generated source of a player without encoderTurns as it
+    was. The members before it are written out where they were left to their defaults."""
+    if not player_turns(m):
+        return dict(TURNS_TABLE='', TURNS='')
+    # Found through State's namespace (as running() is), so a player without one compiles.
+    table = ('template<class S> auto turns_only_of(const S& s, int) -> decltype(opxy::u32(turns_only(s))) {\n'
+             '    return turns_only(s);\n}\n'
+             'template<class S> opxy::u32 turns_only_of(const S&, long) { return 0; }\n'
+             'static opxy::u32 turns_only_player(const void* s) {\n'
+             '    return turns_only_of(*static_cast<const State*>(s), 0);\n}\n')
+    return dict(TURNS_TABLE=table, TURNS=', &turns_only_player', GLOBAL=values['GLOBAL'] or ', nullptr',
+                LOOP=values['LOOP'] or ', nullptr', SAVED=values['SAVED'] or ', nullptr',
+                BUTTONS=values['BUTTONS'] or ', 0', SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_loop_values(m, values):

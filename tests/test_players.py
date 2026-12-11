@@ -465,6 +465,7 @@ class PlayerShiftRow(unittest.TestCase):
         before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
         before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '').replace('@LOOP@', '')
         before = before.replace('@GLOBAL_TABLE@', '').replace('@GLOBAL@', '')
+        before = before.replace('@TURNS_TABLE@', '').replace('@TURNS@', '')
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
@@ -1759,12 +1760,17 @@ TURNS_PLAYER = r"""#include <opxy/player.hpp>
 namespace probeturns {
 // A minimal test player: it records the first control word and encoder 1's and the second
 // page's encoder 4's turns each press and update() sees, and counts update() calls.
-struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates; };
+struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates, built, only; };
 void see(State& s, const opxy::player::Controls& c) {
     s.marker = static_cast<opxy::u32>(c.value[0]);
     s.first = c.turns[0];
     s.last = c.turns[7];
+    s.built = c.built;
 }
+#if !PROBE_NO_TURNS_ONLY
+// The encoders whose turns the SDK only counts, now.
+opxy::u32 turns_only(const State& s) { return s.only; }
+#endif
 bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
     plan.count = 0; see(s, c); return true;
 }
@@ -1854,7 +1860,8 @@ class PlayerEncoderTurns(unittest.TestCase):
         for name, defines in (('turns', (turns,)),
                               ('instrument', (turns, native.PLAYER_INSTRUMENT_DEFINE)),
                               ('buttons', (turns, native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
-                              ('updates', native.own_unit_defines(m))):
+                              ('updates', native.own_unit_defines(m)),
+                              ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1'))):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),

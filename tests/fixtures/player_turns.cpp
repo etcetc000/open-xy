@@ -65,12 +65,14 @@ int main() {
         + 4
 #endif
         ;
-    require(__builtin_offsetof(Controls, turns)==before && sizeof(Controls)==before+32);
+    require(__builtin_offsetof(Controls, turns)==before && __builtin_offsetof(Controls, built)==before+32 &&
+            sizeof(Controls)==before+36);
     // The counts follow the input but are not part of it: the input, and so every kept
     // copy and the room past them, is as without the counts (player_lifecycle.cpp).
     static_assert(sizeof(opxy::platform::PlayerInput)==72, "input");
-    static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==36 &&
-                  __builtin_offsetof(opxy::platform::PlayerTurns, events)==32, "turn counts");
+    static_assert(opxy::platform::kPlayerTurnsOffset==0x1048 && sizeof(opxy::platform::PlayerTurns)==40 &&
+                  __builtin_offsetof(opxy::platform::PlayerTurns, events)==32 &&
+                  __builtin_offsetof(opxy::platform::PlayerTurns, builds)==36, "turn counts");
     static_assert(__builtin_offsetof(opxy::platform::PlayerLife, turns_seen)==120 &&
                   sizeof(opxy::platform::PlayerLife)==124, "lifecycle words");
     const void* const* vt=probeturns_player_vtable;
@@ -97,5 +99,29 @@ int main() {
     require(active(slot)==0 && s.updates==u+2);
     require(active(slot)==0 && s.updates==u+2);
 #endif
+    // The build generation arrives as Controls.built; a Stop (stock reset) and all-notes-off
+    // leave it and the counts alone, so a player keeps its baselines across them.
+    {
+        volatile opxy::platform::PlayerTurns* counted=opxy::platform::player_turns(slot);
+        counted->builds=41; counted->turns[0]=9;
+        require(on(slot,60,0,0,100)==1 && s.built==41 && s.first==9);
+        auto reset=reinterpret_cast<void(*)(void*)>(const_cast<void*>(vt[7]));
+        auto all_off=reinterpret_cast<void(*)(void*)>(const_cast<void*>(vt[10]));
+        reset(slot);
+        all_off(slot);
+        require(counted->builds==41 && counted->turns[0]==9);
+        require(on(slot,60,0,0,100)==1 && s.built==41 && s.first==9);
+    }
+    // turns_only reaches the turn entry through the Player: the player's own, or 0 without one.
+    {
+        const opxy::platform::Player* p=probeturns_player();
+        require(p->turns_only);
+        s.only=0x5;
+#if PROBE_NO_TURNS_ONLY
+        require(p->turns_only(slot+0x800)==0);
+#else
+        require(p->turns_only(slot+0x800)==0x5);
+#endif
+    }
     std::puts("player encoder turns run through the generated adapter");
 }

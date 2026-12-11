@@ -239,6 +239,9 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
         volatile PlayerTurns* turns = player_turns(object);
         for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
         turns->events = 0;
+        // A new generation, never 0 (a State built from zero holds 0, so it always differs).
+        const u32 builds = turns->builds + 1;
+        turns->builds = builds ? builds : 1;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -302,6 +305,9 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
             volatile PlayerTurns* turns = player_turns(object);
             turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
             turns->events = turns->events + 1;
+            // An encoder the player keeps to its count now (encoderTurns turns_only): handled,
+            // and its control is left as it is.
+            if (p->turns_only && (p->turns_only(player_state(object)) >> slot & 1)) return 1;
         }
     }
     if (p->steps[slot] == 1) return 1;  // an absent slot: the encoder turns nothing

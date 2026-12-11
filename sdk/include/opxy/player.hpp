@@ -202,9 +202,15 @@ struct Update {
 // stops at its first and last choice, the count never does. Compare with a copy
 // kept in State to see new detents, as for shift_turns: an endless jog, a
 // crank, a relative edit. Counted beside State, from zero at every build (a
-// lifecycle build that restores State too: they are not kept with it, so take
-// the first counts after a build as the reference, e.g. with a flag reset()
-// clears), not saved. The member exists only for a player declaring
+// lifecycle build that restores State too: they are not kept with it), not
+// saved. built is the build generation: every build moves it (never to 0) and
+// nothing else does (not a Stop, all-notes-off or reset()), so whenever it
+// differs from a copy kept in State, take the counts as the reference. An
+// optional
+//   u32 turns_only(const State&);
+// returns the encoders (bit row + k) whose turns without Shift are only
+// counted now: their controls are not edited (e.g. a jog sharing a setting's
+// encoder). The GUI asks it on each such turn. The members exist only for a player declaring
 // resources.encoderTurns: the SDK compiles that player's own units with
 // OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
@@ -225,6 +231,7 @@ struct Controls {
 #endif
 #if OPXY_PLAYER_TURNS
     i32 turns[8];
+    u32 built;
 #endif
 };
 

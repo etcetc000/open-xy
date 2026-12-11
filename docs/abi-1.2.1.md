@@ -2627,10 +2627,14 @@ input, and one more `events`, `+0x1068`), before the edit and whatever the
 control does: an enum's word stops at its ends, the count never does, and an
 absent slot's encoder counts too. They are not part of the input: the
 lifecycle's kept copies leave them out, so their room is unchanged, and
-`sdk_player_build` zeroes them at every build, a restoring one too. A player declaring
-`encoderTurns` reads them as `Controls.turns`
-([api](api.md#a-players-encoder-turns-sdk-144)); every other player's code is
-unchanged, and the hook site and its stock addresses are as before.
+`sdk_player_build` zeroes them at every build, a restoring one too, and moves
+the build generation (`builds`, `+0x106c`, never 0), which nothing else
+changes. A player declaring `encoderTurns` reads them as `Controls.turns` and
+`Controls.built` ([api](api.md#a-players-encoder-turns-sdk-144)). Its `Player`
+record's last member (`turns_only`) calls its optional `turns_only(const
+State&)`: an encoder whose bit it sets is counted and the hook returns handled
+without editing its control. Every other player's record leaves it null and its
+code is unchanged, and the hook site and its stock addresses are as before.
 
 A paged player's press arrives through the synth press handler
 (`sdk_synth_press`) while the player controller (vtable `8400d320`) is on top,
@@ -2717,7 +2721,7 @@ The service keeps 124 bytes of words at `+0x1080` of the track's 64 KiB slot
 before the global state's generation, also SDK 1.44; 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
-`shift_presses`) and the turn counts (`+0x1048` to `+0x106c`, SDK 1.44), and
+`shift_presses`) and the turn counts (`+0x1048` to `+0x1070`, SDK 1.44), and
 from `+0x1100` one copy of `State`, the input and the
 eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
 owned type 6..31, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory

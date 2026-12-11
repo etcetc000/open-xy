@@ -64,6 +64,7 @@ const platform::Player* gapped() {
         player->type_id=reinterpret_cast<const char*>(8); player->name="gapped"; player->vtable=gapped_vtable;
         player->page=nullptr; player->page_ready=nullptr; player->shift=&row4; player->paged=false;
         player->steps[0]=4; player->steps[1]=1; player->steps[2]=0; player->steps[3]=0;
+        player->turns_only=nullptr;  // SDK 1.44: the turn entry calls it when set
     }
     return player;
 }
@@ -85,11 +86,21 @@ const platform::Player* clicker() {
                                           {7,14,29,2},false,true,0,&row2};
     return &player;
 }
+// A player declaring encoderTurns whose turns_only keeps some encoders to their counts:
+// `only` is what it answers, from its State (the first word, as a player's own would).
+const void* const jogger_vtable[16]={};
+u32 turns_only_calls=0;
+u32 jogger_only(const void* state) { ++turns_only_calls; return *static_cast<const u32*>(state); }
+const platform::Player* jogger() {
+    static const platform::Player player={reinterpret_cast<const char*>(11),"jogger",jogger_vtable,nullptr,nullptr,
+                                          {7,0,0,0},false,false,0,nullptr,nullptr,nullptr,nullptr,&jogger_only};
+    return &player;
+}
 }
 extern "C" {
-static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker}};
+static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker},{jogger}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
-u32 sdk_player_count =5;
+u32 sdk_player_count =6;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
 }
@@ -133,8 +144,11 @@ int main() {
         volatile platform::PlayerTurns* counted=platform::player_turns(slot);
         for(u32 i=0;i<8;++i) counted->turns[i]=static_cast<i32>(0x100+i);
         counted->events=77;
+        counted->builds=0xffffffffu;  // whatever an earlier boot's player left
     }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
+    // Every build moves the build generation, never to 0 (a State built from zero holds 0).
+    require(tn->builds==1);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);
     require(in->shift_turns[1]==0 && in->clicks[2]==0);
     for(u32 i=0;i<4;++i) require(in->clicks[i]==0 && in->shift_presses[i]==0);
@@ -196,6 +210,27 @@ int main() {
     }
     require(sdk_player_turn(2,two)==1 && tn->turns[2]==static_cast<i32>(0x80000001u));
     require(sdk_player_turn(2,back)==1 && sdk_player_turn(2,back)==1 && tn->turns[2]==0x7fffffff);
+    // Only a build moves the generation: turns, Shift and the frames between leave it.
+    require(tn->builds==1);
+
+    // encoderTurns turns_only: an encoder the player keeps to its count is counted and its
+    // control is not edited; the others edit as before. Asked only of a player that has one.
+    {
+        const u32 calls=turns_only_calls;
+        require(sdk_player_turn(0,two)==1 && turns_only_calls==calls);  // the shifted player has none
+        selected=11; fake_shift=false;
+        require(sdk_player_build(0,11,0)==slot && tn->builds==2);
+        u32* only=static_cast<u32*>(platform::player_state(slot));
+        *only=1;                                        // encoder 1 only counts
+        const i32 word=values[0]; const u32 before=writes, events=tn->events;
+        require(sdk_player_turn(0,two)==1 && values[0]==word && writes==before);
+        require(tn->turns[0]==2 && tn->events==events+1 && turns_only_calls>calls);
+        require(sdk_player_turn(1,two)==1 && writes==before+1);   // encoder 2 still edits
+        *only=0;                                        // and encoder 1 edits again
+        require(sdk_player_turn(0,two)==1 && writes==before+2 && tn->turns[0]==4);
+        require(sdk_player_build(0,6,0)==slot && tn->builds==3);
+        selected=6;
+    }
 
     // Every player's page registration installs the frame publication and the
     // press dispatch, whether or not stock placed the page.

@@ -1980,19 +1980,32 @@ The counts live beside `State` and start at zero at every build of the player:
 chosen, a project loading, and with [`lifecycle`](#a-players-lifecycle-sdk-138)
 also a build that restores `State`. They are not saved, and unlike the shift
 row and clicks they are not kept with a lifecycle player's `State`, so a
-restored `State` holds a copy from before the build. Take the counts a read
-sees after a build as the reference, not as turns: a lifecycle player clears a
-flag in `reset` (which runs before its `State` is kept) and takes the counts
-as they stand at the next read while it is clear; a player loading its own
-bytes ([project state](#a-players-project-state-sdk-141)) does the same after a
-load. Act on a difference only within the detents a read can plausibly see
-(clamp it), since a count can move far while the player does not read it.
+restored `State` holds a copy from before the build. `Controls.built` tells a
+build apart: a generation that every build moves (never to 0) and nothing else
+does, not a Stop, all-notes-off or `reset`. Keep it with the copy and take the
+counts as the reference, not as turns, whenever it differs:
+
+```cpp
+if (controls.built != state.built) { state.built = controls.built; state.last_turns = controls.turns[0]; }
+```
+
+A `State` built from zero holds 0, so its first read always takes the counts.
+Act on a difference only within the detents a read can plausibly see (clamp
+it), since a count can move far while the player does not read it.
+
+An encoder that should only count for a while (a jog that must not drag the
+control it shares with a setting) is kept from editing its control by an
+optional `u32 turns_only(const State&)` in the player's namespace: bit `row + k`
+set, a turn of encoder k without Shift is counted and edits nothing; the word,
+and the pattern that stores it, stay as they were. The GUI asks it on every
+such turn, reading `State` as the sequencer may be changing it, so answer from
+a single field.
 They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
 next tick even when its word did not move.
 
 `turns` follows `shift_presses` where the player declares
 [`shiftButtons`](#a-players-shift-buttons-sdk-139), else `clicks` or
-`instrument`, and is the last member of `Controls`. It exists only for a player
+`instrument`, followed by `built`, the last member of `Controls`. They exist only for a player
 declaring `encoderTurns`: the SDK compiles that player's own code (and its
 preview and page check) with it. The SDK's turn entry counts the turns for
 every player (beside `State`, after the input,
