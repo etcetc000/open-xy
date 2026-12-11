@@ -9,6 +9,26 @@ import {editedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
+// Pointer, button and typed inputs may hold the same preview note. Only the first
+// owner presses it and the last release lifts it; a panic forgets every owner.
+export function createPreviewKeyOwners(press, lift) {
+  const owners = new Set();
+  const release = source => {
+    if (owners.delete(source) && !owners.size) lift();
+  };
+  return {
+    press(source) {
+      if (owners.has(source)) return;
+      const first = owners.size === 0;
+      owners.add(source);
+      if (first) press();
+    },
+    release,
+    releaseWhere(predicate) { for (const source of owners) if (predicate(source)) release(source); },
+    clear() { owners.clear(); },
+  };
+}
+
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
@@ -551,12 +571,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
             if (sounding && held.length) audio.play(held.at(-1)); else audio.release(note);
           };
           if (kit) { key.dataset.note = String(note); key.dataset.selected = String(note === selected.key); }
-          key.onpointerdown = e => { e.preventDefault(); key.setPointerCapture(e.pointerId); key.focus(); press(); };
-          key.onpointerup = key.onpointercancel = key.onlostpointercapture = lift;
-          key.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) press(); } };
-          key.onkeyup = e => { if (e.key === ' ' || e.key === 'Enter') lift(); };
-          key.onblur = lift;
-          keyActions.set(note, {press, lift});
+          const owners = createPreviewKeyOwners(press, lift);
+          key.onpointerdown = e => { e.preventDefault(); key.setPointerCapture(e.pointerId); key.focus(); owners.press(`pointer:${e.pointerId}`); };
+          key.onpointerup = key.onpointercancel = key.onlostpointercapture = e => owners.release(`pointer:${e.pointerId}`);
+          key.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) owners.press(`button:${e.key}`); } };
+          key.onkeyup = e => { if (e.key === ' ' || e.key === 'Enter') owners.release(`button:${e.key}`); };
+          key.onblur = () => owners.releaseWhere(source => !source.startsWith('typed:'));
+          keyActions.set(note, {press: owners.press, lift: owners.release, clear: owners.clear});
           keyboard.append(key);
         }
         const volume = node('label', 'Volume', 'audition-volume'), level = node('input');
@@ -589,6 +610,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           // A player lets go of every key it holds, as the device's keys would.
           if (player) for (const note of held) display.api.opxy_player_release(note);
           held.length = 0; typed.clear();
+          for (const actions of keyActions.values()) actions.clear();
           for (const key of keyboard.children) key.dataset.down = 'false';
           noteActivity.panic(); frame(0); audio.stop();
         };
@@ -621,12 +643,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           event.preventDefault();
           const note = typedBase + index;
           if (event.repeat || typed.has(event.code) || !keyActions.has(note)) return;
-          typed.set(event.code, note); keyActions.get(note).press();
+          typed.set(event.code, note); keyActions.get(note).press(`typed:${event.code}`);
         };
         const onTypedUp = event => {
           const note = typed.get(event.code);
           if (note === undefined) return;
-          typed.delete(event.code); keyActions.get(note).lift();
+          typed.delete(event.code); keyActions.get(note).lift(`typed:${event.code}`);
         };
         document.addEventListener('keydown', onTypedDown);
         document.addEventListener('keyup', onTypedUp);
