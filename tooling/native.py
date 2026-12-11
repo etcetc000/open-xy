@@ -8,6 +8,7 @@ so their naming scheme is fixed.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import dataclasses
 import functools
 import hashlib
 import json
@@ -246,6 +247,62 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
     return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
             for m in moved for step in voice_heap.PLACED_STEPS}
+
+
+# A grayscale design's look (graphics_objects): the builder links its objects for a machine set to grayscale.
+GRAYSCALE = 'grayscale'
+
+
+def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
+    """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder links in place of
+    the native build's `objects` (by name) for a machine set to grayscale whose grayscale design carries its own
+    display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ units
+    compile twice, as compile_collection compiles them, from two copies of its folder: as it is, which must give
+    the native build's objects back, and with the design's headers in place of the machine's. Only the units that
+    differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
+    from .machines import grayscale_headers
+    chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
+    if not chosen:
+        return {}
+    gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    offered = hot_code_offered(machines, profile)
+    looks = ('colorful', GRAYSCALE)
+    staged = {}
+    for look in looks:
+        for m in chosen:
+            root = child(Path(directory) / look / 'machines', m.id)
+            require(not root.exists(), f'{root} exists: graphics objects build in a new folder')
+            shutil.copytree(m.root, root)
+            if look == GRAYSCALE:
+                for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
+                    shutil.copyfile(path, child(root, relative))
+            staged[look, m.id] = dataclasses.replace(m, root=root)
+    units = [(name, m, step) for name, m, step in plan(machines, profile)
+             if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
+    built = {}
+
+    def build(unit):
+        look, name, m, step = unit
+        mv = staged[look, m.id]
+        require(name in objects, f'The native build has no {name}')
+        obj = child(Path(directory) / look / 'objects', name)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        if step.startswith('source:'):
+            source = mv.source(step.removeprefix('source:'))
+        else:
+            source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
+        compile_machine_cxx(gcc, tools, mv, source, obj, offered)
+        obj.write_bytes(finish_machine_object(read(obj), mv, step))
+        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        if look == 'colorful':
+            require(read(obj) == objects[name], f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
+        else:
+            built[name] = read(obj)
+
+    # Each machine's units for one look in order in one job (they share its generated-source folders), the jobs side
+    # by side (in_parallel); the result in plan order whatever the timing.
+    in_parallel([[(look, name, m, step) for name, m, step in units if m is c] for look in looks for c in chosen], build)
+    return {name: built[name] for name, _m, _step in units if built[name] != objects[name]}
 
 
 def fixed_after(patch, services, profiling, chosen):

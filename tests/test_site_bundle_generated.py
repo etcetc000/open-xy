@@ -39,10 +39,10 @@ export default async function generate({files, wanted}) {
 """ % json.dumps(ARTWORK)
 
 
-def data_elf(alias=False, extra=()):
-    """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64;
-    with `alias`, a second global name for the first half of SECRET; `extra`: more global symbols, (name, bytes)."""
-    rodata = SECRET + KEPT + b''.join(b for _n, b in extra)
+def data_elf(alias=False, extra=(), secret=SECRET):
+    """A Blackfin relocatable object whose .rodata holds a local data symbol (`secret`) and a global one (KEPT), base64;
+    with `alias`, a second global name for the first half of it; `extra`: more global symbols, (name, bytes)."""
+    rodata = secret + KEPT + b''.join(b for _n, b in extra)
     names = [b'wisp_secret', b'wisp_table', b'wisp_alias'] + [n.encode() for n, _b in extra]
     strtab = b'\0' + b'\0'.join(names) + b'\0'
     shstr = b'\0.rodata\0.symtab\0.strtab\0.shstrtab\0'
@@ -401,6 +401,50 @@ class BuilderTests(unittest.TestCase):
         self.assertIn('more than once', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/B'))['error'])
         # A copy too deep to count does not get in the way.
         self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/X/Y/Z')))
+
+
+# A grayscale design with its own display units (SDK 1.45): the grey unit holds other bytes under the secret's name,
+# made from another file as the grayscale look's, and its artwork is made too.
+GREY = bytes(range(140, 156))
+GREY_ARTWORK = ARTWORK.replace('#FFFFFF', '#BBBBBB')
+GREY_FILES = dict(FILES, **{'content/grey.bin': GREY})
+GREY_GENERATOR = """
+export default async function generate({files, wanted}) {
+  const data = {}, fields = {}, grey = {};
+  for (const {machine, symbol, look} of wanted.data)
+    ((look === 'grayscale' ? grey : data)[machine] ??= {})[symbol] = files.get(look === 'grayscale' ? 'content/grey.bin' : 'content/table.bin');
+  for (const {machine, field} of wanted.fields) (fields[machine] ??= {})[field] = field === 'artwork' ? %s : %s;
+  return {data, fields, grayscale: {data: grey}};
+}
+""" % (json.dumps(ARTWORK), json.dumps(GREY_ARTWORK))
+
+
+class GrayscaleDesignTests(unittest.TestCase):
+    def test_a_design_with_its_own_units_is_sealed_and_made_again_as_its_look(self):
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        unit = data_elf(secret=GREY)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        spec = dict(SPEC, generator=GREY_GENERATOR, files=list(GREY_FILES), fields=dict(wisp=['artwork', 'grayscaleArtwork']))
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(spec, KEY, dict(GREY_FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        g = payload['generated']
+        self.assertEqual(sorted((e['list'], e['sha256']) for e in g['data']),
+                         sorted([('objects', hashlib.sha256(SECRET).hexdigest()),
+                                 ('graphicsObjects', hashlib.sha256(GREY).hexdigest())]))
+        self.assertNotIn(GREY, base64.b64decode(payload['graphicsObjects'][0]['bytes']))
+        self.assertEqual(sorted(e['field'] for e in g['fields']), ['artwork', 'grayscaleArtwork'])
+        self.assertNotIn('grayscaleArtwork', next(m for m in payload['machines'] if m['id'] == 'wisp'))
+        # The colour unit's secret alone is looked for in the preview.
+        self.assertEqual([(e['offset'], e['size']) for e in g['previews']], [(4, 16), (24, 16)])
+        folder = [(f'Copy/{p}', b) for p, b in {KEY: UNLOCK, **GREY_FILES}.items()]
+        result = unlock_folder(site, data, folder)
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
 
 
 if __name__ == '__main__':

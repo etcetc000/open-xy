@@ -3,7 +3,7 @@ import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import assert from 'node:assert/strict';
 import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
-import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
+import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
 const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
@@ -133,6 +133,19 @@ if (layouts.length > 1) {
     const mask = kit.machines.reduce((m, _, i) => m | selectionBit(i), 0n);
     record(await parity(layouts[1], mask, all, beyond.c, null, 'collection-expanded'));
   }
+}
+// Grayscale designs with their own display units (graphicsKit): the package's selection with every machine set to
+// grayscale, and each such machine alone, link as GNU ld links the same objects.
+if (kit.graphicsObjects) {
+  const grey = {suffix: '-grayscale', kit: graphicsKit(kit, {graphics: 'grayscale'}), script: layout, results: [],
+    file: 'selections-grayscale.json'};
+  const owners = [...new Set(kit.graphicsObjects.grayscale.map(o => o.owner))];
+  for (const selected of [kit.linked, ...owners.map(id => [id])]) {
+    const mask = kit.machines.reduce((m, x, i) => selected.includes(x.id) ? m | selectionBit(i) : m, 0n);
+    const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
+    record(await parity(grey, mask, selected, [], null, `${digest}-grayscale`));
+  }
+  layouts.push(grey);
 }
 for (const memory of layouts) writeFileSync(resolve(destination, memory.file), JSON.stringify(memory.results, null, 2));
 writeFileSync(resolve(destination, 'capacity-rejections.json'), JSON.stringify(rejections, null, 2));

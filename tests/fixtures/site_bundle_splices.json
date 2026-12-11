@@ -357,6 +357,25 @@
    ]
   },
   {
+   "name": "a grayscale design unit of a site machine",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "payload",
+      "graphicsObjects"
+     ],
+     [
+      {
+       "name": "pluck/display.o",
+       "owner": "pluck"
+      }
+     ]
+    ]
+   ]
+  },
+  {
    "name": "plans for a site without them",
    "message": "This bundle carries on-chip loader plans, which this site does not.",
    "edits": [

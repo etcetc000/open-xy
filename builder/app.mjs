@@ -85,13 +85,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const memoryInput = $('expanded-memory');
   memoryInput.checked = false; memoryInput.disabled = true;
   const expandedMemory = () => memoryInput.checked;
-  const kitFor = expanded => expanded ? expandedKit : kit, chosenKit = () => kitFor(expandedMemory());
+  // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
+  // units links them.
+  const graphicsFor = memory => core.graphicsKit(memory, graphicsConfiguration.settings(selectedMachines()));
+  const kitFor = expanded => graphicsFor(expanded ? expandedKit : kit), chosenKit = () => kitFor(expandedMemory());
   const expandedSize = () => mib(expandedKit.profile.reserved_bytes);
   // A does-not-fit message, pointing to the larger option when this site offers it and
   // the selection would fit it (any failure there means no hint).
   // Only after a selection fails to fit: one more in-browser link, under a millisecond.
   const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions)); }
+    try { return Boolean(expandedKit && core.linkKit(graphicsFor(expandedKit), selection, layoutNumbers, extensions)); }
     catch { return false; }
   };
   // No hint while an OS is being checked: it sets the option itself.
@@ -336,6 +339,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function graphicsChanged(machine) {
     updateOverrideCount(); invalidate(); ready();
+    // A grayscale design with its own display units links other code: the memory it takes is linked again.
+    if (kit?.graphicsObjects) recalculate();
     if (kit) renderMachines();  // the cards' screens follow each machine's graphics
     if (inspected && (!machine || inspected === machine.id)) inspect(inspected);
   }
@@ -374,6 +379,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (!selectionRemembered) {
           osApplied++;  // a layout read meanwhile would undo it (a memory change is caught by itself)
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
+          // An OS linking grayscale designs' own units was built with every machine set to grayscale.
+          if (recovered.graphics === 'grayscale') { graphicsConfiguration.setAll(selectedMachines(), 'grayscale'); updateOverrideCount(); }
           renderMachines();
         }
         // The capability values recovery reports (recovered.settings) are not carried: an extension has no

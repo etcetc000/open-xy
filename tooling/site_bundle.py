@@ -71,7 +71,7 @@ LISTING_MACHINES = 64
 # Kit keys a bundle never compares: the bundles the site lists.
 UNSIGNED_KEYS = ('bundles',)
 # Kit keys a splice changes: everything else is the site's own.
-SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
+SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'graphicsObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
 # Kit keys the combined kit may differ in without the splice: the machines its own package linked
 # (check_browser_kit's reference selection), which a site kit keeps.
 IGNORED_KEYS = ('linked',)
@@ -389,7 +389,7 @@ def requirements(site, payload):
     symbols = {o['name']: object_names(base64.b64decode(o['bytes'])) for o in sdk}
     kept = {o['name'] for o in sdk if o.get('runtime') is not True and o['name'] not in UNBOUND}
     shared = [e['object'] for e in payload.get('shared', [])]
-    carried = [*payload['objects'], *payload.get('layoutObjects', []), *shared]
+    carried = [*payload['objects'], *payload.get('layoutObjects', []), *payload.get('graphicsObjects', []), *shared]
     own, pending = set(), []
     for o in carried:
         defined, imported = object_names(base64.b64decode(o['bytes']))
@@ -592,6 +592,12 @@ def splice(site, payload):
                 'Unsupported site bundle objects')
         expanded = (kit.get('layoutObjects') or {}).get('expanded', [])
         kit['layoutObjects'] = dict(expanded=expanded + payload['layoutObjects'])
+    if 'graphicsObjects' in payload:
+        # A grayscale design's own display units (SDK 1.45), each in place of one of the bundle's own objects.
+        require(isinstance(payload['graphicsObjects'], list) and all(owned(o) for o in payload['graphicsObjects']),
+                'Unsupported site bundle objects')
+        grayscale = (kit.get('graphicsObjects') or {}).get('grayscale', [])
+        kit['graphicsObjects'] = dict(grayscale=grayscale + payload['graphicsObjects'])
     if 'l2' in payload:
         require(isinstance(kit.get('l2'), dict),
                 'This bundle carries on-chip loader plans, which this site does not.')
@@ -696,6 +702,9 @@ def carve(site, combined):
     moved = [o for o in (combined.get('layoutObjects') or {}).get('expanded', []) if o.get('owner') in owned]
     if moved:
         payload['layoutObjects'] = moved
+    looks = [o for o in (combined.get('graphicsObjects') or {}).get('grayscale', []) if o.get('owner') in owned]
+    if looks:
+        payload['graphicsObjects'] = looks
     if 'l2' in combined:
         extra = {part: {k: v for k, v in combined['l2'].get(part, {}).items() if k not in site.get('l2', {}).get(part, {})}
                  for part in ('plans', 'left', 'verdicts')}
@@ -734,7 +743,7 @@ def carve(site, combined):
 # data symbols of its machines' objects (their bytes zeroed; also wherever the same bytes sit in a machine's preview
 # Wasm) and whole fields of its machine entries (artwork, presets). Each part keeps its SHA-256, and each object its own,
 # so the builder links only what was sealed, byte for byte, or refuses.
-GENERATED_FIELDS = ('artwork', 'presets')
+GENERATED_FIELDS = ('artwork', 'presets', 'grayscaleArtwork')
 GENERATOR_BYTES = 4 * 1024 * 1024
 # What the builder reads from an unlock folder (builder/site-bundle.mjs readFolder): each file and all together.
 FOLDER_FILE_BYTES = 64 * 1024 * 1024
@@ -833,7 +842,10 @@ def leave_out(payload, spec, files):
                      files={p: sorted({hashlib.sha256(b).hexdigest() for b in files[p]}) for p in sorted(paths)},
                      data=[], previews=[], fields=[])
     found = {}
-    for part in ('objects', 'layoutObjects'):
+    for part in ('objects', 'layoutObjects', 'graphicsObjects'):
+        # A grayscale design's own units (SDK 1.45) may hold other bytes under a symbol's name: the generator makes
+        # them as that look's (builder/site-bundle.mjs makeGenerated).
+        look = 'grayscale' if part == 'graphicsObjects' else ''
         for o in payload.get(part, []):
             rules = [re.compile(r) for r in data_rules.get(o['owner'], [])]
             if not rules:
@@ -852,14 +864,14 @@ def leave_out(payload, spec, files):
                 taken.append((name, offset, offset + size))
                 part_bytes = original[offset:offset + size]
                 digest = hashlib.sha256(part_bytes).hexdigest()
-                require(found.setdefault((o['owner'], name), part_bytes) == part_bytes,
+                require(found.setdefault((look, o['owner'], name), part_bytes) == part_bytes,
                         f'{name} differs between {o["owner"]} objects')
                 generated['data'].append(dict(list=part, object=o['name'], machine=o['owner'], symbol=name,
                                               offset=offset, size=size, sha256=digest))
                 data[offset:offset + size] = bytes(size)
             o['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
     for machine, patterns in data_rules.items():
-        require(any(m == machine for m, _ in found), f'No data symbol of {machine} matches {patterns}')
+        require(any(m == machine for _look, m, _ in found), f'No data symbol of {machine} matches {patterns}')
     for m in payload['machines']:
         preview = m.get('preview')
         if isinstance(preview, dict) and isinstance(preview.get('wasm'), str):
@@ -868,8 +880,8 @@ def leave_out(payload, spec, files):
             taken = []
             # Longest first: a symbol whose bytes begin or continue a longer one's (one table extending another)
             # is found again inside that one's place, which brings those bytes back with it.
-            for (machine, name), part_bytes in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
-                if machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
+            for (look, machine, name), part_bytes in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
+                if look or machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
                     continue
                 at = original.find(part_bytes)
                 while at >= 0:

@@ -743,6 +743,19 @@ export const memoryKit = (kit, expanded) => {
   return {...kit, profile: expandedProfile(kit.profile), experimental: true,
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
+// The kit linked for the chosen machine graphics ({graphics, graphicsOverrides}, as buildAssets takes them): a machine
+// set to grayscale whose grayscale design carries its own display units (grayscaleCode, kit.graphicsObjects) links
+// them in place of its own under the same names, as it shows that design's artwork (selectArtwork). Every other
+// machine, and every machine set to its original design, links as before: the kit itself when nothing changes.
+export const graphicsKit = (kit, options = {}) => {
+  const entries = kit.graphicsObjects?.grayscale ?? [];
+  if (!entries.length) return kit;
+  const grey = new Set(kit.machines.filter(m => m.grayscaleCode === true && graphicsForMachine(m, options) === 'grayscale')
+    .map(m => m.id));
+  const swapped = new Map(entries.filter(o => grey.has(o.owner)).map(o => [o.name, o]));
+  if (!swapped.size) return kit;
+  return {...kit, objects: kit.objects.map(o => swapped.get(o.name) ?? o)};
+};
 // A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
 // the voice unit places its voices, the registration unit reserves stock heap for them or not. A
 // layout links both or neither of a synth's, or its voices would have no storage.
@@ -768,6 +781,9 @@ export async function openKit(kit) {
   for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
   check(kit.machines.every(validKeywords), 'Invalid machine keywords');
+  // grayscaleCode (SDK 1.45): the machine's grayscale design carries its own display units (kit.graphicsObjects).
+  check(kit.machines.every(m => m.grayscaleCode === undefined || m.grayscaleCode === true && Object.hasOwn(m, 'grayscaleArtwork')),
+    'Invalid grayscale design');
   for (const machine of kit.machines) if (Object.hasOwn(machine, 'grayscaleArtwork')) selectArtwork(machine, 'colorful');
   const extensions = kit.extensions ?? [];
   check(Array.isArray(extensions) && extensions.length <= 16, 'Invalid extension collection');
@@ -934,6 +950,27 @@ export async function openKit(kit) {
         ...readObject(bytes)});
     }
   }
+  // A grayscale design's own display units (tooling.browser_kit.graphics_objects, SDK 1.45): each replaces the kit
+  // object of its name, which a machine declaring such a design owns, for that machine set to grayscale (graphicsKit).
+  // None is a unit the larger memory layout replaces too.
+  let graphicsObjects;
+  if (kit.graphicsObjects !== undefined) {
+    const entries = kit.graphicsObjects?.grayscale;
+    const moved = new Set((layoutObjects?.expanded ?? []).map(o => o.name));
+    check(kit.graphicsObjects && typeof kit.graphicsObjects === 'object' && Object.keys(kit.graphicsObjects).join() === 'grayscale' &&
+      Array.isArray(entries) && entries.length > 0 && new Set(entries.map(o => o?.name)).size === entries.length &&
+      entries.every(o => o && Object.keys(o).sort().join() === 'bytes,name,owner,sha256' && !moved.has(o.name) &&
+        objects.some(base => base.name === o.name && base.owner === o.owner && base.service === undefined &&
+          base.extension === undefined && !base.runtime) &&
+        kit.machines.some(m => m.id === o.owner && m.grayscaleCode === true)), 'Invalid graphics objects');
+    graphicsObjects = {grayscale: []};
+    for (const o of entries) {
+      const bytes = decode64(o.bytes);
+      check(await sha256(bytes) === o.sha256, 'Curated object hash mismatch: ' + o.name);
+      graphicsObjects.grayscale.push({name: o.name, owner: o.owner, sha256: o.sha256, path: `graphics/grayscale/${o.name}`,
+        ...readObject(bytes)});
+    }
+  }
   for (const id of extensionIds) {
     const owned = objects.filter(o => o.extension === id);
     if (extensions.find(e => e.id === id).linked === false) {
@@ -962,7 +999,7 @@ export async function openKit(kit) {
     }
   }
   return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
-    ...(layoutObjects ? {layoutObjects} : {})};
+    ...(layoutObjects ? {layoutObjects} : {}), ...(graphicsObjects ? {graphicsObjects} : {})};
 }
 
 // Whether a kit carries a capability an extension declares (docs/builder.md#capabilities): one
@@ -2009,8 +2046,17 @@ export async function recoverFirmware(kit, input, layout = null) {
     const settings = imageSettings(kit, input);
     // No image site shows a unit capability's value (fast_helpers): each of its values is tried,
     // and the one that rebuilds the image is reported with the image's settings.
-    let found = null;
+    let found = null, look = null;
     const rebuilds = async (selected, extensions) => {
+      // Machine graphics (graphicsKit): every machine's own design, then, where a selected machine's grayscale design
+      // carries its own display units, every machine set to grayscale. Per-machine choices are not searched.
+      const looks = ['colorful', ...(built.graphicsObjects?.grayscale ?? []).some(o => selected.includes(o.owner)) ? ['grayscale'] : []];
+      for (const graphics of looks) {
+        if (await rebuildsAs(graphicsKit(built, {graphics}), selected, extensions)) { look = graphics; return true; }
+      }
+      return false;
+    };
+    const rebuildsAs = async (built, selected, extensions) => {
       // Nor a step capability's: hot_code is 1 when the step was undone above, else 0, wherever the kit offers it.
       const steps = stepSettings(built, extensions).hot_code === undefined ? {} : {hot_code: stepped ? 1 : 0};
       if (stepped && steps.hot_code === undefined) return false;
@@ -2034,6 +2080,8 @@ export async function recoverFirmware(kit, input, layout = null) {
       return false;
     };
     const withSettings = () => Object.keys(found).length ? {settings: found} : {};
+    // A build that links grayscale designs' own units says so (graphics), so its choices can be shown again.
+    const withGraphics = () => look === 'grayscale' ? {graphics: look} : {};
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
@@ -2047,7 +2095,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     for (const selected of present.length ? presentSelections(built, present) : []) {
       for (const extensions of tries) {
         try {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
+          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         } catch {}  // a guess that cannot link is not this kit's build
       }
       // Yield between candidates, as the exhaustive search below does.
@@ -2060,7 +2108,7 @@ export async function recoverFirmware(kit, input, layout = null) {
       for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings()};
+          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -2169,7 +2217,8 @@ function checkPresetDefaults(value) {
 // against it.
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
-  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects']);
+  'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects',
+  'graphicsObjects']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays

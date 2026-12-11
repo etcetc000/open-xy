@@ -1,0 +1,193 @@
+"""A grayscale design with its own display headers (SDK 1.45, docs/display.md): its declaration, and the units a
+browser kit carries for it (native.graphics_objects)."""
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tooling import custom_preview, machines
+from tooling.machines import machine_at
+from tooling.pipeline import ROOT, TOOLCHAIN_HOME
+
+TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
+HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+OFFSET = '#pragma once\n#include <opxy/types.hpp>\nnamespace grayprobe {\nconstexpr opxy::i32 row = %d;\n}\n'
+
+
+def scaffold(folder, include=True):
+    """A synth whose display code places its nodes at a row a header of its own holds, with a grey design that moves
+    them (its own header) when `include`."""
+    with redirect_stdout(io.StringIO()):
+        custom_preview.scaffold(folder, 'grayprobe', 'Gray Probe', repository=True)
+    original = (folder / 'panel.svg.fragment').read_bytes()
+    (folder / 'panel.svg.fragment').write_bytes(original.replace(b'#ffffff', b'#ff0000'))
+    (folder / 'row.h').write_text(OFFSET % 120)
+    display_h = (folder / 'display.h').read_text()
+    (folder / 'display.h').write_text(display_h.replace('#include <opxy/draw.hpp>\n', '#include <opxy/draw.hpp>\n#include "row.h"\n'))
+    display = (folder / 'display.cpp').read_text()
+    (folder / 'display.cpp').write_text(display.replace('120 * unit', 'row * unit'))
+    (folder / 'grayscale/include').mkdir(parents=True)
+    (folder / 'grayscale/panel.svg.fragment').write_bytes(original.replace(b'#ffffff', b'#bbbbbb'))
+    (folder / 'grayscale/include/row.h').write_text(OFFSET % 100)
+    record = json.loads((folder / 'machine.json').read_bytes())
+    record['graphics'] = {'grayscale': {'artwork': 'grayscale/panel.svg.fragment', 'include': 'grayscale/include'}
+                          if include else 'grayscale/panel.svg.fragment'}
+    (folder / 'machine.json').write_text(json.dumps(record))
+    return record
+
+
+class DeclarationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.source = Path(self.temp.name).resolve() / 'machine'
+        self.record = scaffold(self.source)
+
+    def save(self):
+        (self.source / 'machine.json').write_text(json.dumps(self.record))
+
+    def test_the_object_form_names_the_artwork_and_the_headers(self):
+        m = machine_at(self.source)
+        self.assertEqual((m.grayscale, m.grayscale_include), ('grayscale/panel.svg.fragment', 'grayscale/include'))
+        self.assertEqual(sorted(machines.grayscale_headers(m.root, m.grayscale_include)), ['row.h'])
+        # The string form and no declaration build as before.
+        self.record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}; self.save()
+        self.assertEqual((machine_at(self.source).grayscale, machine_at(self.source).grayscale_include),
+                         ('grayscale/panel.svg.fragment', None))
+        del self.record['graphics']; self.save()
+        self.assertEqual((machine_at(self.source).grayscale, machine_at(self.source).grayscale_include), (None, None))
+
+    def test_the_object_form_needs_sdk_1_45(self):
+        self.record['sdk'] = '1.44'; self.save()
+        with self.assertRaisesRegex(ValueError, 'needs "sdk": "1.45"'):
+            machine_at(self.source)
+
+    def test_bad_declarations_and_headers_are_refused(self):
+        artwork = 'grayscale/panel.svg.fragment'
+        for graphics in ({'grayscale': {'include': 'grayscale/include'}},
+                         {'grayscale': {'artwork': artwork, 'include': 'grayscale/include', 'extra': 1}},
+                         {'grayscale': {'artwork': artwork, 'include': '../include'}},
+                         {'grayscale': {'artwork': artwork, 'include': '/include'}},
+                         {'grayscale': {'artwork': artwork, 'include': 'missing'}},
+                         {'grayscale': {'artwork': artwork, 'include': '.'}}):
+            with self.subTest(graphics=graphics):
+                self.record['graphics'] = graphics; self.save()
+                with self.assertRaises(ValueError):
+                    machine_at(self.source)
+        self.record['graphics'] = {'grayscale': {'artwork': artwork, 'include': 'grayscale/include'}}; self.save()
+        include = self.source / 'grayscale/include'
+        for name, text, message in (('other.h', '#pragma once\n', 'replaces no header'),
+                                    ('engine.cpp', '// not a header\n', 'a grayscale header is'),
+                                    ('empty.hpp', '', 'a grayscale header is')):
+            with self.subTest(name=name):
+                (include / name).write_text(text)
+                with self.assertRaisesRegex(ValueError, message):
+                    machine_at(self.source)
+                (include / name).unlink()
+        (include / 'row.h').unlink()
+        with self.assertRaisesRegex(ValueError, '1 to 64 headers'):
+            machine_at(self.source)
+
+    def test_its_bindings_may_move_only_with_its_own_headers(self):
+        variant = self.source / 'grayscale/panel.svg.fragment'
+        variant.write_bytes(variant.read_bytes().replace(
+            b'id="grayprobe_node_0"', b'id="grayprobe_node_0" transform="matrix(1 0 0 1 1 0)"'))
+        machine_at(self.source)
+        self.record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}; self.save()
+        with self.assertRaisesRegex(ValueError, 'origin or fill behavior'):
+            machine_at(self.source)
+
+    def test_a_drawn_page_of_any_kind_may_declare_a_design_from_sdk_1_45(self):
+        effect = self.source.parent / 'effect'
+        with redirect_stdout(io.StringIO()):
+            custom_preview.scaffold(effect, 'grayeffect', 'Gray Effect', kind='effect', repository=True)
+        record = json.loads((effect / 'machine.json').read_bytes())
+        record['kind'] = 'drum'
+        record['graphics'] = {'grayscale': 'panel.grayscale.svg.fragment'}
+        (effect / 'panel.grayscale.svg.fragment').write_text('<g/>')
+        (effect / 'machine.json').write_text(json.dumps(record))
+        self.assertEqual(machines.graphics_variant(record), ('panel.grayscale.svg.fragment', None))
+        record['sdk'] = '1.44'
+        with self.assertRaisesRegex(ValueError, 'needs "sdk": "1.45"'):
+            machines.graphics_variant(record)
+
+
+@unittest.skipUnless((TOOLS / ('bfin-elf-g++' + ('.exe' if os.name == 'nt' else ''))).is_file(),
+                     'No firmware toolchain (sdk.py toolchain fetch, or set OPXY_TEST_COMPILER)')
+class GraphicsObjectTests(unittest.TestCase):
+    def test_a_kit_carries_the_units_its_own_headers_change(self):
+        from tooling import native
+        from tooling.pipeline import tool_paths
+        with tempfile.TemporaryDirectory(prefix='grayscale-headers-') as folder:
+            folder = Path(folder).resolve()
+            source = folder / 'machine'
+            scaffold(source)
+            out = folder / 'module'
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--machine', str(source),
+                                     '--toolchain', str(TOOLS), '--compiler', str(TOOLS.parent), '--out', str(out)],
+                                    capture_output=True, text=True, timeout=1200, cwd=ROOT, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            objects = {name: (out / name).read_bytes() for name in report['objects']}
+            profile, machines_, _definitions = native.configuration([{'path': str(source)}])
+            tools, sweep = tool_paths(TOOLS), report.get('benchmark_sweep', False)
+            built = native.graphics_objects(folder / 'looks', tools, TOOLS.parent, profile, machines_, objects, sweep)
+            # Only the display unit includes the header; every other unit compiles as the native build's.
+            self.assertEqual(sorted(built), ['grayprobe/display.o'])
+            self.assertNotEqual(built['grayprobe/display.o'], objects['grayprobe/display.o'])
+            # The copy as it is must give the native build's objects back.
+            changed = dict(objects, **{'grayprobe/voice.o': objects['grayprobe/voice.o'] + b'x'})
+            with self.assertRaisesRegex(ValueError, 'differs from the native build'):
+                native.graphics_objects(folder / 'again', tools, TOOLS.parent, profile, machines_, changed, sweep)
+            # A design without its own headers, or none, builds no units: the kit is as before.
+            record = json.loads((source / 'machine.json').read_bytes())
+            record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}
+            (source / 'machine.json').write_text(json.dumps(record))
+            _profile, plain, _ = native.configuration([{'path': str(source)}])
+            self.assertEqual(native.graphics_objects(folder / 'none', tools, TOOLS.parent, profile, plain, objects, sweep), {})
+
+
+
+from browser_kit_export_support import KitExport, needs_tools  # noqa: E402
+
+
+@needs_tools
+class GrayscaleKitExport(KitExport, unittest.TestCase):
+    def test_a_kit_carries_the_design_and_links_it_as_gnu_ld_does(self):
+        # The export's own check (tools/check_browser_kit.mjs) links the collection and the machine alone with its
+        # design's units and requires GNU ld's module; the builder then links them only while it is set to grayscale.
+        with tempfile.TemporaryDirectory(prefix='grayscale-kit-') as folder:
+            source = Path(folder).resolve() / 'grayprobe'
+            scaffold(source)
+            kit_dir = self.export(source)
+            kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+            entry = next(m for m in kit['machines'] if m['id'] == 'grayprobe')
+            self.assertTrue(entry['grayscaleCode'])
+            self.assertEqual([o['name'] for o in kit['graphicsObjects']['grayscale']], ['grayprobe/display.o'])
+            self.assertTrue((kit_dir / 'objects/graphics/grayscale/grayprobe/display.o').is_file())
+            self.assertTrue((kit_dir / 'reference/selections-grayscale.json').is_file())
+            script = ("import {readFileSync} from 'node:fs';"
+                      "import {openKit, linkKit, graphicsKit} from './builder/core.mjs';"
+                      "const kit = await openKit(JSON.parse(readFileSync(process.argv[1], 'utf8')));"
+                      "const link = graphics => Buffer.from(linkKit(graphicsKit(kit, {graphics}), ['grayprobe']).module).toString('hex');"
+                      "console.log(JSON.stringify([link('colorful') === Buffer.from(linkKit(kit, ['grayprobe']).module).toString('hex'),"
+                      " link('grayscale') !== link('colorful')]));")
+            result = subprocess.run(['node', '--input-type=module', '-e', script, str(kit_dir / 'kit.json')], cwd=ROOT,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            self.assertEqual(json.loads(result.stdout), [True, True])
+            # The same machine without its own headers: no units, the kit as before.
+            record = json.loads((source / 'machine.json').read_bytes())
+            record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}
+            (source / 'machine.json').write_text(json.dumps(record))
+            plain = json.loads((self.export(source) / 'kit.json').read_text(encoding='utf-8'))
+            self.assertNotIn('graphicsObjects', plain)
+            self.assertNotIn('grayscaleCode', next(m for m in plain['machines'] if m['id'] == 'grayprobe'))
+
+if __name__ == '__main__':
+    unittest.main()

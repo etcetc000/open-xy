@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, graphicsKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1501,4 +1501,17 @@ test('cards say New or Updated for two weeks after a release this browser had no
   const kept = machineNews(crowd, {format:'opxy-seen/1', machines:{bad:{at:'x'}, 'Not an id':{release:null, at:0, status:'new'}}}, 0).seen;
   assert.equal(Object.keys(kept.machines).length, NEWS_LIMIT);
   assert.ok(!('bad' in kept.machines) && !('Not an id' in kept.machines));
+});
+
+test('recovery rebuilds an OS linking a grayscale design\'s own units and says it was set to grayscale', async () => {
+  const {kit, stock} = await profilingFixture();
+  const code = elf(); code.set([0, 0, 16, 0], 52);  // the design's own unit: other code under the same name
+  kit.machines[0] = {...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true};
+  kit.graphicsObjects = {grayscale:[{...readObject(code), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'}]};
+  const grey = graphicsKit(kit, {graphics:'grayscale'});
+  assert.notDeepEqual(linkKit(grey, ['a']).module, linkKit(kit, ['a']).module);
+  for (const [built, graphics] of [[kit, {}], [grey, {graphics:'grayscale'}]]) {
+    const image = await patchFirmware(built, linkKit(built, ['a']), stock, {profiling:false});
+    assert.deepEqual(await recoverFirmware(kit, image), {stock, selected:['a'], extensions:[], memory:'standard', ...graphics});
+  }
 });

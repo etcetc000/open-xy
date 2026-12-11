@@ -162,7 +162,9 @@ export function artworkForGraphics(artwork, graphics = 'colorful') {
   return converted;
 }
 
-export function validateGrayscaleArtwork(original, variant, bindings = null) {
+// ownCode: the design carries its own display code (grayscaleCode, SDK 1.45), which may place its nodes elsewhere, so
+// its bindings keep their IDs and types (and palettes their form), not their origins (tooling/graphics.py).
+export function validateGrayscaleArtwork(original, variant, bindings = null, ownCode = false) {
   check(typeof variant === 'string' && variant.length > 0 && new TextEncoder().encode(variant).length <= 131072,
     'Invalid grayscale artwork size');
   check(artworkForGraphics(variant, 'grayscale') === variant, 'Developer grayscale artwork contains color');
@@ -194,7 +196,7 @@ export function validateGrayscaleArtwork(original, variant, bindings = null) {
         'Invalid grayscale palette: ' + id);
       continue;
     }
-    check((a.values.fill !== 'none') === (b.values.fill !== 'none') &&
+    check(ownCode || (a.values.fill !== 'none') === (b.values.fill !== 'none') &&
       (a.values.transform ?? '') === (b.values.transform ?? '') &&
       JSON.stringify(a.ancestors) === JSON.stringify(b.ancestors), 'Grayscale binding origin or fill behavior changed: ' + id);
     if (bindings && bindings.nodes.indexOf(id) >= 0 && bindings.nodes.indexOf(id) < bindings.paths) {
@@ -211,8 +213,11 @@ export function validateGrayscaleArtwork(original, variant, bindings = null) {
 export function selectArtwork(machine, graphics = 'colorful') {
   check(['colorful', 'grayscale'].includes(graphics), 'Invalid machine graphics setting');
   const original = machine.artwork, variant = machine.grayscaleArtwork;
-  if (variant !== undefined) validateGrayscaleArtwork(original, variant, machine.preview?.graphics);
+  if (variant !== undefined) validateGrayscaleArtwork(original, variant, machine.preview?.graphics, machine.grayscaleCode === true);
   if (graphics === 'colorful') return original;
+  // A design with its own display code is used whole: its artwork always goes with its code (graphicsKit).
+  if (variant !== undefined && machine.grayscaleCode === true) return variant;
+  // A machine with a developer design is never converted automatically.
   if (variant !== undefined) {
     let alreadyGray = true;
     artworkPaint(original, value => {

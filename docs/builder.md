@@ -170,7 +170,9 @@ directing you to format.
    entries, retain their original SVG bytes and hashes unchanged.
    For colorful originals, a machine's validated developer-authored
    [grayscale variant](display.md#grayscale-artwork) takes priority over automatic
-   conversion. Without one, the builder separates distinct hue families into
+   conversion, which never applies to such a machine. A variant with
+   [its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
+   also links its own display units while the machine is set to grayscale. Without one, the builder separates distinct hue families into
    gray ranges, using brightness as a secondary cue and one consistent palette
    throughout animations. The tonal spacing adapts to the number of distinct
    colors and shades, giving sparse palettes wider separation. Neutral grays
