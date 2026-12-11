@@ -1,6 +1,7 @@
 """Project companions: what each saved machine number meant, by machine ID."""
 import base64
 import json
+import zlib
 import os
 import re
 import struct
@@ -438,13 +439,13 @@ class PlayerProjectRoom(unittest.TestCase):
 
     def test_size_covers_each_tracks_room(self):
         # Two tracks of alpha at its full room and six of the longest ID at 1024: size() counts each
-        # track's own room (the longest ID for each), and the plain tracks as without the option.
+        # track's saved bytes and ID, exactly what the section writes.
         out = Path(self.temp.name) / 'section.txt'
         line, = self.run_fixture('full', str(out), '2', '2000')
         written, size = (int(part.split(':')[1]) for part in line.split())
         self.assertEqual(written, out.stat().st_size)
-        self.assertEqual(size, 77 + 2 * (1455 - 1368 + 2668) + 6 * 1455)
-        self.assertEqual(written, size - 2 * (15 - len('alpha')))
+        self.assertEqual(size, 77 + 2 * (1455 - 1368 + 2668 - (15 - len('alpha'))) + 6 * 1455)
+        self.assertEqual(written, size)
         line, = self.run_fixture('full', str(out))
         self.assertEqual(line, 'written:%d size:%d' % (77 + 8 * 1455, 77 + 8 * 1455))
 
@@ -542,6 +543,100 @@ class PlayerProjectExtras(unittest.TestCase):
         lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
         self.assertEqual([line for line in lines if line.startswith('4:alpha')], [])
         self.assertEqual(self.run_in(folder, binary, 'kept', 'load', str(song), 'other'), [])
+
+
+class PlayerProjectWorstCase(unittest.TestCase):
+    """The companion's worst case for a build with a big-room player (the review of #758): alpha at
+    3728 bytes on all eight tracks, each keeping gamma (1024 bytes and its words), and open-xy.locks
+    at its most (24 KiB of pool). Each player's entry takes its saved
+    bytes; what does not fit beside the locks goes, all of it, to the players' part (song.oxp), so
+    nothing is lost; the companion stays within the 64 KiB every reader accepts."""
+
+    FLAGS = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,3728)', '-DFIXTURE_ALPHA_ROOM=3728', '-DFIXTURE_LOCKS')
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='players-worst-')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', cls.FLAGS)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='players-worst-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.song = Path(self.temp.name) / 'song.xy'
+
+    def run_fixture(self, *args):
+        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=60, cwd=self.temp.name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def expected(self):
+        tracks = ['%d:3728:%d' % (t, player_sum(player_bytes((17 * t + 1) & 255, 3728))) for t in range(8)]
+        words = 8 << 16
+        kept = ['%d:gamma:1024:%d' % (t, words) for t in range(8)]
+        return tracks + kept + ['locks:%d:1' % (24 * 1024)]
+
+    def test_eight_worst_tracks_kept_copies_and_full_locks_come_back(self):
+        self.run_fixture('worst', 'save', str(self.song))
+        companion, part = self.song.with_suffix('.oxy'), self.song.with_suffix('.oxp')
+        self.assertLessEqual(len(companion.read_bytes()), 64 * 1024)
+        # Any reader of the companion alone (the tooling's, the older firmware's 64 KiB one) takes it:
+        # its locks and machines, and a section naming the part, which it skips as any other.
+        document = projects.parse(companion.read_bytes())
+        self.assertNotIn('open-xy.players', document['sections'])
+        # It names its part by the part's size and CRC-32, as written with it.
+        data = part.read_bytes()
+        self.assertEqual(document['sections']['open-xy.parts'],
+                         {'players': {'bytes': len(data), 'crc32': '%08x' % zlib.crc32(data)}, 'version': 1})
+        self.assertIn('open-xy.locks', document['sections'])
+        part_document = json.loads(part.read_bytes())
+        self.assertEqual(part_document['project'], document['project'])
+        players = part_document['sections']['open-xy.players']
+        self.assertEqual(sorted(players['tracks']), [str(t) for t in range(8)])
+        self.assertEqual(sorted(players['kept']), [str(t) for t in range(8)])
+        # Each entry at its saved bytes: the whole part well within its limit.
+        self.assertLess(len(part.read_bytes()), 256 * 1024)
+        self.assertEqual(self.run_fixture('worst', 'load', str(self.song)), self.expected())
+        self.assertEqual(projects.part_status(document, self.song), 'ok')  # sdk.py project check
+        # Without its part (a copy that lost it, or a reader without parts): the locks and machines
+        # still load, the players load nothing, never a part of them.
+        part.unlink()
+        self.assertEqual(projects.part_status(document, self.song), 'missing')
+        lines = self.run_fixture('worst', 'load', str(self.song))
+        self.assertEqual(lines, ['%d:none' % t for t in range(8)] + ['locks:%d:1' % (24 * 1024)])
+
+    def test_a_part_for_another_project_or_save_is_not_read(self):
+        none = ['%d:none' % t for t in range(8)] + ['locks:%d:1' % (24 * 1024)]
+        self.run_fixture('worst', 'save', str(self.song))
+        part = self.song.with_suffix('.oxp')
+        saved = part.read_bytes()
+        # Another save's part of the same project (a later save whose part write failed, a copy):
+        # valid, binding the same project bytes, but not the part this companion names.
+        document = json.loads(saved)
+        state = document['sections']['open-xy.players']['tracks']['3']['state']
+        document['sections']['open-xy.players']['tracks']['3']['state'] = ('B' if state[0] == 'A' else 'A') + state[1:]
+        part.write_bytes((json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8'))
+        self.assertEqual(self.run_fixture('worst', 'load', str(self.song)), none)
+        companion = projects.parse(self.song.with_suffix('.oxy').read_bytes())
+        self.assertEqual(projects.part_status(companion, self.song), 'stale')
+        # Another project's part with this companion's digest is impossible to tell apart only
+        # by the digest; the part's own binding refuses it too.
+        document = json.loads(saved)
+        document['project']['crc32'] = '00000000'
+        part.write_bytes((json.dumps(document, indent=2, sort_keys=True) + '\n').encode('utf-8'))
+        self.assertEqual(self.run_fixture('worst', 'load', str(self.song)), none)
+        # Not JSON at all: still nothing, and no crash.
+        part.write_bytes(b'{"format": ')
+        self.assertEqual(self.run_fixture('worst', 'load', str(self.song)), none)
+        # The part as saved loads again.
+        part.write_bytes(saved)
+        self.assertEqual(self.run_fixture('worst', 'load', str(self.song)), self.expected())
 
 
 class FirmwareWriter(unittest.TestCase):

@@ -1446,6 +1446,29 @@ def place_audio_code(directory, tools, profile, machines, linked, definitions, r
     return dict(sections=len(hot), bytes=sum(size for _o, _n, _s, size in placed))
 
 
+# What a project companion holds besides open-xy.control, open-xy.locks and open-xy.players
+# (project_companion.cpp locks_budget): its envelope and sections, and each machine it lists.
+COMPANION_FIXED_BYTES = 2048
+COMPANION_MACHINE_BYTES = 128
+# open-xy.locks at its most (lock_handles.cpp): the step-lock pool's whole saved form
+# (lock_pool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
+LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 64
+
+
+def check_companion_room(machines, services):
+    """A save keeps every step lock in the companion, which every reader takes up to
+    definitions.COMPANION_LIMIT, beside its machines (its players can go to their part). A
+    collection with the step-lock service whose machines would leave the locks less than their
+    most is refused rather than have a save leave locks out."""
+    from .definitions import COMPANION_LIMIT
+    if 'drum_locks' not in services:
+        return
+    need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST
+    require(need <= COMPANION_LIMIT,
+            f'{len(machines)} machines leave a project companion less room than its step locks can take: '
+            f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')
+
+
 def selected_services(profile, machines):
     """The build capabilities and services the whole collection selects (idle's adapters follow it)."""
     return active_services(profile, service_users(machines))
@@ -1495,6 +1518,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     check_track_controls(machines)
 
     data_services = selected_services(profile, machines)
+    check_companion_room(machines, data_services)
     # The layout places each synth's voices (voice_heap.py): a heap synth's go to module memory
     # with the experimental larger one, as the builder's units for it do (layout_objects).
     memory = memory_of(profile, config())

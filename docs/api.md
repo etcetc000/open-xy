@@ -1930,9 +1930,14 @@ more than 1024 brings the service's buffers for it in its own object: each track
 bytes, its save's output, the kept copy being read and each track's staged kept
 copy, about 18 times its room (67 KiB at 3728). That memory counts as the player's
 own, in the builder's and the site's figures for it, and only a build with the
-player has it; the service itself keeps its 1024-byte buffers. The companion
-reserves that player's tracks at its room, so `open-xy.locks` and kept copies get
-what is left ([companion](projects.md#open-xyplayers)).
+player has it; the service itself keeps its 1024-byte buffers. In the project's
+companion each track takes the bytes its player saved, not its room. When the
+players and their kept copies do not fit beside the step locks, they all go to
+the project's [players' part](projects.md#players-part) (`song.oxp`), never cut
+short; a build refuses a collection whose players could outgrow that part, or
+whose machines would leave the step locks less than their most. A player cannot
+declare `stateExtraBytes` with `globalState`: `save_global` runs on a `State`
+outside any track, whose extra bytes would be another `State`'s.
 
 A project load stages each track's kept copies before installing them, in 5,024
 bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;

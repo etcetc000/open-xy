@@ -1400,6 +1400,43 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(big['wholebig']['state_bytes'] - plain['wholeplain']['state_bytes'], room + 9 * 1696)
         self.assertLess(abs(big['sdk']['state_bytes'] - plain['sdk']['state_bytes']), 256)
 
+    def test_a_collection_whose_players_could_outgrow_their_part_is_refused(self):
+        # A save writes every track's bytes and every kept copy, in the companion or all in its
+        # players' part (256 KiB); a collection that could need more is refused, never cut short.
+        from tooling.definitions import PLAYERS_PART_LIMIT
+        from tooling.machines import check_players_part, players_part_bytes
+        self.assertEqual(PLAYERS_PART_LIMIT, 256 * 1024)
+        def roomed(name, room):
+            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
+            return self.player(name=name, sdk='1.44', values=values)
+        # One player at 3728, two at 1024 and two at 64 (the shape of a real five-player collection).
+        five = [roomed('partbig', 3728), roomed('partone', 1024), roomed('parttwo', 1024),
+                roomed('partsmall', 64), roomed('partless', 64)]
+        check_players_part(five)
+        self.assertEqual(players_part_bytes(five), 512 + 8 * (96 + 4972 + (192 + 4972) + 2 * (192 + 1368) + 2 * (192 + 88)))
+        # Six players at 4096: each track could keep all six, more than the part takes.
+        six = [roomed('partmax%d' % i, 4096) for i in range(6)]
+        with self.assertRaisesRegex(Exception, 'could keep more with a project than its companion holds: .* need up to'):
+            check_players_part(six)
+        self.assertEqual(players_part_bytes([self.player(name='partlife', values=dict(lifecycle=1), source=LIFE_PLAYER)]), 0)
+
+    def test_extra_state_is_refused_with_global_state(self):
+        # save_global runs on a State outside any track, where state_extra would give another
+        # State's bytes: the two are not declared together.
+        with self.assertRaisesRegex(Exception, 'stateExtraBytes cannot be declared with globalState'):
+            self.player(name='extraglobal', sdk='1.44',
+                        values=dict(lifecycle=1, projectState=1, globalState=1, stateExtraBytes=16))
+        self.player(name='extraalone', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
+
+    def test_step_locks_always_fit_in_the_companion(self):
+        # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
+        # base64) beside its machines; a collection whose machines would leave less is refused.
+        saved = self.player()
+        native.check_companion_room([saved] * 239, {'drum_locks'})
+        with self.assertRaisesRegex(Exception, '240 machines leave a project companion less room than its step locks'):
+            native.check_companion_room([saved] * 240, {'drum_locks'})
+        native.check_companion_room([saved] * 256, set())  # no step locks to keep
+
     def test_a_big_rooms_memory_is_its_own_machines(self):
         # The site and the builder count each machine's memory by the objects it owns
         # (native.memory_by_owner, builder core.mjs). A room above the default puts the project

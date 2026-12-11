@@ -232,6 +232,12 @@ STATE_EXTRA_MOST = 4096
 # player with more stages its own in its own memory.
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
+# The project companion (project_companion.cpp): the .oxy every reader takes at most, and the
+# players' part (song.oxp) that holds open-xy.players when it does not fit beside open-xy.locks
+# (kCompanionLimit, kPartLimit). machines.check_players_part and native.check_companion_room hold
+# a collection's worst case within them, so a save never leaves anything out.
+COMPANION_LIMIT = 64 * 1024
+PLAYERS_PART_LIMIT = 256 * 1024
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
                   'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
@@ -356,6 +362,11 @@ def validate_definition(value, kind):
                     'stateExtraBytes must be 1 to %d' % STATE_EXTRA_MOST)
             require(resources.get('projectState') == 1,
                     'stateExtraBytes needs projectState: the extra bytes are saved through save and load')
+            # save_global and load_global run on a State outside any track's slot, where
+            # state_extra gives the save's copy of other bytes, not that State's.
+            require(not resources.get('globalState'),
+                    'stateExtraBytes cannot be declared with globalState: save_global would see '
+                    'another State\'s extra bytes')
         require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
         require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
         require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,

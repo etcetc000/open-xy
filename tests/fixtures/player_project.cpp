@@ -67,11 +67,34 @@ opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
 extern "C" void sdk_project_loaded(const char*) {}
+// With FIXTURE_LOCKS (the worst mode), open-xy.locks at its most: the step-lock pool's whole
+// saved form (lock_pool.hpp kSavedBytes, 24 KiB), as lock_handles.cpp writes it, given its budget.
+#ifdef FIXTURE_LOCKS
+const char kLocksOpen[] = "    \"open-xy.locks\": {\n      \"pool\": \"";
+const char kLocksClose[] = "\",\n      \"version\": 1\n    },\n";
+const opxy::u32 kLocksPool = 24 * 1024;
+const opxy::u32 kLocksSection = (sizeof kLocksOpen - 1) + (sizeof kLocksClose - 1) + kLocksPool / 3 * 4;
+opxy::u32 locks_written, locks_read, locks_valid = 2;
+extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32 budget) {
+    locks_written = budget >= kLocksSection ? kLocksSection : 0;  // whole, or (as lock_handles.cpp) less
+    return locks_written;
+}
+extern "C" void sdk_project_locks_write(void* file) {
+    if (!locks_written) return;
+    std::fputs(kLocksOpen, static_cast<std::FILE*>(file));
+    for (opxy::u32 i = 0; i < kLocksPool / 3 * 4; ++i) std::fputc("ABCD"[i % 4], static_cast<std::FILE*>(file));
+    std::fputs(kLocksClose, static_cast<std::FILE*>(file));
+}
+extern "C" void sdk_project_locks_begin() { locks_read = 0; }
+extern "C" void sdk_project_locks_byte(opxy::u32) { ++locks_read; }
+extern "C" void sdk_project_locks_loaded(void*, opxy::u32 valid) { locks_valid = valid; }
+#else
 extern "C" opxy::u32 sdk_project_locks_size(void*, opxy::u32) { return 0; }
 extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+#endif
 // What startup.cpp gives a build with players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return sdk_player_project_size(); }
 extern "C" void sdk_project_players_write(void* f) { sdk_player_project_write(f); }
@@ -127,12 +150,15 @@ opxy::i32* kept_words_of(u32 track, u32 type) {
 const char* loaded_by = nullptr;
 u32 loaded_count = 0, loaded_sum = 0;
 
+// Past what State holds (a big room), the bytes go on as State's run: byte i is s[4] + 7i.
+const u32 kHeld = opxy::player::state_bytes - 4;
 u32 save(const void* state, u8* out, u32 capacity) {
     const u8* s = static_cast<const u8*>(state);
     u32 want;
     std::memcpy(&want, s, 4);
     if (want > capacity) return want;  // does not fit: writes nothing
-    std::memcpy(out, s + 4, want);
+    std::memcpy(out, s + 4, want < kHeld ? want : kHeld);
+    for (u32 i = kHeld; i < want; ++i) out[i] = static_cast<u8>(s[4] + i * 7);
     return want;
 }
 bool load_named(const char* name, void* state, const u8* in, u32 size) {
@@ -140,7 +166,7 @@ bool load_named(const char* name, void* state, const u8* in, u32 size) {
     loaded_count = size;
     loaded_sum = 0;
     for (u32 i = 0; i < size; ++i) loaded_sum = loaded_sum * 31 + in[i];
-    std::memcpy(static_cast<u8*>(state) + 4, in, size);
+    std::memcpy(static_cast<u8*>(state) + 4, in, size < kHeld ? size : kHeld);
     std::memcpy(state, &size, 4);  // what its save answers again
     return true;
 }
@@ -392,6 +418,47 @@ int kept(int argc, char** argv, u8* project) {
     return 0;
 }
 
+#ifdef FIXTURE_LOCKS
+// The worst a build of alpha at FIXTURE_ALPHA_ROOM can save: alpha on all eight tracks saving
+// its whole room, each track keeping gamma (1024 bytes and its words), and
+// open-xy.locks at its most. `save`: saves, printing each file's bytes. `load`: loads, publishes,
+// builds each track's alpha and installs the kept copies, printing
+// "<track>:<bytes>:<sum>" for each load, "<track>:<id>:<state bytes>:<words>" for each kept copy
+// and "locks:<bytes read>:<valid>".
+int worst(const char* how, const char* path, u8* project) {
+    if (!std::strcmp(how, "save")) {
+        for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+            place(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(17 * track + 1));
+            keep(track, gamma_player, opxy::player::project_state_bytes, static_cast<u8>(31 * track + 5), true, true);
+        }
+        return sdk_project_save(project, path) ? 0 : 1;
+    }
+    std::memset(kept_bits, 0, sizeof kept_bits);
+    std::memset(kept_word_bits, 0, sizeof kept_word_bits);
+    if (!sdk_project_load(project, path)) return 1;
+    sdk_player_project_publish(static_cast<u32>(reinterpret_cast<Address>(project)));
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track) {
+        std::memset(state_of(track), 0, opxy::player::state_bytes);
+        loaded_by = nullptr;
+        sdk_player_project_restore(track, alpha.type(), slots[track]);
+        if (loaded_by) std::printf("%u:%u:%u\n", track, loaded_count, loaded_sum);
+        else std::printf("%u:none\n", track);
+    }
+    sdk_player_project_install();
+    for (u32 track = 0; track < opxy::platform::kTracks; ++track)
+        for (const opxy::platform::Player* p : {&gamma_player}) {
+            const void* state;
+            const opxy::i32* words;
+            if (!opxy::platform::player_kept(track, p->type(), &state, &words)) continue;
+            u32 count = 0;
+            if (state) std::memcpy(&count, state, 4);
+            std::printf("%u:%s:%u:%d\n", track, p->saved->id, count, words ? static_cast<int>(words[7]) : -1);
+        }
+    std::printf("locks:%u:%u\n", locks_read, locks_valid);
+    return 0;
+}
+#endif
+
 #ifdef OPXY_PLAYER_PROJECT_EXTRAS
 int extras(bool swapped) {
     place(0, alpha, 300, 0x21);
@@ -437,6 +504,9 @@ int main(int argc, char** argv) {
         return sdk_project_save(project, argv[2]) ? 0 : 1;
     }
     if (!std::strcmp(argv[1], "copies")) return copies();
+#ifdef FIXTURE_LOCKS
+    if (!std::strcmp(argv[1], "worst") && argc > 3) return worst(argv[2], argv[3], project);
+#endif
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
     if (!std::strcmp(argv[1], "full") && argc > 2)
         return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,

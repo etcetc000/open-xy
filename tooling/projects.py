@@ -61,6 +61,32 @@ def companion_path(project):
     return project.with_suffix(SUFFIX)
 
 
+# A companion whose players did not fit beside its step locks names its players' part (song.oxp:
+# the same envelope, binding the same project, holding open-xy.players) by the part's size and
+# CRC-32 (project_companion.cpp write_part), so a part from another save is never read with it.
+PARTS = 'open-xy.parts'
+PART_SUFFIX = '.oxp'
+
+
+def part_status(document, project):
+    """None for a companion without a players' part; else 'ok', 'missing' or 'stale' (another save's
+    part, or another project's), as the firmware reader decides (apply_companion)."""
+    named = document['sections'].get(PARTS, {}).get('players')
+    if not isinstance(named, dict):
+        return None
+    path = Path(project).with_suffix(PART_SUFFIX)
+    if not path.exists():
+        return 'missing'
+    raw = path.read_bytes()
+    if named.get('bytes') != len(raw) or named.get('crc32') != '%08x' % zlib.crc32(raw):
+        return 'stale'
+    try:
+        part = json.loads(raw)
+    except ValueError:
+        return 'stale'
+    return 'ok' if part.get('project') == document.get('project') else 'stale'
+
+
 def binding(data):
     """What ties a companion to the project bytes it describes."""
     return {'bytes': len(data), 'crc32': f'{zlib.crc32(data):08x}'}
@@ -277,6 +303,9 @@ def main(argv=None):
                 saved = saved_numbers(previous, data)
                 print(f'{project}: ' + (f"companion applies: {', '.join(sorted(saved))}" if saved is not None else
                                         'companion does not describe this project; its numbers are read as saved'))
+                status = part_status(previous, project)
+                if status:
+                    print(f'{project}: players part {status}' + ('' if status == 'ok' else '; its players start fresh'))
     except (ValueError, OSError) as error:
         parser.exit(1, f'FAIL: {error}\n')
     return 0

@@ -22,6 +22,14 @@ project. Stock's MTP view shows only the paths it allows, `.xy` but not `.oxy`
 under `/projects`, so Open-XY firmware adds `.oxy` beside `.xy` to that view.
 Copy both files when you share a project.
 
+A project whose players kept more than fits beside its step locks also has
+`song.oxp`, its [players' part](#players-part): copy it too. It lives and dies
+with the companion: every save writes both, or the companion alone when the
+players fit in it, and the companion names the one part written with it. The
+device's own file operations (rename, duplicate, delete) treat neither file,
+as before; a part that is missing, or is not the one its companion names, is
+not read, and only those players start fresh.
+
 Firmware back on stock leaves companions in place, unread and hidden from MTP.
 A project saved on stock no longer matches its companion's
 [binding](#binding), so returning to Open-XY reads that project's numbers as
@@ -185,7 +193,8 @@ they mean.
 }
 ```
 
-The firmware writes the section only when a track has something to keep, and
+Each entry holds the bytes its player saved, and the section takes exactly
+their room. The firmware writes the section only when a track has something to keep, and
 lists no track whose player answered nothing or more than its room (1024 bytes,
 or what the player declares). When it
 loads a project whose companion matches, each valid entry waits for that
@@ -194,8 +203,10 @@ only if that player has the entry's ID. An entry with another track key, an
 invalid ID, no bytes, more bytes than that player's room or invalid base64 is skipped whole,
 never cut short; the other entries still apply. A newer version, or a companion
 that does not match, gives every player a zeroed state, as a project without
-the section does. The section is sized first, at the most its players can
-take, and `open-xy.locks` and `open-xy.control` get the room it leaves.
+the section does. `open-xy.locks` is sized first, all of it; the section goes
+in the companion when all of it, kept copies included, fits in what is left,
+else all of it goes to the [players' part](#players-part); `open-xy.control`
+gets the room left. Nothing is ever cut short to fit.
 [`tooling/projects.py`](../tooling/projects.py) `player_states` reads it.
 
 The section may also hold `kept`: by track index, then by
@@ -220,14 +231,42 @@ absent, not both. With `kept` and no track entry, `tracks` is `{}`.
 }
 ```
 
-The kept copies take only the room left once `tracks` and `open-xy.locks`
-have theirs, so the companion stays within the 64 KiB reader limit and they
-never cost those sections anything; a copy that does not fit is left out
-whole, and that player starts from zero when chosen again. On load, valid
+The kept copies go wherever `tracks` goes, each whole. On load, valid
 copies become the published project's kept copies, so choosing that player
 in the menu brings back its state and words; a copy with an invalid track key
 or ID, bytes over the player's room, words not 32 bytes, or neither, is skipped whole.
 Readers that do not know `kept` ignore it.
+
+### Players' part
+
+When `open-xy.players` does not fit in the companion beside `open-xy.locks`,
+the firmware writes it to `song.oxp` instead, and the companion holds
+`open-xy.parts`, naming that part by its size and CRC-32 as written with it:
+
+```json
+"open-xy.parts": {
+  "players": {
+    "bytes": 53749,
+    "crc32": "0c1f2e3d"
+  },
+  "version": 1
+}
+```
+
+The part is the same envelope as a companion, with the same `project`
+binding, holding `open-xy.part` (`{"of": "oxy", "version": 1}`) and
+`open-xy.players`; readers take it up to 256 KiB. A build refuses a collection
+whose players could need more (eight tracks, each keeping every such player
+at its room). The firmware reads the part only after its companion applies,
+and only when the part's size and CRC-32 are the ones the companion names and
+its binding matches the project; otherwise (no part, a part from another save
+or project, an invalid one) the companion still applies and the players load
+nothing, as without the section. `python sdk.py project check` reports a
+project's part as ok, missing or stale.
+
+Firmware with an older SDK, and any reader without parts, reads the
+companion alone: `open-xy.parts` is another owner's valid section, so its
+machines, step locks and other sections apply, and its players start fresh.
 
 ## `open-xy.master-filter`
 
