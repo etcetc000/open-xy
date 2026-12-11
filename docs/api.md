@@ -1935,6 +1935,15 @@ project saved with more than 1024 bytes for a player opens with that player
 zeroed in a build that does not declare the room. Without such a player the
 service is compiled as before, byte for byte.
 
+The `player_project` object is shared: a collection has one. A sized player
+therefore changes it for the whole collection. In a browser kit, every build with
+a `projectState` player links the sized object, about 10 KiB more RAM, whether or
+not the sized player is selected. An [encrypted site bundle](catalog.md#encrypted-site-bundles)
+with a sized player seals only against a site without a `projectState` player,
+where the object is the bundle's to add. Against a site with one, `seal` refuses
+it, because the site's object would change. Adding a public `projectState`
+player to a site later means resealing every such bundle against the new site kit.
+
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and
 every build without one, keeps its code as without the option: the shared
