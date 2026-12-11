@@ -778,7 +778,8 @@ def machine_at(root, identity=None):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
     # trackEnvelope's own gate first: its 1.44 is the version such a kit needs.
-    if kind == 'drum' and definition['resources'].get('trackEnvelope'):
+    # The declaration itself, even as 0, as the other 1.44 options.
+    if kind == 'drum' and 'trackEnvelope' in definition['resources']:
         require_sdk(version, TRACK_ENVELOPE_SDK, "A drum kit's track envelope (trackEnvelope)")
     if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
         require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope; trackEnvelope from 1.44)')

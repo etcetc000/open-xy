@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -668,7 +669,6 @@ int main() {
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-
 @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
 class DeviceCompile(unittest.TestCase):
     def test_a_track_envelope_kit_compiles_links_and_hooks_its_m2_page(self):
@@ -692,7 +692,7 @@ class DeviceCompile(unittest.TestCase):
                     (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
                 out = Path(directory) / name / 'out'
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                result = subprocess.run([os.sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
+                result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
                                          '--compiler', str(home), '--profiling', 'on', '--machine', str(folder),
                                          '--out', str(out)], cwd=ROOT, capture_output=True, text=True, timeout=600, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
@@ -708,6 +708,25 @@ class DeviceCompile(unittest.TestCase):
             self.assertNotIn('track_envelope', amp['services'])
 
 class Services(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
+    def test_the_track_envelope_sites_call_stocks_drum_predicate(self):
+        from tooling.firmware import absolute_target, decode_branch
+        from tooling.formats import ldr, mapped_offset, sha
+        from tooling.pipeline import config
+        profile = config()
+        stock = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        self.assertEqual(sha(stock), profile['stock_sha256'])
+        image = ldr(stock)
+        sites = {p['address']: p for p in profile['patches'] if p.get('symbol') == 'sdk_track_envelope_drum'}
+        self.assertEqual(sorted(sites), ['0x8c0b127c', '0x8d529384'])
+        for address, patch in sites.items():
+            site, length = int(address, 16), patch['length']
+            offset = mapped_offset(image, site, length)
+            self.assertEqual(offset, int(patch['file_offset'], 16), address)
+            self.assertEqual(stock[offset:offset + length].hex(), patch['before'], address)
+        long, short = sites['0x8c0b127c'], sites['0x8d529384']
+        self.assertEqual(absolute_target(bytes.fromhex(long['before'])), 0x8d5b79f0)
+        self.assertEqual(decode_branch(0x8d529384, bytes.fromhex(short['before'])), (0x8d5b79f0, True))
     def test_a_build_links_and_hooks_them_only_with_a_kit_declaring_them(self):
         from tooling.firmware import active_services, patch_active
         from tooling.native import KIT_CONTROLS_CALLS, UNIT_SERVICES, service_fallbacks, service_users
