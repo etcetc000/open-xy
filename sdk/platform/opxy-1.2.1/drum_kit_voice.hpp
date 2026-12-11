@@ -1,5 +1,6 @@
-// The drum-kit controls' audio side (SDK 1.23; trackEnvelope's ADSR SDK 1.44; drum_kit_controls.hpp), which a kit's
-// voice adapter (drum_voice.cpp.in) calls at fixed points of every note. A kit
+// The drum-kit controls' audio side (SDK 1.23; trackEnvelope's ADSR SDK 1.44;
+// drum_kit_controls.hpp), which a kit's voice adapter (drum_voice.cpp.in) calls at
+// fixed points of every note. A kit
 // declaring none of them gets DrumKitVoice<0, ...> and an empty DrumKitState: every
 // call is an empty inline function, so its adapter compiles to the code it had
 // before. The functions are internal to each adapter's translation unit (an unnamed
@@ -175,7 +176,7 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         }
         if (e.stage == kAdsrSustain) {
             // A sustain at silence: once the level is there too the note is done and freed,
-            // as a release would leave it, so a held note at sustain 0 holds no voice.
+            // as a release would leave it, so a held note at a sustain at or near 0 holds no voice.
             if (sustain <= 0x10624d && e.level <= 0x10624d) e.stage = kAdsrDone;
             else return per_frame(q31::add(sustain, -e.level) >> 2);
         }

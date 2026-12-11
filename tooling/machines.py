@@ -778,7 +778,7 @@ def machine_at(root, identity=None):
     if kind == 'drum' and definition['resources'].get('trackEnvelope'):
         require_sdk(version, TRACK_ENVELOPE_SDK, "A drum kit's track envelope (trackEnvelope)")
     if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
-        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope)')
+        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope; trackEnvelope from 1.44)')
     if definition['resources'].get('parameterEdit'):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):

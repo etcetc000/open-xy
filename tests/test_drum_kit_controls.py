@@ -331,6 +331,14 @@ int main() {
     CHECK(!sdk_drum_released);
     for (unsigned b = 0; b < 60; ++b) track_block(1, marked_key, output);
     CHECK(is_active(1) && output[63] > one / 2 - one / 40 && output[63] < one / 2 + one / 40);
+    // On the device the voice's note-off request stays set (the hook copies it before every
+    // render): at release 0 the note holds, and a release raised later releases it then.
+    for (unsigned b = 0; b < 5; ++b) { sdk_drum_released = 1; track_block(1, marked_key, output); }
+    CHECK(is_active(1) && output[63] > one / 2 - one / 40);
+    adsr(0, 1 << 24, 0x40000000, 0x7f000000);
+    blocks = 0;
+    while (is_active(1) && blocks < 100) { sdk_drum_released = 1; track_block(1, marked_key, output); ++blocks; }
+    CHECK(!is_active(1) && blocks < 30);
     // A release from the decay stage falls from where the decay was.
     adsr(0, 1 << 24, 0x40000000, 0x7f000000);
     note(1, 53);

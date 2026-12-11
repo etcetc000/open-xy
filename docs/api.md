@@ -1414,11 +1414,14 @@ they are set on Shift.
   of the track after stock's gain, on stock's synth curves: the attack rises by
   stock's attack step table, the decay falls toward the sustain level, and a
   note-off releases from any stage; a note released to silence, or held at a
-  sustain of 0 once it gets there, is freed. Nothing is kept per key; the
-  values are the track's and saved with the project. Presets should carry them
-  and steps lock them as a synth's; neither is checked on the device yet. As
-  on a synth, a larger release is a shorter one, except that at its lowest setting (the page's
-  longest) a note-off does nothing and the hit plays out. At an attack of 0, a
+  sustain at or near 0 once it gets there, is freed. Nothing is kept per key;
+  the values are the track's and saved with the project. Presets should carry
+  them and steps lock them as a synth's; neither is checked on the device yet.
+  As on a synth, a larger release is a shorter one, except that at its lowest
+  setting (the page's longest) a note-off does nothing and the hit plays out;
+  the note-off stays pending, so a release raised later (by hand, a step lock
+  or the LFO) releases the note then. Envelope copy and paste on the page may
+  still treat the kit's envelope as a drum's (not yet checked). At an attack of 0, a
   full sustain and a release of 0 (`presetDefaults.amp`: `attack` 0, `sustain`
   32767, `release` 0) every note plays exactly as without the envelope. Such a
   kit names its init preset's release in `presetDefaults.amp.release` (the
