@@ -1597,6 +1597,9 @@ means 0. Callbacks are functions in the machine's namespace.
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
 | `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
+| `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
+| `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
+| `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -1891,6 +1894,65 @@ a no-op at link time, so a build without a declaring player pays no RAM and no
 companion bytes. The companion takes at most about 11.4 KiB for eight such
 tracks; the service keeps about 11 KiB of RAM (the loaded bytes of eight
 tracks, one `State` copy and one output buffer).
+
+#### A player's pattern loop (SDK 1.44)
+
+A player declaring `"resources": {"lifecycle": 1, "patternLoop": 1}` (`"sdk":
+"1.44"` or later) may define
+
+```cpp
+void loop(State& state, bool start);  // or void loop(State& state);
+```
+
+The SDK calls it on the sequencer, as it calls `press`, right before the first
+sequenced note of each new pass through the track's pattern and of each
+transport start, so a player can return to a known state (reset a generator,
+empty what earlier passes added) before that note arrives. A note begins a new
+pass when the track's previous sequenced note was at a later step of the pattern,
+or at the same step earlier in the song; the notes of one step (a chord) count once.
+It begins a transport start when the song position went back since that note,
+or it is the track's first sequenced note since boot; `start` tells the two apart. A pass or a start with no
+sequenced note on the track is not seen. Notes played by hand, from the keyboard
+or MIDI, never call it, and neither does recording them.
+
+The check runs at the sequencer's lock pass for each step note, a site the
+step-lock handles share ([firmware](abi-1.2.1.md#players-pattern-loop)): a few
+compares a note, and a call of `loop` only on a new pass.
+
+#### A player's global state (SDK 1.44)
+
+A player declaring `"resources": {"lifecycle": 1, "projectState": 1,
+"globalState": 1}` (`"sdk": "1.44"` or later) keeps up to
+`opxy::player::global_state_bytes` (2048) device-wide bytes: one set for every
+track and every project, kept in user storage across restarts. It defines
+
+```cpp
+// The device-wide part of State, at most `capacity` bytes; a larger answer keeps nothing.
+u32 save_global(const State& state, u8* out, u32 capacity);
+// Replaces the device-wide part of State with `in`, leaving the rest; size 0: none stored yet.
+void load_global(State& state, const u8* in, u32 size);
+```
+
+- **Taking.** On the sequencer, before each press and each drain, the player is
+  given the stored bytes whenever they changed since its `State` last took them:
+  after each build, at the first GUI frame after boot (when the SDK reads them),
+  and after another track's edit. Size 0 means none are stored yet (a first boot,
+  or files that can't be read): the player's own defaults.
+- **Noticing.** Every 30 GUI frames the SDK runs `save_global` on a copy of each
+  declaring player's `State` (taken as the project save takes it). Bytes that
+  differ from the stored ones, from a player that took the latest, become the
+  stored ones, and every other track's player takes them next.
+- **Writing.** 60 GUI frames after the last change the GUI writes them to
+  `user/<id>.g0` or `user/<id>.g1`, whichever the last write did not use, with a
+  header (format 1, a sequence number, the count and a checksum). A boot reads the
+  valid file with the later sequence number; a write cut short leaves the other.
+  Nothing is written from the audio side.
+- **Format.** The bytes are the player's own: put a version byte first and have
+  `load_global` fall back to its defaults for what it can't read.
+
+The service keeps about 10.5 KiB of RAM for one declaring player (two copies of
+the bytes, a `State` copy and an output buffer), 4 KiB more for a second; a
+build holds at most two.
 
 ## Effect pages and shift rows
 
@@ -2580,6 +2642,11 @@ does not move (a turn at the end of its range) is not a change.
   player.
   A player defining `running` must declare `lifecycle`: without it the SDK
   would never ask, and such a player is refused.
+  From SDK 1.44, `"runAfterReset": 1` (with `lifecycle` and `running`) keeps
+  asking `running` after a reset or an all-notes-off, so an engine that moves on
+  its own keeps moving through a transport stop, a mute or the player switched
+  off and on; it stops once the player is off in the track's pattern (stock's own
+  test before it routes a note to the player, `8d586150`), as any other player.
   From SDK 1.42, a lifecycle player can define `void step(State&)`. It runs
   once per sequencer step, before control updates and stock playback. Use
   `running` to keep that clock active until the last delayed event has finished.

@@ -1675,6 +1675,8 @@ def generate_player_object(directory, m):
     if buttons and not values['SHIFT']:
         values['SHIFT'] = ', nullptr'
     values.update(player_saved_values(m, values))
+    values.update(player_loop_values(m, values))
+    values.update(player_global_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1747,6 +1749,53 @@ def player_project_state(m):
     its Player then names its save and load (player_project.cpp) and its build links the
     player_project service (native.py). False for every other player and kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
+
+
+def player_pattern_loop(m):
+    """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
+    SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the
+    player_loops service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('patternLoop', 0))
+
+
+def player_run_after_reset(m):
+    """Whether a note player keeps stepping after stock's reset or all-notes-off while it stays
+    on its track (resources.runAfterReset, SDK 1.44). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('runAfterReset', 0))
+
+
+def player_global_state(m):
+    """Whether a note player keeps device-wide bytes in user storage (resources.globalState, SDK
+    1.44): its Player then names its save_global and load_global (player_global.cpp) and its build
+    links the player_global service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('globalState', 0))
+
+
+def player_global_values(m, values):
+    """A player's device-wide state calls (SDK 1.44) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_global_state(m):
+        return dict(GLOBAL_TABLE='', GLOBAL='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 global_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save_global(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static void global_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    {namespace}::load_global(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerGlobal player_global = {{"{m.id}", &global_save, &global_load}};\n')
+    return dict(GLOBAL_TABLE=table, GLOBAL=', &player_global', LOOP=values['LOOP'] or ', nullptr',
+                SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_loop_values(m, values):
+    """A player's loop call (SDK 1.44) as its Player's last member, or nothing, which leaves the
+    generated source of a player without it as it was. The members before it are written out
+    where they were left to their defaults."""
+    if not player_pattern_loop(m):
+        return dict(LOOP='')
+    return dict(LOOP=', &loop_player', SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_saved_values(m, values):

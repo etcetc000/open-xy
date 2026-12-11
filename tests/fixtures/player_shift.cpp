@@ -305,3 +305,6 @@ int main() {
 // The machine tables are this fixture's own (above); startup would build them on the device.
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
+
+// players.cpp calls the device-wide state service once a GUI frame (player_global.cpp).
+extern "C" void sdk_player_global_frame() {}

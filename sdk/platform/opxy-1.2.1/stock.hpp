@@ -72,6 +72,9 @@ inline u32 audio_bpm_x10() {
 // Audio-role transport, read once per block without floating-point work.
 const u32 kPlaying = 0x860c9b39;  // two bytes; either set while playing
 const u32 kTicks96 = 0x86bd0080;
+// Whether a track's player is on in its current pattern (track -> byte): stock's own test
+// before it routes a note to the player (8d57f29c).
+const u32 kPlayerOn = 0x8d586150;
 inline Transport audio_transport() {
     return Transport{audio_bpm_x10(), word(kTicks96), byte(kPlaying) || byte(kPlaying + 1)};
 }

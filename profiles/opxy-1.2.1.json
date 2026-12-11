@@ -271,6 +271,18 @@
     "player_project": [
       "projectState"
     ],
+    "player_loops": [
+      "patternLoop"
+    ],
+    "player_global": [
+      "globalState"
+    ],
+    "step_pass": [
+      "padMix",
+      "drumline_page",
+      "synthShift",
+      "patternLoop"
+    ],
     "octaves": [
       "sample",
       "player",
@@ -2964,14 +2976,18 @@
     },
     {
       "kind": "hook",
-      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied",
+      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied and each new pass through the pattern",
       "address": "0x8d5939aa",
       "file_offset": "0x1cac06",
       "length": 4,
       "before": "ffe38bfe",
       "symbol": "sdk_lock_step",
       "call": true,
-      "service": "drum_locks"
+      "service": "step_pass",
+      "symbols": {
+        "drum_locks": "sdk_lock_step",
+        "player_loops": "sdk_loop_step"
+      }
     },
     {
       "kind": "hook",
