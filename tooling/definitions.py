@@ -145,12 +145,18 @@ TRACK_STAGE_OPTIONS = ('audio',)
 # asked for on its own, for a kit without padMix: padVolume, each key's level, -30..+20 dB,
 # on Shift's third encoder (with modelGroups in place of the choke group); padRandom, each
 # key's random, which moves its controls on every hit, on Shift's fourth; ampEnvelope, M2's
-# start, attack, hold and decay kept per key and played by the adapter.
-DRUM_KIT_CONTROLS = ('padVolume', 'padRandom', 'ampEnvelope')
+# start, attack, hold and decay kept per key and played by the adapter; trackEnvelope (SDK 1.44,
+# TRACK_ENVELOPE_SDK; not with ampEnvelope), M2 as the synth ADSR page, the track's amp envelope
+# on every voice.
+DRUM_KIT_CONTROLS = ('padVolume', 'padRandom', 'ampEnvelope', 'trackEnvelope')
 # The SDK of the drum-kit controls and of a kit screen's selected key. A renumber changes
 # this line, the 1.23 line of SDK_VERSION's history (tooling/machines.py) and the "1.23" text in the
 # docs and fixtures.
 KIT_CONTROLS_SDK = (1, 23)
+# SDK 1.44: trackEnvelope, the drum-kit control added after the others (above). A renumber
+# changes this line, the 1.44 line of SDK_VERSION's history (tooling/machines.py) and the
+# "SDK 1.44" text of its docs (docs/api.md) and tests (tests/test_drum_kit_controls.py).
+TRACK_ENVELOPE_SDK = (1, 44)
 # SDK 1.25: a note player's Controls.instrument (the kind of instrument its track holds); and
 # modelEdit, 0 or 1, for a drum kit whose value editor
 # (edit_model_parameter) may move the key to another model, as one dial over every model.
@@ -417,7 +423,10 @@ def validate_definition(value, kind):
         # padMix's Shift row already holds each key's level and its pad word the kit's pad
         # controls and sends: the drum-kit controls are for a kit without it.
         require(not (resources.get('padMix', 0) and any(resources.get(k, 0) for k in DRUM_KIT_CONTROLS)),
-                'padVolume, padRandom and ampEnvelope are for a kit without padMix')
+                'padVolume, padRandom, ampEnvelope and trackEnvelope are for a kit without padMix')
+        # Both are M2: the drum page's per-key values or the synth page's track envelope.
+        require(not (resources.get('ampEnvelope', 0) and resources.get('trackEnvelope', 0)),
+                'ampEnvelope and trackEnvelope are both M2: declare one')
         if 'modelGroups' in resources:
             groups = resources['modelGroups']
             require(isinstance(groups, list) and 2 <= len(groups) <= 16, 'modelGroups lists 2..16 groups')

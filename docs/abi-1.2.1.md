@@ -2114,6 +2114,29 @@ track words 32..35: the wrapper publishes the voice's amp release request (voice
 has already closed, `8d51afc4`) for the render that follows (whose adapter takes and clears it), then calls the
 stepper unchanged, so the filter envelope is stock's for every kit.
 
+For `trackEnvelope` (`drum_track_envelope.cpp`, the `track_envelope` service)
+M2's page comes from the instrument controller's page choice `8c0b1198`: its M2
+case gives Drumline (engine 4) its own page 9, then asks the drum predicate
+`8d5b79f0` at `8c0b127c` (an 8-byte absolute call, engine in R0): a drum engine
+gets the drum sampler's amp page `0x19`, any other the synth ADSR page `0x18`.
+The envelope page's frame `8d5292bc` asks it once more at `8d529384` (a 4-byte
+call) to leave out the amp tab on a drum track's filter envelope (sub-page 2,
+Shift + M2). Both calls go to `sdk_track_envelope_drum`, which answers 0 for a
+`trackEnvelope` kit and stock's answer for any other engine. The page's knobs
+write words 8..11 through the encoder handler `8c0b12e4` (`8d5ad5bc`), which
+tests the drum predicate only on the engine page, and stock's set `8d5acf28`
+publishes words 8 and up for every engine. The adapter takes the words from
+the render's track words (the drum renderer's track record, `[SP + 0xc]` at
+`8d51b55a`; words 32..35 there are the filter envelope at `+0x80`) and steps
+them as stock's synth stepper `8d50e358` does, with the attack table at
+`8404650c` and the decay table at `8404670c` (decay by `word >> 24`, release by
+`127 - (word >> 24)`, each factor raised to the 64th per block), and takes a
+note-off from the `amp_envelope` hook above in any stage, as stock's
+`8d50e110` does. Not yet checked on the device: other screens that ask the
+drum predicate about M2 (the envelope copy and paste at `8c0b1afc` and
+`8c0b1b94` still treat the kit's envelope as a drum's), and the LFO pages'
+names for the amp words (`8d4d7f88`, still the drum sampler's row).
+
 The shared GUI units reach the controls' unit (`drum_kit_controls.cpp`) only in a
 build with such a kit, which compiles every SDK unit with `OPXY_KIT_CONTROLS`.
 In a browser selection of such a build that leaves those kits out, the calls

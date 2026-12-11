@@ -750,7 +750,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
-             'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
+             'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope', 'drum_track_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
@@ -791,9 +791,11 @@ UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
 # or later links it, the one kind of screen that calls it (screen_drawing.hpp played_pad).
 UNIT_SERVICES['drum_trigger'] = 'played_pad'
 # The drum-kit controls (SDK 1.23): their GUI unit only with a kit declaring any of them,
-# and the note-off hook an ampEnvelope kit's adapter reads only with such a kit.
+# and the note-off hook an ampEnvelope or trackEnvelope kit's adapter reads only with such a
+# kit; a trackEnvelope kit's M2 page (the synth ADSR page) only with one.
 UNIT_SERVICES['drum_kit_controls'] = 'kit_controls'
 UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
+UNIT_SERVICES['drum_track_envelope'] = 'track_envelope'
 # A note player's track instrument (SDK 1.31, track_instrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('track_instrument', 'track_instrument_hooks'), 'track_instrument'))
@@ -883,7 +885,8 @@ def service_users(machines):
     Shift row, whose presets and step locks use the drums and drum_locks services;
     'playedPad': a drum kit declaring SDK 1.21 or later, whose screen reads the played pad;
     'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
-    or ampEnvelope, and 'ampEnvelope' one declaring ampEnvelope; 'audioTransport': a machine
+    ampEnvelope or trackEnvelope, 'ampEnvelope' one declaring ampEnvelope and 'trackEnvelope' one
+    declaring trackEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
     'saveShift', 'shiftButtons': a note player declaring them;
@@ -915,6 +918,7 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
+            ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +
             ['shiftButtons' for m in machines if player_buttons(m)] +

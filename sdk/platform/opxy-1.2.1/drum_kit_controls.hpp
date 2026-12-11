@@ -1,5 +1,5 @@
-// The drum-kit controls (SDK 1.23): resources.padVolume, padRandom and ampEnvelope,
-// each asked for on its own by a kit without padMix. What they store in a key's pad
+// The drum-kit controls (SDK 1.23): resources.padVolume, padRandom, ampEnvelope and
+// trackEnvelope, each asked for on its own by a kit without padMix. What they store in a key's pad
 // record, the build's table of kits declaring them (sdk_drum_kits, built at startup from
 // their records, machine_tables.cpp) and the GUI entry points
 // drum_kit_controls.cpp defines (the kit_controls profile service).
@@ -19,7 +19,12 @@
 
 namespace opxy { namespace platform {
 // A kit's choice of them, one bit each.
-const u32 kKitVolume = 1, kKitRandom = 2, kKitAmp = 4;
+const u32 kKitVolume = 1, kKitRandom = 2, kKitAmp = 4, kKitTrack = 8;
+
+// trackEnvelope: M2 is the synth ADSR page (0x18) instead of the drum sampler's amp
+// page, and its four values (track words 8..11: attack, decay, sustain, release) shape
+// every voice of the track, on stock's synth curves (drum_kit_voice.hpp DrumKitVoice::
+// adsr). Nothing is kept per key. Not with ampEnvelope.
 
 // padVolume: the key's level, stock's signed whole-dB byte at +0x1d
 // (drum_storage.hpp kDrumLevel), -30..+20 in 1 dB steps as stock's own pad

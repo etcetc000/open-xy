@@ -307,7 +307,7 @@ static inline void render_voice(void* self, opxy::i32* output, const opxy::i32* 
             if (void* object = opxy::platform::drum_filter_object(stock_filter_factory, handle->filter, handle->filter_type,
                                                                   filter, handle->pool, handle->track))
                 opxy::platform::drum_filter_run(object, output, parameters, opxy::platform::drum_filter_key(handle->note), envelope);
-        if (!Kit::shape(*slot, output, amplitude, region, kAmpDefaults))
+        if (!Kit::shape(*slot, output, amplitude, region, kAmpDefaults, parameters + 8))
             for (unsigned i = 0; i < opxy::block_frames; ++i)
                 output[i] = opxy::q31::multiply(output[i], amplitude[i]);
         // A stored boost plays at 0 dB, so a voice keeps its declared peak; a
