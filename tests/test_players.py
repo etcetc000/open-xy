@@ -2208,6 +2208,58 @@ class PlayerInstrumentParity(unittest.TestCase):
             self.assertNotEqual(other, drum)
 
 
+class PlayerTrackMute(unittest.TestCase):
+    """A muted track's player (players.hpp player_mute_gate): stock's sequencer and its
+    arpeggiator start no note on a muted track and stop nothing, so a player keeps running, the
+    tones due while its track is muted are dropped, its sounding notes end at their own release
+    and it plays again from the first tone due after the unmute. Every player's step runs the
+    gate; tests/fixtures/player_mute.cpp runs it through the generated adapter over a model of
+    stock's Maestro step and release, for a free-running player (stepped by running(), as a
+    physics engine) and for one that keeps its key's record after the release (a hold)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_mute_drops_due_notes_lets_sounding_ones_end_and_unmute_resumes_in_time(self):
+        source = (ROOT / 'tests/fixtures/mute_probe_player.cpp').read_text(encoding='utf-8')
+        running = re.compile(r'#ifdef PROBE_RUNNING\n(.*?)#endif\n', re.S)
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        for shape, text in (('running', running.sub(r'\1', source)), ('held', running.sub('', source))):
+            with self.subTest(shape=shape):
+                self.assertEqual('bool running(' in text, shape == 'running')
+                folder = self.root / shape
+                folder.mkdir()
+                shutil.rmtree(self.root / 'probemute', ignore_errors=True)  # the other shape's machine
+                machine = PlayerLifecycle.player(self, name='probemute', sdk='1.44', options=('lifecycle',),
+                                                 shift=0, source=text)
+                defines = native.own_unit_defines(machine)
+                self.assertIn('-DOPXY_PLAYER_LIFECYCLE=1', defines)
+                adapters.generate_player_object(folder, replace(machine, display='stock'))
+                (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+                (folder / 'player.cpp').write_text(text, encoding='utf-8')
+                binary = folder / ('mute.exe' if os.name == 'nt' else 'mute')
+                built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                        str(ROOT / 'tests/fixtures/player_mute.cpp'), '-o', str(binary)],
+                                       capture_output=True, timeout=120, **flags)
+                self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    def test_every_step_runs_the_gate_before_stock_plays_and_the_gate_asks_stocks_scene_flags(self):
+        adapter = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
+        body = adapter[adapter.index('static void step_player(void* object) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('apply_updates(object);'), body.index('player_mute_gate(object);'))
+        self.assertLess(body.index('player_mute_gate(object);'), body.index('(opxy::platform::kMaestroStep)(object);'))
+        players = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
+        self.assertIn('const u32 kTrackSceneFlags = 0x8d584474, kTrackMuted = 2;', players)
+        self.assertIn('stock<u32(u32)>(kTrackSceneFlags)(track) != kTrackMuted) return;', players)
+
+
 @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS not supplied')
 class StockPlayer(unittest.TestCase):
     def test_instrument_kind_stands_on_stock_engine_getter_and_drum_predicate(self):
@@ -2334,6 +2386,35 @@ class StockPlayer(unittest.TestCase):
         instruction(0x8d57d74c, 0xe122, records)  # release: R2 = record-array offset
         instruction(0x8d57d758, 0xe428, held // 4)  # release: R0 = [P5 + held]
         instruction(0x8d57d754, 0xe124, 72)  # release: chord stride
+
+    def test_mute_gate_stands_on_stocks_scene_flags_and_its_arpeggiator(self):
+        # players.hpp player_mute_gate: stock's arpeggiator (method table 8409f54c, step 8d57d034)
+        # asks the track's scene flags before each note-on and starts none at 2; its sequencer
+        # pass does the same for step notes. Maestro's step, which plays an SDK player's records,
+        # asks nothing: the gate parks the tones it would start, which its release never ends.
+        from tooling.formats import sha
+        from tooling.firmware import decode_branch
+        data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        self.assertEqual(sha(data), config()['stock_sha256'])
+        blocks = ldr(data)
+
+        def read_at(address, size):
+            offset = mapped_offset(blocks, address, size)
+            return data[offset:offset + size]
+
+        # 8d584474(track): the current scene's record (project + 0x98 + scene * 0x21), past the
+        # sixteen pattern bytes (+0x10), the track's byte.
+        self.assertEqual(read_at(0x8d584478, 16).hex(), read_at(0x8d58423c, 16).hex())  # project word, as the pattern getter
+        self.assertEqual(read_at(0x8d58449a, 2), struct.pack('<H', 0x6481))  # R1 += 0x10
+        # The arpeggiator's note-on: the getter, then CC = R0 == 2 decides; the sequencer pass too.
+        self.assertEqual(struct.unpack('<16I', read_at(0x8409f54c, 64))[13], 0x8d57d034)
+        for site in (0x8d57d020, 0x8d593972):
+            self.assertEqual(decode_branch(site, read_at(site, 4)), (0x8d584474, True))
+            self.assertEqual(read_at(site + 4, 2), struct.pack('<H', 0x0c10))  # CC = R0 == 2
+        # Maestro's tone (8d57d5e8): starts the tone whose delay is 0, then counts it down; its
+        # release (8d57d6d0) ends the tones at or below 0, so a parked one (positive) never ends.
+        self.assertEqual(read_at(0x8d57d618, 4), struct.pack('<HH', 0x0c00, 0x67f8))  # CC = R0 == 0; R0 += -1
+        self.assertEqual(read_at(0x8d57d6fc, 2), struct.pack('<H', 0x0d00))  # CC = R0 <= 0
 
     def test_kept_methods_are_authenticated_stock_maestro(self):
         from tooling.formats import sha

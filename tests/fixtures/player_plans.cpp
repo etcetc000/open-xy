@@ -53,5 +53,24 @@ int main() {
     require(records[1].count==8 && records[1].tones[7].pitch==4);
     player::Plan empty={}; player_store(records,held,68,empty,true,false,off);
     require(records[1].count==0);
+    // Track mute: only tones due now (delay 0) are parked; sounding (negative) and queued
+    // (positive) tones and every record and root stay. An Add of a parked pitch asks for it
+    // again; a pitch present otherwise is still kept as it is.
+    PlayerChord muted[kPlayerChords] = {};
+    volatile u32 kept = 0;
+    player::Plan mixed = {3,{{60,90,0},{64,80,0},{67,70,5}}};
+    player_store(muted,kept,60,mixed,false,false,off);
+    muted[0].tones[1].delay=-2;
+    player_park_due(muted,kept);
+    require(kept==1 && muted[0].count==3 && muted[0].root==60);
+    require(muted[0].tones[0].delay==kPlayerParked && muted[0].tones[1].delay==-2 && muted[0].tones[2].delay==5);
+    player::Plan again = {3,{{60,99,0},{64,99,0},{72,99,2}}};
+    player_store(muted,kept,60,again,true,true,off);
+    require(muted[0].count==4 && muted[0].tones[0].delay==0 && muted[0].tones[0].velocity==99);
+    require(muted[0].tones[1].delay==-2 && muted[0].tones[1].velocity==80 && muted[0].tones[3].pitch==72);
+    player_park_due(muted,kPlayerChords+5);  // a count beyond the records is bounded
+    require(muted[0].tones[0].delay==kPlayerParked);
+    player_activity(muted,kept,played);
+    require(!(played[1]&(1u<<28)) && (played[2]&1u)); // a parked tone is not shown as sounding
     std::puts("live chord edits preserve attacks, queues, root ownership and fixed capacity");
 }

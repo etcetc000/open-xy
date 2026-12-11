@@ -173,6 +173,13 @@ void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
 void update_plan(void* object, const opxy::player::Update& update);
 // GUI snapshot of notes stock has emitted and still holds.
 void player_output(void* object, opxy::player::Display& display);
+// Track mute, on the sequencer right before stock's step: while the object's track is muted in
+// the current scene, the tones that step would start are dropped (player_plans.hpp
+// player_park_due). Stock's sequencer and its arpeggiator ask the same scene flags of the
+// track (8d584474, muted when they are 2) before each note-on, and neither stops on a mute:
+// the player keeps running, its sounding notes end at their own release, and it sounds again
+// from the first tone due after the unmute.
+void player_mute_gate(void* object);
 // Stock Maestro methods a player keeps.
 const u32 kMaestroVtable = 0x8409f6d0;
 const u32 kMaestroRelease = 0x8d57d744;  // +0x18 (object, note)

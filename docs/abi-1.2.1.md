@@ -2698,6 +2698,30 @@ This covers project loads and instrument changes without an octave key press.
 Note callbacks only read the published word; sample-engine GUI lookups
 publish into the same storage. No audio callback uses GUI pattern getters.
 
+### Players: track mute
+
+Stock keeps a track's mute as its flag byte in the current scene's record, which
+`8d584474(track)` returns (the scene record at the project word `840a0524`
+`+ 0x98 + scene * 0x21`, past its sixteen pattern bytes); 2 is muted. Its sequencer pass asks
+it before each step note (`8d593972`) and its arpeggiator before each note-on (`8d57d020`,
+in the note-on `8d57cef8` that its step `8d57d034`, method table `8409f54c`, calls), and
+starts none while it is 2. Neither stops on a mute: the arpeggiator keeps stepping and its
+sounding notes end at their own note-off. Maestro's step, which plays an SDK player's chord
+records (`8d57d5e8`: a tone whose delay is 0 starts through note start `8d595738`, then
+every delay counts down), asks nothing, so a player's own notes (a free-running engine's,
+or a held key's) sounded on a muted track.
+
+The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
+(`players.cpp`) after the updates and right before stock's step. On a muted track it
+parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
+starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
+a parked tone is never started or ended. Records, roots and queued or sounding tones are
+left, so the player's records and timing carry through the mute and its next tone due
+after the unmute sounds. An `Add` re-arms a parked pitch. The GUI's output keyboard shows
+only negative delays, so a parked tone is not shown as sounding. `tests/test_players.py`
+checks the getter, both stock gates and Maestro's start and release tests against the
+authenticated image.
+
 ### Players: track instrument
 
 The track instrument (SDK 1.31) adds no hook site and no stock address for players. Only a build

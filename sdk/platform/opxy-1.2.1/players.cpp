@@ -211,6 +211,17 @@ void update_plan(void* object, const opxy::player::Update& update) {
         [object](u32 note) { stock<void(void*, u32)>(kMaestroRelease)(object, note); });
 }
 
+// Stock's track flags in the current scene (8d584474: the scene record's flag byte for the
+// track), and the value its sequencer pass (8d593972) and its arpeggiator's note-on
+// (8d57d020) take as muted.
+const u32 kTrackSceneFlags = 0x8d584474, kTrackMuted = 2;
+void player_mute_gate(void* object) {
+    const u32 track = *reinterpret_cast<const volatile u32*>(bytes(object) + 4);
+    if (track >= kTracks || stock<u32(u32)>(kTrackSceneFlags)(track) != kTrackMuted) return;
+    const u32 held = *reinterpret_cast<const volatile u32*>(bytes(object) + kHeld);
+    player_park_due(reinterpret_cast<ChordRecord*>(bytes(object) + kRecords), held);
+}
+
 void player_output(void* object, opxy::player::Display& display) {
     const u32 held = *reinterpret_cast<const volatile u32*>(bytes(object) + kHeld);
     player_activity(reinterpret_cast<const volatile PlayerChord*>(bytes(object) + kRecords), held, display.played);

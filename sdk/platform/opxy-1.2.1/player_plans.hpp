@@ -8,12 +8,37 @@ inline bool valid_player_plan(const player::Plan& plan) {
         if (plan.tones[i].pitch > 127 || plan.tones[i].velocity > 127) return false;
     return true;
 }
+// Track mute (players.cpp player_mute_gate): a tone due while the track is muted is parked
+// at this delay instead of sounding. Stock's step counts it down one a step, which would take
+// months to reach zero, and stock's release ends only tones at or below zero, so a parked tone
+// is never started and never ended: the note is dropped, as stock's arpeggiator drops its
+// notes on a muted track. Its record, and the root it keeps, stay.
+const i32 kPlayerParked = 0x7fffffff;
+// Parks every tone of the records that stock's next step would start (delay 0: the step
+// starts a tone whose delay it finds at zero, then counts it down). Tones already sounding
+// (negative) or still queued (positive) are left: the first end at their own release, the
+// second are parked in turn if they come due while the track stays muted.
+inline void player_park_due(PlayerChord* records, u32 held) {
+    if (held > kPlayerChords) held = kPlayerChords;
+    for (u32 i = 0; i < held; ++i) {
+        const u32 count = records[i].count < player::max_tones ? records[i].count : player::max_tones;
+        for (u32 j = 0; j < count; ++j)
+            if (records[i].tones[j].delay == 0) records[i].tones[j].delay = kPlayerParked;
+    }
+}
 inline void player_append(PlayerChord& record, const player::Plan& plan) {
     u32 count = record.count;
     for (u32 i = 0; i < plan.count && count < player::max_tones; ++i) {
         bool exists = false;
-        for (u32 j = 0; j < count; ++j)
-            if (record.tones[j].pitch == plan.tones[i].pitch) exists = true;
+        for (u32 j = 0; j < count; ++j) {
+            if (record.tones[j].pitch != plan.tones[i].pitch) continue;
+            exists = true;
+            // A pitch parked by a mute never sounded: an Add asks for it again.
+            if (record.tones[j].delay == kPlayerParked) {
+                record.tones[j].delay = plan.tones[i].delay;
+                record.tones[j].velocity = plan.tones[i].velocity;
+            }
+        }
         if (exists) continue;
         PlayerTone& tone = record.tones[count++];
         tone.delay = plan.tones[i].delay;
