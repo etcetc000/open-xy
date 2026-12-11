@@ -129,6 +129,12 @@ const unsigned project_state_bytes = 1024;
 // stored ones and are written to user storage a second after the last change.
 const unsigned global_state_bytes = 2048;
 
+// SDK 1.44, projectStateBytes above 1024 (a big room): the player's own object holds the
+// project service's buffers for it, in project_room_bytes(n) bytes: eight entries, the output
+// and the kept copy being read, n rounded to 4 each, and eight staged kept copies of 44 bytes
+// more each (player_project.cpp). Its units compile with OPXY_PLAYER_PROJECT_ROOM (n).
+constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u)); }
+
 // SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/api.md#extra-state): the SDK
 // keeps n more bytes for the player on each instrument track, beside State, for what State cannot
 // hold. state_extra(&state) gives them for that State: the live one's, a kept copy's (the same

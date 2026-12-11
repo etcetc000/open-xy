@@ -15,8 +15,9 @@
 // player_project full <file> [<n>]: eight tracks of a player with the longest ID saving the full
 //   size, the first <n> of them alpha saving <bytes> instead (`full <file> <n> <bytes>`); writes the
 //   section to <file> and prints "written:<n> size:<size()>".
-// Compiled with OPXY_PLAYER_PROJECT_BYTES and OPXY_PLAYER_PROJECT_SIZES (tests/test_projects.py
-// PlayerProjectRoom), alpha declares more room than the default (resources.projectStateBytes).
+// Compiled with OPXY_PLAYER_PROJECT_SIZES (tests/test_projects.py PlayerProjectRoom), alpha declares
+// more room than the default (resources.projectStateBytes); FIXTURE_ALPHA_ROOM then gives it the
+// buffers its adapter holds for a room above the default.
 // player_project load <song.xy> [other|moved]: loads it, publishes it (or, with `other`,
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
@@ -29,8 +30,6 @@
 //   "<track>:<id>:words:<w0>..<w7>".
 // player_project kept room <room>: the same copies, saved with the kept object given <room>
 //   bytes: prints "room:<answer> written:<section bytes> size:<size()>".
-// Compiled with OPXY_PLAYER_KEPT_POOL, the kept copies are staged in the service's own RAM of that
-// size a track, not in the slot (machines.kept_room).
 // player_project extras [swapped]: compiled with OPXY_PLAYER_PROJECT_EXTRAS naming alpha (extra
 //   state, stateExtraBytes), alpha on tracks 0 and 3 and kept on track 4 (beta's), each track's
 //   extra bytes opening with its State's byte 4; alpha's save checks the extra bytes it is given
@@ -47,12 +46,22 @@
 void preempt(unsigned point);
 #define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
 #include <player_project.cpp>
+#ifdef FIXTURE_ALPHA_ROOM
+// alpha's adapter's buffers for its big room (player_object.cpp.in, OPXY_PLAYER_PROJECT_ROOM).
+alignas(4) opxy::u8 alpha_project_room[opxy::player::project_room_bytes(FIXTURE_ALPHA_ROOM)];
+#define FIXTURE_ALPHA_BUFFERS alpha_project_room
+#else
+#define FIXTURE_ALPHA_BUFFERS nullptr
+#endif
 #ifdef OPXY_PLAYER_PROJECT_EXTRAS
 // alpha's adapter's extra bytes (player_object.cpp.in): one bank a track, then the save's copy.
 opxy::u8 alpha_extra[opxy::platform::kTracks + 1][16];
-extern "C" opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
+opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
     return alpha_extra[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
 }
+#define FIXTURE_ALPHA_BANKS alpha_state_extra_bank
+#else
+#define FIXTURE_ALPHA_BANKS nullptr
 #endif
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
@@ -147,7 +156,9 @@ u32 save_alpha(const void* state, u8* out, u32 capacity) {
 #else
 u32 save_alpha(const void* state, u8* out, u32 capacity) { return save(state, out, capacity); }
 #endif
-const opxy::platform::PlayerSaved alpha_saved = {"alpha", save_alpha, load_alpha};
+// alpha's calls, with its buffers and banks when compiled with them (players.hpp PlayerSavedMore).
+const opxy::platform::PlayerSavedMore alpha_more = {{"alpha", save_alpha, load_alpha}, FIXTURE_ALPHA_BUFFERS, FIXTURE_ALPHA_BANKS};
+const opxy::platform::PlayerSaved& alpha_saved = alpha_more.saved;
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save, load_gamma};
 const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }

@@ -1931,6 +1931,17 @@ def player_saved_values(m, values):
              'static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
              f'    return {namespace}::load(*static_cast<State*>(s), in, size);\n}}\n'
              f'static const opxy::platform::PlayerSaved player_saved = {{"{m.id}", &saved_save, &saved_load}};\n')
+    from .definitions import PROJECT_STATE_DEFAULT
+    big, extra = player_project_bytes(m) > PROJECT_STATE_DEFAULT, player_state_extra(m)
+    if big or extra:
+        # SDK 1.44: a room above the default or extra state: the service's buffers and the banks
+        # (players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
+        table = table.replace('static const opxy::platform::PlayerSaved player_saved = {',
+                              'static const opxy::platform::PlayerSavedMore player_saved = {{', 1)
+        table = table.replace('&saved_load};\n', '&saved_load}, %s, %s};\n' % (
+            'project_room' if big else 'nullptr', '&state_extra_bank' if extra else 'nullptr'), 1)
+        return dict(SAVED_TABLE=table, SAVED=', &player_saved.saved', BUTTONS=values['BUTTONS'] or ', 0',
+                    SHIFT=values['SHIFT'] or ', nullptr')
     return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',
                 SHIFT=values['SHIFT'] or ', nullptr')
 

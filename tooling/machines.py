@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from .definitions import (KEPT_POOL_BYTES, KEPT_POOL_MOST, KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -1403,23 +1403,25 @@ def project_room(m):
 
 
 def kept_room(machines):
-    """What a project load needs to stage each track's kept copies of the collection's projectState
-    players, each at its room: KEPT_RECORD_BYTES and its room rounded to 4 each."""
-    return sum(KEPT_RECORD_BYTES + (project_room(m) + 3) // 4 * 4 for m in machines if project_room(m))
+    """What a project load needs to stage each track's kept copies in the track's slot: KEPT_RECORD_BYTES
+    and the room rounded to 4 for each projectState player at a room up to the default. A player with
+    more stages its kept copies in its own memory (player_project.cpp big rooms)."""
+    return sum(KEPT_RECORD_BYTES + (project_room(m) + 3) // 4 * 4 for m in machines
+               if 0 < project_room(m) <= PROJECT_STATE_DEFAULT)
 
 
 def check_kept_room(machines):
-    """A project load stages each track's kept copies of projectState players, and leaves out whole
-    a copy that does not fit: that player's state on the track would be lost. Up to KEPT_POOL_BYTES
-    they wait in the track's slot; a collection that needs more stages them in the service's own
-    RAM (native.project_state_sizes), up to KEPT_POOL_MOST. A collection whose players, each at
-    its declared room, need more than that is refused (docs/api.md#more-room)."""
-    rooms = sorted(((project_room(m), m.id) for m in machines if project_room(m)), reverse=True)
+    """A project load stages each track's kept copies of projectState players in a fixed room
+    (KEPT_POOL_BYTES) of the track's slot, and leaves out whole a copy that does not fit: that
+    player's state on the track would be lost. Players with a room above the default stage theirs
+    in their own memory. A collection whose other players, each at its declared room, could not
+    all fit is refused (docs/api.md#more-room)."""
+    rooms = sorted(((project_room(m), m.id) for m in machines if 0 < project_room(m) <= PROJECT_STATE_DEFAULT), reverse=True)
     need = kept_room(machines)
-    require(need <= KEPT_POOL_MOST,
+    require(need <= KEPT_POOL_BYTES,
             'These note players keep more with a project than a track can stage on load: '
             + ', '.join(f'{name} {room} bytes' for room, name in rooms)
-            + f' need {need} bytes of the {KEPT_POOL_MOST} each track can have ({KEPT_RECORD_BYTES} per player plus its '
+            + f' need {need} bytes of the {KEPT_POOL_BYTES} each track has ({KEPT_RECORD_BYTES} per player plus its '
               'room). Declare smaller rooms with resources.projectStateBytes, or select fewer of these players')
 
 

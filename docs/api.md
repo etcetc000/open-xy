@@ -1925,32 +1925,33 @@ A player declares the most its packed bytes can need,
 later), when that is more than 1024, or less, to leave room for other players. Its `save` then gets `capacity` n, and the SDK keeps and gives back up to
 n bytes for it, in `tracks` and in kept copies; every other player in the build
 is still given, and read back, 1024. Size the declaration from the player's
-proven worst case, so `save` never has to leave anything out. A build with such
-a player compiles the service with buffers of the largest room, at least 1024 (about
-10 KiB more RAM at 2048, 30 KiB at 4096), and the companion reserves that player's tracks at its
-room, so `open-xy.locks` and kept copies get what is left
-([companion](projects.md#open-xyplayers)).
+proven worst case, so `save` never has to leave anything out. A player declaring
+more than 1024 brings the service's buffers for it in its own object: each track's
+bytes, its save's output, the kept copy being read and each track's staged kept
+copy, about 18 times its room (67 KiB at 3728). That memory counts as the player's
+own, in the builder's and the site's figures for it, and only a build with the
+player has it; the service itself keeps its 1024-byte buffers. The companion
+reserves that player's tracks at its room, so `open-xy.locks` and kept copies get
+what is left ([companion](projects.md#open-xyplayers)).
 
-A project load stages each track's kept copies before installing them. Each copy
-takes 44 bytes plus its bytes rounded up to 4; a copy that did not fit would be
-left out whole, and that player's state on the track lost. Up to 5,024 bytes a
-track they wait in the track's own slot. A collection whose `projectState`
-players, each counted at its room (1024 unless declared), need more stages them
-in the service's own RAM instead, as much as they need (eight times that), and a
-collection needing more than 8,192 bytes a track is refused. For example, one
-player at 2048, two at 1024 and two declaring 3 and 4 bytes need 4,324, staged
-in the slot; one at 2048 and three at 1024 need 5,296, staged in about 41 KiB of
-RAM; two at 4096 need 8,280, which is refused. A player whose bytes are always
-few declares that, so the others keep their room. A
+A project load stages each track's kept copies before installing them, in 5,024
+bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;
+a copy that did not fit would be left out whole, and that player's state on the
+track lost. So a build refuses a collection whose `projectState` players at rooms
+up to 1024, each counted at its room (1024 unless declared), need more than 5,024
+bytes together; a player with more stages its own in its own buffers. For example,
+four players at 1024 and two declaring 3 and 4 bytes need 4,368, which fits; five
+at 1024 and the two small ones need 5,436, which is refused. A player whose bytes
+are always few declares that, so the others keep their room. A
 project saved with more than 1024 bytes for a player opens with that player
 zeroed in a build that does not declare the room. Without such a player the
 service is compiled as before, byte for byte.
 
-The `player_project` object is shared: a collection has one. A sized player, a
-player with [extra state](#extra-state), or a collection staging kept copies in
-RAM therefore changes it for the whole collection. In a browser kit, every build with
-a `projectState` player links that object, with its RAM, whether or
-not the sized player is selected. An [encrypted site bundle](catalog.md#encrypted-site-bundles)
+The `player_project` object is shared: a collection has one. A sized player, or a
+player with [extra state](#extra-state), changes it for the whole collection: it
+lists each such player's ID and room, and finds a listed player's buffers and banks
+through that player's calls, so a selection without the player links as well. Its
+size is the default's, give or take that list. An [encrypted site bundle](catalog.md#encrypted-site-bundles)
 with a sized player seals only against a site without a `projectState` player,
 where the object is the bundle's to add. Against a site with one, `seal` refuses
 it, because the site's object would change. Adding a public `projectState`
@@ -1980,9 +1981,9 @@ bytes that are not its own). On a host (the player's tests and page preview)
 each `State` address has its own bytes, zeroed at first use, and
 `opxy::player::state_extra_copy(&to, &from)` gives a copy the original's. Size
 the project room so `save` can write all of `State` and the extra bytes that matter.
-The player's units compile with `OPXY_PLAYER_STATE_EXTRA`; its adapter keeps
-nine banks of n bytes (one a track and the save's copy), and the shared
-`player_project` object names the player's banks, so the same sharing applies as
+The player's units compile with `OPXY_PLAYER_STATE_EXTRA`; its own object keeps
+nine banks of n bytes (one a track and the save's copy), counted as its memory, and
+the shared `player_project` object lists the player, so the same sharing applies as
 for [more room](#more-room). Every other player, and its units, is unchanged.
 
 The SDK links the `player_project` service only with a declaring player

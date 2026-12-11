@@ -504,7 +504,10 @@ def own_unit_defines(m):
     stored = ('-DOPXY_PLAYER_GLOBAL=1',) if player_global_state(m) else ()
     # runAfterReset (SDK 1.44): running() alone decides after stock's reset or all-notes-off.
     after = ('-DOPXY_PLAYER_RUN_AFTER_RESET=1',) if player_run_after_reset(m) else ()
-    return controls_defines(m) + lifecycle + saved + loops + stored + after
+    # A room above the default (projectStateBytes, SDK 1.44): its adapter holds the service's buffers for it.
+    from .definitions import PROJECT_STATE_DEFAULT
+    room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
+    return controls_defines(m) + lifecycle + saved + loops + stored + after + room
 
 
 def build_jobs():
@@ -817,36 +820,29 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
 # The player_project unit of a build with a player declaring a room other than the default
-# (resources.projectStateBytes, SDK 1.44), a player declaring extra state (stateExtraBytes) or
-# players whose kept copies need more staging room than a track's slot has (machines.kept_room):
-# the most any player gets, which sizes the unit's buffers; each such player's room by machine
-# ID (OPXY_PROJECT_SIZE(id, bytes), player_project.cpp); each player's extra state (OPXY_PROJECT_EXTRA(id,
-# bytes), whose banks its adapter names <id>_state_extra_bank); and the staging room the service then
-# keeps in its own RAM (OPXY_PLAYER_KEPT_POOL). Every other build, and every other unit, compiles
-# as without the options.
-PROJECT_BYTES_DEFINE = '-DOPXY_PLAYER_PROJECT_BYTES='
+# (resources.projectStateBytes, SDK 1.44) or extra state (stateExtraBytes): each such player's room
+# by machine ID (OPXY_PROJECT_SIZE(id, bytes), or OPXY_PROJECT_BIG(id, bytes) above the default,
+# whose buffers that player's own object holds as <id>_project_room); and each player's extra
+# state (OPXY_PROJECT_EXTRA(id, bytes), whose banks its adapter names <id>_state_extra_bank). Every
+# other build, and every other unit, compiles as without the options.
 PROJECT_SIZES_DEFINE = '-DOPXY_PLAYER_PROJECT_SIZES='
 PROJECT_EXTRAS_DEFINE = '-DOPXY_PLAYER_PROJECT_EXTRAS='
-KEPT_POOL_DEFINE = '-DOPXY_PLAYER_KEPT_POOL='
+# A player's own units with a room above the default: its buffers (player_object.cpp.in).
+PROJECT_ROOM_DEFINE = '-DOPXY_PLAYER_PROJECT_ROOM='
 
 
 def project_state_sizes(machines):
     """The player_project unit's extra defines for `machines`: () when no player declares a room other
-    than the default or extra state, and the kept copies fit a track's slot, so the unit is the one
-    a build without the options makes. The buffers take the largest room, at least the default every
-    other player still gets."""
-    from .definitions import KEPT_POOL_BYTES, PROJECT_STATE_DEFAULT
-    from .machines import kept_room
+    than the default or extra state, so the unit is the one a build without the options makes."""
+    from .definitions import PROJECT_STATE_DEFAULT
     sized = sorted((m.id, player_project_bytes(m)) for m in machines
                    if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
     extras = sorted((m.id, player_state_extra(m)) for m in machines if player_project_bytes(m) and player_state_extra(m))
-    pool = kept_room(machines)
-    if not sized and not extras and pool <= KEPT_POOL_BYTES:
+    if not sized and not extras:
         return ()
-    return (PROJECT_BYTES_DEFINE + str(max([PROJECT_STATE_DEFAULT] + [bytes for _id, bytes in sized])),
-            PROJECT_SIZES_DEFINE + ''.join('OPXY_PROJECT_SIZE(%s,%d)' % entry for entry in sized),
-            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()),
-            *((KEPT_POOL_DEFINE + str(pool),) if pool > KEPT_POOL_BYTES else ()))
+    return (PROJECT_SIZES_DEFINE + ''.join(('OPXY_PROJECT_BIG(%s,%d)' if bytes > PROJECT_STATE_DEFAULT else 'OPXY_PROJECT_SIZE(%s,%d)')
+                                           % (name, bytes) for name, bytes in sized),
+            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()))
 
 
 # A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry

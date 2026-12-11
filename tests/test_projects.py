@@ -359,7 +359,7 @@ class PlayerProjectState(unittest.TestCase):
 
 
 # alpha declares 2000 bytes of room (resources.projectStateBytes, SDK 1.44); gamma and the others keep 1024.
-ROOM_FLAGS = ('-DOPXY_PLAYER_PROJECT_BYTES=2000', '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(alpha,2000)')
+ROOM_FLAGS = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,2000)', '-DFIXTURE_ALPHA_ROOM=2000')
 ROOMS = {'alpha': 2000}
 
 
@@ -459,8 +459,8 @@ class PlayerProjectSmallRoom(unittest.TestCase):
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         with tempfile.TemporaryDirectory(prefix='players-small-') as directory:
             folder = Path(directory)
-            binary = host_writer(folder, 'player_project.cpp', ('-DOPXY_PLAYER_PROJECT_BYTES=1024',
-                                                                '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)'))
+            binary = host_writer(folder, 'player_project.cpp',
+                                 ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)',))
             song = folder / 'song.xy'
             run = lambda *args: subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=directory)
             self.assertEqual(run('save', str(song)).returncode, 0)
@@ -486,8 +486,8 @@ class PlayerProjectSmallRoom(unittest.TestCase):
 class PlayerProjectExtras(unittest.TestCase):
     """A player declaring extra state (resources.stateExtraBytes, SDK 1.44): its adapter keeps the
     bytes a track, and the project service copies the track's beside each copy of State its save
-    runs on, live and kept (tooling/native.py project_state_sizes). A collection whose kept copies
-    need more than a track's slot stages them in the service's own RAM (OPXY_PLAYER_KEPT_POOL)."""
+    runs on, live and kept (tooling/native.py project_state_sizes). A player with a room above the
+    default holds the service's buffers for it in its own object, its staged kept copies among them."""
 
     def setUp(self):
         from test_sample_services import HOST_CXX
@@ -519,24 +519,29 @@ class PlayerProjectExtras(unittest.TestCase):
                          {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
                           5: ('gamma', player_bytes(5, 1024))})
 
-    def test_kept_copies_are_staged_in_the_services_ram_when_declared(self):
-        # Track 4 keeps alpha at 2000 bytes and gamma at 1024 (3112 bytes staged): the slot's room
-        # holds both; a RAM pool of 2048 a track holds only alpha's, so gamma's copy (its state and
-        # words) is left out whole; one of 8192 holds both.
-        def kept(folder, binary):
-            song = folder / 'song.xy'
-            self.run_in(folder, binary, 'kept', 'save', str(song))
-            document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
-            copies = document['sections']['open-xy.players']['kept']['4']
-            copies['alpha']['state'] = base64.b64encode(player_bytes(11, 2000)).decode()
-            copies['gamma']['state'] = base64.b64encode(player_bytes(12, 1024)).decode()
-            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-            return [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
-        both = ['4:alpha:state:2000:%d' % player_sum(player_bytes(11, 2000)),
-                '4:gamma:state:1024:%d' % player_sum(player_bytes(12, 1024)), '4:gamma:words:' + PlayerProjectState.kept_words(None)]
-        self.assertEqual(kept(*self.build('slot', ROOM_FLAGS)), both)
-        self.assertEqual(kept(*self.build('small', ROOM_FLAGS + ('-DOPXY_PLAYER_KEPT_POOL=2048',))), both[:1])
-        self.assertEqual(kept(*self.build('large', ROOM_FLAGS + ('-DOPXY_PLAYER_KEPT_POOL=8192',))), both)
+    def test_a_big_rooms_kept_copies_wait_in_its_own_buffers(self):
+        # alpha declares 4000 bytes: its kept copy (4044 bytes staged) waits in alpha's own buffers,
+        # so the slot's 5024 still hold gamma's (1068): both come back, gamma's words too.
+        flags = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,4000)', '-DFIXTURE_ALPHA_ROOM=4000')
+        folder, binary = self.build('big', flags)
+        song = folder / 'song.xy'
+        self.run_in(folder, binary, 'kept', 'save', str(song))
+        document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
+        copies = document['sections']['open-xy.players']['kept']['4']
+        copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4000)).decode()
+        copies['gamma']['state'] = base64.b64encode(player_bytes(12, 1024)).decode()
+        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
+        # The fixture prints the sum of the bytes a State holds (2044 at most).
+        self.assertEqual(lines, ['4:alpha:state:4000:%d' % player_sum(player_bytes(11, 4000)[:2044]),
+                                 '4:gamma:state:1024:%d' % player_sum(player_bytes(12, 1024)),
+                                 '4:gamma:words:' + PlayerProjectState.kept_words(None)])
+        # Over its room it is left out whole; published for another project, nothing is installed.
+        copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4001)).decode()
+        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
+        self.assertEqual([line for line in lines if line.startswith('4:alpha')], [])
+        self.assertEqual(self.run_in(folder, binary, 'kept', 'load', str(song), 'other'), [])
 
 
 class FirmwareWriter(unittest.TestCase):

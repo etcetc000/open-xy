@@ -32,25 +32,32 @@ extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
 #endif
 using State = @NAMESPACE@::State;
+#if OPXY_PLAYER_PROJECT_ROOM
+// projectStateBytes above 1024 (SDK 1.44): the project service's buffers for this player, in its
+// own object so its memory is counted as this machine's (player_project.cpp big rooms); its
+// PlayerSavedMore gives them to the service.
+namespace {
+alignas(4) opxy::u8 project_room[opxy::player::project_room_bytes(OPXY_PLAYER_PROJECT_ROOM)];
+}
+#endif
 #if OPXY_PLAYER_STATE_EXTRA
 // stateExtraBytes (SDK 1.44): the player's extra bytes on each instrument track, and the copy the
 // project save fills beside its copy of State (player_project.cpp). A State in a track's slot (the
 // live one, or a kept copy there) is that track's; any other (the save's copy) is the copy's.
 namespace {
 alignas(4) opxy::u8 extra_banks[opxy::platform::kTracks + 1][OPXY_PLAYER_STATE_EXTRA];
+opxy::u8* state_extra_bank(opxy::u32 index) {
+    return extra_banks[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
+}
 }
 namespace opxy { namespace player {
 static u8* state_extra(const void* state) {
     // Stock's factory builds each track's players in its 64 KiB slot from here (player_lifecycle.cpp kSlotBase).
     const opxy::platform::Address at = reinterpret_cast<opxy::platform::Address>(state), base = 0x84efc7a8;
     const opxy::u32 track = at >= base && at - base < (opxy::platform::kTracks << 16) ? (at - base) >> 16 : opxy::platform::kTracks;
-    return extra_banks[track];
+    return state_extra_bank(track);
 }
 }}
-extern "C" opxy::u8* @PREFIX@_state_extra_bank(opxy::u32 index) __asm__("@PREFIX@_state_extra_bank");
-opxy::u8* @PREFIX@_state_extra_bank(opxy::u32 index) {
-    return extra_banks[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
-}
 #endif
 static_assert(sizeof(State) <= opxy::player::state_bytes, "Player state exceeds the SDK state area");
 static_assert(alignof(State) <= opxy::player::state_alignment, "Player state alignment exceeds the SDK state area");

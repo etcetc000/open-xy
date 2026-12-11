@@ -227,12 +227,11 @@ PROJECT_STATE_MOST = 4096
 STATE_EXTRA_MOST = 4096
 # What a project load stages each track's kept copies in (player_lifecycle.cpp kPoolOffset to the
 # slot's end, held there by a static_assert), and what each copy takes besides its bytes
-# (player_project.cpp KeptRecord; the bytes rounded to 4). A collection whose projectState
-# players, at their rooms, need more stages them in the service's own RAM instead, up to
-# KEPT_POOL_MOST per track (machines.kept_room, native.project_state_sizes); more is refused.
+# (player_project.cpp KeptRecord; the bytes rounded to 4). machines.check_kept_room holds every
+# collection's projectState players at rooms up to the default, at their rooms, within it; a
+# player with more stages its own in its own memory.
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
-KEPT_POOL_MOST = 8192
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
                   'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
