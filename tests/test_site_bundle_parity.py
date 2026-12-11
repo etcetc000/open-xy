@@ -83,11 +83,14 @@ class SiteBundleParity(unittest.TestCase):
         # With cpu: every capability it declares on (fast helpers, on-chip L2, hot code with the SDK's shipped plan, as
         # this collection names none, and the rest), as the builder links it with no settings. The site kit's
         # objects are compiled for hot code, so its build without cpu is not sdk.py build of the machines alone.
+        # The builder's profiling image has neither the mixed workload nor the late-block counter
+        # (docs/profiling.md), so its sdk.py build counterpart turns both off.
         for name, selected, profiling in (('cpu', True, 'on'), ('cpu-off', True, 'off')):
             with self.subTest(name):
                 extensions = [cpu] if selected else []
                 built = self.sdk('build', *site_machines, *bundle_machines, extensions=extensions,
-                                 options=('--sweep', 'off', '--profiling', profiling))
+                                 options=('--sweep', 'off', '--profiling', profiling,
+                                          *(('--mix', 'off', '--late', 'off') if profiling == 'on' else ())))
                 out = work / name
                 result = subprocess.run(['node', '--input-type=module', '-e', LINK, str(listed), str(bundle), str(unlock),
                                          str(stock_os()), str(built / 'layout.json'),
