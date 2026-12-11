@@ -1812,10 +1812,10 @@ class PlayerEncoderTurns(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
 
-    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None, shift=False):
+    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None, shift=False, folder=None):
         resources = {'encoderTurns': turns} if turns is not None else {}
         resources.update(extra or {})
-        folder = self.root / name
+        folder = self.root / (folder or name)
         folder.mkdir()
         (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
                                                              description='Player turns fixture.')), encoding='utf-8')
@@ -1874,6 +1874,11 @@ class PlayerEncoderTurns(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_the_adapter_appends_the_counted_turns(self):
         m = self.player(extra=dict(controlUpdates=1))
+        saved = self.player(name='probeturns', extra=dict(saveShift=1), shift=True, folder='saved')
+        # The fixture's display() look stands for the player's page, which hands display the same
+        # controls (player_page.cpp.in).
+        self.assertIn('display(state(object), OPXY_PLAYER_CONTROLS(object), shown)',
+                      (PLATFORM / 'player_page.cpp.in').read_text(encoding='utf-8'))
         folder = self.root / 'adapter'
         folder.mkdir()
         adapters.generate_player_object(folder, replace(m, display='stock'))
@@ -1888,8 +1893,13 @@ class PlayerEncoderTurns(unittest.TestCase):
                               ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1')),
                               ('pending', (turns, '-DPROBE_PENDING=1')),
                               ('own-reset', (turns, '-DPROBE_RESET=1')),
-                              ('no-update', (turns, '-DPROBE_NO_UPDATE=1'))):
+                              ('no-update', (turns, '-DPROBE_NO_UPDATE=1')),
+                              # saveShift: the row is parameter words 4..7 (saved_shift_controls)
+                              ('saved-shift', (*native.own_unit_defines(saved), '-DPROBE_PENDING=1'))):
             with self.subTest(defines=name):
+                if name == 'saved-shift':
+                    source = adapters.generate_player_object(folder, replace(saved, display='stock'))
+                    self.assertIn('saved_shift_controls', source.read_text(encoding='utf-8'))
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),

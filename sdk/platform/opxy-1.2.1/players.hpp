@@ -24,7 +24,9 @@ struct PlayerInput {
 };
 // SDK 1.44: the detent sums of every encoder's turns without Shift (players.cpp's
 // turn entry), with a count of the turns that moved them: Controls.turns, for a
-// player declaring encoderTurns. Written only by the GUI and read on any role.
+// player declaring encoderTurns. turns and events are written only by the GUI (and
+// zeroed by a build); read is written by the player's adapter on the sequencer; all
+// are read on any role.
 // They follow the input but are not part of it: the lifecycle's kept copies
 // (player_lifecycle.cpp) hold State and the input only, so their room is as it
 // was without the counts, and every build, a restoring one too, zeroes them. read

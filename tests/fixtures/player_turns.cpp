@@ -35,7 +35,9 @@ void update_plan(void*,const player::Update&) {}
 void player_keep_state(void*,u32) {}
 // players.cpp's controls (or the track instrument's), which carry neither presses nor
 // turns: written in place up to the first member the adapter appends, a marker in the
-// first word, and the shift row from the input, as players.cpp reads it; past it the adapter's own.
+// first word, the shift row from the input, as players.cpp reads it, and word 4 (where saveShift
+// keeps the row's first entry) from word4; past it the adapter's own.
+i32 word4=0;
 void base(void* object, void* into) {
     ++base_calls;
 #if OPXY_PLAYER_BUTTONS
@@ -47,6 +49,7 @@ void base(void* object, void* into) {
     std::memcpy(into, &marker, 4);
     player::Controls* controls=static_cast<player::Controls*>(into);
     for (u32 i=0;i<8;++i) controls->shift_value[i]=platform::player_input(object)->shift_value[i];
+    controls->value[4]=word4;
 }
 #if OPXY_PLAYER_INSTRUMENT
 void sdk_instrument_controls_into(void* object, void* into) { base(object, into); }
@@ -160,8 +163,17 @@ int main() {
         // It is handed the controls the next tick will read: a Shift-row value the turn entry
         // has written to the input and no tick has applied yet (PROBE_PENDING's two-argument
         // form answers bit 7 from it; the single-argument form cannot see it).
+        // With saveShift the row is parameter words 4..7, which a Shift turn edits at once: the
+        // pending entry is word 4, and the input's copy is not the row.
         volatile opxy::platform::PlayerInput* input=opxy::platform::player_input(slot);
+#if OPXY_PLAYER_SAVE_SHIFT
         input->shift_value[0]=1;
+        require(p->turns_only(slot)==0x5);
+        input->shift_value[0]=0;
+        opxy::platform::word4=1;
+#else
+        input->shift_value[0]=1;
+#endif
 #if PROBE_NO_TURNS_ONLY
         require(p->turns_only(slot)==0);
 #elif PROBE_PENDING
@@ -170,6 +182,22 @@ int main() {
         require(p->turns_only(slot)==0x5);
 #endif
         input->shift_value[0]=0;
+        opxy::platform::word4=0;
+    }
+    // display() (the player's page, player_page.cpp.in) is handed OPXY_PLAYER_CONTROLS, which
+    // reads Controls.turned and takes nothing: asked twice, it sees the same detents, and the
+    // mark stays where the last press left it.
+    {
+        volatile opxy::platform::PlayerTurns* counted=opxy::platform::player_turns(slot);
+        const opxy::u16 mark=counted->read[0];
+        counted->turns[0]=static_cast<i32>(static_cast<u32>(mark)+4u);
+        for (int look=0; look<2; ++look) {
+            opxy::player::Display shown{};
+            probeturns::display(s, OPXY_PLAYER_CONTROLS(slot), shown);
+            require(shown.lit==4 && counted->read[0]==mark);
+        }
+        s.turned=0;
+        require(on(slot,60,0,0,100)==1 && s.turned==4);                 // the next press gets them all
     }
     std::puts("player encoder turns run through the generated adapter");
 }

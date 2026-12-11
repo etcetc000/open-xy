@@ -1628,7 +1628,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
-| `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns`: wrapping detent counts of the page's turns without Shift, which never stop at a control's ends ([encoder turns](#a-players-encoder-turns-sdk-144)) | |
+| `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
@@ -2027,7 +2027,8 @@ An encoder that should only count for a while (a jog that must not drag the
 control it shares with a setting) is kept from editing its control by an
 optional `u32 turns_only(const State&, const Controls&)` (or
 `u32 turns_only(const State&)`) in the player's namespace: bit `row + k` set, a
-turn of encoder k without Shift is counted and edits nothing; the word, and the
+turn of encoder k without Shift (or with it, on a player without a shift row) is
+counted and edits nothing; the word, and the
 pattern that stores it, stay as they were. The GUI asks it on every such turn,
 before the next tick has run, reading `State` as the sequencer may be changing
 it, so answer from a single field. The `Controls` it is handed are the ones that

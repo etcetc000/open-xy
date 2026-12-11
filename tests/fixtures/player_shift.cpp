@@ -92,6 +92,14 @@ u32 jogger_only(void* object) {
     ++turns_only_calls;
     return *static_cast<const u32*>(platform::player_state(object)) | (platform::player_input(object)->shift_value[0] > centre(0,3) ? 1u : 0u);
 }
+// The same on two pages, every slot continuous (stock edits them by motion): bits 4..7 are
+// the second page's encoders.
+const void* const pagedjog_vtable[16]={};
+const platform::Player* pagedjog() {
+    static const platform::Player player={reinterpret_cast<const char*>(12),"pagedjog",pagedjog_vtable,nullptr,&page_ready,
+                                          {0,0,0,0,0,0,0,0},true,false,0,nullptr,nullptr,nullptr,nullptr,&jogger_only};
+    return &player;
+}
 const platform::Player* jogger() {
     static const platform::Player player={reinterpret_cast<const char*>(11),"jogger",jogger_vtable,nullptr,nullptr,
                                           {7,0,0,0},false,false,0,&row,nullptr,nullptr,nullptr,&jogger_only};
@@ -99,9 +107,9 @@ const platform::Player* jogger() {
 }
 }
 extern "C" {
-static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker},{jogger}};
+static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker},{jogger},{pagedjog}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
-u32 sdk_player_count =6;
+u32 sdk_player_count =7;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
 }
@@ -382,6 +390,26 @@ int main() {
     sdk_player_press(1);
     require(in->clicks[1]==1 && platform::player_row(0)==4);
     placed=1;
+    // turns_only on the second page: bit 4 + k keeps encoder k there to its count, with or
+    // without detents, while the page's other encoders and the first page's still edit.
+    {
+        selected=12;
+        require(sdk_player_build(0,12,0)==slot);
+        while (platform::player_row(0)!=4) sdk_player_press(3);
+        u32* only=static_cast<u32*>(platform::player_state(slot));
+        *only=1u<<6;
+        const i32 two[3]={0x7fffffff,2,100}, still[3]={0x7fffffff,0,100};
+        const u32 edits=continuous_edits;
+        require(sdk_player_turn(2,still)==1 && sdk_player_turn(2,two)==1 && continuous_edits==edits);
+        require(tn->turns[6]==2 && tn->turns[2]==0);
+        require(sdk_player_turn(1,two)==1 && continuous_edits==edits+1 && tn->turns[5]==2);  // encoder 2 edits
+        sdk_player_press(3);
+        require(platform::player_row(0)==0);
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits+2 && tn->turns[2]==2);  // the first page's 3 edits
+        *only=0;
+        sdk_player_press(3);
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits+3);                   // released
+    }
     std::puts("player shift row, Shift turn sums, published Shift, clicks and pages passed");
     return 0;
 }

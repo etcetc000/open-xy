@@ -64,8 +64,9 @@ const u32 kSetParameter = 0x8d586474;  // (track, slot, word): live parameter an
 const u32 kContinue = 0xffffffffu;
 const u32 kPlayerSlots = 16;           // one per track
 // players.cpp's layout of a track's slot: the stock object below 0x480, State at
-// 0x800, the input after it; then the lifecycle words and, from 0x1100, one kept
-// copy of State and input per owned type (6..31, the profile's player range).
+// 0x800, the input after it, the turn counts (PlayerTurns, 0x1048..0x107c, SDK 1.44);
+// then the lifecycle words (0x1080..0x10fc) and, from 0x1100, one kept copy of State
+// and input per owned type (6..31, the profile's player range; the counts are not kept).
 const u32 kStateOffset = 0x800;
 const u32 kInputEnd = kStateOffset + opxy::player::state_bytes + sizeof(PlayerInput);
 static_assert(kInputEnd <= kPlayerLifeOffset, "Player lifecycle words overlap the input");
