@@ -9,6 +9,26 @@ import {editedShown, shownControls} from '../sdk/browser/controls.mjs';
 import {supportsDeviceApis} from './browser.mjs';
 import * as Bundles from './site-bundle.mjs';
 
+// Pointer, button and typed inputs may hold the same preview note. Only the first
+// owner presses it and the last release lifts it; a panic forgets every owner.
+export function createPreviewKeyOwners(press, lift) {
+  const owners = new Set();
+  const release = source => {
+    if (owners.delete(source) && !owners.size) lift();
+  };
+  return {
+    press(source) {
+      if (owners.has(source)) return;
+      const first = owners.size === 0;
+      owners.add(source);
+      if (first) press();
+    },
+    release,
+    releaseWhere(predicate) { for (const source of owners) if (predicate(source)) release(source); },
+    clear() { owners.clear(); },
+  };
+}
+
 // The entry point supplies audition's bundled worker sources; the controller
 // can also be mounted with explicit adapters by firmware-free integration tests.
 export async function createBuilder({core = Core, wizardApi = Wizard, retained = Retained, visuals = Visuals,
@@ -475,6 +495,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ? 'Play the kit’s keys: each plays its own machine, one hit at a time, and shows it on the screen. The OP–XY’s own effects aren’t included.'
         : m.preview.player ? 'Play keys to see the player’s page. The preview plays no sound.'
         : 'Audition the sound and screen. The OP–XY’s own envelopes and effects aren’t included.';
+      $('art-caption').textContent += ' Your computer keyboard plays too: A to ’, with Z and X for octaves.';
     } else {
       $('art-preview').append(node('span', 'No browser preview for this machine yet.', 'art-placeholder'));
       $('art-caption').textContent = '';
@@ -524,6 +545,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         // one note at a time, the newest held key; letting it go returns to the one before.
         // A kit's keyboard is its 24 keys, F3 to E5; each hit plays out until the next.
         const noteNames = ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'], held = [];
+        // Each on-screen key's press and release, by note, for the computer keyboard below.
+        const keyActions = new Map();
         const keyboard = node('div', undefined, 'preview-keys');
         keyboard.id = 'preview-keys'; keyboard.setAttribute('role', 'group'); keyboard.setAttribute('aria-label', 'Preview keyboard');
         // A player's keyboard is the device's live range from its lowest key, F3 to E5, as a kit's.
@@ -550,11 +573,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
             if (sounding && held.length) audio.play(held.at(-1)); else audio.release(note);
           };
           if (kit) { key.dataset.note = String(note); key.dataset.selected = String(note === selected.key); }
-          key.onpointerdown = e => { e.preventDefault(); key.setPointerCapture(e.pointerId); key.focus(); press(); };
-          key.onpointerup = key.onpointercancel = key.onlostpointercapture = lift;
-          key.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) press(); } };
-          key.onkeyup = e => { if (e.key === ' ' || e.key === 'Enter') lift(); };
-          key.onblur = lift;
+          const owners = createPreviewKeyOwners(press, lift);
+          key.onpointerdown = e => { e.preventDefault(); key.setPointerCapture(e.pointerId); key.focus(); owners.press(`pointer:${e.pointerId}`); };
+          key.onpointerup = key.onpointercancel = key.onlostpointercapture = e => owners.release(`pointer:${e.pointerId}`);
+          key.onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) owners.press(`button:${e.key}`); } };
+          key.onkeyup = e => { if (e.key === ' ' || e.key === 'Enter') owners.release(`button:${e.key}`); };
+          key.onblur = () => owners.releaseWhere(source => !source.startsWith('typed:'));
+          keyActions.set(note, {press: owners.press, lift: owners.release, clear: owners.clear});
           keyboard.append(key);
         }
         const volume = node('label', 'Volume', 'audition-volume'), level = node('input');
@@ -586,11 +611,49 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         stopAudio = () => {
           // A player lets go of every key it holds, as the device's keys would.
           if (player) for (const note of held) display.api.opxy_player_release(note);
-          held.length = 0;
+          held.length = 0; typed.clear();
+          for (const actions of keyActions.values()) actions.clear();
           for (const key of keyboard.children) key.dataset.down = 'false';
           noteActivity.panic(); frame(0); audio.stop();
         };
         level.oninput = () => audio.setVolume(Number(level.value) / 100);
+        // A computer keyboard plays the on-screen keys while the preview's screen shows, even with
+        // the keys folded away. Keys go by position, so any layout works: A to ' are white keys
+        // from C, W E T Y U O P the black keys between, and Z and X move down or up an octave.
+        // Notes off the on-screen keyboard don't play.
+        const TYPED = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH',
+          'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon', 'Quote'];
+        const lowest = Math.min(...keyActions.keys()), highest = Math.max(...keyActions.keys());
+        let typedBase = lowest + (12 - lowest % 12) % 12;
+        const typed = new Map();
+        const typing = event => {
+          const el = event.target;
+          return el.isContentEditable || el.closest?.('textarea, select') ||
+            el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(el.type);
+        };
+        const onTypedDown = event => {
+          if (event.ctrlKey || event.metaKey || event.altKey || typing(event) || !canvas.getClientRects().length) return;
+          if (event.code === 'KeyZ' || event.code === 'KeyX') {
+            event.preventDefault();
+            const base = typedBase + (event.code === 'KeyZ' ? -12 : 12);
+            // An octave stays only if some of its notes are on the keyboard.
+            if (!event.repeat && base <= highest && base + TYPED.length - 1 >= lowest) typedBase = base;
+            return;
+          }
+          const index = TYPED.indexOf(event.code);
+          if (index < 0) return;
+          event.preventDefault();
+          const note = typedBase + index;
+          if (event.repeat || typed.has(event.code) || !keyActions.has(note)) return;
+          typed.set(event.code, note); keyActions.get(note).press(`typed:${event.code}`);
+        };
+        const onTypedUp = event => {
+          const note = typed.get(event.code);
+          if (note === undefined) return;
+          typed.delete(event.code); keyActions.get(note).lift(`typed:${event.code}`);
+        };
+        document.addEventListener('keydown', onTypedDown);
+        document.addEventListener('keyup', onTypedUp);
         $('audition-controls').classList.toggle('kit', Boolean(kit));
         $('audition-controls').append(keyboard, ...(kit ? [model] : []), ...(player ? [] : [volume]));
         const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -685,7 +748,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           handle = requestAnimationFrame(animate);
         }
         if (!reduced.matches) handle = requestAnimationFrame(animate);
-        stopPreview = () => { cancelled = true; cancelAnimationFrame(handle); audio.destroy(); };
+        stopPreview = () => {
+          cancelled = true; cancelAnimationFrame(handle); audio.destroy();
+          document.removeEventListener('keydown', onTypedDown); document.removeEventListener('keyup', onTypedUp);
+        };
       } catch (error) { if (ticket === previewRevision) $('art-caption').textContent = 'Display preview unavailable: ' + error.message; }
     }
   }
