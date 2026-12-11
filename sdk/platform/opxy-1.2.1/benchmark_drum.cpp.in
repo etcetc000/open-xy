@@ -41,7 +41,8 @@ opxy::benchmark::Stats @PREFIX@_benchmark(opxy::u32 run) {
     // has set up: each pad control at its top and, with padMix, a cut, which
     // the adapter applies; with padVolume, a boost of 6 dB, which it applies
     // saturating. Its keys keep no random (the pad word's top half is 0) and,
-    // with ampEnvelope, no amp values of their own: they play the kit's.
+    // with ampEnvelope, no amp values of their own: they play the kit's. A trackEnvelope
+    // kit runs with the track's words 8..11 at 0 (sustain 0): its shaped path every block.
     i32 pad_word = static_cast<i32>(platform::kDrumPadReady);
     for (u32 f = 0; f < kPadCount && f < platform::kDrumKitPadFields; ++f)
         pad_word = platform::drum_field_set(pad_word, platform::drum_pad_low(f, pad_bits), pad_bits[f],

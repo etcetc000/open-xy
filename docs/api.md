@@ -1358,7 +1358,8 @@ never sounds. A note on a pad with nothing sounding starts at once.
 ### The drum-kit controls
 
 From SDK 1.23 a kit without `padMix` may ask for each of three controls of a
-key's own, each `0` or `1` in `resources` (omitted means 0). A kit declaring
+key's own, each `0` or `1` in `resources` (omitted means 0), and from SDK 1.44
+for a fourth, the track's own `trackEnvelope` (below). A kit declaring
 none of them builds and plays exactly as before, and a build without such a
 kit compiles the SDK's code as before. They play on keys the kit has marked as
 its own (any edit, scramble, reset or kit preset marks a key): a key never
@@ -1387,7 +1388,7 @@ they are set on Shift.
   the note, after the track's offsets, clamped to 0..127. It is stock Drumline's
   per-pad random: saved with the pad and carried by presets as the region's
   `random`. The generator is the SDK's own and runs on the audio side only.
-- **`ampEnvelope`**: M2 shows the drum sampler's amp page for the kit (start,
+- **`ampEnvelope`** (not with `trackEnvelope`): M2 shows the drum sampler's amp page for the kit (start,
   attack, hold, decay), and each key keeps its own four values: selecting a key
   puts its values on the page, and turning M2 stores them to that key alone.
   The adapter shapes each note with them after stock's gain, as stock's drum
@@ -1411,14 +1412,17 @@ they are set on Shift.
   values (attack, decay, sustain, release; track words 8..11) shape every note
   of the track after stock's gain, on stock's synth curves: the attack rises by
   stock's attack step table, the decay falls toward the sustain level, and a
-  note-off releases from any stage; a note released to silence is freed.
-  Nothing is kept per key; the values are the track's, saved with the project,
-  carried by presets and locked per step as a synth's. As on a synth, a larger
+  note-off releases from any stage; a note released to silence, or held at a
+  sustain of 0 once it gets there, is freed. Nothing is kept per key; the
+  values are the track's and saved with the project. That presets carry them
+  and steps lock them as a synth's is not yet checked on the device. As on a synth, a larger
   release is a shorter one, except that at its lowest setting (the page's
   longest) a note-off does nothing and the hit plays out. At an attack of 0, a
   full sustain and a release of 0 (`presetDefaults.amp`: `attack` 0, `sustain`
-  32767, `release` 0) every note plays exactly as without the envelope. Shift +
-  M2 stays the filter envelope.
+  32767, `release` 0) every note plays exactly as without the envelope. Such a
+  kit names its init preset's release in `presetDefaults.amp.release` (the
+  shared template's 32767 is the page's shortest and would cut every hit at
+  note-off); 0 lets each hit play out. Shift + M2 stays the filter envelope.
 
 The display's `Input::choices` holds the third and fourth Shift choices at
 all times: a `padVolume` kit's volume as dB + 30 (0..50, 30 is 0 dB) and a
@@ -1601,8 +1605,8 @@ means 0. Callbacks are functions in the machine's namespace.
 | `padMix` | 0 or 1; drum kits, SDK 1.10 | Shift: the model, choke group and each key's stock pan and level; on the second row the key's pad controls and its own FX I and FX II sends; a held step locks pan, level, pad controls and sends per hit ([drum kits](#synthesis-drum-kits)) | |
 | `padVolume` | 0 or 1; drum kits without `padMix`, SDK 1.23 | Shift's third encoder sets each key's volume, -30..+20 dB, which its notes play at ([drum-kit controls](#the-drum-kit-controls)) | |
 | `padRandom` | 0 or 1; drum kits without `padMix`, SDK 1.23 | Shift's fourth encoder sets each key's random, which moves each hit's controls by up to ±32 steps ([drum-kit controls](#the-drum-kit-controls)) | |
-| `ampEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.23 | M2's start, attack, hold and decay kept per key and shaping each note, fading on note-off ([drum-kit controls](#the-drum-kit-controls)) | |
-| `trackEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.44; not with `ampEnvelope` | M2 is the synth ADSR page, the track's amp envelope on every note ([drum-kit controls](#the-drum-kit-controls)) | |
+| `ampEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.23; not with `trackEnvelope` | M2's start, attack, hold and decay kept per key and shaping each note, fading on note-off ([drum-kit controls](#the-drum-kit-controls)) | |
+| `trackEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.44; not with `ampEnvelope`; needs `presetDefaults.amp.release` | M2 is the synth ADSR page, the track's amp envelope on every note ([drum-kit controls](#the-drum-kit-controls)) | |
 | `parameterEdit` | 0 or 1; drum kits, SDK 1.21 | A turn of an available control (below the model's count and named), without Shift and with no step held, asks the kit for the control's next stored value instead of moving it one unit a detent ([drum kits](#synthesis-drum-kits)) | `edit_parameter` |
 | `modelEdit` | 0 or 1; drum kits, SDK 1.25; not with `parameterEdit` | The same turns ask the kit for the key's next model and value, so one encoder can run through every model ([drum kits](#synthesis-drum-kits)) | `edit_model_parameter` |
 | `trackInstrument` | 0 or 1; note players, SDK 1.31 | `Controls.instrument`: the kind of instrument the player's track holds ([track instrument](#a-players-track-instrument-sdk-131)) | |

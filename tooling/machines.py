@@ -949,6 +949,10 @@ def machine_at(root, identity=None):
     amp = defaults.get('amp', {})
     require(isinstance(amp, dict) and set(amp) <= {'attack', 'decay', 'release', 'sustain'} and
             all(type(v) is int and 0 <= v <= 32767 for v in amp.values()), 'Invalid preset amp defaults')
+    # A trackEnvelope kit's init preset is its envelope: the shared template's release (32767, the page's shortest)
+    # would cut every hit at note-off, so the kit names its release (0 lets hits play out).
+    require(not (kind == 'drum' and definition['resources'].get('trackEnvelope')) or 'release' in amp,
+            'A trackEnvelope kit sets presetDefaults.amp.release (0: a note-off lets each hit play out)')
     samples = None
     if 'samples' in value:
         require_sdk(version, (1, 10), "A sample engine's own samples (samples)")

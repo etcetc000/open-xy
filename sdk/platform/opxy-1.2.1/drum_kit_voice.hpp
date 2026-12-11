@@ -166,7 +166,12 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
             }
             e.stage = kAdsrSustain;
         }
-        if (e.stage == kAdsrSustain) return per_frame(q31::add(sustain, -e.level) >> 2);
+        if (e.stage == kAdsrSustain) {
+            // A sustain at silence: once the level is there too the note is done and freed,
+            // as a release would leave it, so a held note at sustain 0 holds no voice.
+            if (sustain <= 0x10624d && e.level <= 0x10624d) e.stage = kAdsrDone;
+            else return per_frame(q31::add(sustain, -e.level) >> 2);
+        }
         if (e.stage == kAdsrRelease) {
             if (e.level > 0x10624d)
                 return per_frame(q31::add(q31::multiply(e.level, per_block(kKitDecaySteps[127 - top(words[3])])), -e.level));

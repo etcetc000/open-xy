@@ -261,8 +261,9 @@ int main() {
     setup();
     for (unsigned i = 0; i < 8; ++i) words[i] = 0x40000000;
     opxy::i32 output[opxy::block_frames];
-    // The kit's defaults (its init preset: attack 0, decay 0, sustain full, release 0):
-    // every block exactly as without the envelope, and a note-off lets the hit play out.
+    // The neutral setting a kit's presetDefaults.amp names for its init preset (attack 0,
+    // decay 0, sustain full, release 0): every block exactly as without the envelope, and a
+    // note-off lets the hit play out.
     adsr(0, 0, 0x7fff0000, 0);
     host_attack_steps[0] = 0x7fffffff;   // stock's attack 0: full at once
     note(1, 53);
@@ -306,6 +307,37 @@ int main() {
     sdk_drum_released = 1;
     track_block(1, marked_key, output);
     CHECK(output[0] <= peak && output[63] < output[0]);
+    // Release 0 during a decay: the note-off does nothing, the note keeps decaying to the
+    // sustain and holds there.
+    adsr(0, 1 << 24, 0x40000000, 0);
+    note(1, 53);
+    track_block(1, marked_key, output);
+    sdk_drum_released = 1;
+    track_block(1, marked_key, output);
+    CHECK(!sdk_drum_released);
+    for (unsigned b = 0; b < 60; ++b) track_block(1, marked_key, output);
+    CHECK(is_active(1) && output[63] > one / 2 - one / 40 && output[63] < one / 2 + one / 40);
+    // A release from the decay stage falls from where the decay was.
+    adsr(0, 1 << 24, 0x40000000, 0x7f000000);
+    note(1, 53);
+    track_block(1, marked_key, output);
+    const opxy::i32 decaying = output[63];
+    sdk_drum_released = 1;
+    track_block(1, marked_key, output);
+    CHECK(output[0] <= decaying && output[63] < output[0]);
+    // A decay up to a sustain above the level (an attack ending at full scale, sustain full):
+    // the note holds full scale and is left to the adapter's own pass.
+    adsr(1 << 24, 1 << 24, 0x7fff0000, 0);
+    note(1, 53);
+    for (unsigned b = 0; b < 4; ++b) track_block(1, marked_key, output);
+    CHECK(track_flat(1, marked_key) == one);
+    // Sustain 0 with release 0: the note decays to silence and is freed without a note-off.
+    adsr(0, 1 << 24, 0, 0);
+    note(1, 53);
+    blocks = 0;
+    while (is_active(1) && blocks < 200) { track_block(1, marked_key, output); ++blocks; }
+    CHECK(!is_active(1) && blocks > 3 && blocks < 200);
+    for (unsigned i = 0; i < 64; ++i) CHECK(output[i] == 0);
     // The envelope is the track's: a key's own values (an ampEnvelope kit's low halves) do nothing.
     adsr(0, 0, 0x7fff0000, 0);
     opxy::i32 key[8];
@@ -378,6 +410,12 @@ class Validation(unittest.TestCase):
             definition['resources']['trackEnvelope'] = 1
             (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
             record = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+            # The kit names its init preset's release: without it the template's 32767 would cut every hit.
+            record['sdk'] = '1.44'
+            (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, r'presetDefaults\.amp\.release'):
+                machine_at(folder)
+            record['presetDefaults'] = {'amp': {'attack': 0, 'decay': 0, 'sustain': 32767, 'release': 0}}
             for version, ok in (('1.23', False), ('1.43', False), ('1.44', True)):
                 record['sdk'] = version
                 (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
@@ -502,6 +540,45 @@ class Adapter(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_shapes_every_note_by_the_tracks_adsr_and_is_neutral_at_its_defaults(self):
         self.run_kit(TRACK_DRIVER, trackEnvelope=1)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):
+        # drum_track_envelope.cpp with stock's drum predicate as a host double (drum engines 4 and 9).
+        source = (PLATFORM / 'drum_track_envelope.cpp').read_text(encoding='utf-8')
+        native = 'stock<opxy::u32(opxy::u32)>(0x8d5b79f0)'
+        self.assertEqual(source.count(native), 1)
+        driver = source.replace(native, 'host_drum_predicate').replace(
+            '#include "stock.hpp"\n', 'opxy::u32 host_drum_predicate(opxy::u32 engine) { return engine == 4 || engine == 9; }\n') + r'''
+namespace {
+const opxy::platform::DrumKit kits[] = {
+    {reinterpret_cast<const char*>(9), opxy::platform::kKitTrack | opxy::platform::kKitVolume, nullptr},
+    {reinterpret_cast<const char*>(12), opxy::platform::kKitAmp, nullptr},
+};
+}
+const opxy::platform::DrumKit* sdk_drum_kit(opxy::u32 engine) {
+    for (const auto& kit : kits) if (kit.engine() == engine) return &kit;
+    return nullptr;
+}
+int main() {
+    if (sdk_track_envelope_drum(9) != 0) return 1;    // a trackEnvelope kit: as a synth
+    if (sdk_track_envelope_drum(12) != 0) return 2;   // an ampEnvelope kit: stock's answer (not a drum here)
+    if (sdk_track_envelope_drum(4) != 1) return 3;    // a stock drum engine: stock's answer
+    if (sdk_track_envelope_drum(5) != 0) return 4;    // a synth: stock's answer
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            (folder / 'test.cpp').write_text(driver, encoding='utf-8')
+            binary = folder / ('test.exe' if os.name == 'nt' else 'test')
+            hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM)),
+                       str(folder / 'test.cpp'), '-o', str(binary)]
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class Services(unittest.TestCase):
