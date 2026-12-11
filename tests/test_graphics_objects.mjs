@@ -4,7 +4,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {artworkForGraphics, graphicsForMachine, graphicsKit, linkKit, openKit, sha256} from '../builder/core.mjs';
+import {artworkForGraphics, graphicsForMachine, graphicsKit, linkKit, openKit, previewModule, sha256} from '../builder/core.mjs';
+import {createSnapshotService} from '../builder/machine-snapshots.mjs';
 import {spliceBundle, fillGenerated, fieldDigest} from '../builder/site-bundle.mjs';
 import {selectArtwork} from '../sdk/browser/graphics.mjs';
 
@@ -158,4 +159,25 @@ test('a site bundle carries its machines\' grayscale design units and generated 
     linkKit(await openKit(await site({graphics:false})), ['a']).module);
   assert.throws(() => spliceBundle(kit, {...payload, graphicsObjects:[{...payload.graphicsObjects[0], owner:'a', name:'a/display.o'}]}),
     /Unsupported site bundle objects/);
+});
+
+test('a design with its own display code previews with its own module under its artwork', async () => {
+  const own = {wasm:'b3du', sha256:'1'.repeat(64)}, grey = {wasm:'Z3JleQ==', sha256:'2'.repeat(64)};
+  const designed = {id:'a', artwork, grayscaleArtwork:moved, grayscaleCode:true, preview:{...own, grayscale:grey}};
+  assert.equal(previewModule(designed, 'grayscale'), designed.preview.grayscale);
+  assert.equal(previewModule(designed, 'colorful'), designed.preview);
+  // Without its own code, or without a module of its own, the machine's preview runs for either look.
+  assert.equal(previewModule({...designed, grayscaleCode:undefined}, 'grayscale').wasm, own.wasm);
+  assert.equal(previewModule({...designed, preview:own}, 'grayscale'), own);
+  // The screen snapshots compile the module that goes with the artwork shown.
+  const compiled = [];
+  const snapshots = createSnapshotService({compile:async bytes => { compiled.push(Buffer.from(bytes).toString()); return {}; },
+    PreviewDisplay:class { tick() { return []; } }, SvgDisplay:class { constructor() { this.root = {outerHTML:''}; } apply() {} },
+    headerSvg:() => ''});
+  const real = {...designed, controls:['a', 'b', 'c', 'd'], preview:{wasm:Buffer.from('own').toString('base64'),
+    sha256:await sha256(Buffer.from('own')), defaults:[], grayscale:{wasm:Buffer.from('grey').toString('base64'),
+      sha256:await sha256(Buffer.from('grey'))}}};
+  await snapshots.render(real, real.grayscaleArtwork).catch(() => {});
+  await snapshots.render(real, real.artwork).catch(() => {});
+  assert.deepEqual(compiled.sort(), ['grey', 'own']);
 });

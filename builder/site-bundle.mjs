@@ -474,7 +474,10 @@ function validGenerated(payload) {
     Array.isArray(g.data) && g.data.every(e => keysAre(e, 'list,machine,object,offset,sha256,size,symbol') &&
       ['objects', 'layoutObjects', 'graphicsObjects'].includes(e.list) && ids.has(e.machine) && typeof e.object === 'string' &&
       typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
-    Array.isArray(g.previews) && g.previews.every(e => keysAre(e, 'machine,offset,sha256,size,symbol') &&
+    // A grayscale design's preview (preview.grayscale, SDK 1.45): its places name it, and its look's parts their look.
+    Array.isArray(g.previews) && g.previews.every(e => ['machine,offset,sha256,size,symbol', 'machine,offset,preview,sha256,size,symbol',
+      'look,machine,offset,preview,sha256,size,symbol'].some(keys => keysAre(e, keys)) &&
+      (e.preview === undefined || e.preview === 'grayscale') && (e.look === undefined || e.look === 'grayscale') &&
       ids.has(e.machine) && typeof e.symbol === 'string' && count(e.offset) && count(e.size) && e.size > 0 && digest(e.sha256)) &&
     Array.isArray(g.fields) && g.fields.every(e => keysAre(e, 'field,machine,sha256') && ids.has(e.machine) &&
       GENERATED_FIELDS.includes(e.field) && digest(e.sha256));
@@ -679,7 +682,7 @@ async function runGenerator(source, input, {timeout = GENERATOR_SECONDS * 1000, 
 // fields: {machine: {field: value}}}, `wanted` listing {data: [{machine, symbol, size}], fields: [{machine, field}]}.
 // A grayscale design's own units (list graphicsObjects, SDK 1.45) may hold other bytes under a symbol's name: those
 // are wanted with look 'grayscale' and made under the result's grayscale.data instead.
-const lookOf = e => e.list === 'graphicsObjects' ? 'grayscale' : undefined;
+const lookOf = e => e.list === 'graphicsObjects' || e.look === 'grayscale' ? 'grayscale' : undefined;
 // `options`: {timeout (ms), worker (the Worker class)}, for tests.
 export async function makeGenerated(payload, files, options = {}) {
   const g = payload.generated, changed = [];
@@ -746,11 +749,12 @@ export async function fillGenerated(payload, content) {
       return {...o, bytes: encode64(bytes)};
     }));
   }
-  for (const m of out.machines) {
-    const mine = g.previews.filter(e => e.machine === m.id);
+  for (const m of out.machines) for (const target of [undefined, 'grayscale']) {
+    const mine = g.previews.filter(e => e.machine === m.id && e.preview === target);
     if (!mine.length) continue;
-    check(plainObject(m.preview) && typeof m.preview.wasm === 'string', 'Unsupported site bundle');
-    const wasm = decode64(m.preview.wasm), filled = new Set();
+    const module = target ? m.preview?.grayscale : m.preview;
+    check(plainObject(module) && typeof module.wasm === 'string', 'Unsupported site bundle');
+    const wasm = decode64(module.wasm), filled = new Set();
     for (const e of mine) {
       // Symbols with the same bytes the compiler merged share one place: it is filled once.
       const place = `${e.offset}:${e.size}:${e.sha256}`;
@@ -761,7 +765,7 @@ export async function fillGenerated(payload, content) {
         wasm.subarray(e.offset, e.offset + e.size).every(b => b === 0), 'Unsupported site bundle');
       wasm.set(value, e.offset);
     }
-    m.preview = {...m.preview, wasm: encode64(wasm)};
+    m.preview = target ? {...m.preview, grayscale: {...module, wasm: encode64(wasm)}} : {...m.preview, wasm: encode64(wasm)};
   }
   for (const e of g.fields) {
     const m = out.machines.find(x => x.id === e.machine), text = await piece(e.sha256);

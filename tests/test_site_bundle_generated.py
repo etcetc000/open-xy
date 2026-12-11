@@ -424,10 +424,13 @@ class GrayscaleDesignTests(unittest.TestCase):
         site, combined = kits()
         wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
         wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        # Its own preview holds its grey table and the shared one.
+        wisp['preview']['grayscale'] = dict(wasm=base64.b64encode(b'\0asm' + GREY + b'mid' + SECRET).decode(), sha256='8' * 64)
         unit = data_elf(secret=GREY)
         combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
                                                            sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
-        spec = dict(SPEC, generator=GREY_GENERATOR, files=list(GREY_FILES), fields=dict(wisp=['artwork', 'grayscaleArtwork']))
+        spec = dict(SPEC, generator=GREY_GENERATOR, files=list(GREY_FILES), grayscaleData=dict(wisp=['wisp_secret']),
+                    fields=dict(wisp=['artwork', 'grayscaleArtwork']))
         data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
                                 generated=(spec, KEY, dict(GREY_FILES)))
         _public, payload = site_bundle.unseal(data, UNLOCK)
@@ -438,10 +441,34 @@ class GrayscaleDesignTests(unittest.TestCase):
         self.assertNotIn(GREY, base64.b64decode(payload['graphicsObjects'][0]['bytes']))
         self.assertEqual(sorted(e['field'] for e in g['fields']), ['artwork', 'grayscaleArtwork'])
         self.assertNotIn('grayscaleArtwork', next(m for m in payload['machines'] if m['id'] == 'wisp'))
-        # The colour unit's secret alone is looked for in the preview.
-        self.assertEqual([(e['offset'], e['size']) for e in g['previews']], [(4, 16), (24, 16)])
+        # The original preview holds the original's parts only; the design's, both looks'.
+        self.assertEqual(sorted((e.get('preview', ''), e.get('look', ''), e['offset']) for e in g['previews']),
+                         [('', '', 4), ('', '', 24), ('grayscale', '', 23), ('grayscale', 'grayscale', 4)])
+        grey_preview = base64.b64decode(next(m for m in payload['machines'] if m['id'] == 'wisp')['preview']['grayscale']['wasm'])
+        self.assertNotIn(GREY, grey_preview)
+        self.assertNotIn(SECRET, grey_preview)
         folder = [(f'Copy/{p}', b) for p, b in {KEY: UNLOCK, **GREY_FILES}.items()]
         result = unlock_folder(site, data, folder)
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+
+
+    def test_without_grayscale_rules_a_design_keeps_its_units_and_artwork_in_the_payload(self):
+        # The design ships sealed: only the original units' parts and fields are made at unlock.
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        unit = data_elf(secret=GREY)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(SPEC, KEY, dict(FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertEqual([e['list'] for e in payload['generated']['data']], ['objects'])
+        self.assertEqual(payload['graphicsObjects'][0]['bytes'], unit)
+        self.assertEqual(next(m for m in payload['machines'] if m['id'] == 'wisp')['grayscaleArtwork'], GREY_ARTWORK)
+        result = unlock_folder(site, data, device_folder())
         self.assertNotIn('error', result)
         self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
                          {k: v for k, v in combined.items() if k != 'linked'})

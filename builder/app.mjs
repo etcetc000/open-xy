@@ -517,8 +517,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {})});
     if (m.preview) {
       try {
-        const wasm = core.decode64(m.preview.wasm);
-        core.requireThat(await core.sha256(wasm) === m.preview.sha256, 'Preview module hash mismatch');
+        // A grayscale design with its own display code runs its own module under its artwork.
+        const module = core.previewModule(m, graphicsConfiguration.modeFor(m));
+        const wasm = core.decode64(module.wasm);
+        core.requireThat(await core.sha256(wasm) === module.sha256, 'Preview module hash mismatch');
         const compiled = await WebAssembly.compile(wasm);
         if (ticket !== previewRevision) return;
         const display = new retained.PreviewDisplay(compiled);

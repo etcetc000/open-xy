@@ -253,6 +253,18 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
 GRAYSCALE = 'grayscale'
 
 
+def machine_copy(m, root, grayscale):
+    """Machine `m` read from a copy of its folder at `root` (a new folder), with its grayscale design's own headers
+    (graphics.grayscale.include) in place of its own when `grayscale`: the machine that design builds."""
+    from .machines import grayscale_headers
+    require(not Path(root).exists(), f'{root} exists: a machine copy goes to a new folder')
+    shutil.copytree(m.root, root)
+    if grayscale:
+        for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
+            shutil.copyfile(path, child(root, relative))
+    return dataclasses.replace(m, root=Path(root))
+
+
 def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
     """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder links in place of
     the native build's `objects` (by name) for a machine set to grayscale whose grayscale design carries its own
@@ -260,7 +272,6 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     compile twice, as compile_collection compiles them, from two copies of its folder: as it is, which must give
     the native build's objects back, and with the design's headers in place of the machine's. Only the units that
     differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
-    from .machines import grayscale_headers
     chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
     if not chosen:
         return {}
@@ -270,13 +281,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     staged = {}
     for look in looks:
         for m in chosen:
-            root = child(Path(directory) / look / 'machines', m.id)
-            require(not root.exists(), f'{root} exists: graphics objects build in a new folder')
-            shutil.copytree(m.root, root)
-            if look == GRAYSCALE:
-                for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
-                    shutil.copyfile(path, child(root, relative))
-            staged[look, m.id] = dataclasses.replace(m, root=root)
+            staged[look, m.id] = machine_copy(m, child(Path(directory) / look / 'machines', m.id), look == GRAYSCALE)
     units = [(name, m, step) for name, m, step in plan(machines, profile)
              if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
     built = {}

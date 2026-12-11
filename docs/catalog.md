@@ -249,8 +249,10 @@ the parts. Two kinds of part can be left out:
 Nothing else changes: machine code compiles exactly as before, and the objects
 the builder links after filling are the sealed ones byte for byte. A machine whose
 [grayscale design carries its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
-carries both sets of units in the payload, and its grayscale artwork may be generated
-like its artwork. Describe
+carries both sets of units in the payload. They keep their bytes there unless the spec's
+`grayscaleData` names their symbols too; the generator then makes those as the design's
+(each such `wanted.data` entry has `look: "grayscale"`, and the generator returns them under
+`grayscale.data`). Its grayscale artwork may be generated like its artwork. Describe
 the parts in a spec file and give the folder holding the unlock file and every
 file the generator reads:
 
@@ -258,6 +260,7 @@ file the generator reads:
 {"generator": "generator.mjs", "key": "upgrade/license.bin",
  "files": ["content/screens/main.svg", "content/tables.bin"],
  "data": {"<machine>": ["<regular expression matching whole symbol names>"]},
+ "grayscaleData": {"<machine>": ["<the same, for its grayscale design's own units>"]},
  "fields": {"<machine>": ["artwork", "presets"]}}
 ```
 

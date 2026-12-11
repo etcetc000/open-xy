@@ -756,6 +756,10 @@ export const graphicsKit = (kit, options = {}) => {
   if (!swapped.size) return kit;
   return {...kit, objects: kit.objects.map(o => swapped.get(o.name) ?? o)};
 };
+// The preview module a machine's screen runs under the artwork `graphics` shows (selectArtwork): a grayscale design
+// with its own display code has its own (preview.grayscale, SDK 1.45); every other machine and look, its preview's.
+export const previewModule = (machine, graphics = 'colorful') =>
+  graphics === 'grayscale' && machine.grayscaleCode === true && machine.preview?.grayscale ? machine.preview.grayscale : machine.preview;
 // A heap synth's units its memory layout shapes (tooling.voice_heap.PLACED_STEPS) come as a pair:
 // the voice unit places its voices, the registration unit reserves stock heap for them or not. A
 // layout links both or neither of a synth's, or its voices would have no storage.

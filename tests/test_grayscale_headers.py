@@ -168,6 +168,8 @@ class GrayscaleKitExport(KitExport, unittest.TestCase):
             kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
             entry = next(m for m in kit['machines'] if m['id'] == 'grayprobe')
             self.assertTrue(entry['grayscaleCode'])
+            # Its preview runs its own display code too (core.previewModule).
+            self.assertNotEqual(entry['preview']['grayscale']['wasm'], entry['preview']['wasm'])
             self.assertEqual([o['name'] for o in kit['graphicsObjects']['grayscale']], ['grayprobe/display.o'])
             self.assertTrue((kit_dir / 'objects/graphics/grayscale/grayprobe/display.o').is_file())
             self.assertTrue((kit_dir / 'reference/selections-grayscale.json').is_file())
@@ -187,7 +189,9 @@ class GrayscaleKitExport(KitExport, unittest.TestCase):
             (source / 'machine.json').write_text(json.dumps(record))
             plain = json.loads((self.export(source) / 'kit.json').read_text(encoding='utf-8'))
             self.assertNotIn('graphicsObjects', plain)
-            self.assertNotIn('grayscaleCode', next(m for m in plain['machines'] if m['id'] == 'grayprobe'))
+            plain_entry = next(m for m in plain['machines'] if m['id'] == 'grayprobe')
+            self.assertNotIn('grayscaleCode', plain_entry)
+            self.assertNotIn('grayscale', plain_entry['preview'])
 
 if __name__ == '__main__':
     unittest.main()
