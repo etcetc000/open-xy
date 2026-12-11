@@ -64,6 +64,8 @@ int main() {
     player_park_due(muted,kept);
     require(kept==1 && muted[0].count==3 && muted[0].root==60);
     require(muted[0].tones[0].delay==kPlayerParked && muted[0].tones[1].delay==-2 && muted[0].tones[2].delay==5);
+    muted[0].tones[0].delay -= 1000;  // stock counts a parked tone down: still parked
+    require(player_parked(muted[0].tones[0].delay) && !player_parked(0xffff) && !player_parked(-1));
     player::Plan again = {3,{{60,99,0},{64,99,0},{72,99,2}}};
     player_store(muted,kept,60,again,true,true,off);
     require(muted[0].count==4 && muted[0].tones[0].delay==0 && muted[0].tones[0].velocity==99);

@@ -14,6 +14,9 @@ inline bool valid_player_plan(const player::Plan& plan) {
 // is never started and never ended: the note is dropped, as stock's arpeggiator drops its
 // notes on a muted track. Its record, and the root it keeps, stay.
 const i32 kPlayerParked = 0x7fffffff;
+// Whether a tone is parked: stock counts a parked delay down every step, and a plan's delays
+// are at most 0xffff, so any delay past 2^30 is one.
+inline bool player_parked(i32 delay) { return delay > 0x40000000; }
 // Parks every tone of the records that stock's next step would start (delay 0: the step
 // starts a tone whose delay it finds at zero, then counts it down). Tones already sounding
 // (negative) or still queued (positive) are left: the first end at their own release, the
@@ -34,7 +37,7 @@ inline void player_append(PlayerChord& record, const player::Plan& plan) {
             if (record.tones[j].pitch != plan.tones[i].pitch) continue;
             exists = true;
             // A pitch parked by a mute never sounded: an Add asks for it again.
-            if (record.tones[j].delay == kPlayerParked) {
+            if (player_parked(record.tones[j].delay)) {
                 record.tones[j].delay = plan.tones[i].delay;
                 record.tones[j].velocity = plan.tones[i].velocity;
             }
