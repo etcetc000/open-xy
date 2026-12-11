@@ -1626,6 +1626,8 @@ means 0. Callbacks are functions in the machine's namespace.
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
 | `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
+| `projectStateBytes` | 1 to 4096; note players declaring `projectState`, SDK 1.44 | The most the player's `save` may write, in place of 1024 ([project state](#more-room)) | |
+| `stateExtraBytes` | 1 to 4096; note players declaring `projectState`, SDK 1.44 | The SDK keeps that many more bytes for the player on each instrument track, beside `State` ([extra state](#extra-state)) | `opxy::player::state_extra` |
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
@@ -1903,8 +1905,8 @@ bool load(State& state, const u8* in, u32 size);
   every player did before.
 - **Format.** The bytes are the player's own: put a version byte first if the
   layout may change, and have `load` refuse what it cannot read. Keep only what
-  must survive (a sequence, a drawing, settings), packed, within 1024 bytes;
-  `State` itself may be larger.
+  must survive (a sequence, a drawing, settings), packed, within 1024 bytes
+  (or the room declared below); `State` itself may be larger.
 - **Threads.** `save` runs where stock saves, on the GUI, while the player keeps
   running on the sequencer, on a copy of `State` that no change overlapped:
   every SDK entry that may change a declaring player's `State` (press, release,
@@ -1915,6 +1917,74 @@ bool load(State& state, const u8* in, u32 size);
   up) or another player took the track, the track keeps the bytes last saved or
   loaded for that player there, or is left out when there are none; never a
   half-changed copy. `load` runs on the sequencer, in the build.
+
+##### More room
+
+A player declares the most its packed bytes can need,
+`"projectStateBytes": n` (1 to 4096, with `projectState`; `"sdk": "1.44"` or
+later), when that is more than 1024, or less, to leave room for other players. Its `save` then gets `capacity` n, and the SDK keeps and gives back up to
+n bytes for it, in `tracks` and in kept copies; every other player in the build
+is still given, and read back, 1024. Size the declaration from the player's
+proven worst case, so `save` never has to leave anything out. A player declaring
+more than 1024 brings the service's buffers for it in its own object: each track's
+bytes, its save's output, the kept copy being read and each track's staged kept
+copy, about 18 times its room (67 KiB at 3728). That memory counts as the player's
+own, in the builder's and the site's figures for it, and only a build with the
+player has it; the service itself keeps its 1024-byte buffers. The companion
+reserves that player's tracks at its room, so `open-xy.locks` and kept copies get
+what is left ([companion](projects.md#open-xyplayers)).
+
+A project load stages each track's kept copies before installing them, in 5,024
+bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;
+a copy that did not fit would be left out whole, and that player's state on the
+track lost. So a build refuses a collection whose `projectState` players at rooms
+up to 1024, each counted at its room (1024 unless declared), need more than 5,024
+bytes together; a player with more stages its own in its own buffers. For example,
+four players at 1024 and two declaring 3 and 4 bytes need 4,368, which fits; five
+at 1024 and the two small ones need 5,436, which is refused. A player whose bytes
+are always few declares that, so the others keep their room. A
+project saved with more than 1024 bytes for a player opens with that player
+zeroed in a build that does not declare the room. Without such a player the
+service is compiled as before, byte for byte.
+
+The `player_project` object is shared: a collection has one. A sized player, or a
+player with [extra state](#extra-state), changes it for the whole collection: it
+lists each such player's ID and room, and finds a listed player's buffers and banks
+through that player's calls, so a selection without the player links as well. Its
+size is the default's, give or take that list. An [encrypted site bundle](catalog.md#encrypted-site-bundles)
+with a sized player seals only against a site without a `projectState` player,
+where the object is the bundle's to add. Against a site with one, `seal` refuses
+it, because the site's object would change. Adding a public `projectState`
+player to a site later means resealing every such bundle against the new site kit.
+
+##### Extra state
+
+`State` has at most 2048 bytes. A player that must keep more on a track, for
+example the edits of patterns it cannot fit in `State`, declares
+`"stateExtraBytes": n` (1 to 4096, with `projectState`; `"sdk": "1.44"` or later).
+The SDK then keeps n more bytes for it on each instrument track, and
+`opxy::player::state_extra(&state)` gives the ones that go with a `State`:
+
+```cpp
+// The track's: for the live State, a kept copy of it, and the State a project load fills.
+// For the State save runs on (the SDK's copy), the copy of the track's bytes taken with it.
+u8* more = opxy::player::state_extra(&state);
+```
+
+They follow `State` wherever the SDK copies it: a project save copies the track's
+bytes beside its copy of `State`, inside the same unchanged writing count, so
+`save` sees both as they were together; a kept copy keeps its track's. They are
+not zeroed with `State`: a zeroed `State` (a new build, a failed `load`) must
+mean they hold nothing, so keep in `State` whether they hold anything, for
+example an ID written in both (a `State` copied to another track then finds
+bytes that are not its own). On a host (the player's tests and page preview)
+each `State` address has its own bytes, zeroed at first use, and
+`opxy::player::state_extra_copy(&to, &from)` gives a copy the original's. Size
+the project room so `save` can write all of `State` and the extra bytes that matter.
+The player's units compile with `OPXY_PLAYER_STATE_EXTRA`; its own object keeps
+nine banks of n bytes (one a track and the save's copy), counted as its memory, and
+the shared `player_project` object lists the player, so the same sharing applies as
+for [more room](#more-room). Every other player, and its units, is unchanged.
 
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and

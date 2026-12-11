@@ -2958,6 +2958,27 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
   the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
   12.3 KiB of the service's own data.
+- **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
+  a room other than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_SIZES`
+  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native.py`
+  `project_state_sizes`); its own buffers stay at 1024. A player declaring more compiles
+  its own units with `OPXY_PLAYER_PROJECT_ROOM` and its adapter holds the service's
+  buffers for it (`project_room_bytes(n)`: eight entries, the output, the kept copy
+  being read and eight staged kept copies, each 44 bytes more), which its `PlayerSavedMore`
+  (`players.hpp`) gives the service. That player's `save` gets its room, its tracks are
+  sized at it (87 bytes plus its room in base64), an entry or kept copy is staged only
+  within its room, and its kept copies wait in its buffers, not the slot's pool. Every
+  other player is given 1024 and read back to 1024. Without such a player the service's
+  object is the one built before the option.
+- **Extra state** (SDK 1.44, `stateExtraBytes`). The declaring player's adapter
+  keeps nine banks of its bytes (one per instrument track, then the save's copy),
+  which its `PlayerSavedMore` gives the service, and defines `opxy::player::state_extra`,
+  which maps a `State` inside track t's 64 KiB slot (from `0x84efc7a8 + (t << 16)`) to
+  bank t and any other address to the copy's bank. The service, compiled with
+  `OPXY_PLAYER_PROJECT_EXTRAS` (each such player's ID and bytes), copies the track's
+  bank into the copy's beside each copy of `State` it saves (`copy_state` and
+  `kept_copy`, inside the same writing count check). A project load's `load` runs on
+  the track's slot, so it fills the track's bank.
 - **Kept copies of other players.** After the locks are sized, the writer passes the
   room left (`sdk_project_players_room`) and the service measures the `kept`
   object within it, then writes exactly that or less; `sdk_companion_reserved`

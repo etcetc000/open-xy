@@ -52,6 +52,16 @@ struct PlayerSaved {
     u32 (*save)(const void* state, u8* out, u32 capacity);
     bool (*load)(void* state, const u8* in, u32 size);
 };
+// SDK 1.44: a player declaring a room above the default (projectStateBytes) or extra state
+// (stateExtraBytes): its PlayerSaved leads this, which its adapter defines (adapters.py
+// player_saved_values). The project service reads the rest only for a player its build lists
+// (player_project.cpp kSized, kExtras): the project service's buffers for it (null for none) and
+// its extra bytes' banks (one per instrument track, then the save's copy; null for none).
+struct PlayerSavedMore {
+    PlayerSaved saved;
+    u8* room;
+    u8* (*extra_bank)(u32 index);
+};
 // SDK 1.44: a player declaring globalState (player_global.cpp): its machine ID and its
 // adapter's calls of its own save_global and load_global on a State (opxy/player.hpp).
 struct PlayerGlobal {

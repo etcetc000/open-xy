@@ -94,7 +94,9 @@ struct Plan {
 // track gets them through load, on a zeroed State; false leaves State zeroed. save
 // runs on a copy of State that no change of it overlapped; a track whose player
 // stays inside a change throughout the save keeps the bytes it last saved or loaded
-// (or none), never half-changed ones.
+// (or none), never half-changed ones. SDK 1.44: a player declaring
+// resources.projectStateBytes (1 to 4096) gets that as `capacity` instead, and up to
+// that many bytes back; every other player keeps 1024.
 const unsigned project_state_bytes = 1024;
 
 // SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):
@@ -126,6 +128,47 @@ const unsigned project_state_bytes = 1024;
 // bytes that differ from the stored ones, from a player that took the latest, become the
 // stored ones and are written to user storage a second after the last change.
 const unsigned global_state_bytes = 2048;
+
+// SDK 1.44, projectStateBytes above 1024 (a big room): the player's own object holds the
+// project service's buffers for it, in project_room_bytes(n) bytes: eight entries, the output
+// and the kept copy being read, n rounded to 4 each, and eight staged kept copies of 44 bytes
+// more each (player_project.cpp). Its units compile with OPXY_PLAYER_PROJECT_ROOM (n).
+constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u)); }
+
+// SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/api.md#extra-state): the SDK
+// keeps n more bytes for the player on each instrument track, beside State, for what State cannot
+// hold. state_extra(&state) gives them for that State: the live one's, a kept copy's (the same
+// track's) or, for the SDK's copy save runs on, the copy's. They are not zeroed with State: keep in
+// State whether they hold anything (a zeroed State then means they do not). The player's units
+// compile with OPXY_PLAYER_STATE_EXTRA (n); on the device its adapter defines the function. On a
+// host (its tests, its page preview) each State address has its own bytes, zeroed at first use
+// (the last 64 addresses asked), and state_extra_copy gives a copy of a State the original's.
+#if OPXY_PLAYER_STATE_EXTRA
+const unsigned state_extra_bytes = OPXY_PLAYER_STATE_EXTRA;
+#if defined(__bfin__)
+__attribute__((unused)) static u8* state_extra(const void* state);
+#else
+inline u8* state_extra(const void* state) {
+    struct Entry {
+        const void* at;
+        alignas(4) u8 bytes[OPXY_PLAYER_STATE_EXTRA];
+    };
+    static Entry table[64];
+    static unsigned next;
+    for (Entry& e : table)
+        if (e.at == state) return e.bytes;
+    Entry& e = table[next++ % 64];
+    e.at = state;
+    __builtin_memset(e.bytes, 0, sizeof e.bytes);
+    return e.bytes;
+}
+inline void state_extra_copy(const void* to, const void* from) {
+    u8 bytes[OPXY_PLAYER_STATE_EXTRA];  // through a copy: asking for `to` may reuse `from`'s entry
+    __builtin_memcpy(bytes, state_extra(from), sizeof bytes);
+    __builtin_memcpy(state_extra(to), bytes, sizeof bytes);
+}
+#endif
+#endif
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;

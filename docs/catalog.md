@@ -148,6 +148,13 @@ on-chip loader plan must be the site's own. A selection with bundle machines
 therefore links as a native build (`sdk.py build`) of the combined collection
 does.
 
+A machine that changes an SDK object the site already has cannot go in a
+bundle, and a site change that makes the site build such an object needs every
+affected bundle resealed. For example, a note player declaring
+[`projectStateBytes`](api.md#more-room) or [`stateExtraBytes`](api.md#extra-state) changes the shared `player_project`
+object. A bundle with one seals only against a site without a `projectState`
+player, and adding such a player to the site means resealing the bundle.
+
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
 lists each bundle for the site releases that take it (at most 16 per release):
 
