@@ -202,8 +202,9 @@ struct Update {
 // stops at its first and last choice, the count never does. turned[row + k] is
 // the detents of those turns since the counts the player was last handed in a
 // press or an update (update only where the player defines one, the first of a
-// drain: the rest of that drain see 0; display never takes them), within
-// +-32767: act on it in each of them (an endless jog, a
+// drain: the rest of that drain see 0; display never takes them), as the
+// 16-bit difference of the counts (right up to 32767 detents either way between
+// two takes; more wraps): act on it in each of them (an endless jog, a
 // crank, a relative edit) and keep nothing in State. The SDK keeps that mark
 // beside State, outside it: a Stop, all-notes-off, reset() (its own or the
 // SDK's zeroing) and a project's saved bytes never touch it, and every build

@@ -298,13 +298,16 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     }
     if (index >= 4) return 0;  // only Shift's row may come as 4..7
     const u32 slot = index + row;
-    if (event[1] && track < kTracks) {
+    if (track < kTracks) {
         if (void* object = player_object(track, p->vtable)) {
-            volatile PlayerTurns* turns = player_turns(object);
-            turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
-            turns->events = turns->events + 1;
+            if (event[1]) {
+                volatile PlayerTurns* turns = player_turns(object);
+                turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
+                turns->events = turns->events + 1;
+            }
             // An encoder the player keeps to its count now (encoderTurns turns_only): handled,
-            // and its control is left as it is.
+            // and its control is left as it is, detents or not (a continuous control's editor
+            // moves its word on motion alone).
             if (p->turns_only && (p->turns_only(player_state(object)) >> slot & 1)) return 1;
         }
     }

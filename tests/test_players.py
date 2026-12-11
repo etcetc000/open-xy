@@ -1778,6 +1778,8 @@ bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy
     plan.count = 0; see(s, c); return true;
 }
 bool release(State&, opxy::u32) { return true; }
+// Its page (display "player"): encoder 1's turns not yet taken, on the screen.
+void display(const State&, const opxy::player::Controls& c, opxy::player::Display& d) { d.lit = static_cast<opxy::u32>(c.turned[0]); }
 #if !PROBE_NO_UPDATE
 bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) { ++s.updates; see(s, c); return false; }
 #endif
@@ -1796,7 +1798,7 @@ class PlayerEncoderTurns(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
 
-    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None):
+    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None, shift=False):
         resources = {'encoderTurns': turns} if turns is not None else {}
         resources.update(extra or {})
         folder = self.root / name
@@ -1807,6 +1809,9 @@ class PlayerEncoderTurns(unittest.TestCase):
                           parameters=[dict(id='p%d' % i, label='P%d' % i, default=0,
                                            mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
                                       for i in range(4)])
+        if shift:  # a one-entry shift row, which saveShift keeps in parameter word 4
+            definition['shift'] = [dict(id='s0', label='S0', default=0,
+                                        mapping=dict(kind='enum', labels=['a', 'b']), display='enum')]
         (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
         (folder / 'player.cpp').write_text(TURNS_PLAYER.replace('namespace probeturns', 'namespace ' + name),
                                            encoding='utf-8')
@@ -1903,12 +1908,14 @@ class PlayerEncoderTurns(unittest.TestCase):
         assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
         folder = self.root / 'device'
         folder.mkdir()
-        for m in (self.player(extra=dict(controlUpdates=1, lifecycle=1)),
-                  self.player(name='turnsinst', extra=dict(trackInstrument=1, shiftButtons=['plus']))):
-            source = adapters.generate_player_object(folder, replace(m, display='stock'))
+        for m, display in ((self.player(extra=dict(controlUpdates=1, lifecycle=1)), 'stock'),
+                           (self.player(name='turnsinst', extra=dict(trackInstrument=1, shiftButtons=['plus'])), 'stock'),
+                           # its own page, and the shift row saved with the pattern (saveShift's controls)
+                           (self.player(name='turnspage', extra=dict(lifecycle=1, saveShift=1), shift=True), 'player')):
+            source = adapters.generate_player_object(folder, replace(m, display=display))
             native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/players.cpp', folder / 'players.o', native.includes())
-        for name in ('probeturns.o', 'turnsinst.o', 'players.o'):
+        for name in ('probeturns.o', 'turnsinst.o', 'turnspage.o', 'players.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 def player_trace(m, folder, defines=()):

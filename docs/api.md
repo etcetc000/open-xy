@@ -2001,7 +2001,8 @@ every detent whatever the control does, including an absent slot's encoder.
 `Controls.turned[row + k]` is what most players want: the detents since the
 counts the player was last handed in a `press` or an `update` (`update` only
 where the player defines one; the first `update` of a drain, after which the
-rest of that drain see 0, so each detent arrives once), within ±32767. Act on
+rest of that drain see 0, so each detent arrives once): the 16-bit difference of the
+counts, right for up to 32767 detents either way between two takes (more wraps). Act on
 it in each of them and keep nothing in `State`:
 
 ```cpp
@@ -2028,9 +2029,12 @@ optional `u32 turns_only(const State&)` in the player's namespace: bit `row + k`
 set, a turn of encoder k without Shift is counted and edits nothing; the word,
 and the pattern that stores it, stay as they were. The GUI asks it on every
 such turn, reading `State` as the sequencer may be changing it, so answer from
-a single field. Only that exact form is called: a function of another form (or
-in another namespace) is never asked, as if there were none, and every turn
-edits its control.
+a single field. A turn of such an encoder edits nothing whether or not it
+carries detents (a continuous control's editor moves its word on motion alone).
+The SDK calls whatever `turns_only(state)` finds through `State`'s namespace,
+taking a `const State&` and returning a value convertible to `u32`; one it
+cannot call that way (another namespace, another parameter) is never asked, as
+if there were none, and every turn edits its control.
 They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
 next tick even when its word did not move.
 

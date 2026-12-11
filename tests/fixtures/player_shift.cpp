@@ -35,7 +35,8 @@ u32 selected_type() { return selected; }
 // player_controls reads the track at object+4, which the 64-bit host vtable overlaps.
 const i32* parameters(u32) { return values; }
 void set_parameter(u32 track,u32 index,i32 value) { require(track==fake_track && index<8); values[index]=value; ++writes; }
-void edit_continuous(u32,u32,const i32*) {}
+u32 continuous_edits=0;
+void edit_continuous(u32,u32,const i32*) { ++continuous_edits; }
 void* factory(u32 track,u32 type,u32 flag) { require(track==0 && type==4 && flag==0); return slot; }
 int placed=1;
 int page_ready() { return placed; }
@@ -228,6 +229,15 @@ int main() {
         require(sdk_player_turn(1,two)==1 && writes==before+1);   // encoder 2 still edits
         *only=0;                                        // and encoder 1 edits again
         require(sdk_player_turn(0,two)==1 && writes==before+2 && tn->turns[0]==4);
+        // A continuous control (encoder 3 here) is edited by motion alone, detents or not: one
+        // kept to its count is never edited, a motion without detents included.
+        const u32 edits=continuous_edits, counted3=static_cast<u32>(tn->turns[2]);
+        *only=4;
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits && tn->turns[2]==static_cast<i32>(counted3));
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits && tn->turns[2]==static_cast<i32>(counted3+2));
+        *only=0;
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits+1);
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits+2 && tn->turns[2]==static_cast<i32>(counted3+4));
         require(sdk_player_build(0,6,0)==slot && tn->turns[0]==0);
         selected=6;
     }

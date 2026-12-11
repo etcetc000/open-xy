@@ -135,7 +135,7 @@ MACHINE_TITLE_SDK = (1, 32)
 # before the first sequenced note of each pass through its pattern and of each transport start
 # (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
 # projectState player keep device-wide bytes in user storage (resources.globalState; the
-# player_global service); and a lifecycle player defining running() keep stepping after
+# player_global service); a lifecycle player defining running() keep stepping after
 # stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
 # of its page's turns without Shift as wrapping counts that never stop at a control's ends
 # (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); and a drum kit
