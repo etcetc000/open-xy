@@ -23,11 +23,12 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (generate_third_send_table, kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
 from .contributors import validate_source_boundary
+from . import overlay_clients
 from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
 from .formats import elf32, elf_sections, require, sha
@@ -53,6 +54,8 @@ DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_gui_role=0x8d5c3eac, s
 # 'telemetry'); defined only for a build that links them.
 TELEMETRY_DEFINITIONS = dict(stock_telemetry_tick=0x8d4d6a10, stock_telemetry_receive=0x8d4d669e)
 TEMPLATES = 'sdk/platform/opxy-1.2.1/'
+# The SDK's overlay over every page (overlay.hpp), installed with every build.
+OVERLAY_ARTWORK = TEMPLATES + 'overlay.svg'
 RUNTIME_ASM, RUNTIME_CXX = 'sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'
 # The sample kernel (opxy/sample_kernel.hpp): linked only for a machine that includes it.
 KERNEL_ASM = 'sdk/platform/blackfin/sample_kernel.s'
@@ -745,7 +748,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
-             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets',
+             'synth_pages', 'aux_tracks', 'aux_hooks', 'presets', 'overlay', 'overlay_clients',
              'master_filter_state', 'master_filter_collection', 'master_filter_stock', 'master_filter_hooks', 'master_filter_panel',
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
@@ -754,7 +757,8 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
-             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
+             rom_float.UNIT, 'l2_loader', 'l2_loader_hooks', 'third_send', 'third_send_marks', 'third_send_hooks',
+             'third_send_table')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
@@ -871,6 +875,11 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
+# The third send (docs/extensions.md#third-send): Aux 5's send, its effect host and pages, linked only
+# with an extension declaring third_send. Its startup fills in sdk_third_send, through which the aux
+# controller's shared handlers (aux_tracks.cpp, aux_menu.cpp) and the send pages reach it.
+UNIT_SERVICES.update(dict.fromkeys(('third_send', 'third_send_marks', 'third_send_hooks', 'third_send_table'),
+                                 'third_send'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'), 'device_identity'))
@@ -913,6 +922,7 @@ def service_users(machines):
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
             (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
+            (['thirdSend'] if any(e.third_send for e in extensions_of(machines)) else []) +
             ['synthShift' for m in machines if m.kind == 'synth' and synth_shift(m.definition)] +
             ['playedPad' for m in machines if m.kind == 'drum' and played_pad(m)] +
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
@@ -1107,6 +1117,9 @@ def service_fallbacks(services, shared=False):
         fallbacks.setdefault('samples', {})['sdk_sample_machine'] = 'kit_absent'
     if 'drumline' in services:
         fallbacks['drumline'] = {'sdk_drumline_service': 'kit_absent'}
+    if 'third_send' in services:
+        # startup.cpp starts the third send; without it sdk_third_send stays null.
+        fallbacks['third_send'] = {'sdk_third_send_startup': 'kit_absent'}
     if 'mixer' in services:
         fallbacks['drum_sends'] = dict.fromkeys(MIXER_SENDS, 'kit_absent')
         fallbacks['sample_studio'] = dict.fromkeys(MIXER_STUDIO, 'kit_absent')
@@ -1874,6 +1887,12 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'overlay_clients':
+            linked = sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
+                              linked_extensions(machines), master_shared(machines))
+            return cxx(overlay_clients.generate(folder, {unit for _n, _m, unit in linked}))
+        if step == 'third_send_table':
+            return cxx(generate_third_send_table(folder, [m for m in machines if m.kind == 'effect']))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
@@ -1904,7 +1923,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         locks='drum_locks' in services, drumline='drumline' in services,
                                         extensions='extensions' in services,
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
-                                        checkpoint='checkpoint' in services))
+                                        checkpoint='checkpoint' in services, third_send='third_send' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'l2_loader' and data:
@@ -2173,6 +2192,13 @@ def audio_stack_bounds(disassembly, module, base, symbols, machines, native=None
             entry = symbols[name]['value']
             require(entry in body, 'SDK audio entry is not a function start: ' + name)
             bounds['sdk:' + label] = depth(entry)
+    if 'sdk_third_send_call' in symbols:
+        # Aux 5's stage (third_send_hooks.s, third_send.cpp) runs the chosen effect through
+        # its vtable inside its own frames, deeper than stock's sends call FX I and II.
+        entry = symbols['sdk_third_send_call']['value']
+        require(entry in body, 'SDK audio entry is not a function start: sdk_third_send_call')
+        effects = [bounds[m.id] for m in machines if m.kind == 'effect']
+        bounds['sdk:third_send'] = depth(entry, False) + max(effects, default=0)
     if 'sdk_drum_send_voice_hook' in symbols:
         # Entered from stock's mixer: the voice loop after a voice has rendered
         # (8d51c7b2), after the track gain's in-place loop (8d510ea8), and after
@@ -2549,7 +2575,8 @@ def extend_catalog(catalog, profile, machines):
 
 def prepare_assets(catalog, profile, machines):
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
-    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
+    outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines),
+               'content/display/openxy_overlay.svg': (ROOT / OVERLAY_ARTWORK).read_bytes()}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
         if m.display != 'stock':

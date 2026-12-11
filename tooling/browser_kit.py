@@ -372,7 +372,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                extensions=extensions.metadata(native.extensions_of(machines),
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),
-               screenTemplate=screen.template().decode('utf-8'))
+               screenTemplate=screen.template().decode('utf-8'),
+               overlayArtwork=(ROOT / native.OVERLAY_ARTWORK).read_text(encoding='utf-8'))
     # The hot-code plan the collection supplies (docs/cpu-capabilities.md#hot_code): the builder runs the step
     # with it whenever a selected extension declares hot_code (builder/hot_code.mjs). A kit without one builds
     # without the step, as sdk.py build of its collection does.
@@ -429,6 +430,9 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
 def write_builder(kit, output):
     """Bundle reviewed data and the shared UI without recompiling machine code."""
     require(kit.get('screenTemplate') == screen.template().decode('utf-8'), 'Unsupported platform screen template')
+    require('overlayArtwork' not in kit or
+            kit['overlayArtwork'] == (ROOT / native.OVERLAY_ARTWORK).read_text(encoding='utf-8'),
+            'Unsupported overlay artwork')
     if 'stockCatalog' in kit:
         catalog = base64.b64decode(kit['stockCatalog'], validate=True)
         require(sha(catalog) == kit['profile']['stock_catalog_sha256'], 'Bundled stock catalog hash mismatch')

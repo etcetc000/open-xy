@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="220" viewBox="0 0 480 220">
+  <!-- The SDK's overlay over every page (overlay.hpp), installed as
+       content/display/openxy_overlay.svg: one group per client, hidden until it
+       shows it. -->
+  <!-- FX III (third_send.cpp), only while Aux 5 is on send. The Input page's box, on
+       Aux 5's M1: its name, light while it runs, dark grey while bypassed. -->
+  <g id="fx3_input" display="none">
+    <text id="fx3_input_text" transform="matrix(1 0 0 1 110.5 121)" fill="#CDCDCD" font-family="UniversNextPro-Light" font-size="20px">FX III</text>
+  </g>
+  <g id="fx3_input_off" display="none">
+    <text id="fx3_input_off_text" transform="matrix(1 0 0 1 110.5 121)" fill="#4B4B4B" font-family="UniversNextPro-Light" font-size="20px">FX III</text>
+  </g>
+  <!-- The send popup's aux row (fx_send.svg row 0, its plug at 144..180, 37..63 on the
+       row's #CDCDCD), boxed as the FX I / FX II rows are; it slides with the row. -->
+  <g id="fx3_send" display="none">
+      <rect x="143" y="36" width="39" height="28" fill="#CDCDCD"/>
+      <rect x="151.8" y="43" width="1.17" height="13" fill="#000000"/>
+      <rect x="151.8" y="43" width="7.4" height="0.97" fill="#000000"/>
+      <rect x="151.8" y="48.75" width="6" height="0.97" fill="#000000"/>
+      <path d="M159.6,43L170.5,56M170.5,43L159.6,56" stroke="#000000" stroke-width="1.17" fill="none"/>
+      <rect x="176.7" y="43" width="1.17" height="13" fill="#000000"/>
+      <rect x="181.11" y="43" width="1.17" height="13" fill="#000000"/>
+      <rect x="185.52" y="43" width="1.17" height="13" fill="#000000"/>
+      <rect x="146.3" y="39.5" width="45.89" height="20" rx="1.5" fill="none" stroke="#000000" stroke-width="1"/>
+  </g>
+  <!-- The mixer's aux view, Aux 5's column header (column 4's #7D7D7D, the plug at
+       258..282, 6..24), boxed as FX I's and FX II's are. -->
+  <g id="fx3_mixer" display="none">
+      <rect x="252" y="4" width="36" height="22" fill="#7D7D7D"/>
+      <rect x="260.34" y="11.4" width="0.65" height="7.2" fill="#000000"/>
+      <rect x="260.34" y="11.4" width="4.1" height="0.54" fill="#000000"/>
+      <rect x="260.34" y="14.58" width="3.32" height="0.54" fill="#000000"/>
+      <path d="M264.66,11.4L270.7,18.6M270.7,11.4L264.66,18.6" stroke="#000000" stroke-width="0.65" fill="none"/>
+      <rect x="274.13" y="11.4" width="0.65" height="7.2" fill="#000000"/>
+      <rect x="276.57" y="11.4" width="0.65" height="7.2" fill="#000000"/>
+      <rect x="279.01" y="11.4" width="0.65" height="7.2" fill="#000000"/>
+      <rect x="255.94" y="7" width="28.12" height="16" rx="0.83" fill="none" stroke="#000000" stroke-width="0.8"/>
+  </g>
+  <!-- The mixer, while Shift + encoder 1 sets FX III's send: per instrument column k
+       (x 60k..60k+60), a III square where stock's I and II squares were (third_send.cpp
+       hides those and draws FX III's bar), in their colours: light on columns 0 and 1. -->
+  <g id="fx3_mix0" display="none">
+    <rect x="21.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#CDCDCD" stroke-width="0.8"/>
+    <rect x="25.88" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+    <rect x="29.53" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+    <rect x="33.18" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+  </g>
+  <g id="fx3_mix1" display="none">
+    <rect x="81.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#CDCDCD" stroke-width="0.8"/>
+    <rect x="85.88" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+    <rect x="89.53" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+    <rect x="93.18" y="9.885" width="0.94" height="7.23" fill="#CDCDCD"/>
+  </g>
+  <g id="fx3_mix2" display="none">
+    <rect x="141.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="145.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="149.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="153.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+  <g id="fx3_mix3" display="none">
+    <rect x="201.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="205.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="209.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="213.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+  <g id="fx3_mix4" display="none">
+    <rect x="261.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="265.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="269.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="273.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+  <g id="fx3_mix5" display="none">
+    <rect x="321.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="325.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="329.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="333.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+  <g id="fx3_mix6" display="none">
+    <rect x="381.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="385.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="389.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="393.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+  <g id="fx3_mix7" display="none">
+    <rect x="441.9" y="5.4" width="16.2" height="16.2" rx="1" fill="none" stroke="#000000" stroke-width="0.8"/>
+    <rect x="445.88" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="449.53" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+    <rect x="453.18" y="9.885" width="0.94" height="7.23" fill="#000000"/>
+  </g>
+</svg>

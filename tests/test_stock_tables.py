@@ -167,6 +167,10 @@ class Registration(unittest.TestCase):
         self.assertIn('const u32 kNumbers = %d;' % tables.ENGINE_COUNT, source)
         self.assertIn('const u32 kEffectNumbers = %d;' % tables.EFFECT_COUNT, source)
 
+    def test_the_third_send_limit_matches_its_header(self):
+        header = read_text('sdk/platform/opxy-1.2.1/third_send.hpp')
+        self.assertIn('const u32 kThirdSendLimit = %d;' % tables.THIRD_SEND_LIMIT, header)
+
 
 if __name__ == '__main__':
     unittest.main()

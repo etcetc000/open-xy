@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '36851bd530e0ffda71e269998f72c6e2d700aee602f11661a36b145a5baf89eb';
+export const PROFILE_SHA256 = '9ca992e2dba1ed66857402a5905bb6b5113d3b4315a8dc4d144a50a950056098';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -642,10 +642,11 @@ export function extensionSelection(kit, selection = (kit.extensions ?? []).map(e
 }
 
 // What an extension holds exclusively: its claims, stock Drumline's second page when
-// it supplies it, and each capability setting it chooses (both would write one site;
+// it supplies it, the third send's controls, and each capability setting it chooses (both would write one site;
 // tooling.extensions.check_collection allows one of each).
 const exclusiveUses = e => [...(e.claims ?? []), ...(e.actions?.includes('checkpoint') ? ['checkpoint'] : []), ...(e.drumline_page ? ['drumline_page'] : []),
-  ...(e.sample_studio ? ['sample_studio'] : []), ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
+  ...(e.sample_studio ? ['sample_studio'] : []), ...(e.third_send ? ['third_send'] : []),
+  ...Object.keys(e.settings ?? {}).map(c => 'setting:' + c)];
 
 // A claim (an exclusive control such as Record double-tap) two extensions share, if any.
 // Sample Studio and a master processor share the master bus's calls through one handler
@@ -662,7 +663,7 @@ export function sharedClaim(extensions) {
 // The registry's label for a claim, as the kit carries it with each extension.
 export const claimLabel = (extensions, claim) =>
   extensions.map(e => claim.startsWith('setting:') ? e.settings?.[claim.slice(8)]?.label : e.claim_labels?.[claim])
-    .find(Boolean) ?? ({drumline_page: 'Drumline page 2', sample_studio: 'Sample Studio'}[claim] ??
+    .find(Boolean) ?? ({drumline_page: 'Drumline page 2', sample_studio: 'Sample Studio', third_send: 'the third send'}[claim] ??
       claim.replace(/^setting:/, '').replaceAll('_', ' '));
 
 // Every extension choice a build can make, in collection order: each subset
@@ -785,7 +786,7 @@ export async function openKit(kit) {
       Object.values(e.claim_labels).every(l => typeof l === 'string' && l.length > 0 && l.length <= 40) &&
       ['claims', 'actions'].every(key => Array.isArray(e[key]) && e[key].length <= 8 &&
         new Set(e[key]).size === e[key].length && e[key].every(n => /^[a-z][a-z0-9_]{0,31}$/.test(n))) &&
-      (e.drumline_page === undefined || e.drumline_page === true),
+      (e.drumline_page === undefined || e.drumline_page === true) && (e.third_send === undefined || e.third_send === true),
       'Invalid extension metadata');
     // A settings extension (linked: false) links no code: it only turns on its
     // capabilities, each the profile service of the same name (tooling.extensions), each one
@@ -951,6 +952,10 @@ export async function openKit(kit) {
     if (extension.motion) {
       check(primary[0].symbols.some(s => s.section && s.binding === 1 &&
         s.name === 'sdk_extension_' + id + '_motion'), 'Missing motion accessor: ' + id);
+    }
+    if (extension.third_send) {
+      check(primary[0].symbols.some(s => s.section && s.binding === 1 && s.name === 'sdk_third_send_controls'),
+        'Missing third send controls: ' + id);
     }
     if (extension.live_input) {
       check(['reset', 'process', 'controls', 'prepare'].every(callback => primary[0].symbols.some(s => s.section && s.binding === 1 &&
@@ -1498,6 +1503,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.live_input) ? [{kind: 'live_input'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.drumline_page) ? [{kind: 'drumline_page'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.sample_studio) ? [{kind: 'sampleStudio'}] : []),
+    ...(kit.extensions?.some(e => extensions.has(e.id) && e.third_send) ? [{kind: 'thirdSend'}] : []),
     ...(kit.extensions ?? []).filter(e => extensions.has(e.id)).flatMap(e => (e.capabilities ?? [])
       .filter(c => !(kit.switches ?? []).includes(c) || switched[c] === 1).map(kind => ({kind})))]);
   // Sample Studio reads keys through the samples service (tooling.native.service_users).
@@ -2273,6 +2279,14 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
     check(data.length<=65536 && await sha256(data)===filter.sha256, 'Master filter artwork differs');
     files['content/display/'+filter.asset]=data;
     owners['content/display/'+filter.asset]='Extension '+id;
+  }
+  // The SDK's overlay over every page (tooling.native.prepare_assets). Every exported kit
+  // carries it (tooling.browser_kit); without the file the overlay stops asking to paint
+  // once its load has had time (overlay.cpp).
+  if (kit.overlayArtwork !== undefined) {
+    check(typeof kit.overlayArtwork === 'string' && kit.overlayArtwork.split('</svg>').length === 2,
+          'The site’s machine data is damaged. Reload this page.');
+    files['content/display/openxy_overlay.svg'] = utf8.encode(kit.overlayArtwork);
   }
   for (const machine of machines)
     for (const [path, preset] of Object.entries(presetFiles(machine))) {

@@ -217,6 +217,10 @@
     "aux": [
       "auxTrack"
     ],
+    "aux_controller": [
+      "auxTrack",
+      "thirdSend"
+    ],
     "extensions": [
       "extension",
       "controlNotes"
@@ -341,7 +345,12 @@
     "aux_menu": [
       "auxTrack",
       "inputMonitor",
-      "live_input"
+      "live_input",
+      "thirdSend"
+    ],
+    "mix_encoders": [
+      "master_filter",
+      "thirdSend"
     ],
     "drumline": [
       "drumline_page"
@@ -408,6 +417,9 @@
     ],
     "l2_data": [
       "l2_data"
+    ],
+    "third_send": [
+      "thirdSend"
     ]
   },
   "patches": [
@@ -2146,7 +2158,7 @@
     },
     {
       "kind": "hook",
-      "name": "Aux Shift + M1: machine chooser or input monitoring preference",
+      "name": "Aux Shift + M1: the third send's gesture on send, else the machine chooser or input monitoring preference",
       "address": "0x8c08f6ec",
       "file_offset": "0xc6928",
       "length": 8,
@@ -2154,32 +2166,41 @@
       "symbol": "sdk_aux_shift_m1_hook",
       "symbols": {
         "input_overlay": "sdk_aux_shift_m1_hook",
-        "aux": "sdk_aux_shift_m1_hook"
+        "aux": "sdk_aux_shift_m1_hook",
+        "third_send": "sdk_third_send_shift_m1_hook"
       },
       "call": true,
       "service": "aux_menu"
     },
     {
       "kind": "hook",
-      "name": "An aux track a machine holds shows the machine's page",
+      "name": "An aux track a machine holds shows the machine's page; on send, Aux 5 shows the third send's effect",
       "address": "0x8c08f540",
       "file_offset": "0xc677c",
       "length": 8,
       "before": "09da0a8434050000",
       "symbol": "sdk_aux_page_hook",
       "call": true,
-      "service": "aux"
+      "symbols": {
+        "aux": "sdk_aux_page_hook",
+        "third_send": "sdk_third_send_page_hook"
+      },
+      "service": "aux_controller"
     },
     {
       "kind": "hook",
-      "name": "Shift + track key on an aux track a machine holds lists its presets",
+      "name": "Shift + track key on an aux track a machine holds lists its presets; the third send's gesture on Aux 5",
       "address": "0x8c08f610",
       "file_offset": "0xc684c",
       "length": 8,
       "before": "6005213039307160",
       "symbol": "sdk_aux_shift_track_hook",
       "call": true,
-      "service": "aux"
+      "symbols": {
+        "aux": "sdk_aux_shift_track_hook",
+        "third_send": "sdk_third_send_shift_track_hook"
+      },
+      "service": "aux_controller"
     },
     {
       "kind": "hook",
@@ -2473,18 +2494,22 @@
     },
     {
       "kind": "hook",
-      "name": "Aux replacement owns page keys and encoder clicks",
+      "name": "Aux replacement owns page keys and encoder clicks; M1 on Aux 5's send goes to the third send first",
       "address": "0x8c08fd30",
       "file_offset": "0xc6f6c",
       "length": 12,
       "before": "926982ce00c4419100003830",
       "symbol": "sdk_aux_key_hook",
       "call": true,
-      "service": "aux"
+      "symbols": {
+        "aux": "sdk_aux_key_hook",
+        "third_send": "sdk_third_send_key_hook"
+      },
+      "service": "aux_controller"
     },
     {
       "kind": "hook",
-      "name": "Aux replacement owns encoder routing before stock page translation",
+      "name": "Aux replacement and the third send's page own encoder routing before stock page translation",
       "address": "0x8c08fa14",
       "file_offset": "0xc6c50",
       "length": 8,
@@ -2492,7 +2517,8 @@
       "symbol": "sdk_aux_turn_hook",
       "symbols": {
         "input_overlay": "sdk_aux_turn_hook",
-        "aux": "sdk_aux_turn_hook"
+        "aux": "sdk_aux_turn_hook",
+        "third_send": "sdk_third_send_turn_hook"
       },
       "call": true,
       "service": "aux_menu"
@@ -2741,14 +2767,18 @@
     },
     {
       "kind": "hook",
-      "name": "MIX encoder dispatcher: master processor controls",
+      "name": "MIX encoder dispatcher: master processor controls and the third send's Shift + encoder 1",
       "address": "0x8c093888",
       "file_offset": "0xcaac4",
       "length": 8,
       "before": "4360990900e80300",
       "symbol": "sdk_master_turn",
+      "symbols": {
+        "master_filter": "sdk_master_turn",
+        "third_send": "sdk_third_send_mixer_turn"
+      },
       "call": false,
-      "service": "master_filter"
+      "service": "mix_encoders"
     },
     {
       "kind": "hook",
@@ -3036,6 +3066,182 @@
       "symbol": "sdk_live_input_exit",
       "call": false,
       "service": "live_input"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send's stage: Aux 5's effect before the mixer's call of its processor",
+      "address": "0x8d51234e",
+      "file_offset": "0x1495aa",
+      "length": 4,
+      "before": "ffe339ed",
+      "symbol": "sdk_third_send_call",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: encoder 1's press on Aux 5's Input page is the extension's on send",
+      "address": "0x8c08f7d2",
+      "file_offset": "0xc6a0e",
+      "length": 8,
+      "before": "00de4d8d90b40000",
+      "symbol": "sdk_third_send_click",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page shows the saved bypass",
+      "address": "0x8d5299a0",
+      "file_offset": "0x160bfc",
+      "length": 4,
+      "before": "fde3788d",
+      "symbol": "sdk_third_send_shown",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page keeps its inputs group",
+      "address": "0x8d529730",
+      "file_offset": "0x16098c",
+      "length": 4,
+      "before": "ffe3ecb5",
+      "symbol": "sdk_third_send_find_inputs",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page keeps its inactive inputs group",
+      "address": "0x8d529742",
+      "file_offset": "0x16099e",
+      "length": 4,
+      "before": "ffe3e3b5",
+      "symbol": "sdk_third_send_find_inactive",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's Input page hides main out's icon on send",
+      "address": "0x8d529a80",
+      "file_offset": "0x160cdc",
+      "length": 4,
+      "before": "02e378dc",
+      "symbol": "sdk_third_send_icons",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the mixer's send bars of the tracks edited together, FX III's after Shift + encoder 1",
+      "address": "0x8d5464d8",
+      "file_offset": "0x17d734",
+      "length": 4,
+      "before": "ffe331fb",
+      "symbol": "sdk_third_send_masked_bars",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the mixer's send bars of the selected track, FX III's after Shift + encoder 1",
+      "address": "0x8d5464ec",
+      "file_offset": "0x17d748",
+      "length": 4,
+      "before": "ffe327fb",
+      "symbol": "sdk_third_send_selected_bars",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the stock FX page reads Aux 5's controls",
+      "address": "0x8d53b5ac",
+      "file_offset": "0x172808",
+      "length": 4,
+      "before": "fce37ede",
+      "symbol": "sdk_third_send_vector",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the stock FX page reads Aux 5's effect",
+      "address": "0x8d53b5c0",
+      "file_offset": "0x17281c",
+      "length": 4,
+      "before": "ffe39aff",
+      "symbol": "sdk_third_send_effect",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the stock FX page names Aux 5's effect and badge",
+      "address": "0x8d53b83e",
+      "file_offset": "0x172a9a",
+      "length": 4,
+      "before": "ffe37efe",
+      "symbol": "sdk_third_send_name_call",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: the live notes' forwarding treats Aux 5 on send as FX I and II, so the keyboard plays the last instrument track",
+      "address": "0x8d595280",
+      "file_offset": "0x1cc4dc",
+      "length": 8,
+      "before": "7060050805187860",
+      "symbol": "sdk_third_send_forward_hook",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: recording's start treats Aux 5 on send as FX I and II, recording the keyboard on the last instrument track",
+      "address": "0x8d596ed2",
+      "file_offset": "0x1ce12e",
+      "length": 8,
+      "before": "71600808ef187960",
+      "symbol": "sdk_third_send_record_hook",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: minus treats Aux 5 on send as FX I and II, acting on the last instrument track",
+      "address": "0x8c091a02",
+      "file_offset": "0xc8c3e",
+      "length": 8,
+      "before": "7060010823187860",
+      "symbol": "sdk_third_send_minus_hook",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: plus treats Aux 5 on send as FX I and II, acting on the last instrument track",
+      "address": "0x8c091c32",
+      "file_offset": "0xc8e6e",
+      "length": 8,
+      "before": "7060010823187860",
+      "symbol": "sdk_third_send_plus_hook",
+      "call": true,
+      "service": "third_send"
+    },
+    {
+      "kind": "hook",
+      "name": "The third send: Aux 5's key pressed while Aux 5 is selected is the extension's gesture on send",
+      "address": "0x8c091fc8",
+      "file_offset": "0xc9204",
+      "length": 8,
+      "before": "0f080102a9e61c00",
+      "symbol": "sdk_third_send_track_key_hook",
+      "call": true,
+      "service": "third_send"
     },
     {
       "kind": "hook",
