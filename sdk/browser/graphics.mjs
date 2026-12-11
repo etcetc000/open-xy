@@ -199,12 +199,20 @@ export function validateGrayscaleArtwork(original, variant, bindings = null, own
     check(ownCode || (a.values.fill !== 'none') === (b.values.fill !== 'none') &&
       (a.values.transform ?? '') === (b.values.transform ?? '') &&
       JSON.stringify(a.ancestors) === JSON.stringify(b.ancestors), 'Grayscale binding origin or fill behavior changed: ' + id);
+    // A mutable outline: a closed path of the display's point count, its points distinct. An extended display's paths
+    // (open, segmented or of no fixed count) keep the original's commands and number of coordinates instead.
     if (bindings && bindings.nodes.indexOf(id) >= 0 && bindings.nodes.indexOf(id) < bindings.paths) {
-      const points = b.values.d?.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)/g) ?? [];
-      check(b.values.fill === 'none' && b.values.d?.match(/[a-z]/gi)?.join('') === 'M' + 'L'.repeat(bindings.points - 1) + 'Z' &&
-        points.length === bindings.points * 2 && new Set(Array.from({length:bindings.points}, (_, i) =>
-          points.slice(i * 2, i * 2 + 2).map(n => Math.round(Number(n) * 1024)).join(','))).size === bindings.points,
-        'Invalid grayscale mutable outline: ' + id);
+      const commands = v => v.d?.match(/[a-z]/gi)?.join('') ?? '', numbers = v => v.d?.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)/g) ?? [];
+      const closed = bindings.points > 0 ? 'M' + 'L'.repeat(bindings.points - 1) + 'Z' : null;
+      const points = numbers(b.values);
+      if (closed === null || commands(a.values) !== closed)
+        check(b.values.fill === a.values.fill && commands(b.values) === commands(a.values) &&
+          points.length === numbers(a.values).length, 'Invalid grayscale mutable outline: ' + id);
+      else
+        check(b.values.fill === 'none' && commands(b.values) === closed &&
+          points.length === bindings.points * 2 && new Set(Array.from({length:bindings.points}, (_, i) =>
+            points.slice(i * 2, i * 2 + 2).map(n => Math.round(Number(n) * 1024)).join(','))).size === bindings.points,
+          'Invalid grayscale mutable outline: ' + id);
     }
   }
   return variant;
