@@ -1934,7 +1934,7 @@
     },
     {
       "kind": "hook",
-      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope or trackEnvelope kit's adapter reads the voice's note-off",
       "address": "0x8d51b38a",
       "file_offset": "0x1525e6",
       "length": 4,

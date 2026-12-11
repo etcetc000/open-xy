@@ -18,12 +18,13 @@ namespace opxy { namespace platform {
 // (Q31), the blocks since its first render, the blocks it holds (~0: to the end),
 // its attack's and fade's per-frame steps (from its key's values, read on its first
 // render), whether it has started and whether it is fading out. A trackEnvelope note
-// keeps its level, whether it has started and its ADSR stage (kAdsr*) alone.
+// keeps its level, whether it has started, its ADSR stage (kAdsr*) and whether a note-off
+// waits for the first block's attack (pending) alone.
 struct DrumAmp {
     i32 level;
     u32 blocks, hold;
     i32 rise, fall;
-    u8 started, fading, stage, unused;
+    u8 started, fading, stage, pending;
 };
 // A voice's state for the controls: fresh, 1 until the note's first render, or 2
 // while a note that cut its pad's sounding voice waits out that voice's fade
@@ -151,8 +152,14 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
             e.started = 1;
             e.level = 0;
             e.stage = kAdsrAttack;
+            e.pending = 0;
         }
-        if (released && e.stage < kAdsrRelease && top(words[3])) e.stage = kAdsrRelease;
+        if ((released || e.pending) && e.stage < kAdsrRelease && top(words[3])) {
+            // A note-off before the note has sounded (one as short as its first render, which
+            // stock flags at once): the first block's attack plays, then the release.
+            if (e.stage == kAdsrAttack && e.level == 0) e.pending = 1;
+            else { e.stage = kAdsrRelease; e.pending = 0; }
+        }
         if (e.stage == kAdsrAttack) {
             if (e.level < 0x7eb851ec) return kKitAttackSteps[top(words[0])];
             e.stage = kAdsrDecay;

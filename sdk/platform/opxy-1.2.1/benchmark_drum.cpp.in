@@ -41,8 +41,7 @@ opxy::benchmark::Stats @PREFIX@_benchmark(opxy::u32 run) {
     // has set up: each pad control at its top and, with padMix, a cut, which
     // the adapter applies; with padVolume, a boost of 6 dB, which it applies
     // saturating. Its keys keep no random (the pad word's top half is 0) and,
-    // with ampEnvelope, no amp values of their own: they play the kit's. A trackEnvelope
-    // kit runs with the track's words 8..11 at 0 (sustain 0): its shaped path every block.
+    // with ampEnvelope, no amp values of their own: they play the kit's.
     i32 pad_word = static_cast<i32>(platform::kDrumPadReady);
     for (u32 f = 0; f < kPadCount && f < platform::kDrumKitPadFields; ++f)
         pad_word = platform::drum_field_set(pad_word, platform::drum_pad_low(f, pad_bits), pad_bits[f],
@@ -67,6 +66,10 @@ opxy::benchmark::Stats @PREFIX@_benchmark(opxy::u32 run) {
     i32 parameters[58] = {};
     for (u32 i = 0; i < block_frames; ++i) { pitch[i] = 25480118u >> 16; gain[i] = 0x7fffffff; }   // C4, full
     for (u32 i = 0; i < 8; ++i) parameters[i] = 0x40000000;
+    // The amp words 8..11 (a trackEnvelope kit's ADSR): a half sustain and the release that
+    // ignores note-offs, so such a kit's notes hold on its shaped path every block. Other
+    // kits do not read them.
+    parameters[10] = 0x40000000;
     parameters[16] = 0x40000000; parameters[17] = 0x60000000; parameters[18] = 0x40000000; parameters[19] = 0x20000000;
     void* voices_of[kBenchmarkVoices];
     for (u32 v = 0; v < sounding; ++v) {

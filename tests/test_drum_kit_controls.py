@@ -307,6 +307,18 @@ int main() {
     sdk_drum_released = 1;
     track_block(1, marked_key, output);
     CHECK(output[0] <= peak && output[63] < output[0]);
+    // A note-off already set at the note's first render (a tap shorter than a block): the
+    // first block's attack still plays, then the note releases from there.
+    adsr(0, 0, 0x7fff0000, 0x7f000000);
+    note(1, 53);
+    sdk_drum_released = 1;
+    track_block(1, marked_key, output);
+    CHECK(!sdk_drum_released && output[0] > one / 2 && is_active(1));
+    track_block(1, marked_key, output);
+    CHECK(output[63] < output[0] && output[0] <= one);
+    blocks = 0;
+    while (is_active(1) && blocks < 100) { track_block(1, marked_key, output); ++blocks; }
+    CHECK(!is_active(1) && blocks < 30);
     // Release 0 during a decay: the note-off does nothing, the note keeps decaying to the
     // sustain and holds there.
     adsr(0, 1 << 24, 0x40000000, 0);
