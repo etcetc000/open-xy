@@ -2795,9 +2795,17 @@ constructs only that object in the slot.
   (`ffe3b35b`; `8d598a3c` is the master filter's). That call enters
   `sdk_life_project`: for each track holding an SDK player (its method table is a
   linked player's) it calls `8d57ed9a`, as stock removes a player, then forgets
-  every kept copy and word, and returns the active project. The track update's
-  next call builds each removed track's player through the factory without the
-  flag, from a zeroed `State`.
+  every kept copy and word, installs the project's own player copies, then calls
+  the track update `8d57f004` again on each track it removed a player from, which
+  builds the pattern's player through the factory without the flag, from a zeroed
+  `State`, and returns the active project. Stock would run that update again only
+  when the pattern's player changes or the player button builds one, so without
+  the second call every SDK player stayed off after boot or a project load.
+- **Running after a reset.** A player declaring `runAfterReset` (SDK 1.44,
+  `OPXY_PLAYER_RUN_AFTER_RESET`) answers `+0x2c` with `running` even while the
+  quiet word is set, as long as the track's player is on in its current pattern
+  (`8d586150(track)`, the test stock's note routing makes at `8d57f29c`); off
+  there, it answers false as any other player.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held

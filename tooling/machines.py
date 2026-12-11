@@ -127,9 +127,12 @@ MACHINE_TITLE_SDK = (1, 32)
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
 # 1.43 adds Input::read_stored to the GUI track-control callback.
-# 1.44 lets a lifecycle player define void loop(State&), run before the first sequenced note of
-# each pass through its pattern and of each transport start (resources.patternLoop; the
-# player_loops service; PLAYER_LOOP_SDK in definitions.py).
+# 1.44 lets a lifecycle player define void loop(State&, bool start) or void loop(State&), run
+# before the first sequenced note of each pass through its pattern and of each transport start
+# (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
+# projectState player keep device-wide bytes in user storage (resources.globalState; the
+# player_global service); and a lifecycle player defining running() keep stepping after
+# stock's reset or all-notes-off (resources.runAfterReset).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -791,11 +794,12 @@ def machine_at(root, identity=None):
     # A player's device-wide state (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'globalState' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
-    # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
+    # A player that keeps running after a reset (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'runAfterReset' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
         require(not definition['resources'].get('runAfterReset') or defines_running(root),
                 'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'patternLoop' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
     # A player's project state (SDK 1.41): the declaration itself, even as 0.
