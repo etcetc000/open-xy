@@ -2131,7 +2131,8 @@ publishes words 8 and up for every engine. The adapter takes the words from
 the render's track words (the drum renderer's track record, `[SP + 0xc]` at
 `8d51b55a`; words 32..35 there are the filter envelope at `+0x80`) and steps
 them as stock's synth stepper `8d50e358` does, with the attack table at
-`8404650c` and the decay table at `8404670c` (decay by `word >> 24`, at least table entry 1's factor as stock's stepper takes it, release by
+`8404650c` and the decay table at `8404670c` (decay by `word >> 24`, at least
+table entry 1's factor as stock's stepper takes it, release by
 `127 - (word >> 24)`, each factor raised to the 64th per block), and takes a
 note-off from the `amp_envelope` hook above in any stage, as stock's
 `8d50e110` does. Not yet checked on the device: other screens that ask the

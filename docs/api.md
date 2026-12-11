@@ -1361,8 +1361,8 @@ From SDK 1.23 a kit without `padMix` may ask for each of three controls of a
 key's own, each `0` or `1` in `resources` (omitted means 0), and from SDK 1.44
 for a fourth, the track's own `trackEnvelope` (below). A kit declaring
 none of them builds and plays exactly as before, and a build without such a
-kit compiles the SDK's code as before. They play on keys the kit has marked as
-its own (any edit, scramble, reset or kit preset marks a key): a key never
+kit compiles the SDK's code as before. The three per-key controls play on keys
+the kit has marked as its own (any edit, scramble, reset or kit preset marks a key): a key never
 marked plays at 0 dB, with no random and the kit's default amp envelope,
 whatever stock left in its record. The first time the kit marks a key it sets
 the key's volume to 0 dB and its random to none, so it sounds as it did. A key
@@ -1408,8 +1408,8 @@ they are set on Shift.
   set `presetDefaults.amp.decay` to 0 for an instant attack. A
   note takes its key's values when it first renders; step locks and modulation
   of the amp words do not reach it.
-- **`trackEnvelope`** (SDK 1.44, not with `ampEnvelope`): M2 shows the synth ADSR page
-  for the kit instead of the drum sampler's, with a synth's tabs, and its four
+- **`trackEnvelope`** (SDK 1.44, not with `ampEnvelope`): M2 shows the synth
+  ADSR page for the kit instead of the drum sampler's, with a synth's tabs, and its four
   values (attack, decay, sustain, release; track words 8..11) shape every note
   of the track after stock's gain, on stock's synth curves: the attack rises by
   stock's attack step table, the decay falls toward the sustain level, and a
@@ -2180,7 +2180,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
 | `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths only, since the native plan compiles one source for the other kinds |
 | `icon` | Optional builder glyph: SVG path data in a 46 × 48 box, drawn as a stroke. The kind's glyph is used otherwise |
-| `presetDefaults` | Optional `{"amp": {...}, "volume": n}` overriding generated factory preset values: the envelope's `attack`, `decay`, `release` and `sustain`, and the track `volume` (16384 by default; 32767 is full), each 0..32767. It does not rewrite existing projects or presets |
+| `presetDefaults` | Optional `{"amp": {...}, "volume": n}` overriding generated factory preset values: the envelope's `attack`, `decay`, `release` and `sustain`, and the track `volume` (16384 by default; 32767 is full), each 0..32767. It does not rewrite existing projects or presets. A drum kit declaring `trackEnvelope` must set `amp.release` |
 | `presets` | Optional folder inside the machine folder holding the machine's own [presets](#presets); `sdk` 1.3, instruments only |
 | `samples` | Optional folder inside the machine folder holding a sample engine's own [samples](#own-samples), which its presets load; `sdk` 1.10, sample engines forking the sampler |
 | `graphics` | Optional `{"grayscale": "panel.grayscale.svg.fragment"}` for developer-authored [grayscale artwork](display.md#grayscale-artwork): a synth's (`sdk` 1.5), or an effect's that draws its own page (`sdk` 1.7) |
