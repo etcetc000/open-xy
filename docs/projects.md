@@ -169,8 +169,9 @@ sized before `open-xy.control`, which gets the room it leaves.
 Version 1. `tracks` holds, by instrument track index (`"0"` to `"7"`), what the
 note player on that track kept with the project
 ([projectState](api.md#a-players-project-state-sdk-141)): `player`, its machine
-ID, and `state`, its bytes as base64, 1 to 1024 of them. Only the player's own
-code knows what they mean.
+ID, and `state`, its bytes as base64, 1 to 1024 of them (or 1 to the room a player
+declares, [up to 4096](api.md#more-room)). Only the player's own code knows what
+they mean.
 
 ```json
 "open-xy.players": {
@@ -185,11 +186,12 @@ code knows what they mean.
 ```
 
 The firmware writes the section only when a track has something to keep, and
-lists no track whose player answered nothing or more than 1024 bytes. When it
+lists no track whose player answered nothing or more than its room (1024 bytes,
+or what the player declares). When it
 loads a project whose companion matches, each valid entry waits for that
 track's first player build after the project becomes active, and reaches it
 only if that player has the entry's ID. An entry with another track key, an
-invalid ID, no bytes, more than 1024 bytes or invalid base64 is skipped whole,
+invalid ID, no bytes, more bytes than that player's room or invalid base64 is skipped whole,
 never cut short; the other entries still apply. A newer version, or a companion
 that does not match, gives every player a zeroed state, as a project without
 the section does. The section is sized first, at the most its players can
@@ -224,7 +226,7 @@ never cost those sections anything; a copy that does not fit is left out
 whole, and that player starts from zero when chosen again. On load, valid
 copies become the published project's kept copies, so choosing that player
 in the menu brings back its state and words; a copy with an invalid track key
-or ID, bytes over 1024, words not 32 bytes, or neither, is skipped whole.
+or ID, bytes over the player's room, words not 32 bytes, or neither, is skipped whole.
 Readers that do not know `kept` ignore it.
 
 ## `open-xy.master-filter`

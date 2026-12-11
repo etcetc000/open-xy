@@ -357,6 +357,193 @@ class PlayerProjectState(unittest.TestCase):
         self.assertEqual(projects.player_states(parsed, self.song.read_bytes()), {})
 
 
+
+# alpha declares 2000 bytes of room (resources.projectStateBytes, SDK 1.44); gamma and the others keep 1024.
+ROOM_FLAGS = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,2000)', '-DFIXTURE_ALPHA_ROOM=2000')
+ROOMS = {'alpha': 2000}
+
+
+class PlayerProjectRoom(unittest.TestCase):
+    """A player declaring more room than the default (resources.projectStateBytes, SDK 1.44): the
+    player_project unit compiled as tooling/native.py project_state_sizes compiles it. That player's
+    save gets its room and its bytes up to it come back; every other player in the same build is
+    still given, and read back, 1024 at most (tests/fixtures/player_project.cpp)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            raise unittest.SkipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        cls.folder = tempfile.TemporaryDirectory(prefix='players-room-')
+        cls.binary = host_writer(Path(cls.folder.name), 'player_project.cpp', ROOM_FLAGS)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.folder.cleanup()
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='players-room-song-')
+        self.addCleanup(self.temp.cleanup)
+        self.song = Path(self.temp.name) / 'song.xy'
+
+    def run_fixture(self, *args):
+        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=30,
+                                cwd=self.temp.name)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def states(self):
+        return projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
+                                      self.song.read_bytes(), ROOMS)
+
+    def rewrite(self, document):
+        self.song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+
+    def test_the_declaring_player_saves_and_loads_up_to_its_room(self):
+        # Track 1's alpha answers 2000: within its room now, saved whole and given back.
+        self.run_fixture('save', str(self.song))
+        self.assertEqual(self.states(), {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
+                                         5: ('gamma', player_bytes(5, 1024))})
+        # A reader without alpha's room takes what a build without the option takes.
+        self.assertNotIn(1, projects.player_states(projects.parse(self.song.with_suffix('.oxy').read_bytes()),
+                                                   self.song.read_bytes()))
+        self.assertEqual(self.run_fixture('load', str(self.song)), [
+            '0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:alpha:2000:%d' % player_sum(player_bytes(2, 2000)),
+            '2:none', '3:none', '5:gamma:1024:%d' % player_sum(player_bytes(5, 1024)), 'again:none'])
+
+    def test_every_other_player_keeps_the_default_room(self):
+        # gamma is given 1024 in the same build: more is refused on save and on load.
+        self.run_fixture('save', str(self.song))
+        document = json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
+        tracks = document['sections']['open-xy.players']['tracks']
+        tracks['0'] = {'player': 'alpha', 'state': base64.b64encode(bytes(2001)).decode()}  # one byte over its room
+        tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(bytes(1025)).decode()}  # over the default
+        self.rewrite(document)
+        self.assertEqual(self.run_fixture('load', str(self.song)), [
+            '0:none', '1:alpha:2000:%d' % player_sum(player_bytes(2, 2000)), '2:none', '3:none', '5:none', 'again:none'])
+        self.assertEqual(self.states(), {1: ('alpha', player_bytes(2, 2000))})
+        # Kept copies: gamma's answer of 2000 is still too large (its words alone go), alpha's 1024 goes whole.
+        self.run_fixture('kept', 'save', str(self.song))
+        document = json.loads(self.song.with_suffix('.oxy').read_text(encoding='utf-8'))
+        kept = document['sections']['open-xy.players']['kept']
+        self.assertEqual(sorted(kept['4']['gamma']), ['words'])
+        self.assertEqual(base64.b64decode(kept['4']['alpha']['state']), player_bytes(11, 1024))
+        # A kept alpha of its full room comes back; a kept gamma over the default is left out whole.
+        kept['4']['alpha']['state'] = base64.b64encode(player_bytes(11, 2000)).decode()
+        kept['4']['gamma']['state'] = base64.b64encode(bytes(1025)).decode()
+        self.rewrite(document)
+        lines = self.run_fixture('kept', 'load', str(self.song))
+        self.assertIn('4:alpha:state:2000:%d' % player_sum(player_bytes(11, 2000)), lines)
+        self.assertEqual([line for line in lines if line.startswith('4:gamma')], [])
+
+    def test_size_covers_each_tracks_room(self):
+        # Two tracks of alpha at its full room and six of the longest ID at 1024: size() counts each
+        # track's own room (the longest ID for each), and the plain tracks as without the option.
+        out = Path(self.temp.name) / 'section.txt'
+        line, = self.run_fixture('full', str(out), '2', '2000')
+        written, size = (int(part.split(':')[1]) for part in line.split())
+        self.assertEqual(written, out.stat().st_size)
+        self.assertEqual(size, 77 + 2 * (1455 - 1368 + 2668) + 6 * 1455)
+        self.assertEqual(written, size - 2 * (15 - len('alpha')))
+        line, = self.run_fixture('full', str(out))
+        self.assertEqual(line, 'written:%d size:%d' % (77 + 8 * 1455, 77 + 8 * 1455))
+
+
+class PlayerProjectSmallRoom(unittest.TestCase):
+    """A player declaring less room than the default (resources.projectStateBytes below 1024): gamma
+    declares 100 bytes; the buffers keep 1024 for everyone else."""
+
+    def test_the_declaring_player_gets_only_its_room(self):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        with tempfile.TemporaryDirectory(prefix='players-small-') as directory:
+            folder = Path(directory)
+            binary = host_writer(folder, 'player_project.cpp',
+                                 ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(gamma,100)',))
+            song = folder / 'song.xy'
+            run = lambda *args: subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=directory)
+            self.assertEqual(run('save', str(song)).returncode, 0)
+            # gamma's 1024 bytes pass its room: not saved; alpha's 300 are.
+            parsed = projects.parse(song.with_suffix('.oxy').read_bytes())
+            self.assertEqual(projects.player_states(parsed, song.read_bytes(), {'gamma': 100}),
+                             {0: ('alpha', player_bytes(1, 300))})
+            # An entry over its room is refused on load; one within it comes back.
+            document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
+            tracks = document['sections']['open-xy.players']['tracks']
+            tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(player_bytes(5, 101)).decode()}
+            tracks['3'] = {'player': 'alpha', 'state': base64.b64encode(player_bytes(4, 1024)).decode()}
+            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+            out = run('load', str(song))
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertEqual(out.stdout.splitlines(), [
+                '0:alpha:300:%d' % player_sum(player_bytes(1, 300)), '1:none', '2:none',
+                '3:alpha:1024:%d' % player_sum(player_bytes(4, 1024)), '5:none', 'again:none'])
+            tracks['5'] = {'player': 'gamma', 'state': base64.b64encode(player_bytes(5, 100)).decode()}
+            song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+            self.assertIn('5:gamma:100:%d' % player_sum(player_bytes(5, 100)), run('load', str(song)).stdout.splitlines())
+
+class PlayerProjectExtras(unittest.TestCase):
+    """A player declaring extra state (resources.stateExtraBytes, SDK 1.44): its adapter keeps the
+    bytes a track, and the project service copies the track's beside each copy of State its save
+    runs on, live and kept (tooling/native.py project_state_sizes). A player with a room above the
+    default holds the service's buffers for it in its own object, its staged kept copies among them."""
+
+    def setUp(self):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        self.temp = tempfile.TemporaryDirectory(prefix='players-extra-')
+        self.addCleanup(self.temp.cleanup)
+
+    def build(self, name, flags):
+        folder = Path(self.temp.name) / name
+        folder.mkdir()
+        return folder, host_writer(folder, 'player_project.cpp', flags)
+
+    def run_in(self, folder, binary, *args):
+        result = subprocess.run([str(binary), *args], capture_output=True, text=True, timeout=30, cwd=folder)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout.splitlines()
+
+    def test_each_save_sees_its_tracks_extra_bytes(self):
+        folder, binary = self.build('extras', ROOM_FLAGS + ('-DOPXY_PLAYER_PROJECT_EXTRAS=OPXY_PROJECT_EXTRA(alpha,16)',))
+        # size() saves tracks 0 and 3, room() and write() track 4's kept copy: every one with its own
+        # track's bytes; with tracks 0's and 3's bytes swapped, their saves see the other's.
+        self.assertEqual(self.run_in(folder, binary, 'extras'), ['saves:4 mismatched:0'])
+        self.assertEqual(self.run_in(folder, binary, 'extras', 'swapped'), ['saves:4 mismatched:2'])
+        # The rest of the service is as without the extras.
+        song = folder / 'song.xy'
+        self.run_in(folder, binary, 'save', str(song))
+        self.assertEqual(projects.player_states(projects.parse(song.with_suffix('.oxy').read_bytes()), song.read_bytes(), ROOMS),
+                         {0: ('alpha', player_bytes(1, 300)), 1: ('alpha', player_bytes(2, 2000)),
+                          5: ('gamma', player_bytes(5, 1024))})
+
+    def test_a_big_rooms_kept_copies_wait_in_its_own_buffers(self):
+        # alpha declares 4000 bytes: its kept copy (4044 bytes staged) waits in alpha's own buffers,
+        # so the slot's 5024 still hold gamma's (1068): both come back, gamma's words too.
+        flags = ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(alpha,4000)', '-DFIXTURE_ALPHA_ROOM=4000')
+        folder, binary = self.build('big', flags)
+        song = folder / 'song.xy'
+        self.run_in(folder, binary, 'kept', 'save', str(song))
+        document = json.loads(song.with_suffix('.oxy').read_text(encoding='utf-8'))
+        copies = document['sections']['open-xy.players']['kept']['4']
+        copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4000)).decode()
+        copies['gamma']['state'] = base64.b64encode(player_bytes(12, 1024)).decode()
+        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
+        # The fixture prints the sum of the bytes a State holds (2044 at most).
+        self.assertEqual(lines, ['4:alpha:state:4000:%d' % player_sum(player_bytes(11, 4000)[:2044]),
+                                 '4:gamma:state:1024:%d' % player_sum(player_bytes(12, 1024)),
+                                 '4:gamma:words:' + PlayerProjectState.kept_words(None)])
+        # Over its room it is left out whole; published for another project, nothing is installed.
+        copies['alpha']['state'] = base64.b64encode(player_bytes(11, 4001)).decode()
+        song.with_suffix('.oxy').write_text(json.dumps(document, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        lines = [line for line in self.run_in(folder, binary, 'kept', 'load', str(song)) if line.startswith('4:')]
+        self.assertEqual([line for line in lines if line.startswith('4:alpha')], [])
+        self.assertEqual(self.run_in(folder, binary, 'kept', 'load', str(song), 'other'), [])
+
+
 class FirmwareWriter(unittest.TestCase):
     def setUp(self):
         from test_sample_services import HOST_CXX

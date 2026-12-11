@@ -1830,6 +1830,24 @@ def player_project_state(m):
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
 
 
+def player_project_bytes(m):
+    """The most a note player's save may write (resources.projectStateBytes, SDK 1.44): its declared
+    room, else the default (definitions.PROJECT_STATE_DEFAULT, opxy::player::project_state_bytes);
+    0 for a player without projectState and every other kind."""
+    from .definitions import PROJECT_STATE_DEFAULT
+    if not player_project_state(m):
+        return 0
+    return m.definition['resources'].get('projectStateBytes', PROJECT_STATE_DEFAULT)
+
+
+def player_state_extra(m):
+    """The extra bytes the SDK keeps for a note player on each track beside State
+    (resources.stateExtraBytes, SDK 1.44), 0 for none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return m.definition['resources'].get('stateExtraBytes', 0)
+
+
 def player_pattern_loop(m):
     """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
     SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the
@@ -1913,6 +1931,17 @@ def player_saved_values(m, values):
              'static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
              f'    return {namespace}::load(*static_cast<State*>(s), in, size);\n}}\n'
              f'static const opxy::platform::PlayerSaved player_saved = {{"{m.id}", &saved_save, &saved_load}};\n')
+    from .definitions import PROJECT_STATE_DEFAULT
+    big, extra = player_project_bytes(m) > PROJECT_STATE_DEFAULT, player_state_extra(m)
+    if big or extra:
+        # SDK 1.44: a room above the default or extra state: the service's buffers and the banks
+        # (players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
+        table = table.replace('static const opxy::platform::PlayerSaved player_saved = {',
+                              'static const opxy::platform::PlayerSavedMore player_saved = {{', 1)
+        table = table.replace('&saved_load};\n', '&saved_load}, %s, %s};\n' % (
+            'project_room' if big else 'nullptr', '&state_extra_bank' if extra else 'nullptr'), 1)
+        return dict(SAVED_TABLE=table, SAVED=', &player_saved.saved', BUTTONS=values['BUTTONS'] or ', 0',
+                    SHIFT=values['SHIFT'] or ', nullptr')
     return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',
                 SHIFT=values['SHIFT'] or ', nullptr')
 

@@ -35,6 +35,7 @@ CONTROL_VERSION = 1
 PLAYERS = 'open-xy.players'
 PLAYERS_VERSION = 1
 PLAYER_KEYS = {str(i) for i in range(8)}
+# A player's bytes: at most 1024, or the more it declares (resources.projectStateBytes, SDK 1.44).
 PLAYER_STATE_BYTES = 1024
 # The track and pattern keys of open-xy.control's aux section: indices 0..15.
 AUX_KEYS = {str(i) for i in range(16)}
@@ -169,11 +170,12 @@ def aux_kept(document, data):
 PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
 
 
-def player_states(document, data):
+def player_states(document, data, rooms=None):
     """What each instrument track's note player kept with these project bytes, by track
     index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
     player_project.cpp), an entry is kept whole or not at all: a track key "0".."7", a
-    valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64; anything else is skipped,
+    valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64, or up to the room `rooms`
+    gives that ID (a player declaring projectStateBytes, SDK 1.44); anything else is skipped,
     never cut short. A newer section version gives nothing."""
     section = document['sections'].get(PLAYERS)
     if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
@@ -192,7 +194,7 @@ def player_states(document, data):
             kept = base64.b64decode(state, validate=True)
         except binascii.Error:
             continue
-        if 1 <= len(kept) <= PLAYER_STATE_BYTES:
+        if 1 <= len(kept) <= (rooms or {}).get(player, PLAYER_STATE_BYTES):
             result[int(track)] = (player, kept)
     return result
 

@@ -12,8 +12,12 @@
 // player_project copies: the save's copy, one core as on the device: the sequencer runs a
 //   whole change, a rebuild or a player swap at a chosen point of the copy; prints
 //   "<case>:kept:<byte>" (a uniform copy of that byte) or "<case>:refused".
-// player_project full <file>: eight tracks of a player with the longest ID saving the full
-//   size; writes the section to <file> and prints "written:<n> size:<size()>".
+// player_project full <file> [<n>]: eight tracks of a player with the longest ID saving the full
+//   size, the first <n> of them alpha saving <bytes> instead (`full <file> <n> <bytes>`); writes the
+//   section to <file> and prints "written:<n> size:<size()>".
+// Compiled with OPXY_PLAYER_PROJECT_SIZES (tests/test_projects.py PlayerProjectRoom), alpha declares
+// more room than the default (resources.projectStateBytes); FIXTURE_ALPHA_ROOM then gives it the
+// buffers its adapter holds for a room above the default.
 // player_project load <song.xy> [other|moved]: loads it, publishes it (or, with `other`,
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
@@ -26,15 +30,39 @@
 //   "<track>:<id>:words:<w0>..<w7>".
 // player_project kept room <room>: the same copies, saved with the kept object given <room>
 //   bytes: prints "room:<answer> written:<section bytes> size:<size()>".
+// player_project extras [swapped]: compiled with OPXY_PLAYER_PROJECT_EXTRAS naming alpha (extra
+//   state, stateExtraBytes), alpha on tracks 0 and 3 and kept on track 4 (beta's), each track's
+//   extra bytes opening with its State's byte 4; alpha's save checks the extra bytes it is given
+//   (its bank for the save's copy) open with its copy's byte 4. Saves the section, the kept
+//   copies with room for all, and prints
+//   "saves:<n> mismatched:<m>"; with `swapped`, tracks 0 and 3 hold each other's extra bytes.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <project_companion.cpp>
 #include "project_master.hpp"
 // The sequencer's turn in the middle of the save's copy (player_project.cpp copy_state).
 void preempt(unsigned point);
 #define OPXY_PLAYER_PROJECT_POINT(n) preempt(n)
 #include <player_project.cpp>
+#ifdef FIXTURE_ALPHA_ROOM
+// alpha's adapter's buffers for its big room (player_object.cpp.in, OPXY_PLAYER_PROJECT_ROOM).
+alignas(4) opxy::u8 alpha_project_room[opxy::player::project_room_bytes(FIXTURE_ALPHA_ROOM)];
+#define FIXTURE_ALPHA_BUFFERS alpha_project_room
+#else
+#define FIXTURE_ALPHA_BUFFERS nullptr
+#endif
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+// alpha's adapter's extra bytes (player_object.cpp.in): one bank a track, then the save's copy.
+opxy::u8 alpha_extra[opxy::platform::kTracks + 1][16];
+opxy::u8* alpha_state_extra_bank(opxy::u32 index) {
+    return alpha_extra[index < opxy::platform::kTracks ? index : opxy::platform::kTracks];
+}
+#define FIXTURE_ALPHA_BANKS alpha_state_extra_bank
+#else
+#define FIXTURE_ALPHA_BANKS nullptr
+#endif
 
 // What startup.cpp gives a build without the control service or the step-lock handles.
 extern "C" opxy::u32 sdk_project_kept(void*) { return 0; }
@@ -118,7 +146,19 @@ bool load_named(const char* name, void* state, const u8* in, u32 size) {
 }
 bool load_alpha(void* state, const u8* in, u32 size) { return load_named("alpha", state, in, size); }
 bool load_gamma(void* state, const u8* in, u32 size) { return load_named("gamma", state, in, size); }
-const opxy::platform::PlayerSaved alpha_saved = {"alpha", save, load_alpha};
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+u32 extra_saves = 0, extra_mismatched = 0;
+u32 save_alpha(const void* state, u8* out, u32 capacity) {
+    ++extra_saves;
+    if (alpha_state_extra_bank(opxy::platform::kTracks)[0] != static_cast<const u8*>(state)[4]) ++extra_mismatched;
+    return save(state, out, capacity);
+}
+#else
+u32 save_alpha(const void* state, u8* out, u32 capacity) { return save(state, out, capacity); }
+#endif
+// alpha's calls, with its buffers and banks when compiled with them (players.hpp PlayerSavedMore).
+const opxy::platform::PlayerSavedMore alpha_more = {{"alpha", save_alpha, load_alpha}, FIXTURE_ALPHA_BUFFERS, FIXTURE_ALPHA_BANKS};
+const opxy::platform::PlayerSaved& alpha_saved = alpha_more.saved;
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save, load_gamma};
 const opxy::platform::PlayerSaved delta_saved = {"longest-machine", save, load_gamma};  // 15 characters
 const char* type_id(u32 n) { return reinterpret_cast<const char*>(static_cast<Address>(n)); }
@@ -265,10 +305,12 @@ int copies() {
     return 0;
 }
 
-// The longest section: eight tracks, the longest ID, the full size.
-int full(const char* path) {
+// The longest section: eight tracks, the longest ID, the full size; or the first `sized` of them
+// alpha saving `bytes`.
+int full(const char* path, u32 sized, u32 bytes) {
     for (u32 track = 0; track < opxy::platform::kTracks; ++track)
-        place(track, delta, opxy::player::project_state_bytes, static_cast<u8>(track));
+        place(track, track < sized ? alpha : delta, track < sized ? bytes : opxy::player::project_state_bytes,
+              static_cast<u8>(track));
     std::FILE* file = std::fopen(path, "wb");
     if (!file) return 2;
     const u32 size = sdk_player_project_size();
@@ -350,8 +392,33 @@ int kept(int argc, char** argv, u8* project) {
     return 0;
 }
 
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+int extras(bool swapped) {
+    place(0, alpha, 300, 0x21);
+    place(3, alpha, 200, 0x40);
+    place(4, beta, 50, 3);
+    keep(4, alpha, 100, 0x50, true, false);
+    std::memset(alpha_extra, 0xff, sizeof alpha_extra);
+    alpha_extra[0][0] = state_of(0)[4];
+    alpha_extra[3][0] = state_of(3)[4];
+    alpha_extra[4][0] = kept_area(4, alpha.type())[4];
+    if (swapped) std::swap(alpha_extra[0][0], alpha_extra[3][0]);
+    std::FILE* file = std::fopen("extras.txt", "wb");
+    if (!file) return 2;
+    sdk_player_project_size();
+    sdk_player_project_room(100000);
+    sdk_player_project_write(file);
+    std::fclose(file);
+    std::printf("saves:%u mismatched:%u\n", extra_saves, extra_mismatched);
+    return 0;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
+#ifdef OPXY_PLAYER_PROJECT_EXTRAS
+    if (!std::strcmp(argv[1], "extras")) return extras(argc > 2 && !std::strcmp(argv[2], "swapped"));
+#endif
     // A buffer of stock's project size: the reader maps machine numbers in its patterns.
     u8* project = static_cast<u8*>(std::calloc(0x54076c, 1));
     if (!project) return 2;
@@ -371,7 +438,9 @@ int main(int argc, char** argv) {
     }
     if (!std::strcmp(argv[1], "copies")) return copies();
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
-    if (!std::strcmp(argv[1], "full") && argc > 2) return full(argv[2]);
+    if (!std::strcmp(argv[1], "full") && argc > 2)
+        return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,
+                    argc > 4 ? static_cast<u32>(std::strtoul(argv[4], nullptr, 10)) : 0);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
     if (!sdk_project_load(project, argv[2])) return 1;
