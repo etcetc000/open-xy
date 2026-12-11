@@ -267,7 +267,7 @@ int main() {
     // decay 0, sustain full, release 0): every block exactly as without the envelope, and a
     // note-off lets the hit play out.
     adsr(0, 0, 0x7fff0000, 0);
-    host_attack_steps[0] = 0x7fffffff;   // stock's attack 0: full at once
+    host_attack_steps[0] = 0;   // not read: attack 0 is full at once whatever the table holds
     note(1, 53);
     for (unsigned b = 0; b < 50; ++b) CHECK(track_flat(1, marked_key) == one);
     sdk_drum_released = 1;
@@ -493,6 +493,13 @@ class Validation(unittest.TestCase):
                 self.assertEqual(sorted(machine_at(folder).presets), ['cuts', 'rings'])
             self.assertIn('presets cuts have amp release 32767', stderr.getvalue())
             self.assertNotIn('rings', stderr.getvalue())
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                loaded = machine_at(folder)
+            self.assertEqual(stderr.getvalue(), '')   # once a process
+            # The init preset carries the kit's presetDefaults.amp, release 0 included.
+            from tooling.adapters import default_preset
+            self.assertEqual(default_preset(loaded)['envelope']['amp'], record['presetDefaults']['amp'])
 
 
 class Generation(unittest.TestCase):

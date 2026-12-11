@@ -162,7 +162,9 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
             else { e.stage = kAdsrRelease; e.pending = 0; }
         }
         if (e.stage == kAdsrAttack) {
-            if (e.level < 0x7eb851ec) return kKitAttackSteps[top(words[0])];
+            // Attack 0 is full at once (stock's table holds full scale there; taken as such,
+            // as the ampEnvelope path takes its own attack 0).
+            if (e.level < 0x7eb851ec) return top(words[0]) ? kKitAttackSteps[top(words[0])] : 0x7fffffff;
             e.stage = kAdsrDecay;
         }
         if (e.stage == kAdsrDecay) {
@@ -181,8 +183,11 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
             else return per_frame(q31::add(sustain, -e.level) >> 2);
         }
         if (e.stage == kAdsrRelease) {
-            if (e.level > 0x10624d)
-                return per_frame(q31::add(q31::multiply(e.level, per_block(kKitDecaySteps[127 - top(words[3])])), -e.level));
+            if (e.level > 0x10624d) {
+                // At least one unit a frame, so the release always reaches its floor and frees.
+                const i32 step = per_frame(q31::add(q31::multiply(e.level, per_block(kKitDecaySteps[127 - top(words[3])])), -e.level));
+                return step < 0 ? step : -1;
+            }
             e.stage = kAdsrDone;
         }
         e.level = 0;

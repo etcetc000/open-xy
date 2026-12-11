@@ -1438,7 +1438,9 @@ all times: a `padVolume` kit's volume as dB + 30 (0..50, 30 is 0 dB) and a
 `padRandom` kit's random in percent ([display](display.md#shift-and-a-drum-kits-machine-sdk-18)).
 For a kit with `padRandom` or `ampEnvelope`, `finished` is not asked for a voice
 that has not rendered its note yet. The profiling workload plays such a kit's
-keys with a 6 dB boost (`padVolume`), no random and the kit's amp defaults.
+keys with a 6 dB boost (`padVolume`), no random and the kit's amp defaults; a
+`trackEnvelope` kit's with a half sustain and release 0, so every note holds on
+the envelope's shaped path.
 The browser preview shows the Shift choices of a key it has not set up (0 dB,
 no random) and plays neither the volume, the random nor the envelope.
 
