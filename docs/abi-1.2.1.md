@@ -2958,6 +2958,16 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
   the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
   12.3 KiB of the service's own data.
+- **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
+  more than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_BYTES` (the
+  largest room declared) and `OPXY_PLAYER_PROJECT_SIZES` (each such player's ID
+  and room, `tooling/native.py` `project_state_sizes`); no other unit, adapter or
+  fallback changes. The entries, the output buffer and the kept copy being read
+  take the largest room (about 22.3 KiB at 2048); that player's `save` gets its
+  room and its tracks are sized at it (87 bytes plus its room in base64), and an
+  entry or kept copy is staged only within its player's room. Every other player
+  is given 1024 and read back to 1024. Without such a player the service's
+  object is the one built before the option.
 - **Kept copies of other players.** After the locks are sized, the writer passes the
   room left (`sdk_project_players_room`) and the service measures the `kept`
   object within it, then writes exactly that or less; `sdk_companion_reserved`

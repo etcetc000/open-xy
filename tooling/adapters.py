@@ -1830,6 +1830,16 @@ def player_project_state(m):
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
 
 
+def player_project_bytes(m):
+    """The most a note player's save may write (resources.projectStateBytes, SDK 1.44): its declared
+    room, else the default (definitions.PROJECT_STATE_DEFAULT, opxy::player::project_state_bytes);
+    0 for a player without projectState and every other kind."""
+    from .definitions import PROJECT_STATE_DEFAULT
+    if not player_project_state(m):
+        return 0
+    return m.definition['resources'].get('projectStateBytes', PROJECT_STATE_DEFAULT)
+
+
 def player_pattern_loop(m):
     """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
     SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the

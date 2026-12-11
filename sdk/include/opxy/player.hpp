@@ -94,7 +94,9 @@ struct Plan {
 // track gets them through load, on a zeroed State; false leaves State zeroed. save
 // runs on a copy of State that no change of it overlapped; a track whose player
 // stays inside a change throughout the save keeps the bytes it last saved or loaded
-// (or none), never half-changed ones.
+// (or none), never half-changed ones. SDK 1.44: a player declaring
+// resources.projectStateBytes (1024 to 2048) gets that as `capacity` instead, and up to
+// that many bytes back; every other player keeps 1024.
 const unsigned project_state_bytes = 1024;
 
 // SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):

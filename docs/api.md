@@ -1626,6 +1626,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `saveShift` | 0 or 1; note players with a shift row and one page, SDK 1.38 | The shift row is parameter words 4..7, saved with the pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | |
 | `shiftButtons` | A list of `"minus"` and `"plus"`, each once; note players, SDK 1.39 | Shift + those buttons on the player's page count in `Controls.shift_presses` and never reach stock ([Shift buttons](#a-players-shift-buttons-sdk-139)) | |
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
+| `projectStateBytes` | 1024 to 2048; note players declaring `projectState`, SDK 1.44 | The most the player's `save` may write, in place of 1024 ([project state](#more-room)) | |
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
@@ -1903,8 +1904,8 @@ bool load(State& state, const u8* in, u32 size);
   every player did before.
 - **Format.** The bytes are the player's own: put a version byte first if the
   layout may change, and have `load` refuse what it cannot read. Keep only what
-  must survive (a sequence, a drawing, settings), packed, within 1024 bytes;
-  `State` itself may be larger.
+  must survive (a sequence, a drawing, settings), packed, within 1024 bytes
+  (or the room declared below); `State` itself may be larger.
 - **Threads.** `save` runs where stock saves, on the GUI, while the player keeps
   running on the sequencer, on a copy of `State` that no change overlapped:
   every SDK entry that may change a declaring player's `State` (press, release,
@@ -1915,6 +1916,24 @@ bool load(State& state, const u8* in, u32 size);
   up) or another player took the track, the track keeps the bytes last saved or
   loaded for that player there, or is left out when there are none; never a
   half-changed copy. `load` runs on the sequencer, in the build.
+
+##### More room
+
+A player whose packed bytes can pass 1024 declares the most it needs,
+`"projectStateBytes": n` (1024 to 2048, with `projectState`; `"sdk": "1.44"` or
+later). Its `save` then gets `capacity` n, and the SDK keeps and gives back up to
+n bytes for it, in `tracks` and in kept copies; every other player in the build
+is still given, and read back, 1024. Size the declaration from the player's
+proven worst case, so `save` never has to leave anything out. A build with such
+a player compiles the service with buffers of the largest room it declares (about
+10 KiB more RAM at 2048), and the companion reserves that player's tracks at its
+room, so `open-xy.locks` and kept copies get what is left
+([companion](projects.md#open-xyplayers)). Each track has 5,024 bytes for the
+kept copies a project load stages (each copy takes 44 bytes plus its bytes), so
+fewer large copies fit there; one that does not is left out whole, as before. A
+project saved with more than 1024 bytes for a player opens with that player
+zeroed in a build that does not declare the room. Without such a player the
+service is compiled as before, byte for byte.
 
 The SDK links the `player_project` service only with a declaring player
 ([firmware](abi-1.2.1.md#players-project-state)); every other player, and

@@ -1229,13 +1229,13 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             self.assertEqual(fallbacks['player_project'], dict.fromkeys(
                 ('sdk_player_project_' + c[1] for c in startup.PLAYER_CALLS), 'kit_absent'))
 
-    def shared_units(self, machines):
+    def shared_units(self, machines, tag=''):
         """How every shared SDK unit of a build of `machines` is made (source, a generated one's
         text, include paths and flags), and its fallbacks, as test_site_bundle SiteFeatureTests plans them."""
         profile = config()
         services = native.active_services(profile, native.service_users(machines))
         defines, headers = native.sdk_unit_defines(profile, machines), native.shared_headers(machines)
-        folder = self.root / ('plan%d' % len(machines))
+        folder = self.root / ('plan%d%s' % (len(machines), tag))
         folder.mkdir()
         source = native.sdk_unit_source(machines, defines, headers, services, '0.0.1')
         units = {}
@@ -1262,6 +1262,62 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(with_fallbacks, without_fallbacks)
         self.assertIn('sdk_player_project_size()', without['startup'][1])
 
+    def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
+        # resources.projectStateBytes (SDK 1.44): 1024 to 2048, with projectState.
+        from tooling.definitions import PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST
+        self.assertEqual((PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST), (1024, 2048))
+        roomy = self.player(name='roomy', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=2048))
+        self.assertEqual(adapters.player_project_bytes(roomy), 2048)
+        self.assertEqual(adapters.player_project_bytes(self.player()), 1024)
+        life = self.player(name='roomlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        self.assertEqual(adapters.player_project_bytes(life), 0)
+        with self.assertRaisesRegex(Exception, 'project state room'):
+            self.player(name='roomold', sdk='1.43', values=dict(lifecycle=1, projectState=1, projectStateBytes=2000))
+        with self.assertRaisesRegex(Exception, 'projectStateBytes needs projectState'):
+            self.player(name='roomnone', sdk='1.44', values=dict(lifecycle=1, projectStateBytes=2000))
+        for i, value in enumerate((1023, 2049, 0)):
+            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1024 to 2048'):
+                self.player(name='roombad%d' % i, sdk='1.44',
+                            values=dict(lifecycle=1, projectState=1, projectStateBytes=value))
+
+    def test_more_room_changes_only_the_project_unit(self):
+        # Every shared unit, the adapters' sources and the fallbacks are as a build whose player keeps
+        # the default makes them; only player_project gains the sizes, and a build declaring 1024
+        # explicitly makes that unit as without the option too.
+        from tooling.native import project_state_sizes
+        life = self.player(name='savedlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        saved = self.player()
+        resources = dict(saved.definition['resources'])
+        roomy = replace(saved, definition={**saved.definition, 'resources': {**resources, 'projectStateBytes': 1800}})
+        same = replace(saved, definition={**saved.definition, 'resources': {**resources, 'projectStateBytes': 1024}})
+        self.assertEqual(project_state_sizes([life, saved]), ())
+        self.assertEqual(project_state_sizes([life, same]), ())
+        self.assertEqual(project_state_sizes([life, roomy]), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=1800', '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(probesaved,1800)'))
+        without, without_fallbacks = self.shared_units([life, saved])
+        explicit, _fallbacks = self.shared_units([life, same], 'same')
+        with_, with_fallbacks = self.shared_units([life, roomy], 'roomy')
+        self.assertEqual(explicit, without)
+        self.assertEqual(set(with_), set(without))
+        for step, made in without.items():
+            if step != 'player_project':
+                self.assertEqual(with_[step], made, step)
+        (kind, source, paths, defines), text = with_['player_project']
+        self.assertEqual((kind, source, paths, text), without['player_project'][0][:3] + (without['player_project'][1],))
+        self.assertEqual(tuple(defines), tuple(without['player_project'][0][3]) + project_state_sizes([roomy]))
+        self.assertEqual(with_fallbacks, without_fallbacks)
+        for folder, m in (('plain', saved), ('roomy', roomy)):
+            (self.root / folder).mkdir()
+        self.assertEqual(adapters.generate_player_object(self.root / 'plain', replace(saved, display='stock')).read_text(encoding='utf-8'),
+                         adapters.generate_player_object(self.root / 'roomy', replace(roomy, display='stock')).read_text(encoding='utf-8'))
+        self.assertEqual(native.own_unit_defines(roomy), native.own_unit_defines(saved))
+        # Two such players: the buffers take the larger room, each player its own.
+        other = replace(saved, id='bigger', definition={**saved.definition, 'id': 'bigger',
+                                                        'resources': {**resources, 'projectStateBytes': 2048}})
+        self.assertEqual(project_state_sizes([roomy, other]), (
+            '-DOPXY_PLAYER_PROJECT_BYTES=2048',
+            '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(bigger,2048)OPXY_PROJECT_SIZE(probesaved,1800)'))
+
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
         compiler = blackfin_compiler()
@@ -1274,7 +1330,12 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         for unit in ('player_project', 'player_lifecycle', 'project_companion'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
                                native.includes())
-        for name in ('adapter.o', 'player_project.o', 'player_lifecycle.o', 'project_companion.o'):
+        # With a player declaring more room (projectStateBytes, SDK 1.44).
+        resources = dict(saved.definition['resources'], projectStateBytes=2048)
+        roomy = replace(saved, definition={**saved.definition, 'resources': resources})
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
+                           native.includes(), native.project_state_sizes([roomy]))
+        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 

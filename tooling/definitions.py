@@ -212,8 +212,15 @@ PLAYER_LOOP_SDK = (1, 44)
 # detent sums of its page's turns without Shift, which never stop at a control's ends
 # (docs/api.md#a-players-encoder-turns-sdk-144).
 PLAYER_TURNS_SDK = (1, 44)
+# SDK 1.44 too: projectStateBytes, for a note player declaring projectState whose bytes need more
+# than the default opxy::player::project_state_bytes (1024): the most its save may write, up to
+# PROJECT_STATE_MOST. Only that player's capacity and the player_project service of a build
+# with it change (tooling/native.py project_state_sizes); every other player gets 1024 as before
+# (docs/api.md#a-players-project-state-sdk-141).
+PROJECT_STATE_DEFAULT = 1024
+PROJECT_STATE_MOST = 2048
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState', 'runAfterReset', 'encoderTurns')
+                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -326,6 +333,11 @@ def validate_definition(value, kind):
         require(resources.get('projectState', 0) in (0, 1), 'projectState must be 0 or 1')
         require(not resources.get('projectState') or resources.get('lifecycle') == 1,
                 'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
+        if 'projectStateBytes' in resources:
+            require(PROJECT_STATE_DEFAULT <= resources['projectStateBytes'] <= PROJECT_STATE_MOST,
+                    'projectStateBytes must be %d to %d' % (PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST))
+            require(resources.get('projectState') == 1,
+                    'projectStateBytes needs projectState: it is the room of the bytes save writes')
         require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
         require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
         require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,

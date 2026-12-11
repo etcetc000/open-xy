@@ -12,8 +12,11 @@
 // player_project copies: the save's copy, one core as on the device: the sequencer runs a
 //   whole change, a rebuild or a player swap at a chosen point of the copy; prints
 //   "<case>:kept:<byte>" (a uniform copy of that byte) or "<case>:refused".
-// player_project full <file>: eight tracks of a player with the longest ID saving the full
-//   size; writes the section to <file> and prints "written:<n> size:<size()>".
+// player_project full <file> [<n>]: eight tracks of a player with the longest ID saving the full
+//   size, the first <n> of them alpha saving <bytes> instead (`full <file> <n> <bytes>`); writes the
+//   section to <file> and prints "written:<n> size:<size()>".
+// Compiled with OPXY_PLAYER_PROJECT_BYTES and OPXY_PLAYER_PROJECT_SIZES (tests/test_projects.py
+// PlayerProjectRoom), alpha declares more room than the default (resources.projectStateBytes).
 // player_project load <song.xy> [other|moved]: loads it, publishes it (or, with `other`,
 //   another project; with `moved`, the same buffer holding other patterns) and builds each
 //   track's player again as the track update does, printing what each build's load got:
@@ -265,10 +268,12 @@ int copies() {
     return 0;
 }
 
-// The longest section: eight tracks, the longest ID, the full size.
-int full(const char* path) {
+// The longest section: eight tracks, the longest ID, the full size; or the first `sized` of them
+// alpha saving `bytes`.
+int full(const char* path, u32 sized, u32 bytes) {
     for (u32 track = 0; track < opxy::platform::kTracks; ++track)
-        place(track, delta, opxy::player::project_state_bytes, static_cast<u8>(track));
+        place(track, track < sized ? alpha : delta, track < sized ? bytes : opxy::player::project_state_bytes,
+              static_cast<u8>(track));
     std::FILE* file = std::fopen(path, "wb");
     if (!file) return 2;
     const u32 size = sdk_player_project_size();
@@ -371,7 +376,9 @@ int main(int argc, char** argv) {
     }
     if (!std::strcmp(argv[1], "copies")) return copies();
     if (!std::strcmp(argv[1], "kept")) return kept(argc, argv, project);
-    if (!std::strcmp(argv[1], "full") && argc > 2) return full(argv[2]);
+    if (!std::strcmp(argv[1], "full") && argc > 2)
+        return full(argv[2], argc > 4 ? static_cast<u32>(std::strtoul(argv[3], nullptr, 10)) : 0,
+                    argc > 4 ? static_cast<u32>(std::strtoul(argv[4], nullptr, 10)) : 0);
     if (argc < 3) return 2;
     if (std::strcmp(argv[1], "load")) return 2;
     if (!sdk_project_load(project, argv[2])) return 1;

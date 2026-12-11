@@ -138,8 +138,10 @@ MACHINE_TITLE_SDK = (1, 32)
 # player_global service); a lifecycle player defining running() keep stepping after
 # stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
 # of its page's turns without Shift as wrapping counts that never stop at a control's ends
-# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); and a drum kit
-# take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py).
+# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); a drum kit
+# take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py);
+# and a projectState player declare more room than 1024 bytes for its save, up to 2048
+# (resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -813,6 +815,9 @@ def machine_at(root, identity=None):
     # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'encoderTurns' in definition['resources']:
         require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")
+    # A player's project state room (SDK 1.44): the declaration itself.
+    if kind == 'player' and 'projectStateBytes' in definition['resources']:
+        require_sdk(version, PLAYER_TURNS_SDK, "A note player's project state room (projectStateBytes)")
     # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'patternLoop' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
