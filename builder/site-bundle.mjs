@@ -4,10 +4,15 @@ import {decode64, readObject, requireThat, sha256} from './core.mjs';
 // greyed out until the file that unlocks them is dropped, then spliced into the site's kit, so selection, link,
 // numbering, on-chip loader placement and hot code treat them as the site's own machines. An ownership check,
 // not DRM: anyone with the unlock file can unlock them, and the unlocked machines are in this browser's memory.
-export const BUNDLE_FORMAT = 'opxy-site-bundle/2';
+// The third format seals the payload under a random content key, which its listing carries wrapped once for each
+// accepted unlock file (tooling.site_bundle.wrap); the second sealed it under the unlock file's key itself.
+export const BUNDLE_FORMAT = 'opxy-site-bundle/3';
+const FORMATS = ['opxy-site-bundle/2', BUNDLE_FORMAT];
 // The key's HKDF info (tooling.site_bundle.KEY_INFO), unchanged since the first format, so a kept key still opens a
 // bundle sealed again with its salt and file.
 const KEY_INFO = 'opxy-site-bundle/1';
+// The most unlock files a bundle accepts, and one wrapped key's bytes: IV, content key, tag (tooling.site_bundle).
+const UNLOCK_FILES = 16, WRAP_BYTES = 12 + 32 + 16;
 // The bundle file, as tooling.site_bundle.MAX_BUNDLE_BYTES bounds it, and the unlock file.
 export const BUNDLE_LIMIT = 64 * 1024 * 1024;
 export const UNLOCK_LIMIT = 64 * 1024 * 1024;
@@ -176,30 +181,40 @@ export async function readBundle(kit, bytes) {
   check(plainObject(document) && Object.keys(document).filter(k => k !== 'tag').sort().join() ===
     'cipher,format,iv,machines,payload,requires,title,unlock', 'Unsupported site bundle');
   check(document.tag === undefined || printable(document.tag, TEXT_LIMITS.tag), 'Unsupported site bundle');
-  check(document.format === BUNDLE_FORMAT && document.cipher === 'AES-256-GCM' && validRequirements(document.requires),
+  check(FORMATS.includes(document.format) && document.cipher === 'AES-256-GCM' && validRequirements(document.requires),
     'Unsupported site bundle');
   check(await unmet(kit, document.requires) === null, 'This bundle was made for another release of this site.');
   check(printable(document.title, TEXT_LIMITS.title), 'Unsupported site bundle');
   check(Array.isArray(document.machines) && document.machines.length > 0 && document.machines.length <= LISTING_MACHINES &&
     document.machines.every(validListedMachine) && new Set(document.machines.map(m => m.id)).size === document.machines.length,
     'Unsupported site bundle');
-  const unlock = document.unlock;
+  const unlock = document.unlock, wrapped = document.format !== FORMATS[0];
   // Its unlock may carry help: the steps to get the unlock file (tooling.site_bundle.header).
-  // A bundle with generated content names the unlock file's path in the folder it asks for (unlock.folder).
-  check(plainObject(unlock) && Object.keys(unlock).filter(k => k !== 'help' && k !== 'folder').sort().join() === 'kind,label,salt' &&
+  // A bundle with generated content names the unlock file's path in the folder it asks for (unlock.folder), and may
+  // name a file there whose text is the unlock file's version (unlock.version), shown when that file is not accepted.
+  // The third format carries the wrapped content keys (unlock.wraps).
+  check(plainObject(unlock) && Object.keys(unlock).filter(k => !['help', 'folder', 'version'].includes(k)).sort().join() ===
+    (wrapped ? 'kind,label,salt,wraps' : 'kind,label,salt') &&
     unlock.kind === 'file-sha256' && printable(unlock.label, TEXT_LIMITS.label) && typeof unlock.salt === 'string' &&
-    (unlock.help === undefined || validHelp(unlock.help)) && (unlock.folder === undefined || validPath(unlock.folder)),
+    (unlock.help === undefined || validHelp(unlock.help)) && (unlock.folder === undefined || validPath(unlock.folder)) &&
+    (unlock.version === undefined || unlock.folder !== undefined && validPath(unlock.version)) &&
+    (!wrapped || Array.isArray(unlock.wraps) && unlock.wraps.length > 0 && unlock.wraps.length <= UNLOCK_FILES &&
+      unlock.wraps.every(w => typeof w === 'string') && new Set(unlock.wraps).size === unlock.wraps.length),
     'Unsupported site bundle');
-  let salt, iv, sealed;
-  try { salt = decode64(unlock.salt); iv = decode64(document.iv); sealed = decode64(document.payload); }
-  catch { throw new Error('Unsupported site bundle'); }
-  check(salt.length >= 16 && salt.length <= 64 && iv.length === 12 && sealed.length >= 16, 'Unsupported site bundle');
+  let salt, iv, sealed, wraps = null;
+  try {
+    salt = decode64(unlock.salt); iv = decode64(document.iv); sealed = decode64(document.payload);
+    if (wrapped) wraps = unlock.wraps.map(decode64);
+  } catch { throw new Error('Unsupported site bundle'); }
+  check(salt.length >= 16 && salt.length <= 64 && iv.length === 12 && sealed.length >= 16 &&
+    (wraps === null || wraps.every(w => w.length === WRAP_BYTES)), 'Unsupported site bundle');
   const {iv: _iv, payload: _payload, ...listed} = document;
-  return {listing: listed, iv, sealed, salt};
+  return {listing: listed, iv, sealed, salt, wraps};
 }
 
-// The bundle key from the unlock file's bytes: HKDF-SHA-256 of their SHA-256 with the listing's salt
-// (tooling.site_bundle.key). Only the 32-byte key leaves here; the file and its digest are never kept.
+// The unlock file's key from its bytes: HKDF-SHA-256 of their SHA-256 with the listing's salt
+// (tooling.site_bundle.key). It opens the content key wrapped for that file (the second format: the payload itself).
+// Only the 32-byte key leaves here; the file and its digest are never kept.
 export async function bundleKey(bundle, unlock) {
   check(unlock.length > 0 && unlock.length <= UNLOCK_LIMIT, 'The unlock file must hold 1 byte to 64 MiB.');
   const digest = await crypto.subtle.digest('SHA-256', unlock);
@@ -214,7 +229,20 @@ export async function bundleKey(bundle, unlock) {
 export async function openBundle(bundle, keyBytes) {
   let plain;
   try {
-    const key = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+    let contentKey = keyBytes;
+    if (bundle.wraps) {
+      // The content key wrapped for this file: the first wrapped key that opens under its key.
+      const fileKey = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
+      contentKey = null;
+      for (const w of bundle.wraps) {
+        try {
+          contentKey = new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: w.subarray(0, 12)}, fileKey, w.subarray(12)));
+          break;
+        } catch {}
+      }
+      check(contentKey !== null && contentKey.length === 32, NOT_UNLOCKED);
+    }
+    const key = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['decrypt']);
     plain = new Uint8Array(await crypto.subtle.decrypt(
       {name: 'AES-GCM', iv: bundle.iv, additionalData: utf8.encode(canonicalJson(bundle.listing))}, key, bundle.sealed));
   } catch { throw Object.assign(new Error(NOT_UNLOCKED), {wrongKey: true}); }
@@ -435,7 +463,8 @@ function validGenerated(payload) {
   return keysAre(g, 'data,fields,files,generator,previews') && typeof g.generator === 'string' &&
     g.generator.length > 0 && g.generator.length <= GENERATOR_LIMIT &&
     plainObject(g.files) && Object.keys(g.files).length > 0 && Object.keys(g.files).length <= FOLDER_FILES &&
-    Object.entries(g.files).every(([path, d]) => validPath(path) && digest(d)) &&
+    Object.entries(g.files).every(([path, d]) => validPath(path) && (digest(d) || Array.isArray(d) && d.length > 0 &&
+      d.length <= UNLOCK_FILES && d.every(digest))) &&
     new Set(Object.keys(g.files).map(p => p.toLowerCase())).size === Object.keys(g.files).length &&
     Array.isArray(g.data) && g.data.every(e => keysAre(e, 'list,machine,object,offset,sha256,size,symbol') &&
       ['objects', 'layoutObjects'].includes(e.list) && ids.has(e.machine) && typeof e.object === 'string' &&
@@ -568,6 +597,25 @@ export async function readFolder(folder, paths) {
   return out;
 }
 
+// What the builder says when a folder's unlock file opens none of a bundle's wrapped keys: a build of that file the
+// bundle does not accept (yet), with the version the folder's unlock.version file names, when the listing has one and
+// it can be read (its first line, printable characters only, at most 80). Never throws.
+const VERSION_BYTES = 4096, VERSION_TEXT = 80;
+export async function unsupportedBuild(bundle, folder) {
+  const unlock = bundle.listing.unlock, name = (unlock.folder ?? '').split('/').at(-1) || 'unlock file';
+  let version = '';
+  try {
+    const file = unlock.version === undefined ? null : await folder.file(unlock.version);
+    if (file && file.size <= VERSION_BYTES) {
+      const line = new TextDecoder().decode(new Uint8Array(await file.arrayBuffer())).split(/\r?\n/)[0];
+      version = line.replace(/[\u0000-\u001f\u007f-\u009f\ud800-\udfff]/g, '').trim();
+      if (version.length > VERSION_TEXT) version = version.slice(0, VERSION_TEXT - 1) + '…';
+    }
+  } catch { version = ''; }
+  return `The ${name} in this folder is not one these machines support yet` +
+    (version ? ` (version ${version})` : '') + '. Please report it.';
+}
+
 // The generator runs in a module Worker, from a blob: URL where the page's policy allows one (the site), else a
 // data: URL (the single-file builder): which one is probed once with an empty module, so a generator that fails says
 // its own error. It must answer within GENERATOR_SECONDS, or the worker is stopped and nothing is unlocked. Where
@@ -627,7 +675,9 @@ async function runGenerator(source, input, {timeout = GENERATOR_SECONDS * 1000, 
 // `options`: {timeout (ms), worker (the Worker class)}, for tests.
 export async function makeGenerated(payload, files, options = {}) {
   const g = payload.generated, changed = [];
-  for (const [path, value] of Object.entries(g.files)) if (await sha256(files.get(path)) !== value) changed.push(path);
+  // Each file's SHA-256 is the one pinned, or one of those pinned (a bundle sealed to several builds).
+  for (const [path, value] of Object.entries(g.files))
+    if (![value].flat().includes(await sha256(files.get(path)))) changed.push(path);
   check(!changed.length, `${changed.join(', ')} in this folder ${changed.length === 1 ? 'is not the file' : 'are not the files'} ` +
     'these machines were made from. Update the device to the version the label names, then copy the folders again.');
   const symbols = new Map();

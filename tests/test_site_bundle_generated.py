@@ -1,8 +1,10 @@
 """Generated content in encrypted site bundles: parts sealed out of the payload and made again at unlock, in the
 builder, by the bundle's generator from files in a folder (docs/catalog.md#generated-content)."""
 import base64
+import contextlib
 import copy
 import hashlib
+import io
 import json
 from pathlib import Path
 import struct
@@ -104,7 +106,8 @@ def node(script, *arguments):
 
 # The builder's folder unlock: a folder of files (each a fake File that counts its reads; a webkitdirectory list,
 # whose root is the chosen folder's name), the key from its unlock file, the payload opened, made and filled, then
-# spliced. Prints the spliced kit and which files were read, or the error.
+# spliced. Prints the spliced kit and which files were read, or the error (and, for a file that opens no wrapped key,
+# what the builder says of it).
 UNLOCK_SCRIPT = """
 const [kitPath, bundlePath, folderPath] = process.argv.slice(1);
 const site = JSON.parse(readFileSync(kitPath, 'utf8'));
@@ -112,9 +115,10 @@ const listed = JSON.parse(readFileSync(folderPath, 'utf8'));
 const read = [];
 const files = listed.map(([path, text]) => ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length,
   async arrayBuffer() { read.push(path); return new TextEncoder().encode(text).buffer; }}));
+let bundle, folder;
 try {
-  const bundle = await b.readBundle(site, new Uint8Array(readFileSync(bundlePath)));
-  const folder = b.folderFromFiles(files);
+  bundle = await b.readBundle(site, new Uint8Array(readFileSync(bundlePath)));
+  folder = b.folderFromFiles(files);
   await folder.find(bundle.listing.unlock.folder);
   const opened = await b.readFolder(folder, [bundle.listing.unlock.folder]);
   const payload = await b.openBundle(bundle, await b.bundleKey(bundle, opened.get(bundle.listing.unlock.folder)));
@@ -127,7 +131,10 @@ try {
   try { await b.fillGenerated(payload, new Map()); } catch (error) { missing = error.missing === true; }
   console.log(JSON.stringify({kit: b.spliceBundle(site, filled), read: read.sort(), unfilled, missing,
     digests: b.generatedDigests(payload).length}));
-} catch (error) { console.log(JSON.stringify({error: error.message, read: read.sort()})); }
+} catch (error) {
+  const unsupported = error.wrongKey === true ? await b.unsupportedBuild(bundle, folder) : undefined;
+  console.log(JSON.stringify({error: error.message, read: read.sort(), unsupported}));
+}
 """
 
 
@@ -160,7 +167,7 @@ class SealTests(unittest.TestCase):
         self.assertEqual(public['unlock']['folder'], KEY)
         g = payload['generated']
         self.assertEqual(g['generator'], GENERATOR)
-        self.assertEqual(g['files'], {p: hashlib.sha256(b).hexdigest() for p, b in FILES.items()})
+        self.assertEqual(g['files'], {p: [hashlib.sha256(b).hexdigest()] for p, b in FILES.items()})
         digest = hashlib.sha256(SECRET).hexdigest()
         obj = next(o for o in payload['objects'] if o['name'] == 'wisp/voice.o')
         original = base64.b64decode(next(o for o in combined['objects'] if o['name'] == 'wisp/voice.o')['bytes'])
@@ -261,6 +268,97 @@ class SealTests(unittest.TestCase):
             self.assertEqual((spec['generator'], key, files), (GENERATOR, KEY, FILES))
             with self.assertRaisesRegex(ValueError, 'not the unlock file'):
                 site_bundle.generated_spec(spec_file, root, UNLOCK + b'.')
+
+
+OTHER_BUILD = b'another build of the device file' * 4
+VERSION = 'Upgrade/version.txt'
+# The generator reads the key file too (as one reading tables out of it would), and makes the same from either build.
+BOTH = dict(SPEC, files=[KEY, *FILES])
+
+
+def sealed_to_both(version=VERSION):
+    site, combined = kits()
+    files = {KEY: [UNLOCK, OTHER_BUILD], **FILES}
+    return site, combined, site_bundle.seal(site, combined, [UNLOCK, OTHER_BUILD], 'your device folder', salt=SALT,
+                                            iv=IV, generated=(BOTH, KEY, files), version=version)
+
+
+class BuildTests(unittest.TestCase):
+    """Generated content sealed to two builds of the unlock file, each in its own folder."""
+
+    def test_each_build_pins_its_files_and_unlocks_alike(self):
+        site, combined, data = sealed_to_both()
+        public, payload = site_bundle.unseal(data, OTHER_BUILD)
+        self.assertEqual((public['unlock']['folder'], public['unlock']['version']), (KEY, VERSION))
+        self.assertEqual(payload['generated']['files'][KEY],
+                         sorted(hashlib.sha256(u).hexdigest() for u in (UNLOCK, OTHER_BUILD)))
+        self.assertEqual(payload, site_bundle.unseal(data, UNLOCK)[1])
+        expected = {k: v for k, v in combined.items() if k != 'linked'}
+        for build in (UNLOCK, OTHER_BUILD):
+            with self.subTest(build=build[:12]):
+                result = unlock_folder(site, data, device_folder(changes={KEY: build}))
+                self.assertNotIn('error', result)
+                self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'}, expected)
+
+    def test_a_build_it_does_not_accept_says_so_with_its_version(self):
+        site, _combined, data = sealed_to_both()
+        third = device_folder(changes={KEY: b'a third build'}, extra=[(VERSION, b'1.2.3+4@abc\r\nsecond line\n')])
+        result = unlock_folder(site, data, third)
+        self.assertEqual(result['error'], 'This file does not unlock these machines.')
+        self.assertEqual(result['unsupported'],
+                         'The Key.bin in this folder is not one these machines support yet (version 1.2.3+4@abc). '
+                         'Please report it.')
+        # Without the version file, or with one the builder will not show, it says so without a version.
+        for extra in ([], [(VERSION, bytes(5000))], [(VERSION, b'\x00\x01\n')]):
+            with self.subTest(extra=len(extra)):
+                result = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=extra))
+                self.assertEqual(result['unsupported'],
+                                 'The Key.bin in this folder is not one these machines support yet. Please report it.')
+        long = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=[(VERSION, b'v' * 200)]))
+        self.assertIn('(version ' + 'v' * 79 + '\u2026)', long['unsupported'])
+        # A listing without a version file says the same without one.
+        site, _combined, data = sealed_to_both(version=None)
+        result = unlock_folder(site, data, device_folder(changes={KEY: b'a third build'}, extra=[(VERSION, b'1.2.3')]))
+        self.assertEqual(result['unsupported'],
+                         'The Key.bin in this folder is not one these machines support yet. Please report it.')
+
+    def test_a_version_file_is_only_a_folder_path(self):
+        with self.assertRaisesRegex(ValueError, 'path in the unlock folder'):
+            site_bundle.seal(*kits(), UNLOCK, 'your device folder', salt=SALT, iv=IV, version=VERSION)
+        with self.assertRaisesRegex(ValueError, 'Invalid unlock folder path'):
+            sealed_to_both(version='../version.txt')
+        document = json.loads(sealed_to_both()[2])
+        self.assertFalse(site_bundle.valid_unlock({k: v for k, v in document['unlock'].items() if k != 'folder'}))
+
+    def test_seal_reads_one_folder_per_build(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, build in (('a', UNLOCK), ('b', OTHER_BUILD)):
+                for path, data in [(KEY, build), *FILES.items()]:
+                    (root / name / path).parent.mkdir(parents=True, exist_ok=True)
+                    (root / name / path).write_bytes(data)
+            spec_file = root / 'spec.json'
+            (root / 'gen.mjs').write_text(GENERATOR, encoding='utf-8')
+            spec_file.write_text(json.dumps(dict(BOTH, generator='gen.mjs')), encoding='utf-8')
+            _spec, key, files = site_bundle.generated_spec(spec_file, [root / 'a', root / 'b'], [UNLOCK, OTHER_BUILD])
+            self.assertEqual((key, files), (KEY, {KEY: [UNLOCK, OTHER_BUILD], **FILES}))
+            with self.assertRaisesRegex(ValueError, 'not one of the unlock files'):
+                site_bundle.generated_spec(spec_file, [root / 'a', root / 'b'], [UNLOCK, UNLOCK + b'.'])
+            with self.assertRaisesRegex(ValueError, 'Every unlock file must be the Upgrade/Key.bin of one of the folders'):
+                site_bundle.generated_spec(spec_file, [root / 'a'], [UNLOCK, OTHER_BUILD])
+            # The command line pairs one folder with each unlock file.
+            for name, value in (('site.json', kits()[0]), ('combined.json', kits()[1])):
+                (root / name).write_text(json.dumps(value), encoding='utf-8')
+            common = ['seal', '--site', str(root / 'site.json'), '--combined', str(root / 'combined.json'),
+                      '--unlock', str(root / 'a' / KEY), '--unlock', str(root / 'b' / KEY), '--label', 'your device folder',
+                      '--generated', str(spec_file), '--folder', str(root / 'a'), '--name', 'both', '--out', str(root / 'out')]
+            with contextlib.redirect_stdout(io.StringIO()):
+                site_bundle.main([*common, '--folder', str(root / 'b'), '--unlock-version', VERSION])
+            data = (root / 'out/both.json').read_bytes()
+            self.assertEqual(site_bundle.unseal(data, UNLOCK), site_bundle.unseal(data, OTHER_BUILD))
+            with contextlib.redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+                site_bundle.main(common)
+            self.assertIn('one --folder per --unlock', error.getvalue())
 
 
 class BuilderTests(unittest.TestCase):

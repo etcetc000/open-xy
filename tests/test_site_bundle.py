@@ -202,7 +202,8 @@ class CipherTests(unittest.TestCase):
 class SealTests(unittest.TestCase):
     def test_a_bundle_lists_its_machines_and_unseals_to_what_the_combined_kit_adds(self):
         site, combined = site_kit(), combined_kit()
-        document = json.loads(sealed(site, combined))
+        data = sealed(site, combined)
+        document = json.loads(data)
         # What it relies on of the site: the profile and fixed numbers, every SDK object but the runtime member nothing
         # of it calls, and the stock address and fallback those name; and what it adds, which the site must not hold.
         self.assertEqual(document['requires'], dict(
@@ -218,10 +219,11 @@ class SealTests(unittest.TestCase):
         self.assertEqual(document['machines'], [
             dict(id='wisp', name='Wisp é', kind='synth', description='', title='Wisp pad'),
             dict(id='glint', name='Glint', kind='effect', description='An effect')])
-        self.assertEqual(document['unlock'], dict(kind='file-sha256', label='your license file',
-                                                  salt=base64.b64encode(SALT).decode()))
+        self.assertEqual({k: v for k, v in document['unlock'].items() if k != 'wraps'},
+                         dict(kind='file-sha256', label='your license file', salt=base64.b64encode(SALT).decode()))
+        self.assertEqual(len(document['unlock']['wraps']), 1)
         self.assertEqual(document['title'], 'Wisp é, Glint')
-        public, payload = site_bundle.unseal(sealed(site, combined), UNLOCK)
+        public, payload = site_bundle.unseal(data, UNLOCK)
         self.assertEqual(public, {k: v for k, v in document.items() if k not in ('iv', 'payload')})
         self.assertEqual([m['id'] for m in payload['machines']], ['wisp', 'glint'])
         self.assertEqual([o['name'] for o in payload['objects']], ['wisp/voice.o', 'glint/fx.o'])
@@ -513,6 +515,125 @@ const refused = b.rememberBundleKey({getItem: () => null, setItem: () => { throw
 console.log(JSON.stringify({kept, count, oldest: b.keptBundleKey(storage, bundle('s0')), refused}));
 """)
         self.assertEqual(result, dict(kept=[[1] * 32, None], count=16, oldest=None, refused=False))
+
+
+OTHER_BUILD = b'another build of the file its user owns' * 2
+
+
+def second_format(data, unlock=UNLOCK):
+    """A bundle as the second format sealed it: no wrapped keys, the payload sealed under the unlock file's key."""
+    public, payload = site_bundle.unseal(data, unlock)
+    public = dict(public, format='opxy-site-bundle/2', unlock={k: v for k, v in public['unlock'].items() if k != 'wraps'})
+    sealed_ = site_bundle.gcm_seal(site_bundle.key(unlock, SALT), IV, site_bundle.canonical(payload),
+                                   site_bundle.canonical(public))
+    return json.dumps(dict(public, iv=base64.b64encode(IV).decode(), payload=base64.b64encode(sealed_).decode())).encode()
+
+
+class UnlockFileTests(unittest.TestCase):
+    """A bundle sealed to several builds of its unlock file: a random content key, wrapped once for each."""
+
+    def test_any_accepted_build_unlocks_it_and_no_other_file_does(self):
+        site = site_kit()
+        data = site_bundle.seal(site, combined_kit(site), [UNLOCK, OTHER_BUILD], 'your license file', salt=SALT, iv=IV)
+        document = json.loads(data)
+        self.assertEqual(document['format'], 'opxy-site-bundle/3')
+        wraps = document['unlock']['wraps']
+        self.assertEqual((len(wraps), wraps), (2, sorted(wraps)))
+        payloads = [site_bundle.unseal(data, unlock) for unlock in (UNLOCK, OTHER_BUILD)]
+        self.assertEqual(payloads[0], payloads[1])
+        with self.assertRaisesRegex(ValueError, 'does not unlock'):
+            site_bundle.unseal(data, UNLOCK + b'.')
+        # The builder opens it with either build, and refuses any other file as a wrong one.
+        for unlock in (UNLOCK, OTHER_BUILD):
+            with self.subTest(unlock=unlock[:12]):
+                result = unlock_in_browser(site, data, unlock)
+                self.assertNotIn('error', result)
+                self.assertEqual(bytes(result['key']), site_bundle.key(unlock, SALT))
+                self.assertEqual(result['kit'], site_bundle.splice(site, payloads[0][1]))
+        self.assertEqual(unlock_in_browser(site, data, UNLOCK + b'.'), dict(error='This file does not unlock these machines.'))
+        # A changed wrapped key changes the listing, which the payload's tag covers.
+        changed = json.dumps(dict(document, unlock=dict(document['unlock'], wraps=[wraps[1]]))).encode()
+        for unlock in (UNLOCK, OTHER_BUILD):
+            with self.subTest(changed=unlock[:12]), self.assertRaisesRegex(ValueError, 'does not unlock'):
+                site_bundle.unseal(changed, unlock)
+            self.assertEqual(unlock_in_browser(site, changed, unlock), dict(error='This file does not unlock these machines.'))
+
+    def test_the_listing_holds_nothing_of_the_files_but_the_wrapped_keys(self):
+        data = site_bundle.seal(site_kit(), combined_kit(), [UNLOCK, OTHER_BUILD], 'your license file', salt=SALT, iv=IV)
+        listing = json.dumps({k: v for k, v in json.loads(data).items() if k not in ('iv', 'payload')})
+        for unlock in (UNLOCK, OTHER_BUILD):
+            digest, file_key = hashlib.sha256(unlock).digest(), site_bundle.key(unlock, SALT)
+            for value in (digest, file_key):
+                for shown in (value.hex(), base64.b64encode(value).decode(), base64.b64encode(value).decode()[:20]):
+                    self.assertNotIn(shown, listing)
+        # Each seal draws a new content key and IVs: the same files make other wrapped keys.
+        again = site_bundle.seal(site_kit(), combined_kit(), [UNLOCK, OTHER_BUILD], 'your license file', salt=SALT, iv=IV)
+        self.assertFalse(set(json.loads(data)['unlock']['wraps']) & set(json.loads(again)['unlock']['wraps']))
+
+    def test_seal_refuses_a_file_twice_none_or_too_many(self):
+        for unlocks, message in (([UNLOCK, UNLOCK], 'given twice'), ([], '1 to 16'),
+                                 ([UNLOCK + bytes([n]) for n in range(17)], '1 to 16')):
+            with self.subTest(count=len(unlocks)), self.assertRaisesRegex(ValueError, message):
+                site_bundle.seal(site_kit(), combined_kit(), unlocks, 'your license file', salt=SALT, iv=IV)
+
+    def test_a_key_kept_from_the_second_format_opens_the_third(self):
+        # A browser that unlocked a second-format bundle kept the file's key by salt: sealed again with the same salt
+        # and that file among others, the third format opens with it.
+        site = site_kit()
+        data = site_bundle.seal(site, combined_kit(site), [OTHER_BUILD, UNLOCK], 'your license file', salt=SALT, iv=IV)
+        old = second_format(data)
+        self.assertEqual(site_bundle.unseal(old, UNLOCK)[1], site_bundle.unseal(data, UNLOCK)[1])
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ('kit.json', 'old.json', 'new.json', 'unlock')]
+            for path, value in zip(paths, (json.dumps(site).encode(), old, data, UNLOCK)):
+                path.write_bytes(value)
+            result = node("""
+const [kit, old, now, unlock] = process.argv.slice(1).map(path => new Uint8Array(readFileSync(path)));
+const site = JSON.parse(new TextDecoder().decode(kit));
+const store = new Map(), storage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v)};
+const before = await b.readBundle(site, old), after = await b.readBundle(site, now);
+const opened = await b.openBundle(before, await b.bundleKey(before, unlock));
+b.rememberBundleKey(storage, before, await b.bundleKey(before, unlock));
+const again = await b.openBundle(after, b.keptBundleKey(storage, after));
+console.log(JSON.stringify({same: JSON.stringify(opened) === JSON.stringify(again), wraps: [before.wraps, after.wraps.length]}));
+""", *paths)
+        self.assertEqual(result, dict(same=True, wraps=[None, 2]))
+
+    def test_the_builder_refuses_wrapped_keys_it_cannot_read(self):
+        site = site_kit()
+        document = json.loads(site_bundle.seal(site, combined_kit(site), [UNLOCK, OTHER_BUILD], 'label', salt=SALT, iv=IV))
+        wraps = document['unlock']['wraps']
+        for change in ([], [wraps[0]] * 2, [wraps[0][:-4]], [7], None, [base64.b64encode(bytes(61)).decode()],
+                       [base64.b64encode(bytes(60 + n)).decode() for n in range(17)]):
+            with self.subTest(wraps=change):
+                unlock = dict(document['unlock'], wraps=change)
+                self.assertFalse(site_bundle.valid_unlock(unlock))
+                self.assertEqual(unlock_in_browser(site, json.dumps(dict(document, unlock=unlock)).encode()),
+                                 dict(error='Unsupported site bundle'))
+        # The second format has none, the third must.
+        bare = {k: v for k, v in document['unlock'].items() if k != 'wraps'}
+        self.assertFalse(site_bundle.valid_unlock(bare))
+        self.assertTrue(site_bundle.valid_unlock(bare, 'opxy-site-bundle/2'))
+        self.assertFalse(site_bundle.valid_unlock(document['unlock'], 'opxy-site-bundle/2'))
+        for format_, unlock in (('opxy-site-bundle/3', bare), ('opxy-site-bundle/2', document['unlock']),
+                                ('opxy-site-bundle/1', bare)):
+            with self.subTest(format=format_):
+                self.assertEqual(unlock_in_browser(site, json.dumps(dict(document, format=format_, unlock=unlock)).encode()),
+                                 dict(error='Unsupported site bundle'))
+
+    def test_seal_takes_each_unlock_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            for name, value in (('site.json', site_kit()), ('combined.json', combined_kit())):
+                (folder / name).write_text(json.dumps(value), encoding='utf-8')
+            (folder / 'a').write_bytes(UNLOCK)
+            (folder / 'b').write_bytes(OTHER_BUILD)
+            with contextlib.redirect_stdout(io.StringIO()):
+                site_bundle.main(['seal', '--site', str(folder / 'site.json'), '--combined', str(folder / 'combined.json'),
+                                  '--unlock', str(folder / 'a'), '--unlock', str(folder / 'b'), '--label', 'your license file',
+                                  '--name', 'both', '--out', str(folder / 'out')])
+            data = (folder / 'out/both.json').read_bytes()
+            self.assertEqual(site_bundle.unseal(data, UNLOCK), site_bundle.unseal(data, OTHER_BUILD))
 
 
 def another_machine(kit):
