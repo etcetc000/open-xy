@@ -678,6 +678,7 @@ def effect_preview_audio(definition):
 opxy::u32 opxy_audio_capacity() {{ return {capacity}; }}
 // The effect has one set of words: the host's track argument is ignored.
 opxy::u32 opxy_take_audio(opxy::u32, opxy::u32* out) {{ return sdk_audio.take(0, out, {capacity}); }}
+opxy::u32 opxy_audio_sequence(opxy::u32) {{ return sdk_audio.sequence(0); }}
 '''
     values['AUDIO_CONTEXT'] = (f'    const opxy::AudioContext audio_context(14, sdk_audio.words[0], {count}{reset_words});\n')
     return values

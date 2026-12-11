@@ -119,6 +119,7 @@ static int audio() {
     opxy::u32 out[16];
     CHECK(1, opxy_audio_words() == 1 && opxy_audio_capacity() == 16);
     CHECK(2, opxy_take_audio(14, out) == 1);
+    CHECK(4, opxy_audio_sequence(14) == 1);
     // The effect publishes its first left sample as the bus carries it, raised by its bus shift.
     CHECK(3, out[0] == 1234u << 9);
     return 0;
@@ -278,10 +279,27 @@ class BuiltEffects(unittest.TestCase):
                                            **HIDDEN).returncode, 0)
 
     def test_a_real_effect_returns_its_input_delayed_by_one_block(self):
-        result = subprocess.run(['node', str(ROOT / 'tests/effect_engine_probe.mjs'), str(self.out['probefxpage'] / 'engine.wasm')],
+        result = subprocess.run(['node', str(ROOT / 'tests/fixtures/effect_engine_probe.mjs'), str(self.out['probefxpage'] / 'engine.wasm')],
                                 capture_output=True, text=True, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), 'ok')
+
+    def test_wide_effect_snapshot_sequence_reaches_the_display_path(self):
+        from tooling import preview
+        with tempfile.TemporaryDirectory() as folder:
+            m = copy_machine('probefxpage', folder)
+            definition = m.definition
+            definition['resources']['display']['audioWords'] = 32
+            (m.root / 'definition.json').write_text(json.dumps(definition))
+            source = m.root / 'display.cpp'
+            source.write_text(source.read_text().replace('draw::AudioInput', 'draw::TelemetryInput')
+                              .replace('path.key = state.serial;', 'path.key = input.audio_sequence;'))
+            out = Path(folder) / 'out'
+            preview.build(WASM_CXX, machine_at(m.root), out)
+            result = subprocess.run(['node', str(ROOT / 'tests/fixtures/effect_engine_probe.mjs'),
+                                     str(out / 'engine.wasm'), 'wide'], capture_output=True, text=True, timeout=30, **HIDDEN)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), 'ok')
 
 
 if __name__ == '__main__':

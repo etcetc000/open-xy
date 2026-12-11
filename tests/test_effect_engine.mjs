@@ -19,7 +19,7 @@ function fake(options = {}) {
   const api = {
     memory, __heap_base: { value: HEAP },
     opxy_effect_abi: () => options.abi ?? 1,
-    opxy_effect_state_bytes: () => 64, opxy_effect_state_alignment: () => 4,
+    opxy_effect_state_bytes: () => options.stateBytes ?? 64, opxy_effect_state_alignment: () => options.alignment ?? 4,
     opxy_effect_parameter_count: () => options.parameterCount ?? 8,
     opxy_effect_block_frames: () => 64, opxy_effect_sample_rate: () => options.rate ?? 44100,
     opxy_effect_dry_kind: () => options.dryKind ?? 0, opxy_effect_dry_value: () => options.dryValue ?? 0,
@@ -28,13 +28,43 @@ function fake(options = {}) {
     opxy_effect_reset: () => calls.push('reset'),
     opxy_effect_process: bpm => { calls.push(['process', bpm]); options.process?.(left, right); },
   };
-  if (options.audio) Object.assign(api, {
-    opxy_audio_words: () => 16, opxy_audio_capacity: () => 16,
-    opxy_take_audio: (track, address) => { for (let i = 0; i < 16; ++i) words[address / 4 + i] = i + 1; return 16; },
-  });
+  if (options.audio) {
+    let sequence = 0;
+    const count = options.audioWords ?? 16, capacity = count > 16 ? 256 : 16;
+    Object.assign(api, {
+      opxy_audio_words: () => count, opxy_audio_capacity: () => capacity,
+      opxy_audio_sequence: () => sequence,
+      opxy_take_audio: (track, address) => {
+        ++sequence;
+        for (let i = 0; i < capacity; ++i) words[address / 4 + i] = i < count ? i + sequence : 0;
+        return count;
+      },
+    });
+  }
   return { api, calls, left, right, memory };
 }
 const tone = n => Float32Array.from({ length: n }, (_, i) => Math.sin(i * 0.05) * 0.05);
+
+test('compact effect state permitted by the SDK starts and processes audio', () => {
+  for (const [stateBytes, alignment] of [[1, 1], [2, 2], [4, 1], [4, 4]]) {
+    const f = fake({ stateBytes, alignment });
+    const engine = new EffectEngine(f.api, 44100);
+    engine.process(null, null, new Float32Array(64), new Float32Array(64));
+    assert.equal(engine.stateBytes, stateBytes);
+    assert.deepEqual(f.calls, ['load', ['process', 1200]]);
+  }
+});
+
+test('wide audio snapshots retain the producer sequence for display redraws', () => {
+  const engine = new EffectEngine(fake({ audio: true, audioWords: 32 }).api, 44100);
+  const first = engine.takeAudio(), second = engine.takeAudio();
+  assert.equal(first.sequence, 1);
+  assert.equal(second.sequence, 2);
+  assert.equal(first.words[0], 1);
+  assert.equal(second.words[0], 2);
+  assert.equal(second.count, 32);
+  assert.equal(second.words.length, 256);
+});
 
 test('identity effect returns its input delayed by exactly 64 frames for quanta of 128, 100 and 37', () => {
   for (const quantum of [128, 100, 37]) {

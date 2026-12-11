@@ -42,7 +42,7 @@ EFFECT_EXPORTS = ('opxy_effect_abi', 'opxy_effect_state_bytes', 'opxy_effect_sta
                        'opxy_effect_transport', 'opxy_effect_dry_kind', 'opxy_effect_dry_value', 'opxy_effect_left',
                        'opxy_effect_right', 'opxy_effect_parameters', 'opxy_effect_load', 'opxy_effect_reset',
                        'opxy_effect_process', '__heap_base')
-EFFECT_AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_capacity', 'opxy_take_audio')
+EFFECT_AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_capacity', 'opxy_take_audio', 'opxy_audio_sequence')
 MANIFEST_LIMIT = 65536
 # The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).

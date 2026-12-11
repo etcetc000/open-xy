@@ -24,8 +24,8 @@ export class EffectEngine {
     if (api.opxy_effect_block_frames() !== EFFECT_BLOCK_FRAMES) throw new Error(`Effects run ${EFFECT_BLOCK_FRAMES}-frame blocks`);
     this.blockFrames = EFFECT_BLOCK_FRAMES;
     const memory = api.memory.buffer;
-    this.stateBytes = bounded(api.opxy_effect_state_bytes(), 4, memory.byteLength, 'effect state size');
-    const alignment = bounded(api.opxy_effect_state_alignment(), 4, 64, 'effect alignment');
+    this.stateBytes = bounded(api.opxy_effect_state_bytes(), 1, 476, 'effect state size');
+    const alignment = bounded(api.opxy_effect_state_alignment(), 1, 4, 'effect alignment');
     if (alignment & (alignment - 1)) throw new Error('Effect alignment must be a power of two');
     this.parameterCount = bounded(api.opxy_effect_parameter_count(), 1, 12, 'parameter count');
     this.dryKind = bounded(api.opxy_effect_dry_kind(), 0, 2, 'dry kind');
@@ -93,7 +93,7 @@ export class EffectEngine {
     if (!this.audioWords) return null;
     const count = this.api.opxy_take_audio(0, this.audioAddress);
     if (count !== this.audioWords) throw new Error('Invalid audio snapshot');
-    return {count, words: Array.from(this.audioSnapshot)};
+    return {count, words: Array.from(this.audioSnapshot), sequence: this.api.opxy_audio_sequence(0)};
   }
 
   // Input is absent (null), mono (no right) or stereo. The output trails it by one block.
