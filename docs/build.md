@@ -112,7 +112,7 @@ A build needs at least one machine; the SDK holds none of its own.
 All selected machines share 2032 KiB ([memory and limits](api.md#memory-and-limits));
 `compile` shows each machine's share. To make room, list fewer machines in your
 own collection file, or pass `--memory expanded` to `compile` or `build`: the
-builder's experimental 4 MiB option (4080 KiB for machines), which takes 2 MiB
+builder's experimental 3.8 MiB option (3872 KiB for machines), which takes 1840 KiB
 more from the stock application heap and may be unstable under heavy use
 ([capacity](builder.md#capacity-and-machine-numbers)). It is off by default, and a
 build without it is unchanged. The package's `manifest.json` and `layout.json`
@@ -338,3 +338,47 @@ Python checks at the first failing test module and ends the modules still
 running ([contributing](../CONTRIBUTING.md)). A run it stops fails and records
 no pass; a fail-fast run that passes ran every module, and records as usual.
 A personal kit runs no release checks and refuses `--fail-fast`.
+
+### Module reuse
+
+`sdk.py check`, `sdk.py kit` and `sdk.py release` skip a test module that
+passed earlier with exactly the same inputs
+([`tooling/check_cache.py`](../tooling/check_cache.py)). Each module's process
+traces what it reads, the folders it lists and whether it starts a program.
+A module is reused only when all of these match:
+
+- the context: the checkout's path, public or native run, Python and the
+  platform, every Python file in `tests/` (each module's process imports them
+  all), the environment (fixture files and folders by their contents), the
+  compilers and other programs PATH finds (a compiler driver also by its `-v`
+  report and the assembler, linker and runtime library it resolves, so a
+  binutils or runtime update behind an unchanged driver counts; a report that
+  cannot be read in full turns reuse and recording off for the run), and the
+  simulator install;
+- the name of every file and folder in the checkout, ignored ones too (a test
+  may only ask whether a file exists), outside `.git`, `__pycache__`,
+  `local/checks` and `node_modules` (its lock file stands for it);
+- the contents of every file and the names in every folder its Python read;
+- for a module that starts any program, which no trace can follow: the
+  contents of every file in the checkout, ignored ones such as
+  `local/toolchain` too, and git's view (HEAD's and the index's files, the base
+  tree, git's settings). Only the contents of `docs/` and of the Markdown files
+  at the root are left out: no program the tests start reads them
+  (`tests/test_check_cache.py` guards this), and a module whose Python reads
+  one is keyed on it.
+
+A failure is never recorded, and neither is a module that reaches the network
+or the package's own tests (`tests/test_native_package.py`, which always run).
+Passes are written only when the suite ends, and only if the context (each
+compiler driver asked again), the names, the contents and git's view are still
+those it began with: an edit during the run records nothing.
+The records live outside the checkout (`%LOCALAPPDATA%/OPXY-SDK/check-cache`,
+`~/.cache/opxy-sdk/check-cache`, or `OPXY_CHECK_CACHE`), expire after 21 days
+and are capped at four per module and 128 MiB. The suite prints what it reused
+and ran; `--report <file>` (`sdk.py kit --check-report`) writes it as JSON, and
+`sdk.py release` writes `checks.json` beside the kit.
+
+`--full` (`sdk.py kit --full-check`, `sdk.py release --full-check`) runs every
+module and refreshes the records. CI (`CI` set) and `--jobs 1` always run
+every module. Changing a file a program-starting module could read, such as
+any SDK source or test, reruns every such module: most of the suite's time.

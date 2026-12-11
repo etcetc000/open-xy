@@ -55,8 +55,9 @@ console.log(JSON.stringify({stock: recovered.stock.length === stock.length && re
   settings: recovered.settings ?? {}}));
 '''
 
-# Links the whole collection with every extension at each On-chip L2 setting and recovers the image: the builder
-# must find the same machines, extensions and setting (recoverFirmware), with the loader off and on.
+# Links the whole collection with every extension with On-chip L2 off (as an OS made when it had a setting may hold
+# it, with its range above 256 KB off too) and on (every build now) and recovers the image: the builder must find the
+# same machines, extensions and value (recoverFirmware).
 RECOVER_L2 = '''
 import {readFileSync} from 'node:fs';
 import {openKit, linkKit, patchFirmware, recoverFirmware} from './builder/core.mjs';
@@ -65,20 +66,15 @@ const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
 const stock = new Uint8Array(readFileSync(stockFile));
 const ids = kit.machines.map(m => m.id), extensions = kit.extensions.map(e => e.id), out = [];
 for (const value of [0, 1]) {
-  const linked = linkKit(kit, ids, null, extensions, {l2_loader: value});
-  const image = await patchFirmware(kit, linked, stock, {profiling: false, settings: {l2_loader: value}});
+  const chosen = {l2_loader: value, l2_wide: value};
+  const linked = linkKit(kit, ids, null, extensions, chosen);
+  const image = await patchFirmware(kit, linked, stock, {profiling: false, settings: chosen});
   const found = await recoverFirmware(kit, image);
   out.push({selected: found.selected, extensions: found.extensions, l2: found.settings?.l2_loader ?? 0,
             blobs: linked.l2?.blobs.length ?? 0});
 }
 console.log(JSON.stringify(out));
 '''
-
-
-def has_setting(capability):
-    """Whether a capability takes a setting in a settings extension (fast_memory takes none)."""
-    from tooling.pipeline import document
-    return 'setting' in document(ROOT / 'profiles/extensions.json')['capabilities'][capability]
 
 
 # Each test module's class: skipped, as the one module's class was, without the tools or the stock OS.
@@ -116,11 +112,13 @@ class KitExport:
 
     def build(self, *machines, extensions=(), profiling='on', collection=None, memory=None):
         """sdk.py build of these folders (or a collection file), without the control sweep, as the kit's own
-        native build."""
+        native build; with profiling, without the mixed workload and the late-block counter, which the builder's
+        profiling image never has (docs/profiling.md)."""
         out = self.work() / 'build'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--stock-os', str(stock_os()), '--out', str(out),
                    '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()), '--sweep', 'off',
-                   '--profiling', profiling, *(['--collection', str(collection)] if collection else []),
+                   '--profiling', profiling, *(('--mix', 'off', '--late', 'off') if profiling == 'on' else ()),
+                   *(['--collection', str(collection)] if collection else []),
                    *(('--memory', memory) if memory else ()),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
@@ -138,17 +136,16 @@ class KitExport:
         self.assertEqual(result.returncode, 0, result.stderr[-3000:])
         return out.with_suffix('.bin').read_bytes(), out.with_suffix('.ldr').read_bytes()
 
-    def hot_collection(self, setting, *machines, also=None, extensions=(), plan=None):
-        """A collection of these machines with a settings extension selecting load_governor and hot_code at
-        `setting` (and the capabilities `also` names, at its settings where they have one), and `plan`, by
-        default the one-region hot-code plan test_hot_code makes from the stock OS."""
+    def hot_collection(self, *machines, also=(), extensions=(), plan=None):
+        """A collection of these machines with a settings extension selecting load_governor, hot_code and the
+        capabilities `also` names (each on: none has a setting), and `plan`, by default the one-region hot-code plan
+        test_hot_code makes from the stock OS."""
         from test_hot_code import smoother_plan
         root = self.work()
         (root / 'cpu').mkdir()
         (root / 'cpu/extension.json').write_text(json.dumps({
             'id': 'hot_test', 'name': 'Hot test', 'description': 'Test: hot code.', 'claims': [], 'actions': [],
-            'capabilities': ['load_governor', 'hot_code', *(also or {})],
-            'settings': {'hot_code': setting, **{c: v for c, v in (also or {}).items() if has_setting(c)}}}),
+            'capabilities': ['load_governor', 'hot_code', *also]}),
             encoding='utf-8')
         (root / 'plan.json').write_text(json.dumps(plan or smoother_plan(stock_os().read_bytes())), encoding='utf-8')
         (root / 'collection.json').write_text(json.dumps({

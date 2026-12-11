@@ -173,8 +173,8 @@ def check_machine(root, cxx, host_cxx, no_cpu, scratch):
     m = machine_at(root)
     scratch.mkdir(parents=True)
     done = [f'{m.kind} {m.id} ({m.root})']
-    from .preview import build, previewed
-    if previewed(m):
+    from .preview import build, workbench_previewed
+    if workbench_previewed(m):
         build(cxx, m, scratch / ('preview-' + m.id))
         done.append('preview built')
     if m.kind == 'player' and m.display == 'drawing':
@@ -217,7 +217,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
-    parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum and drawing-player previews')
+    parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum, effect and drawing-player previews')
     parser.add_argument('--host-cxx', default='c++', help='host C++11 compiler for tests/*.cpp')
     parser.add_argument('--no-cpu', action='store_true', help='skip the CPU estimate')
     parser.add_argument('--jobs', type=int, default=1,
@@ -232,7 +232,7 @@ def main(argv=None):
         machines = [machine_at(folder) for folder in args.machine]
         extensions = check_collection([extension_at(folder) for folder in args.extension])
         require(len({m.id for m in machines}) == len(machines), 'Each machine folder needs its own ID')
-        check_sources([m for m in machines if m.kind not in ('synth', 'drum')])  # previews check their own sources
+        check_sources([m for m in machines if m.kind not in ('synth', 'drum', 'effect')])  # previews check their own sources
         require(args.jobs >= 1, '--jobs is at least 1')
         host_cxx = shutil.which(args.host_cxx) or args.host_cxx
         with tempfile.TemporaryDirectory(prefix='opxy-machine-test-') as scratch:

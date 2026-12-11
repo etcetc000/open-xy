@@ -2,7 +2,9 @@
 run instruction by instruction from its bytes, off and on), the mean's arithmetic against a model, the cut and
 recovery lines decoded from the image's bytes, what it does and does not cut, that it is off (stock bytes) unless a
 settings extension declares it, that it has no setting, and that only sdk.py build chooses it."""
+import contextlib
 import copy
+import io
 import json
 from pathlib import Path
 import shutil
@@ -463,10 +465,15 @@ class Switch(unittest.TestCase):
         self.assertEqual([native.fixed_after(p, idle, True, {}) for p in edits(profile)], [p['before'] for p in edits(profile)])
 
     def test_it_has_no_setting(self):
-        # No value in an extension is accepted, whatever the number.
+        # A build capability takes no value: one in an extension is ignored with a warning, whatever the number, and
+        # the governor stays on.
         for bad in ({'load_governor': 1}, {'load_governor': 4}, {'load_governor': 0}):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                extension_at(folder(self, settings=bad))
+            with self.subTest(bad=bad):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    e = extension_at(folder(self, settings=bad))
+                self.assertIn('ignoring settings for load_governor', err.getvalue())
+                self.assertEqual((e.settings, extensions.active_capabilities(e)), ({}, ('load_governor',)))
 
     def test_two_extensions_may_both_name_it(self):
         # No setting, so two settings extensions naming it agree: it is simply on.

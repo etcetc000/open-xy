@@ -18,6 +18,20 @@ extern "C" void sdk_project_locks_write(void*) {}
 extern "C" void sdk_project_locks_begin() {}
 extern "C" void sdk_project_locks_byte(opxy::u32) {}
 extern "C" void sdk_project_locks_loaded(void*, opxy::u32) {}
+// What startup.cpp gives a build without players' project state.
+extern "C" opxy::u32 sdk_project_players_size() { return 0; }
+extern "C" void sdk_project_players_write(void*) {}
+extern "C" void sdk_project_players_begin() {}
+extern "C" void sdk_project_players_entry(opxy::u32) {}
+extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
+extern "C" void sdk_project_players_state() {}
+extern "C" void sdk_project_players_byte(opxy::u32) {}
+extern "C" void sdk_project_players_end(opxy::u32) {}
+extern "C" void sdk_project_players_loaded(void*, opxy::u32) {}
+extern "C" opxy::u32 sdk_project_players_room(opxy::u32) { return 0; }
+extern "C" void sdk_project_players_part(opxy::u32) {}
+extern "C" void sdk_project_players_kept(opxy::u32, const char*, opxy::u32) {}
+extern "C" void sdk_project_players_words() {}
 
 using opxy::platform::Address;
 
@@ -60,9 +74,9 @@ void load(const opxy::u8* data, opxy::u32 bytes) {
 
 extern "C" {
 static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
-    {nullptr, ready, nullptr, nullptr, "morph", 16, save, load, true, 1u << 11, nullptr, {}},
-    {nullptr, ready, nullptr, nullptr, "plain", 0, nullptr, nullptr, false, 0, nullptr, {}},
-    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}}};
+    {nullptr, ready, nullptr, nullptr, "morph", 16, save, load, true, 1u << 11, nullptr, {}, false, false},
+    {nullptr, ready, nullptr, nullptr, "plain", 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
+    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 2;
 }

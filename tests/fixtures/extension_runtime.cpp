@@ -129,11 +129,16 @@ void control(u32 key, bool accepted) {
     extensions_queued_control(event, state);
 }
 void usb_ready(const usb::Registry&) {}
+void input_basic() {}
+void input_details(const extensions::InputActivity&) {}
 int main() {
     const auto combined = extensions::Hooks().with_usb_host_ready(usb_ready).with_context(nullptr)
         .with_recordable_note_on(first_note).with_selected_note_off(nullptr).with_recording_tick(nullptr)
         .with_input_activity(nullptr).with_queued_control(observe_control);
     CHECK(combined.usb_host_ready == usb_ready && reader_motion.motion == observe_motion);
+    const auto cleared = combined.with_input_activity(input_basic).with_input_activity(input_details)
+        .with_input_activity(nullptr);
+    CHECK(!cleared.input_activity && !cleared.input_activity_details && cleared.usb_host_ready == usb_ready);
     extensions_recordable_note_on(0, 60, 100);
     CHECK(order_count == 2 && order[0] == 1 && order[1] == 2 && observations == 1);
     extensions_recordable_note_on(7, 60, 100); CHECK(order_count == 2);

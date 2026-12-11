@@ -35,7 +35,7 @@ Three layers, kept apart:
 
 | Stage | Happens when | Event |
 | --- | --- | --- |
-| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, but without the note) |
+| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, optionally with note details) |
 | Sequencer | A pattern step plays | Not exposed |
 | Track | Live and sequenced notes reach a track, before its instrument | Not exposed |
 | Voice | The instrument starts a voice | A machine's voice callbacks |
@@ -94,7 +94,7 @@ only for the callback. The SDK does not sandbox native code.
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
-| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures | Live onset |
+| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures. A detailed subscriber receives track, integer note number, velocity and press/release, including while stopped | Live onset and release |
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input (for Record, stock registered the press or release), or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`; `before_stock`: false here (see [withholding claims](#claims-and-actions)). Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
@@ -104,6 +104,14 @@ scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
 pattern zero. Quantization belongs to stock playback; subscribers must not
 invent a second grid conversion. Sequenced notes and step entry are not live
 onsets.
+
+`with_input_activity` accepts either the existing `void()` callback or
+`void(const InputActivity&)`. The detailed form reports the note identifier
+passed into the stock live-input path; release velocity is zero. It does not
+read a pitch-wheel value or report the sounding frequency, and does not promise
+that an earlier stock input stage has not transformed the note. It observes
+input even when stock later rejects it. It cannot suppress or reroute the note.
+Passing `nullptr` clears both input-activity callbacks.
 
 ## USB host drivers
 
@@ -352,8 +360,9 @@ A build's collection lists its extensions after its machines; that order is the
 callback order. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
-`extensions` service: a build with no extension selected links none of the
-runtime and leaves every one of its stock call sites unchanged.
+`extensions` service: a build with no extension selected and no track-control
+machine subscribing to input notes links none of the runtime and leaves every
+one of its stock call sites unchanged.
 
 ## Settings extensions
 
@@ -373,8 +382,10 @@ runtime out. An extension with code may declare capabilities too.
 
 A capability may have one whole-number **setting** (a label, unit, range and
 default in the registry). An extension chooses its value with
-`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows a
-slider for it beside the extension's description and writes the chosen value.
+`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows no
+slider for it and writes the extension's own value (`sdk.py settings apply --set`
+can change it in an image). Only `release_floor` has a setting; a build capability
+has none (a value given for one is ignored with a warning).
 Each value has its own reviewed bytes in the profile edit's `choices`, so the
 builder reads a setting back from an image exactly. Two extensions in one build
 may not declare the same capability that has a setting, whether or not they write a
@@ -385,9 +396,10 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
-| `hot_code` | Hot code, 0 off or 1 on (default 0) | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with a kit that carries the collection's plan), never `settings apply`. |
+| `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
-| `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -402,7 +414,8 @@ by a settings extension naming it, but only when the firmware is built
 the build's; every limit edit of a build capability carries that mark; for
 `fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
-it has no edit and its setting chooses which source two SDK units compile from.
+it has no edit and, on, chooses which source two SDK units compile from. A build
+capability has no setting: declared by a selected extension, it is on.
 So it cannot be written into an existing image (`settings apply` refuses it;
 `settings show` reports whether an image was built with it, except for
 `fast_helpers`, which no image site shows). The builder offers every build
@@ -418,6 +431,35 @@ is listed, with what it changes, saves and risks and the firmware versions it ha
 addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
+
+## Aux Brain
+
+The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
+Brain that stock gives the eight instrument tracks. Every note that starts on either
+aux track, a sequenced step, a key, MIDI in or a preview, goes through stock's own Brain
+map before stock's project transpose, as stock's remap of the instrument tracks' notes
+orders them: the Brain's key transposes it, then its chord or scale snaps it. With no
+Brain set, notes pass unchanged. There is no per-track switch: selecting an extension
+that names it turns it on for both aux tracks.
+
+A note keeps the pitch it started with. Its release, and stock's cut of it when the same
+key starts again, send the pitch its start sent, so a chord change while a note is held
+never leaves a MIDI or CV note on; held notes do not follow the new chord, as stock's
+MIDI instrument's do not. The SDK keeps one byte per aux track and source pitch (256
+bytes) for this. If two notes of the same source pitch overlap on one aux track and the
+chord changed between their starts, the first one's release sends the second one's pitch.
+
+A settings extension turns it on:
+
+```json
+{"id": "aux_brain", "name": "Aux Brain",
+ "description": "The Brain also transposes and snaps notes on the MIDI and CV aux tracks.",
+ "claims": [], "actions": [], "capabilities": ["aux_brain"]}
+```
+
+Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
+are not linked. The sites, and why each is where it is, are in
+[the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
 
 ## Master processor
 

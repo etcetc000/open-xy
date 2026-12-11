@@ -21,6 +21,8 @@ u32 engines[16], ticks, writes, resets, runs, sets;
 u32 aux_engines[16], aux_ticks;
 i32 seen;  // the value of track 0, parameter 1 the machine was given
 u32 seen_elapsed, seen_bpm, seen_ticks, seen_playing, seen_key, seen_muted;
+u32 seen_note_count, seen_note_overflow, route_choice;
+control::InputNote seen_notes[control::input_note_capacity];
 // The project's scene records (g_project + 0x98, 33 bytes a scene: patterns, then
 // each track's flags, 0x02 muted) and the current scene (g_project + 6), at a
 // stand-in address the word at 840a0524 names.
@@ -43,6 +45,9 @@ u32 script_count;
 // The scripted stored writes for each tick, and what store() answered.
 control::Entry stored_script[control::store_capacity + 2];
 u32 stored_script_count;
+bool check_stored_read;
+i32 read_value;
+bool (*last_reader)(u32, u32, i32&);
 bool stored_ok[control::store_capacity + 2];
 // Machine 40's scripted notes and own turns, and what it was given.
 control::Note note_script[control::note_capacity];
@@ -73,7 +78,11 @@ u32 stock_telemetry(u32 id, u32 value) {
     telemetry25 = value;
     return 1;
 }
-u32 stock_track_data(u32 track) { return kBlocks + (track + pattern[track] * 16) * kBlockBytes; }
+bool pattern_unavailable;
+u32 stock_track_data(u32 track) {
+    if (pattern_unavailable) return 0;
+    return kBlocks + (track + pattern[track] * 16) * kBlockBytes;
+}
 void stock_param_set(u32 project, u32 track, u32 index, i32 v) {
     require(project == kProject && track < 16 && index < control::track_parameters, "Invalid set");
     ++sets;
@@ -140,6 +149,17 @@ void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
+    if (check_stored_read) {
+        last_reader = input->read_stored;
+        require(last_reader(0, 7, read_value), "Current pattern missing");
+        i32 untouched = -123;
+        require(!last_reader(control::tracks, 0, untouched) &&
+                !last_reader(0, control::track_parameters, untouched) && untouched == -123,
+                "Invalid stored read changed the output");
+        pattern_unavailable = true;
+        require(!last_reader(0, 7, untouched) && untouched == -123, "Read from an absent pattern");
+        pattern_unavailable = false;
+    }
     require(overlay->count == 0, "Overlay not cleared");
     seen = input->values[0][1];
     seen_elapsed = input->elapsed_us;
@@ -148,6 +168,9 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     seen_playing = input->transport.playing;
     seen_key = input->page_key;
     seen_muted = input->muted;
+    seen_note_count = input->note_count;
+    seen_note_overflow = input->note_overflow;
+    for (u32 i = 0; i < seen_note_count; ++i) seen_notes[i] = input->notes[i];
     seen_own = input->values[input->track][1];
     require(overlay->display[0] == 0 && overlay->display[3] == 0, "Display words not cleared");
     require(overlay->stored_count == 0, "Stored writes not cleared");
@@ -160,6 +183,8 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(overlay->note_count == 0 && overlay->own_turns == 0, "Notes and own turns not cleared");
     for (u32 i = 0; i < note_script_count; ++i) overlay->notes[overlay->note_count++] = note_script[i];
     overlay->own_turns = own_turns;
+    require(overlay->input_route == 0, "Input route not cleared");
+    overlay->input_route = route_choice;
     seen_shift = input->shift;
     seen_turn_count = input->turn_count;
     for (u32 i = 0; i < input->turn_count; ++i) seen_turns[i] = input->turns[i];
@@ -192,6 +217,7 @@ void tick(u32 expected_writes, const char* message) {
 }
 
 // The hidden-pages check (synth_controls.cpp) runs once per GUI tick.
+void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 void sdk_synth_pages() { ++page_checks; }
 u32 page_key;
 void sdk_synth_queue_page_key(u32, u32 key) { page_key = key; }
@@ -212,10 +238,10 @@ extern "C" {
 static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     // 40 and 41 may run on tracks 1-8 here, as no real machine does; 42 is an
     // aux machine as every real one is.
-    {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true},
-    {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}},
-    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11, nullptr, {}},
-    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}}};
+    {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true, false},
+    {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
+    {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11, nullptr, {}, false, true},
+    {nullptr, nullptr, nullptr, nullptr, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false}};
 const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machines_rows;
 opxy::u32 sdk_control_machine_count = 3;
 }
@@ -562,15 +588,21 @@ int main() {
     playing[1] = 1;
     plan({{0, 7, 0, 640}});
     tick(1, "Overlay not written");
+    bases[0][7] = 123;
+    check_stored_read = true;
     sdk_param_step_set(kProject, 0, 7, 250);
     plan_stored({{0, 7, 0, 555}});
     sets = 0;
     tick(0, "Overlay written over a lock");
+    require(read_value == 123, "Stored read returned the playing lock or queued write");
+    require(!last_reader(0, 7, read_value) && read_value == 123, "Read succeeded outside control()");
     require(sets == 0 && bases[0][7] == 555 && value(0, 7) == 250 && lock_holds(0, 7),
             "Stored write played over a lock");
     plan_stored({});
     plan({});
     tick(0, "Release wrote over the lock");
+    require(read_value == 555, "Stored read missed the committed value");
+    check_stored_read = false;
     require(value(0, 7) == 250, "Lock lost when the overlay was released");
     sdk_control_forget();
     tick(0, "Nothing to write");
@@ -818,5 +850,112 @@ int main() {
     require(!sdk_control_turn_offer(2, 5, up) && seen_shift == 0, "Turn taken after the copy stopped asking");
     engines[2] = 0;
     tick(0, "Nothing to release");
+    // A different AUX machine on CV stores both packed Shift words through stock.
+    aux_engines[11] = 42;
+    value(0, 36) = 10;
+    value(0, 37) = 20;
+    plan_stored({{0, 36, 0, 101}, {0, 37, 0, 202}});
+    const u32 before_shift_sets = sets;
+    tick(0, "A foreign AUX store used the live-only writer");
+    require(sets == before_shift_sets + 2, "A foreign AUX machine bypassed the stock Shift setter");
+    require(base(0, 36) == 101 && value(0, 36) == 101 &&
+            base(0, 37) == 202 && value(0, 37) == 202, "Stored and live Shift words disagree");
+    playing[1] = 1;
+    sdk_param_step_set(kProject, 0, 36, 555);
+    plan_stored({{0, 36, 0, 333}});
+    const u32 before_locked_set = sets;
+    tick(0, "A foreign AUX store overwrote a playing Shift lock");
+    require(sets == before_locked_set && base(0, 36) == 333 && value(0, 36) == 555,
+            "A locked Shift store must change only the saved word");
+    plan_stored({});
+    aux_engines[11] = 0;
+    tick(0, "Ending stored Shift checks wrote an overlay");
+    // Input events reach only the selected subscribed aux machine, in order;
+    // rapid presses are preserved between GUI ticks and overflow is explicit.
+    plan({});
+    aux_engines[11] = 42;
+    selected = 11;
+    tick(0, "Preparing live input wrote an overlay");
+    require(sdk_control_activity != nullptr, "Input receiver not installed");
+    sdk_control_activity(11, 53, 91, true);
+    sdk_control_activity(11, 53, 0, false);
+    sdk_control_activity(11, 54, 76, true);
+    sdk_control_activity(0, 55, 80, true);
+    sdk_control_activity(11, 128, 80, true);
+    tick(0, "Live input wrote an overlay");
+    require(seen_note_count == 3 && !seen_note_overflow, "Live input count wrong");
+    require(seen_notes[0].pitch == 53 && seen_notes[0].velocity == 91 && seen_notes[0].pressed &&
+            seen_notes[1].pitch == 53 && !seen_notes[1].pressed &&
+            seen_notes[2].pitch == 54 && seen_notes[2].pressed, "Live input order wrong");
+    tick(0, "Empty input wrote an overlay");
+    require(!seen_note_count && !seen_note_overflow, "Events repeated on next tick");
+    for (u32 i = 0; i < control::input_note_capacity + 1; ++i) sdk_control_activity(11, i, 99, true);
+    tick(0, "Full input wrote an overlay");
+    require(seen_note_count == control::input_note_capacity && seen_note_overflow, "Overflow not reported");
+    sdk_control_activity(11, 60, 99, true);
+    sdk_control_forget();
+    tick(0, "Project reset wrote an overlay");
+    require(!seen_note_count, "Project reset kept old input");
+    sdk_control_activity(11, 60, 99, true);
+    selected = 2;
+    tick(0, "Switching selection wrote an overlay");
+    require(!seen_note_count, "Unselected aux machine received input");
+    selected = 11;
+    route_choice = 3;
+    tick(0, "Starting route wrote an overlay");
+    sdk_control_activity(11, 60, 90, true);
+    tick(0, "Routing press wrote an overlay");
+    require(sounding_count == 1 && sounding[0].track == 2 && sounding[0].pitch == 60, "Press not routed");
+    cycles += 400000000;
+    tick(0, "Holding routed note wrote an overlay");
+    require(sounding_count == 1, "Routed note expired");
+    sdk_control_activity(11, 60, 0, false);
+    tick(0, "Routing release wrote an overlay");
+    require(sounding_count == 0, "Release not routed");
+    sdk_control_activity(11, 61, 90, true);
+    tick(0, "Routing second press wrote an overlay");
+    route_choice = 4;
+    tick(0, "Changing route wrote an overlay");
+    require(sounding_count == 0, "Route change left note sounding");
+    sdk_control_activity(11, 62, 90, true);
+    tick(0, "Routing third press wrote an overlay");
+    selected = 2;
+    tick(0, "Changing selection wrote an overlay");
+    require(sounding_count == 0, "Selection change left note sounding");
+    selected = 11;
+    sdk_control_activity(11, 63, 90, true);
+    tick(0, "Routing fourth press wrote an overlay");
+    for (u32 i = 0; i <= control::input_note_capacity; ++i) sdk_control_activity(11, i, 90, true);
+    tick(0, "Overflow wrote an overlay");
+    require(sounding_count == 0, "Overflow left note sounding");
+    route_choice = 0;
+
+    // Replace the controller between a GUI tick and the next Shift turn on CV.
+    aux_engines[11] = 40;
+    own_turns = shift = 1;
+    tick(0, "Claiming the AUX encoders wrote an overlay");
+    require(sdk_control_turn_offer(11, 0, up), "AUX owner missed its own turn");
+    aux_engines[11] = 42;
+    require(!sdk_control_turn_offer(11, 1, down), "Old owner swallowed the replacement's Shift turn");
+    tick(0, "Replacing the AUX controller wrote an overlay");
+    require(seen_shift && seen_turn_count == 0, "A turn leaked into the replacement's first tick");
+    require(sdk_control_turn_offer(11, 1, down), "Replacement could not claim its own encoders");
+    tick(0, "Turning the replacement's encoder wrote an overlay");
+    require(seen_turn_count == 1 && seen_turns[0].slot == 1 && seen_turns[0].direction == -1,
+            "Replacement did not receive its own turn");
+    // A unique controller loses its claim if a second copy appears. Even if
+    // that copy departs before the tick, the old queue and claim have expired.
+    aux_engines[11] = 0;
+    engines[2] = 40;
+    tick(0, "Claiming the instrument encoders wrote an overlay");
+    require(sdk_control_turn_offer(2, 0, up), "Instrument owner missed its own turn");
+    engines[3] = 40;
+    require(!sdk_control_turn_offer(2, 0, up), "Duplicate unique controller took a turn");
+    engines[3] = 0;
+    require(!sdk_control_turn_offer(2, 0, up), "Expired claim resumed before the controller ran");
+    tick(0, "Renewing the claim wrote an overlay");
+    require(seen_turn_count == 0 && sdk_control_turn_offer(2, 2, up), "Controller failed to renew a clean claim");
+    project_loading = 1;
+    require(!sdk_control_turn_offer(2, 0, up), "Controller took a turn during project load");
     return 0;
 }

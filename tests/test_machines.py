@@ -247,6 +247,11 @@ class Identity(unittest.TestCase):
         m = fixture('probesynth')
         self.assertEqual((m.native_name, m.prefix), ('probesynth', 'probesynth'))
 
+    def test_extension_only_collection_requires_a_selected_extension(self):
+        self.assertEqual(machines.collection([{'extension': '/example'}, {'hot_code': '/inputs'}]), [])
+        with self.assertRaisesRegex(ValueError, 'Collection needs machines'):
+            machines.collection([{'hot_code': '/inputs'}])
+
     def test_collection_rejects_conflicting_identities(self):
         # Fixed numbers belong to their own machines, so two may never share one.
         clash = dict(machines.FIXED_NUMBERS, copy=dict(engine=34, page=2))
@@ -439,6 +444,13 @@ class OutsideMachines(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Track control'):
             machines.machine_at(self.folder)
         self.numberless(self.folder, sdk='1.9')
+        self.assertEqual(machines.machine_at(self.folder).id, 'fmcopy')
+        definition['resources']['trackControl']['inputNotes'] = True
+        (self.folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+        self.numberless(self.folder, sdk='1.36')
+        with self.assertRaisesRegex(ValueError, 'Track control live input'):
+            machines.machine_at(self.folder)
+        self.numberless(self.folder, sdk='1.37')
         self.assertEqual(machines.machine_at(self.folder).id, 'fmcopy')
 
     def test_a_drum_kits_pad_mix_needs_the_sdk_that_adds_it(self):

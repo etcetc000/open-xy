@@ -355,6 +355,8 @@ using opxy::i32;
 // 37's (no slide) or, sliding, whatever differs from the stored word.
 u32 sdk_lock_step(u32 project, u32 track, u32 position) {
     const u32 result = stock<u32(u32, u32, u32)>(0x8d5936c0)(project, track, position);
+    // The players' pattern loops share this site (player_loops.cpp); kit_absent without them.
+    sdk_player_loop_note(track, position);
     if (track >= kAllTracks || !handle_client(track)) return result;
     live();
     const i32 step = (static_cast<i32>(position) + 240) / 480;  // as the pass finds it (8d593708..8d593714)

@@ -14,6 +14,7 @@ from tooling.native import CXX_FLAGS, extend_catalog
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from test_send_fade import shimmed_stock
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -64,11 +65,13 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
 }
 }
 ''')
+                # A declared Dry reads the send's stock words (send_fade.hpp): resolve them on the host.
+                shimmed_stock(folder)
                 source = (ROOT / 'tests/fixtures/fx_object.cpp').read_text()
                 (folder / 'test.cpp').write_text(source.replace('@SLOT@', str(-1 if slot is None else slot)))
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
                            '-I' + str(ROOT / 'sdk/include'), str(folder / 'test.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -86,11 +89,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
             generated.write_text(text.replace('__builtin_offsetof(Object, state) == 4',
                                               '__builtin_offsetof(Object, state) == sizeof(void*)'))
             # Stock functions resolve through host_stock_address on the host.
-            stock = (ROOT / 'sdk/platform/opxy-1.2.1/stock.hpp').read_text()
-            stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
-                                  'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
-            stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
-            (folder / 'stock.hpp').write_text(stock)
+            shimmed_stock(folder)
             (folder / 'fx.cpp').write_text('''#include <opxy/effect.hpp>
 namespace probefx {
 struct State { unsigned initialized; };
