@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { bindKnob } from '../harness/knobs.mjs';
+import { bindKnob, releaseSlidersAfterPointer, takesTyping } from '../harness/knobs.mjs';
 
 function fixture(value = 0.5, onGesture) {
   const knob = new EventTarget(), range = new EventTarget(), doc = new EventTarget();
@@ -111,4 +111,34 @@ test('keyboard adjustments share the range value and right-click does not start 
   f.key('Home'); assert.equal(Number(f.range.value), 0);
   f.key('End'); assert.equal(Number(f.range.value), 1);
   f.key('ArrowRight'); assert.equal(Number(f.range.value), 1);
+});
+
+test('a focused slider leaves the computer keyboard playing notes; text fields keep their keys', () => {
+  const element = (tagName, type, extra = {}) => ({ tagName, type, isContentEditable: false, ...extra });
+  for (const type of ['range', 'checkbox', 'radio', 'button', 'color']) assert.equal(takesTyping(element('INPUT', type)), false, type);
+  assert.equal(takesTyping(element('BUTTON')), false);
+  assert.equal(takesTyping({ tagName: 'svg' }), false);
+  assert.equal(takesTyping(null), false);
+  for (const type of ['text', 'number', 'search', '']) assert.equal(takesTyping(element('INPUT', type)), true, type || 'no type');
+  assert.equal(takesTyping(element('SELECT')), true);
+  assert.equal(takesTyping(element('TEXTAREA')), true);
+  assert.equal(takesTyping(element('DIV', undefined, { isContentEditable: true })), true);
+});
+
+test('a slider let go of with the pointer gives up focus, so no focus ring follows; one reached by keyboard keeps it', () => {
+  const doc = new EventTarget();
+  const slider = (type = 'range') => ({ type, tagName: 'INPUT', focused: true, blur() { this.focused = false; } });
+  const pointer = (name, target) => Object.defineProperty(new Event(name), 'target', { value: target });
+  releaseSlidersAfterPointer(doc);
+  const dragged = slider();
+  doc.dispatchEvent(pointer('pointerdown', dragged));
+  doc.dispatchEvent(pointer('pointerup', { tagName: 'BODY' }));
+  assert.equal(dragged.focused, false, 'released outside the slider');
+  const tabbed = slider();
+  doc.dispatchEvent(pointer('pointerup', tabbed));
+  assert.equal(tabbed.focused, true, 'no pointer press began on it');
+  const box = slider('number');
+  doc.dispatchEvent(pointer('pointerdown', box));
+  doc.dispatchEvent(pointer('pointerup', box));
+  assert.equal(box.focused, true, 'a typing field keeps focus');
 });

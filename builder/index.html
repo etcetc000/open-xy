@@ -200,8 +200,12 @@
         <p>This is an independent community project. It is not affiliated with, endorsed, sponsored, or supported by teenage engineering. Product and company names are used solely to identify the hardware this project works with.</p>
         <p>Provided as is, without warranty. Modified firmware can cause data loss, permanent damage, or an unusable device. Hardware testing and automated checks do not guarantee safe operation or recovery.</p>
       </div>
-    <details class="notices" hidden><summary>Software notices</summary><pre id="notices"></pre></details>
+    <button type="button" id="show-notices" class="text-button notices-button" aria-haspopup="dialog" hidden>Software notices</button>
   </footer>
+  <dialog id="notices-dialog" class="notices-dialog" aria-labelledby="notices-title">
+    <div class="notices-heading"><h2 id="notices-title">Software notices</h2><button id="close-notices" type="button" class="secondary" autofocus>Done</button></div>
+    <pre id="notices"></pre>
+  </dialog>
   </div>
 </main>
 <section id="device-flow" class="panel" aria-labelledby="flow-title" hidden>

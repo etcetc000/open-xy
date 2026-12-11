@@ -429,11 +429,17 @@ details input { max-width:100%; }
 }
 footer { width:100%; max-width:1100px; margin:24px auto 0; border-top:1px solid #333; padding-top:12px; font-size:11px; line-height:1.5; color:var(--muted); display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 20px; }
 footer p { margin:0; }
-footer details { margin:0; min-width:0; font-size:inherit; }
-footer summary { padding:4px 0; }
-footer details[open] { flex-basis:100%; }
+footer .notices-button { min-height:0; padding:4px 0; font-size:inherit; text-decoration:underline; text-underline-offset:2px; }
 .footer-copy { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 24px; width:100%; margin:0; }
-.notices pre { white-space:pre-wrap; overflow:auto; max-height:240px; font:11px/1.6 Consolas,monospace; }
+/* The notices open in a dialog: in the fixed-height desktop frame, a footer that grew would push the page over itself. */
+.notices-dialog { width:min(760px,calc(100% - 48px)); max-height:calc(100dvh - 48px); padding:24px; border:0; border-radius:16px; background:var(--panel); color:var(--ink); }
+.notices-dialog[open] { display:flex; flex-direction:column; }
+.notices-dialog::backdrop { background:#000b; }
+.notices-heading { display:flex; align-items:center; justify-content:space-between; gap:24px; margin-bottom:12px; }
+.notices-heading h2 { margin:0; }
+.notices-heading button { flex:none; color:var(--ink); border-color:var(--line); }
+.notices-dialog pre { flex:1; min-height:0; margin:0; white-space:pre-wrap; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; color:var(--muted); font:11px/1.6 Consolas,monospace; }
+@media(max-width:560px) { .notices-dialog { width:calc(100% - 24px); max-height:calc(100dvh - 24px); padding:20px; } }
 @media(max-width:560px) {
   .device-guide-figure .callout,.device-guide-figure .callout-label,.device-guide-figure .callout-note { display:none; }
   .device-guide-figure figcaption { display:flex; gap:12px; justify-content:center; align-items:center; color:var(--ink); font-size:12px; margin-top:12px; }

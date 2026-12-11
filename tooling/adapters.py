@@ -645,6 +645,75 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')
 
 
+EFFECT_PREVIEW_BUFFER = '''// Stock's scratch memory, as it is when this effect takes the send: other words, never zero.
+opxy::i32 fx_buffer[{words}];
+'''
+EFFECT_PREVIEW_FILL = '''    for (opxy::u32 i = 0; i < {words}u; ++i) fx_buffer[i] = static_cast<opxy::i32>((i * 2654435761u) | 1u);
+'''
+EFFECT_PREVIEW_TRANSPORT = '''// The audio clock as the device reads it: ticks advance 96 per quarter note while there is a tempo.
+opxy::u32 fx_ticks96, fx_tick_remainder;
+'''
+EFFECT_PREVIEW_TICKS = '''    // 64 frames at bpm_x10 / 10 beats per minute, in 96ths of a quarter note, at 44.1 kHz.
+    fx_tick_remainder += 64u * 96u * bpm_x10;
+    fx_ticks96 += fx_tick_remainder / (600u * 44100u);
+    fx_tick_remainder %= 600u * 44100u;
+    const opxy::Transport transport = {bpm_x10, fx_ticks96, bpm_x10 != 0};
+'''
+
+
+def effect_preview_audio(definition):
+    """An effect's audio snapshots in its browser preview: its words on track 14 (the first send),
+    taken by the host as a synth's track are. Empty for an effect without them."""
+    values = dict(AUDIO_STORAGE='', AUDIO_CONTEXT='', AUDIO_ARGUMENT='', AUDIO_EXPORTS='')
+    if not audio_telemetry.enabled(definition):
+        return values
+    count, capacity, reset = audio_telemetry.words(definition), audio_telemetry.capacity(definition), \
+        bool(audio_telemetry.display(definition).get('audioReset'))
+    values['AUDIO_STORAGE'] = (f'#include <opxy/audio_transport.hpp>\n'
+                               f'static opxy::HostTelemetryBank<{audio_telemetry.shape(definition)}> sdk_audio;\n')
+    # The bank serves tracks 0..7; the effect's words are its send's, so its context names track 14.
+    reset_words = ', sdk_audio.requested, sdk_audio.applied, sdk_audio.targets' if reset else ''
+    values['AUDIO_ARGUMENT'] = ', audio_context'
+    values['AUDIO_EXPORTS'] = f'''opxy::u32 opxy_audio_words() {{ return {count}; }}
+opxy::u32 opxy_audio_capacity() {{ return {capacity}; }}
+// The effect has one set of words: the host's track argument is ignored.
+opxy::u32 opxy_take_audio(opxy::u32, opxy::u32* out) {{ return sdk_audio.take(0, out, {capacity}); }}
+opxy::u32 opxy_audio_sequence(opxy::u32) {{ return sdk_audio.sequence(0); }}
+'''
+    values['AUDIO_CONTEXT'] = (f'    const opxy::AudioContext audio_context(14, sdk_audio.words[0], {count}{reset_words});\n')
+    return values
+
+
+def generate_effect_preview(directory, m):
+    """A send effect's browser preview wrapper: one instance, its block, parameter words, buffer and
+    tempo, exported as opxy_effect_* for the workbench, processed as the device adapter does."""
+    definition = validate_definition(m.definition, 'effect')
+    resources = definition['resources']
+    shift, buffer_bytes = shift_parameters(definition), resources.get('bufferBytes')
+    values = effect_bus_values(m)
+    bus = resources.get('busShift', 0)
+    values.update(NAMESPACE=definition['id'], PARAMETER_COUNT=12 if shift else 8, BUS_SHIFT=bus,
+                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/send_bus.hpp").as_posix()}"\n' if bus else ''),
+                  STATE_LIMIT='opxy::effect_buffered_state_bytes' if buffer_bytes is not None else 'opxy::effect_state_bytes',
+                  BUFFER_WORDS=buffer_bytes // 4 if buffer_bytes is not None else 0,
+                  HAS_TRANSPORT=int(bool(resources.get('transport'))),
+                  DRY_KIND=2 if m.dry_parameter is not None else 1 if m.dry_level is not None else 0,
+                  DRY_VALUE=m.dry_parameter if m.dry_parameter is not None else m.dry_level or 0)
+    if shift:
+        values['STATE_LIMIT'] += ' - 4'
+    words = values['BUFFER_WORDS']
+    values.update(BUFFER_STORAGE=EFFECT_PREVIEW_BUFFER.format(words=words) if words else '',
+                  BUFFER_FILL=EFFECT_PREVIEW_FILL.format(words=words) if words else '',
+                  BUFFER=f'opxy::Buffer{{fx_buffer, {words}u}}, ' if words else '')
+    if resources.get('transport'):
+        values.update(TRANSPORT_STORAGE=EFFECT_PREVIEW_TRANSPORT, TRANSPORT='transport, ', TRANSPORT_BLOCK=EFFECT_PREVIEW_TICKS,
+                      TRANSPORT_RESET='    fx_ticks96 = fx_tick_remainder = 0;\n')
+    else:
+        values.update(TRANSPORT_STORAGE='', TRANSPORT='', TRANSPORT_BLOCK='', TRANSPORT_RESET='')
+    values.update(effect_preview_audio(definition))
+    return expand('effect_preview.cpp.in', values, Path(directory) / 'effect_preview.cpp', ROOT / 'sdk/host')
+
+
 def drawing_layout(display):
     """Frame byte layout shared by the C++ frame and the browser."""
     if extended_display(display):
@@ -1405,6 +1474,7 @@ def track_control_row(m):
     callbacks = f'{p}_control_save, {p}_control_load' if saved else 'nullptr, nullptr'
     unique = 'true' if track_control(m).get('unique') else 'false'
     shared_lfo = 'true' if track_control(m).get('sharedLfo') else 'false'
+    input_notes = 'true' if track_control(m).get('inputNotes') else 'false'
     # The aux tracks it may take over, by index; there it shows its own page
     # and starts from its defaults, as stock applies them on tracks 1-8.
     aux = sum(1 << (t - 1) for t in track_control(m).get('aux', ()))
@@ -1418,7 +1488,7 @@ def track_control_row(m):
             'A machine that takes over aux tracks names its presets in at most 15 characters')
     return Row(tuple(declarations),
                f'{{{p}_engine_id, {p}_ready, {p}_control_reset, {p}_control, "{m.id}", {saved}, {callbacks}, '
-               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}}}')
+               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}, {input_notes}}}')
 
 
 def generate_track_controls(directory, machines):
@@ -1674,6 +1744,8 @@ def generate_player_object(directory, m):
     if buttons and not values['SHIFT']:
         values['SHIFT'] = ', nullptr'
     values.update(player_saved_values(m, values))
+    values.update(player_loop_values(m, values))
+    values.update(player_global_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1746,6 +1818,53 @@ def player_project_state(m):
     its Player then names its save and load (player_project.cpp) and its build links the
     player_project service (native.py). False for every other player and kind."""
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
+
+
+def player_pattern_loop(m):
+    """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
+    SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the
+    player_loops service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('patternLoop', 0))
+
+
+def player_run_after_reset(m):
+    """Whether a note player keeps stepping after stock's reset or all-notes-off while it stays
+    on its track (resources.runAfterReset, SDK 1.44). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('runAfterReset', 0))
+
+
+def player_global_state(m):
+    """Whether a note player keeps device-wide bytes in user storage (resources.globalState, SDK
+    1.44): its Player then names its save_global and load_global (player_global.cpp) and its build
+    links the player_global service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('globalState', 0))
+
+
+def player_global_values(m, values):
+    """A player's device-wide state calls (SDK 1.44) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_global_state(m):
+        return dict(GLOBAL_TABLE='', GLOBAL='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 global_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save_global(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static void global_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    {namespace}::load_global(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerGlobal player_global = {{"{m.id}", &global_save, &global_load}};\n')
+    return dict(GLOBAL_TABLE=table, GLOBAL=', &player_global', LOOP=values['LOOP'] or ', nullptr',
+                SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_loop_values(m, values):
+    """A player's loop call (SDK 1.44) as its Player's last member, or nothing, which leaves the
+    generated source of a player without it as it was. The members before it are written out
+    where they were left to their defaults."""
+    if not player_pattern_loop(m):
+        return dict(LOOP='')
+    return dict(LOOP=', &loop_player', SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_saved_values(m, values):

@@ -1,4 +1,4 @@
-"""Encrypted site bundles (opxy-site-bundle/2): machines a site lists but does not publish, unlocked in the
+"""Encrypted site bundles (opxy-site-bundle/3): machines a site lists but does not publish, unlocked in the
 browser by a file the person owns, then selectable like the site's own machines (docs/catalog.md#encrypted-site-bundles).
 
 A bundle is made against ONE site kit (tooling/browser_kit.py), from a second kit exported the same way from the
@@ -15,9 +15,12 @@ splice() here, so a selection with the bundle's machines links as a native build
 
 The bundle is one JSON document: a public listing (title, an optional short tag the builder shows on its machines'
 cards, the machines' ID, name, title, kind and description, the unlock file's label, optional steps saying how to get
-it and the key salt, and what the payload relies on in the site kit, requirements()) and the AES-256-GCM payload. The
-key is HKDF-SHA-256 of the unlock file's SHA-256 with the salt and KEY_INFO; the listing is the cipher's additional
-data, so a changed listing fails as a wrong file does. The check on load: the site kit still holds every part the
+it, the key salt and the wrapped keys, and what the payload relies on in the site kit, requirements()) and the
+AES-256-GCM payload. The payload is sealed under a random content key, which the listing carries once for each
+accepted unlock file, wrapped (AES-256-GCM) under that file's key: HKDF-SHA-256 of its SHA-256 with the salt and
+KEY_INFO. So one bundle opens with any of several files (builds of one file that differ), and the listing holds
+nothing derived from a file but the wrapped keys. The listing is the payload's additional data, so a changed listing
+(wrapped keys included) fails as a wrong file does. The check on load: the site kit still holds every part the
 listing requires, unchanged (unmet()). A later site release that leaves those parts alone lists the same bundle; one
 that changes any of them needs the bundle sealed again.
 
@@ -43,10 +46,16 @@ from . import startup_label
 from .formats import require
 from .machines import BUNDLE_CATALOG
 
-FORMAT = 'opxy-site-bundle/2'
+FORMAT = 'opxy-site-bundle/3'
+# The formats a listing may have: the second sealed the payload under the unlock file's key itself, with no wrapped keys.
+FORMATS = ('opxy-site-bundle/2', FORMAT)
 # The key's HKDF info, unchanged since the first format: a key a browser kept still opens a bundle sealed again with
-# the same salt and file.
+# the same salt and file (in the third format, the wrapped key sealed to that file).
 KEY_INFO = b'opxy-site-bundle/1'
+# The most unlock files a bundle accepts (builder/site-bundle.mjs UNLOCK_FILES), and one wrapped key's bytes: its IV,
+# the 32-byte content key and the tag.
+UNLOCK_FILES = 16
+WRAP_BYTES = 12 + 32 + 16
 CIPHER = 'AES-256-GCM'
 UNLOCK_KIND = 'file-sha256'
 # The bundle file, as the builder fetches it (builder/core.mjs BUNDLE_LIMIT), and the unlock file.
@@ -101,14 +110,30 @@ def folder_path(value):
     return value
 
 
-def valid_unlock(unlock):
-    """A listing's unlock as builder/site-bundle.mjs readBundle takes it, without raising. `folder`, when present, is
-    the path of the unlock file inside the folder the builder asks for (a bundle with generated content)."""
+def valid_wraps(value):
+    """A listing's wrapped keys as builder/site-bundle.mjs readBundle takes them: 1 to 16 distinct base64 strings of
+    WRAP_BYTES each."""
     try:
-        return (isinstance(unlock, dict) and set(unlock) - {'help', 'folder'} == {'kind', 'label', 'salt'} and
-                unlock['kind'] == UNLOCK_KIND and bool(text(unlock['label'], TEXT_LIMITS['label'], 'label')) and
+        return (isinstance(value, list) and 0 < len(value) <= UNLOCK_FILES and len(set(value)) == len(value) and
+                all(isinstance(w, str) and len(base64.b64decode(w, validate=True)) == WRAP_BYTES for w in value))
+    except ValueError:
+        return False
+
+
+def valid_unlock(unlock, format=FORMAT):
+    """A listing's unlock as builder/site-bundle.mjs readBundle takes it, without raising. `folder`, when present, is
+    the path of the unlock file inside the folder the builder asks for (a bundle with generated content), and
+    `version`, only beside it, the path of a file in that folder whose text names the unlock file's version, which the
+    builder shows when the file opens none of the wrapped keys. The third format has `wraps`, the second none."""
+    wrapped = format != FORMATS[0]
+    try:
+        return (isinstance(unlock, dict) and
+                set(unlock) - {'help', 'folder', 'version'} == {'kind', 'label', 'salt', *(['wraps'] if wrapped else [])}
+                and unlock['kind'] == UNLOCK_KIND and bool(text(unlock['label'], TEXT_LIMITS['label'], 'label')) and
                 isinstance(unlock['salt'], str) and ('help' not in unlock or bool(help_steps(unlock['help']))) and
-                ('folder' not in unlock or bool(folder_path(unlock['folder']))))
+                ('folder' not in unlock or bool(folder_path(unlock['folder']))) and
+                ('version' not in unlock or 'folder' in unlock and bool(folder_path(unlock['version']))) and
+                (not wrapped or valid_wraps(unlock['wraps'])))
     except ValueError:
         return False
 
@@ -275,9 +300,27 @@ def read_unlock(path):
 
 
 def key(unlock, salt):
-    """The bundle key from the unlock file's bytes: only their SHA-256 is used, and never stored."""
+    """An unlock file's key from its bytes: only their SHA-256 is used, and never stored. It opens the wrapped key
+    sealed to that file (the second format: the payload itself)."""
     require(0 < len(unlock) <= MAX_UNLOCK_BYTES, 'The unlock file must hold 1 byte to 64 MiB')
     return hkdf(hashlib.sha256(unlock).digest(), salt, KEY_INFO)
+
+
+def wrap(file_key, content_key, iv):
+    """The content key sealed under one unlock file's key, as the listing carries it: base64 of the IV, then the
+    AES-256-GCM ciphertext and tag (no additional data: the payload's covers the whole listing)."""
+    return base64.b64encode(iv + gcm_seal(file_key, iv, content_key)).decode('ascii')
+
+
+def unwrap(file_key, wraps):
+    """The content key the first of these wrapped keys that opens under this file's key holds, else ValueError."""
+    for value in wraps:
+        data = base64.b64decode(value, validate=True)
+        try:
+            return gcm_open(file_key, data[:IV_BYTES], data[IV_BYTES:])
+        except ValueError:
+            continue
+    raise ValueError('This file does not unlock these machines.')
 
 
 def canonical(value):
@@ -762,7 +805,8 @@ def read_folder(folder, paths):
 
 def leave_out(payload, spec, files):
     """The payload with the spec's parts left out and its 'generated' entry; `files` are the folder's files the
-    generator reads (path -> bytes), whose SHA-256 the payload pins."""
+    generator reads (path -> bytes, or a list of the bytes each accepted folder holds there), whose SHA-256 the payload
+    pins: each path's distinct digests, sorted."""
     require(isinstance(spec, dict) and set(spec) <= {'generator', 'key', 'files', 'data', 'fields'} and
             isinstance(spec.get('generator'), str) and 0 < len(spec['generator'].encode('utf-8')) <= GENERATOR_BYTES,
             'A generated-content spec needs its generator (an ES module, at most 4 MiB) and nothing unknown')
@@ -776,12 +820,17 @@ def leave_out(payload, spec, files):
     paths = list(files)
     require(0 < len(paths) <= FOLDER_FILES and len({p.lower() for p in paths}) == len(paths),
             f'A generator reads 1 to {FOLDER_FILES} files, each once')
+    files = {p: v if isinstance(v, list) else [v] for p, v in files.items()}
     for path in paths:
         folder_path(path)
-        require(len(files[path]) <= FOLDER_FILE_BYTES, f'{path} is over 64 MiB, more than the builder reads')
-    require(sum(len(b) for b in files.values()) <= FOLDER_BYTES, 'The files a generator reads are over 256 MiB together')
+        require(0 < len(files[path]) <= UNLOCK_FILES and all(isinstance(b, bytes) for b in files[path]),
+                f'{path}: 1 to {UNLOCK_FILES} accepted files')
+        require(all(len(b) <= FOLDER_FILE_BYTES for b in files[path]), f'{path} is over 64 MiB, more than the builder reads')
+    require(sum(max(len(b) for b in v) for v in files.values()) <= FOLDER_BYTES,
+            'The files a generator reads are over 256 MiB together')
     payload = copy.deepcopy(payload)
-    generated = dict(generator=spec['generator'], files={p: hashlib.sha256(files[p]).hexdigest() for p in sorted(paths)},
+    generated = dict(generator=spec['generator'],
+                     files={p: sorted({hashlib.sha256(b).hexdigest() for b in files[p]}) for p in sorted(paths)},
                      data=[], previews=[], fields=[])
     found = {}
     for part in ('objects', 'layoutObjects'):
@@ -847,28 +896,44 @@ def leave_out(payload, spec, files):
     return payload
 
 
-def generated_spec(path, folder, unlock):
+def generated_spec(path, folders, unlocks):
     """A generated-content spec file (JSON: generator, key, files, data, fields; the generator's path relative to it)
-    with its generator's source, the folder's files it names and the unlock file's path in the folder."""
+    with its generator's source, the files it names (path -> the bytes each folder holds there) and the unlock file's
+    path in the folder. `folders` holds one folder (or a list, one per accepted unlock file) and `unlocks` the unlock
+    files' bytes (or one's): each folder's key file is one of them, and each is some folder's key file."""
     path = Path(path)
     spec = load(path)
     require(isinstance(spec, dict) and isinstance(spec.get('generator'), str) and isinstance(spec.get('key'), str) and
             isinstance(spec.get('files'), list), 'A generated-content spec names its generator, key and files')
+    folders = folders if isinstance(folders, (list, tuple)) else [folders]
+    unlocks = unlocks if isinstance(unlocks, (list, tuple)) else [unlocks]
     key_path = folder_path(spec['key'])
-    files = read_folder(folder, [key_path, *spec['files']])
-    require(files[key_path] == unlock, f'{key_path} in {folder} is not the unlock file')
-    if key_path not in spec['files']:   # the generator reads the unlock file only when the spec lists it
-        del files[key_path]
+    files, keys = {}, []
+    for folder in folders:
+        read = read_folder(folder, [key_path, *spec['files']])
+        require(read[key_path] in unlocks, f'{key_path} in {folder} is not ' +
+                ('the unlock file' if len(unlocks) == 1 else 'one of the unlock files'))
+        keys.append(read[key_path])
+        if key_path not in spec['files']:   # the generator reads the unlock file only when the spec lists it
+            del read[key_path]
+        for name, data in read.items():
+            if data not in files.setdefault(name, []):
+                files[name].append(data)
+    require(all(u in keys for u in unlocks), f'Every unlock file must be the {key_path} of one of the folders')
+    files = {name: v[0] if len(v) == 1 else v for name, v in files.items()}
     return dict(spec, generator=(path.parent / spec['generator']).read_text(encoding='utf-8')), key_path, files
 
 
-def header(requires, title, machines, label, salt, tag=None, help=None, folder=None):
-    """The public listing, which the cipher authenticates. A tag, the unlock's help and, for generated content, the
-    unlock file's path in the folder, when given, are part of it."""
+def header(requires, title, machines, label, salt, wraps, tag=None, help=None, folder=None, version=None):
+    """The public listing, which the cipher authenticates, with the wrapped content keys. A tag, the unlock's help
+    and, for generated content, the unlock file's path in the folder and the path of the file naming its version,
+    when given, are part of it."""
+    require(version is None or folder is not None, 'An unlock version file is a path in the unlock folder')
     return dict(format=FORMAT, requires=requires, title=title, machines=machines,
-                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii'),
+                unlock=dict(kind=UNLOCK_KIND, label=label, salt=base64.b64encode(salt).decode('ascii'), wraps=list(wraps),
                             **({} if help is None else dict(help=list(help))),
-                            **({} if folder is None else dict(folder=folder_path(folder)))), cipher=CIPHER,
+                            **({} if folder is None else dict(folder=folder_path(folder))),
+                            **({} if version is None else dict(version=folder_path(version)))), cipher=CIPHER,
                 **({} if tag is None else dict(tag=tag)))
 
 
@@ -878,12 +943,18 @@ def bundle_tag(entry, listing):
     return entry.get('tag') or listing.get('tag') or listing['title']
 
 
-def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None, help=None, generated=None):
-    """A bundle (its JSON bytes) of what `combined` adds to the site kit `site`, sealed to the unlock file's bytes.
-    `tag` is the optional short tag its listing gives its machines, `help` the optional steps the builder shows for
-    getting the unlock file. `generated`, when given, is (spec, the unlock file's path in the folder, the folder's
-    files the generator reads): the parts it names are left out of the payload (leave_out). `salt` and `iv` are random
-    unless given (tests)."""
+def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None, help=None, generated=None,
+         version=None, content_key=None, wrap_ivs=None):
+    """A bundle (its JSON bytes) of what `combined` adds to the site kit `site`, sealed to the unlock file's bytes, or
+    to each of a list of them (builds of one file: any one unlocks it). `tag` is the optional short tag its listing
+    gives its machines, `help` the optional steps the builder shows for getting the unlock file. `generated`, when
+    given, is (spec, the unlock file's path in the folder, the folder's files the generator reads): the parts it names
+    are left out of the payload (leave_out). `version`, with generated content, is the path of a file in the folder
+    naming the unlock file's version, which the builder shows when the file is none of these. `salt`, `iv`, the
+    content key and the wrapped keys' IVs are random unless given (tests)."""
+    unlocks = list(unlock) if isinstance(unlock, (list, tuple)) else [unlock]
+    require(0 < len(unlocks) <= UNLOCK_FILES, f'A bundle takes 1 to {UNLOCK_FILES} unlock files')
+    require(len({hashlib.sha256(u).digest() for u in unlocks}) == len(unlocks), 'An unlock file is given twice')
     payload = carve(site, combined)
     folder = None
     if generated is not None:
@@ -899,8 +970,13 @@ def seal(site, combined, unlock, label, title=None, salt=None, iv=None, tag=None
         help_steps(help)
     salt = os.urandom(SALT_BYTES) if salt is None else salt
     iv = os.urandom(IV_BYTES) if iv is None else iv
-    public = header(requirements(site, payload), title, machines, label, salt, tag, help, folder)
-    sealed = gcm_seal(key(unlock, salt), iv, canonical(payload), canonical(public))
+    content_key = os.urandom(32) if content_key is None else content_key
+    wrap_ivs = [os.urandom(IV_BYTES) for _ in unlocks] if wrap_ivs is None else wrap_ivs
+    require(len(content_key) == 32 and len(wrap_ivs) == len(unlocks), 'A 32-byte content key and one IV per unlock file')
+    # Sorted: their order says nothing of which file each is sealed to.
+    wraps = sorted(wrap(key(u, salt), content_key, w) for u, w in zip(unlocks, wrap_ivs))
+    public = header(requirements(site, payload), title, machines, label, salt, wraps, tag, help, folder, version)
+    sealed = gcm_seal(content_key, iv, canonical(payload), canonical(public))
     data = json.dumps(dict(public, iv=base64.b64encode(iv).decode('ascii'), payload=base64.b64encode(sealed).decode('ascii')),
                       separators=(',', ':'), ensure_ascii=False).encode('utf-8')
     require(len(data) <= MAX_BUNDLE_BYTES, 'The bundle exceeds 64 MiB')
@@ -912,8 +988,9 @@ def listing(data):
     document = json.loads(data)
     require(isinstance(document, dict) and
             set(document) - {'tag'} == {'format', 'requires', 'title', 'machines', 'unlock', 'cipher', 'iv', 'payload'}
-            and document['format'] == FORMAT and document['cipher'] == CIPHER and
-            valid_unlock(document['unlock']) and valid_requirements(document['requires']), 'Unsupported site bundle')
+            and document['format'] in FORMATS and document['cipher'] == CIPHER and
+            valid_unlock(document['unlock'], document['format']) and valid_requirements(document['requires']),
+            'Unsupported site bundle')
     return document
 
 
@@ -922,7 +999,9 @@ def unseal(data, unlock):
     document = listing(data)
     public = {k: v for k, v in document.items() if k not in ('iv', 'payload')}
     salt = base64.b64decode(document['unlock']['salt'], validate=True)
-    plain = gcm_open(key(unlock, salt), base64.b64decode(document['iv'], validate=True),
+    file_key = key(unlock, salt)
+    content_key = unwrap(file_key, document['unlock']['wraps']) if 'wraps' in document['unlock'] else file_key
+    plain = gcm_open(content_key, base64.b64decode(document['iv'], validate=True),
                      base64.b64decode(document['payload'], validate=True), canonical(public))
     return public, json.loads(plain)
 
@@ -1019,7 +1098,9 @@ def main(argv=None):
     sealing.add_argument('--site', required=True, type=Path, help="the site's kit.json")
     sealing.add_argument('--combined', required=True, type=Path,
                          help="kit.json exported from the site's collection with the bundle's machines after its own")
-    sealing.add_argument('--unlock', required=True, type=Path, help='the file that unlocks it, read and never copied')
+    sealing.add_argument('--unlock', required=True, type=Path, action='append',
+                         help='a file that unlocks it, read and never copied (repeat for each build of the file it '
+                              f'accepts, at most {UNLOCK_FILES})')
     sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it')
     sealing.add_argument('--title', help="the bundle's title (default: its machines' names)")
     sealing.add_argument('--tag', help=f"a short tag (at most {TEXT_LIMITS['tag']} characters) the builder shows on its "
@@ -1031,8 +1112,12 @@ def main(argv=None):
     sealing.add_argument('--generated', type=Path, metavar='SPEC',
                          help='a generated-content spec (JSON): parts of the machines the builder makes again at unlock '
                               'from files in a folder, with the generator it runs (docs/catalog.md#generated-content)')
-    sealing.add_argument('--folder', type=Path,
-                         help='with --generated: a folder holding the unlock file and every file the generator reads')
+    sealing.add_argument('--folder', type=Path, action='append',
+                         help='with --generated: a folder holding an unlock file and every file the generator reads '
+                              '(one per --unlock)')
+    sealing.add_argument('--unlock-version', metavar='PATH',
+                         help="with --generated: the path in the folder of a file naming the unlock file's version, "
+                              'which the builder shows when a folder holds a build it does not accept')
     sealing.add_argument('--salt', help="an earlier bundle's unlock salt, so browsers that unlocked it open this one too")
     sealing.add_argument('--name', required=True, help='the file name it is published under: bundles/<name>.json')
     sealing.add_argument('--out', required=True, type=Path, help='the folder to write <name>.json into')
@@ -1073,11 +1158,13 @@ def main(argv=None):
         require(args.name.replace('-', '').replace('_', '').isalnum() and len(args.name) <= 64, 'Invalid bundle name')
         site, combined = load(args.site), load(args.combined)
         require((args.generated is None) == (args.folder is None), '--generated and --folder go together')
-        unlock = read_unlock(args.unlock)
-        generated = None if args.generated is None else generated_spec(args.generated, args.folder, unlock)
-        data = seal(site, combined, unlock, args.label, args.title,
+        require(args.folder is None or len(args.folder) == len(args.unlock), 'Give one --folder per --unlock')
+        require(args.unlock_version is None or args.generated is not None, '--unlock-version goes with --generated')
+        unlocks = [read_unlock(path) for path in args.unlock]
+        generated = None if args.generated is None else generated_spec(args.generated, args.folder, unlocks)
+        data = seal(site, combined, unlocks, args.label, args.title,
                     None if args.salt is None else read_salt(args.salt), tag=args.tag, help=args.help_steps,
-                    generated=generated)
+                    generated=generated, version=args.unlock_version)
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / (args.name + '.json')).write_bytes(data)
         entry = catalog_entry(data, f'bundles/{args.name}.json', site['version'])

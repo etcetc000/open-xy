@@ -20,22 +20,29 @@ const REQUIRES = {kit: 'opxy-browser-kit/1', profile: await Core.sha256(utf8.enc
 // The element last given focus.
 let focused = null;
 
-// A bundle sealed to `file` (bytes): its JSON bytes. `plain`, when given, is sealed in place of its payload.
-async function seal({title, file, ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain, generated}) {
+// A bundle sealed to `file` (bytes), and to each of `others` (other builds of it): its JSON bytes, a random content key
+// wrapped once for each. `plain`, when given, is sealed in place of its payload.
+async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain,
+  generated}) {
+  // Fixed bytes in place of random ones, so the same bundle seals to the same file (its SHA-256 is its ID).
+  const contentKey = new Uint8Array(32).fill(5), wraps = [];
+  for (const [n, each] of [file, ...others].entries()) {
+    const iv = new Uint8Array(12).fill(11 + n);
+    const fileKey = await crypto.subtle.importKey('raw', await Bundles.bundleKey({salt}, each), 'AES-GCM', false, ['encrypt']);
+    wraps.push(b64(new Uint8Array([...iv, ...new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv}, fileKey, contentKey))])));
+  }
   const listing = {format: Bundles.BUNDLE_FORMAT, requires, title, cipher: 'AES-256-GCM', ...(tag === undefined ? {} : {tag}),
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
-    unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), ...(help === undefined ? {} : {help}),
-      ...(generated === undefined ? {} : {folder: generated.key})}};
+    unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), wraps: wraps.sort(), ...(help === undefined ? {} : {help}),
+      ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
   // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file.
   if (generated !== undefined) payload.generated = {generator: GENERATOR, data: [], previews: [],
     files: {'content/art.txt': await Core.sha256(utf8.encode(generated.artwork))},
     fields: [{machine: ids[0], field: 'artwork', sha256: await Bundles.fieldDigest(generated.artwork)}]};
-  const read = {salt};
-  const key = await Bundles.bundleKey(read, file);
   const iv = new Uint8Array(12).fill(3);
-  const cipher = await crypto.subtle.importKey('raw', key, 'AES-GCM', false, ['encrypt']);
+  const cipher = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(Bundles.canonicalJson(listing))},
     cipher, plain ?? utf8.encode(JSON.stringify(payload))));
   return utf8.encode(JSON.stringify({...listing, iv: b64(iv), payload: b64(sealed)}));
@@ -599,6 +606,36 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   again.forget('Bundle G');
   await again.tick(() => !store.map.size);
   assert.equal(store.map.size, 0);
+});
+
+test('a bundle sealed to two builds unlocks from either, and names the version of one it does not accept', async t => {
+  const G = () => ({title: 'Bundle G', url: 'bundles/g.json', file: utf8.encode('the device key'),
+    others: [utf8.encode('another build of the key')], ids: ['wisp'],
+    generated: {key: 'upgrade/key.bin', version: 'upgrade/key.version', artwork: '<g id="wisp_panel" />'}});
+  const folder = (key, version) => [['Copy/upgrade/key.bin', key], ['Copy/content/art.txt', '<g id="wisp_panel" />'],
+    ...(version === undefined ? [] : [['Copy/upgrade/key.version', version]])].map(([path, text]) =>
+    ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length, arrayBuffer: async () => utf8.encode(text).buffer}));
+  const choose = (page, files) => page.ofClass(page.section('Bundle G'), 'unlock-file')[0].onchange({target: {files, value: ''}});
+  for (const key of ['the device key', 'another build of the key']) {
+    const page = await bundlePage(t, {bundles: [G()], store: memoryStore()});
+    await page.tick(() => page.locked().length);
+    await choose(page, folder(key));
+    await page.tick(() => !page.locked().length);
+    assert.equal(page.lastKit().machines.find(m => m.id === 'wisp').artwork, '<g id="wisp_panel" />');
+  }
+  const page = await bundlePage(t, {bundles: [G()], store: memoryStore()});
+  await page.tick(() => page.locked().length);
+  await choose(page, folder('a third build', '9.9.9+0@abc\n'));
+  await page.tick(() => /support yet/.test(page.result()));
+  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet (version 9.9.9+0@abc). ' +
+    'Please report it.');
+  await choose(page, folder('a third build'));
+  await page.tick(() => /support yet\. /.test(page.result()));
+  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet. Please report it.');
+  assert.deepEqual(page.locked(), ['WISP']);
+  // A single file that unlocks nothing is still only the wrong file.
+  await page.drop(page.ofClass(page.section('Bundle G'), 'unlock-banner')[0], utf8.encode('a third build'));
+  await page.tick(() => page.result() === 'This file does not unlock these machines.');
 });
 
 test('Forget unlock removes only made parts no other kept unlock uses, opened this visit or not', async t => {

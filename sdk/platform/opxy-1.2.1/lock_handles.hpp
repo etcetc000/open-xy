@@ -63,6 +63,9 @@ bool held_set(u32 track, u32 key, u32 field, bool present, i32 value);
 extern "C" {
 // 8d5939aa: the sequencer's call of its lock pass for a step's note (8d5936c0).
 opxy::u32 sdk_lock_step(opxy::u32 project, opxy::u32 track, opxy::u32 position) __asm__("sdk_lock_step");
+// The players' pattern loops at the same site (player_loops.cpp, SDK 1.44): kit_absent in a
+// build without them (tooling/native.py service_fallbacks).
+void sdk_player_loop_note(opxy::u32 track, opxy::u32 position) __asm__("sdk_player_loop_note");
 // The companion's open-xy.locks (project_companion.cpp, through startup.cpp): its size
 // after a save's garbage collection, within `budget` bytes; then its text.
 opxy::u32 sdk_step_locks_size(void* project, opxy::u32 budget) __asm__("sdk_step_locks_size");

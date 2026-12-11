@@ -61,7 +61,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
-| Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked only when an extension is selected |
+| Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
@@ -2701,8 +2701,8 @@ everything they add to `player_object.cpp.in` is inside those conditions, so a
 player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
-The service keeps 116 bytes of words at `+0x1080` of the track's 64 KiB slot
-(112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+The service keeps 120 bytes of words at `+0x1080` of the track's 64 KiB slot
+(116 before SDK 1.44 appended the global state's generation, 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
 `shift_presses`), and from `+0x1100` one copy of `State`, the input and the
@@ -2795,9 +2795,17 @@ constructs only that object in the slot.
   (`ffe3b35b`; `8d598a3c` is the master filter's). That call enters
   `sdk_life_project`: for each track holding an SDK player (its method table is a
   linked player's) it calls `8d57ed9a`, as stock removes a player, then forgets
-  every kept copy and word, and returns the active project. The track update's
-  next call builds each removed track's player through the factory without the
-  flag, from a zeroed `State`.
+  every kept copy and word, installs the project's own player copies, then calls
+  the track update `8d57f004` again on each track it removed a player from, which
+  builds the pattern's player through the factory without the flag, from a zeroed
+  `State`, and returns the active project. Stock would run that update again only
+  when the pattern's player changes or the player button builds one, so without
+  the second call every SDK player stayed off after boot or a project load.
+- **Running after a reset.** A player declaring `runAfterReset` (SDK 1.44,
+  `OPXY_PLAYER_RUN_AFTER_RESET`) answers `+0x2c` with `running` even while the
+  quiet word is set, as long as the track's player is on in its current pattern
+  (`8d586150(track)`, the test stock's note routing makes at `8d57f29c`); off
+  there, it answers false as any other player.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held
@@ -2809,6 +2817,39 @@ constructs only that object in the slot.
   for a paged player's second page; the catalog entry's `default_params` 4..7
   are the row's defaults. The player's adapter reads `shift_value[k]` from
   `value[4 + k]`; every other turn continues to `sdk_player_turn`.
+
+### Players: pattern loop
+
+Players' pattern loops (SDK 1.44, `patternLoop`) share the sequencer's lock-pass
+call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service,
+whose users are both's, enters `lock_handles.cpp` `sdk_lock_step` in a build with
+the handles, else `player_loops.cpp` `sdk_loop_step`. Either calls the stock pass
+(`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
+position)`, which a build without a declaring player resolves to `kit_absent`.
+Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+call first, with the note's place in the track's current pattern (480 a step);
+every note start whose flags carry bit 1 (the track's player takes notes:
+`8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
+player's `+0x14` through `8d57ede0` (`8d595b6e`), so a recorded key plays back
+into the player as the key did. For each instrument track the service keeps the
+last such note's position and the song position (`86bd0080`); a note at an earlier
+position, or at the same position and another song position, begins a new pass, and an earlier
+song position or the first note since boot a transport start. On either it calls
+the track's declaring player's `loop` (its `Player`'s last member but one), with 1 for a transport start.
+
+### Players: global state
+
+Players' global state (SDK 1.44, `globalState`) adds no hook site. `players.cpp`'s
+compositor substitute (once a GUI frame) calls `sdk_player_global_frame`, which a
+build without a declaring player resolves to `kit_absent`. The service
+(`player_global.cpp`) reads `user/<id>.g0` and `.g1` through stock's newlib calls
+(`8fed0348` open, `8fed05bc` read, `8fed0780` write, `8fed00ae` close) at the first
+frame: a 20-byte header (magic `OXYG`, format 1, sequence, count of at most 2048,
+FNV-1a checksum), then exactly that many bytes. It keeps two buffers per player:
+the sequencer's adapter reads the current one (its generation against the
+lifecycle words' `global_seen`, `+0x10f4`, zeroed by every build), the GUI fills
+the other and publishes it. On one core the sequencer's take runs whole between
+GUI instructions, so it never reads a buffer being filled.
 
 ### Players: project state
 
@@ -2894,7 +2935,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 The Shift buttons (SDK 1.39, `shiftButtons`) add no hook site. Stock's queued
 key dispatch (the call to `8c0b5d58` at `8c0b6184`, the extensions' key site
 above) becomes a site the extensions and the `player_buttons` service share:
-its record's service is `control_keys`, whose users are an extension and a
+its record's service is `control_keys`, whose users are an extension, a
+track-control machine declaring `inputNotes` (which links the extensions) and a
 player declaring `shiftButtons`, and its `symbols` enter
 `sdk_buttons_key_queue` (`player_buttons.cpp`) whenever the build links that
 service, else `sdk_extensions_key_queue` as before. Without either, the site is

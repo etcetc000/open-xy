@@ -29,6 +29,13 @@ struct PlayerSaved {
     u32 (*save)(const void* state, u8* out, u32 capacity);
     bool (*load)(void* state, const u8* in, u32 size);
 };
+// SDK 1.44: a player declaring globalState (player_global.cpp): its machine ID and its
+// adapter's calls of its own save_global and load_global on a State (opxy/player.hpp).
+struct PlayerGlobal {
+    const char* id;
+    u32 (*save)(const void* state, u8* out, u32 capacity);
+    void (*load)(void* state, const u8* in, u32 size);
+};
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
 struct Player {
@@ -43,6 +50,8 @@ struct Player {
     u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
     const PlayerShift* shift;  // its shift row, or null
     const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
+    void (*loop)(void* object, u32 start);  // SDK 1.44: its loop() on the object (start: a transport start), or null
+    const PlayerGlobal* global;  // SDK 1.44: its device-wide state's calls, or null
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;
@@ -142,6 +151,9 @@ struct PlayerLife {
     // all-notes-off; a build (player_lifecycle.cpp) holds it odd from before stock's factory
     // until both restores are done, and leaves it 2 past where it found it.
     u32 writing;
+    // SDK 1.44, globalState: the stored bytes' generation State took last (player_global.cpp),
+    // 0 after a build (player_lifecycle.cpp), so the player takes them again.
+    u32 global_seen;
 };
 const u32 kPlayerLifeOffset = 0x1080;
 inline volatile PlayerLife* player_life(void* object) {
@@ -171,6 +183,9 @@ inline void player_rebuild_end(void* slot, u32 base, void* object) {
 // for the track and the player's type. Building that type on the track again this boot,
 // from the player menu or for a pattern, restores it (player_lifecycle.cpp).
 void player_keep_state(void* object, u32 type);
+// SDK 1.44, globalState (player_global.cpp): the stored bytes of the player of `type`, their
+// count and generation (0 before the GUI read user storage), for its adapter's load_global.
+const u8* player_global_bytes(u32 type, u32& count, u32& generation);
 // With projectState (player_project.cpp): the copies the menu keeps of the players a
 // track had this project (player_lifecycle.cpp) go with the project too.
 // The kept copy of `type` on `track`: its State, if a reset kept one, and its eight parameter

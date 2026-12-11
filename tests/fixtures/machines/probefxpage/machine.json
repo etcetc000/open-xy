@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "sdk": "1.27",
+  "kind": "effect",
+  "description": "Test fixture: an effect declaring every browser-preview option: buffer, tempo, bus shift, shift row, own page and audio.",
+  "dryParameter": "dry"
+}

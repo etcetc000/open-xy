@@ -15,7 +15,7 @@ import os
 from pathlib import Path
 import re
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -115,9 +115,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+# 1.37 adds live note input and press/release routing for aux track controls (trackControl.inputNotes).
 # 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
-# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). 1.37 is left to an open draft
-# that claims it. Players that declare none build as before.
+# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). Players that declare none build as before.
 # 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
 # Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
 # 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
@@ -127,7 +127,13 @@ MACHINE_TITLE_SDK = (1, 32)
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
 # 1.43 adds Input::read_stored to the GUI track-control callback.
-SDK_VERSION = (1, 43)
+# 1.44 lets a lifecycle player define void loop(State&, bool start) or void loop(State&), run
+# before the first sequenced note of each pass through its pattern and of each transport start
+# (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
+# projectState player keep device-wide bytes in user storage (resources.globalState; the
+# player_global service); and a lifecycle player defining running() keep stepping after
+# stock's reset or all-notes-off (resources.runAfterReset).
+SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -785,6 +791,17 @@ def machine_at(root, identity=None):
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
+    # A player's device-wide state (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'globalState' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
+    # A player that keeps running after a reset (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'runAfterReset' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
+        require(not definition['resources'].get('runAfterReset') or defines_running(root),
+                'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'patternLoop' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
     # A player's project state (SDK 1.41): the declaration itself, even as 0.
     if kind == 'player' and 'projectState' in definition['resources']:
         require_sdk(version, PLAYER_PROJECT_STATE_SDK, "A note player's project state (projectState)")
@@ -919,6 +936,8 @@ def machine_at(root, identity=None):
                 'Pad settings and drum controls need the drum sampler base ("base": "drumSampler")')
     if 'trackControl' in definition['resources']:
         require_sdk(version, (1, 9), 'Track control (trackControl)')
+        if definition['resources']['trackControl'].get('inputNotes'):
+            require_sdk(version, (1, 37), 'Track control live input (inputNotes)')
         require((root / 'control.cpp').is_file(), 'A synth with track control supplies control.cpp')
     defaults = value.get('presetDefaults', {})
     require(isinstance(defaults, dict) and set(defaults) <= {'amp', 'volume'}, 'Invalid preset defaults')

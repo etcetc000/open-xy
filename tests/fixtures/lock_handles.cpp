@@ -657,3 +657,7 @@ full:
 // The machine tables are this fixture's own (above); startup would build them on the device.
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
+
+// lock_handles.cpp's step entry tells players' pattern loops after its pass (player_loops.cpp);
+// none here.
+extern "C" void sdk_player_loop_note(opxy::u32, opxy::u32) {}

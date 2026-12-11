@@ -1317,6 +1317,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('build').onclick = () => build();
   // Browsing opens the machine preview: no OS file, nothing to install.
   $('just-browsing').onclick = () => { location.hash = '#preview/machines'; };
+  $('show-notices').onclick = () => $('notices-dialog').showModal();
+  $('close-notices').onclick = () => $('notices-dialog').close();
   $('expert-mode').onclick = () => {
     if (!acknowledged || builderPreview || !kit) return;
     expertMode = true;
@@ -1604,7 +1606,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them below. ` +
           (kept ? 'This browser keeps the unlock; Forget unlock removes it.'
             : `This browser could not keep the unlock, so it lasts until this page is reloaded: then ${again} again.`));
-      } catch (error) { if (epoch === bundleEpoch) sayUnlock(bundle, error.message || String(error)); }
+      } catch (error) {
+        if (epoch !== bundleEpoch) return;
+        // A folder whose unlock file opens none of the bundle's keys holds a build of it the bundle does not accept.
+        const message = error.wrongKey === true && source.folder ? await Bundles.unsupportedBuild(bundle, source.folder)
+          : error.message || String(error);
+        if (epoch === bundleEpoch) sayUnlock(bundle, message);
+      }
     });
   }
   function forgetBundle(bundle) {
@@ -1719,7 +1727,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch { /* Malformed convenience saves leave the collection defaults. */ }
     catalog = core.decode64(kit.stockCatalog);
     $('notices').textContent = kit.notices;
-    $('notices').closest('details').hidden = false;
+    $('show-notices').hidden = false;
     // The bundles this site lists, unlocked again where this browser kept the key; a kit listing none fetches nothing.
     // The previous collection's are gone before the list is drawn, and its unlocks and forgets still waiting stop.
     siteSource = data; siteBundles = []; unlockedBundles = []; ++bundleEpoch;
