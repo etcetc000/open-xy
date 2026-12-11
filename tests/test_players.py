@@ -1486,13 +1486,18 @@ int main() {
         roomy = replace(saved, definition={**saved.definition, 'resources': resources})
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
                            native.includes(), native.project_state_sizes([roomy]))
-        # With a player declaring extra state (stateExtraBytes) and a staging pool in RAM: its adapter
-        # (the banks and state_extra) and the service naming them.
+        # With a player declaring extra state (stateExtraBytes) and a big room: its adapter (the banks,
+        # the buffers and state_extra) and the service listing it.
         resources = dict(saved.definition['resources'], projectStateBytes=4096, stateExtraBytes=1700)
         extra = replace(saved, definition={**saved.definition, 'resources': resources})
         (folder / 'extra').mkdir()
         source = adapters.generate_player_object(folder / 'extra', replace(extra, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter_extra.o', native.includes(extra), native.own_unit_defines(extra))
+        # Any other of its units (a record or display file) sees the declaration but not the
+        # adapter's definition, under -Werror.
+        (folder / 'extra' / 'other.cpp').write_text('#include "opxy/player.hpp"\nint other_unit() { return 1; }\n', encoding='utf-8')
+        native.compile_cxx(compiler, assembler, folder / 'extra' / 'other.cpp', folder / 'other_extra.o', native.includes(extra),
+                           native.own_unit_defines(extra))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
         for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
