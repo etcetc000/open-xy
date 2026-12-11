@@ -112,11 +112,13 @@ class KitExport:
 
     def build(self, *machines, extensions=(), profiling='on', collection=None, memory=None):
         """sdk.py build of these folders (or a collection file), without the control sweep, as the kit's own
-        native build."""
+        native build; with profiling, without the mixed workload and the late-block counter, which the builder's
+        profiling image never has (docs/profiling.md)."""
         out = self.work() / 'build'
         command = [sys.executable, str(ROOT / 'sdk.py'), 'build', '--stock-os', str(stock_os()), '--out', str(out),
                    '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()), '--sweep', 'off',
-                   '--profiling', profiling, *(['--collection', str(collection)] if collection else []),
+                   '--profiling', profiling, *(('--mix', 'off', '--late', 'off') if profiling == 'on' else ()),
+                   *(['--collection', str(collection)] if collection else []),
                    *(('--memory', memory) if memory else ()),
                    *(a for m in machines for a in ('--machine', str(m))),
                    *(a for e in extensions for a in ('--extension', str(e)))]
