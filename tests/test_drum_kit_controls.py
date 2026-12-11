@@ -18,6 +18,7 @@ import unittest
 
 from machine_fixtures import FOLDER, fixture
 from test_drum_voices import CORE, DRIVER, ENGINE, FILTER_STOCK
+from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 from tooling.adapters import generate_drum_callbacks, generate_screen, generate_voice, kit_amp_defaults, kit_controls
 from tooling.definitions import KIT_CONTROLS_SDK, TRACK_ENVELOPE_SDK, validate_definition
@@ -666,6 +667,45 @@ int main() {
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+
+
+@unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+class DeviceCompile(unittest.TestCase):
+    def test_a_track_envelope_kit_compiles_links_and_hooks_its_m2_page(self):
+        """sdk.py compile of the fixture kit as a trackEnvelope kit (its adapter, the profiling benchmark's track
+        words, drum_track_envelope.cpp) with the device compiler: both page hooks call the unit's entry, and the
+        same kit with ampEnvelope links neither."""
+        home = blackfin_compiler().parents[1]
+        with tempfile.TemporaryDirectory() as directory:
+            reports = {}
+            for name, track in (('track', True), ('amp', False)):
+                folder = Path(directory) / name / 'probekit23'
+                shutil.copytree(FOLDER / 'probekit23', folder)
+                if track:
+                    definition = json.loads((folder / 'definition.json').read_text(encoding='utf-8'))
+                    definition['resources'].pop('ampEnvelope', None)
+                    definition['resources']['trackEnvelope'] = 1
+                    (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+                    record = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+                    record.update(sdk='1.44', presetDefaults={'amp': {'attack': 0, 'decay': 0, 'sustain': 32767,
+                                                                      'release': 0}})
+                    (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+                out = Path(directory) / name / 'out'
+                hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+                result = subprocess.run([os.sys.executable, str(ROOT / 'sdk.py'), 'compile', '--toolchain', str(home / 'bin'),
+                                         '--compiler', str(home), '--profiling', 'on', '--machine', str(folder),
+                                         '--out', str(out)], cwd=ROOT, capture_output=True, text=True, timeout=600, **hidden)
+                self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
+                reports[name] = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            track, amp = reports['track'], reports['amp']
+            self.assertIn('sdk/drum_track_envelope.o', track['objects'])
+            self.assertIn('track_envelope', track['services'])
+            hooks = sorted((p['address'], p['symbol']) for p in track['patches'] if p.get('service') == 'track_envelope')
+            self.assertEqual(hooks, [('0x8c0b127c', 'sdk_track_envelope_drum'), ('0x8d529384', 'sdk_track_envelope_drum')])
+            self.assertTrue(all(p['after'] != p['before'] for p in track['patches'] if p.get('service') == 'track_envelope'))
+            self.assertIn('amp_envelope', track['services'])   # the note-off hook it shares
+            self.assertNotIn('sdk/drum_track_envelope.o', amp['objects'])
+            self.assertNotIn('track_envelope', amp['services'])
 
 class Services(unittest.TestCase):
     def test_a_build_links_and_hooks_them_only_with_a_kit_declaring_them(self):
