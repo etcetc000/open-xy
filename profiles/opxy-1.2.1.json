@@ -218,11 +218,13 @@
       "auxTrack"
     ],
     "extensions": [
-      "extension"
+      "extension",
+      "controlNotes"
     ],
     "control_keys": [
       "extension",
-      "shiftButtons"
+      "shiftButtons",
+      "controlNotes"
     ],
     "live_input": [
       "live_input"

@@ -1596,7 +1596,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them below. ` +
           (kept ? 'This browser keeps the unlock; Forget unlock removes it.'
             : `This browser could not keep the unlock, so it lasts until this page is reloaded: then ${again} again.`));
-      } catch (error) { if (epoch === bundleEpoch) sayUnlock(bundle, error.message || String(error)); }
+      } catch (error) {
+        if (epoch !== bundleEpoch) return;
+        // A folder whose unlock file opens none of the bundle's keys holds a build of it the bundle does not accept.
+        const message = error.wrongKey === true && source.folder ? await Bundles.unsupportedBuild(bundle, source.folder)
+          : error.message || String(error);
+        if (epoch === bundleEpoch) sayUnlock(bundle, message);
+      }
     });
   }
   function forgetBundle(bundle) {

@@ -1635,12 +1635,12 @@ class PlayerShiftButtons(unittest.TestCase):
         names = [name for name, _m, _step in native.plan([both, plain], profile)]
         self.assertIn('sdk/player_buttons.o', names)
         self.assertEqual([n for n in native.plan([plain], profile) if 'player_buttons' in n[0]], [])
-        # One stock site, the queued key dispatch: applied only with a declaring player or an
-        # extension, entering the buttons' entry whenever the build has the service.
+        # One stock site, the queued key dispatch: applied only with a declaring player, an
+        # extension or a track control taking input notes, entering the buttons' entry whenever the build has the service.
         patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
         self.assertEqual(patch['service'], 'control_keys')
         self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
-        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons'])
+        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons', 'controlNotes'])
         self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
         self.assertFalse(patch_active(patch, plain_services))
         self.assertTrue(patch_active(patch, services))

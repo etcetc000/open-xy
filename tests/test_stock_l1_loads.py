@@ -16,24 +16,23 @@ immediate is a 64 KiB page of the profile's l1_code. Not covered: units the buil
 
 The whole forms belong to collections offering hot_code (naming a plan, at 0 or 1) alone: they compile with
 OPXY_HOT_CODE (native.HOT_CODE_DEFINE, and native.HOT_CODE_ASM for assembly), and every other build compiles each unit as before. The second check compiles
-every fixed unit without it, here and in the tree this branch starts from (`git merge-base HEAD origin/staging`,
-or OPXY_TEST_BASE_REF), and finds the objects byte-identical.
+every fixed unit without it against the same checkout with ordinary stock loads in place of the optional
+whole-load forms, and finds the objects byte-identical. Unrelated SDK changes belong in both trees.
 """
 from concurrent.futures import ThreadPoolExecutor
-import io
 import json
-import os
 import re
+import shutil
 from pathlib import Path
 import struct
 import subprocess
-import tarfile
 import tempfile
 import unittest
 
 from tooling import native
 from tooling.pipeline import ROOT
 from test_divide import blackfin_compiler
+from off_path_code import IGNORED
 
 PROFILE = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
 SHF_ALLOC, SHT_NOBITS = 0x2, 8
@@ -75,19 +74,38 @@ def guard_flags(source):
     return ['-D%s=1' % m for m in re.findall(r'^#ifndef (\w+)\n#error ', source.read_text(encoding='utf-8'), re.M)]
 
 
-def base_tree(target):
-    """The tree this branch starts from (the merge base of HEAD and OPXY_TEST_BASE_REF, origin/staging by default)
-    exported into `target` without its tests and docs; None when git cannot name it."""
-    ref = os.environ.get('OPXY_TEST_BASE_REF', 'origin/staging')
-    base = subprocess.run(['git', 'merge-base', 'HEAD', ref], cwd=ROOT, capture_output=True, text=True)
-    if base.returncode:
-        return None
-    archive = subprocess.run(['git', 'archive', '--format=tar', base.stdout.strip()], cwd=ROOT, capture_output=True,
-                             check=True)
-    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
-        members = [m for m in tar.getmembers() if m.name.split('/')[0] not in ('tests', 'docs')]
-        tar.extractall(target, members=members, filter='data')
-    return Path(target)
+def without_whole_loads(target):
+    """Current SDK with ordinary stock loads instead of optional whole-load forms.
+
+    Keep every other SDK change, as off_path_code.without_capabilities does. A
+    historical merge base would wrongly require unrelated native PRs to leave
+    every object and firmware byte unchanged. Fail if the reference transforms
+    no longer recognize the load helpers; never silently compare identical trees.
+    """
+    target = Path(target)
+    shutil.copytree(ROOT, target, ignore=IGNORED)
+    stock = target / native.TEMPLATES / 'stock.hpp'
+    text, count = re.subn(
+        r'template <class Function, u32 kAddress> Function\* stock_whole\(\) \{\n.*?\n\}',
+        'template <class Function, u32 kAddress> Function* stock_whole() {\n'
+        '    return stock<Function>(kAddress);\n}',
+        stock.read_text(encoding='utf-8'), flags=re.S)
+    if count != 1:
+        raise AssertionError('ordinary-load reference: stock_whole helper changed')
+    stock.write_text(text, encoding='utf-8', newline='\n')
+
+    profiling = target / native.TEMPLATES / 'profiling.s'
+    text = profiling.read_text(encoding='utf-8')
+    def halves(match):
+        register, address = match[1], int(match[2], 16)
+        return f'    {register}.H = 0x{address >> 16:04x};\n    {register}.L = 0x{address & 0xffff:04x};\n'
+    text, count = re.subn(
+        r'\.ifdef OPXY_HOT_CODE\n    (P[0-5]) = (0x[0-9a-fA-F]{8});\n\.else\n.*?\.endif\n',
+        halves, text, flags=re.S)
+    if not count or re.search(r'^\s*\.if.*\bOPXY_HOT_CODE\b', text, flags=re.M):
+        raise AssertionError('ordinary-load reference: profiling load guards changed')
+    profiling.write_text(text, encoding='utf-8', newline='\n')
+    return target
 
 
 def compile_unit(root, source, obj, tools, gcc, hot_code):
@@ -157,15 +175,13 @@ class StockL1Loads(unittest.TestCase):
                                     'stock.hpp stock_whole, or Pn = imm32 in assembly): %s' % found)
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
-    def test_without_hot_code_every_unit_compiles_as_in_the_base_tree(self):
+    def test_without_hot_code_every_unit_matches_ordinary_stock_loads(self):
         home = blackfin_compiler().parents[1]
         tools = native.tool_paths(home / 'bin')
         gcc = native.compiler_paths(home)
         with tempfile.TemporaryDirectory() as work:
             work = Path(work)
-            base = base_tree(work / 'base')
-            if base is None:
-                self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
+            base = without_whole_loads(work / 'base')
             units = [(n, s) for n, s in fixed_units() if (base / s).is_file()]
             names = {n for n, _s in units}
             # Every unit that names a stock L1 address is compared.
@@ -181,7 +197,7 @@ class StockL1Loads(unittest.TestCase):
                 return name, here.read_bytes() == there.read_bytes()
             with ThreadPoolExecutor(max_workers=8) as pool:
                 differ = sorted(name for name, same in pool.map(build, units) if not same)
-        self.assertEqual(differ, [], 'Without hot_code these SDK units compile differently from the base tree')
+        self.assertEqual(differ, [], 'Without hot_code these SDK units differ from ordinary stock loads')
 
 
 if __name__ == '__main__':

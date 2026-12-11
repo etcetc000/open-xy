@@ -463,8 +463,7 @@ def folder_fingerprint(folder):
     return digest.hexdigest()
 
 
-# The base the history-dependent tests compare against: test_stock_l1_loads.base_tree (also used by test_hot_code)
-# builds the merge base of HEAD and this ref, as this checkout last fetched it.
+# The base a native pass is recorded against: the merge base of HEAD and this ref, as this checkout last fetched it.
 BASE_REF = 'origin/staging'
 # The only git-ignored paths a clean checkout may hold (docs/build.md#release-verification): root folders no test
 # reads, and Python's bytecode caches outside extensions/ (an extension's folder is read whole, ignored files too).
