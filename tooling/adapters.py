@@ -385,11 +385,13 @@ def played_pad(m):
 
 def kit_controls(m):
     """A drum kit's drum-kit controls (SDK 1.23) as drum_kit_controls.hpp's bits: padVolume 1,
-    padRandom 2, ampEnvelope 4; 0 for a kit declaring none, whose generated code is as before."""
+    padRandom 2, ampEnvelope 4, trackEnvelope 8; 0 for a kit declaring none, whose generated code is
+    as before."""
     if getattr(m, 'kind', 'synth') != 'drum':
         return 0
     resources = m.definition['resources']
-    return sum(bit for bit, key in ((1, 'padVolume'), (2, 'padRandom'), (4, 'ampEnvelope')) if resources.get(key, 0))
+    return sum(bit for bit, key in ((1, 'padVolume'), (2, 'padRandom'), (4, 'ampEnvelope'), (8, 'trackEnvelope'))
+               if resources.get(key, 0))
 
 
 def kit_amp_defaults(m):

@@ -1,5 +1,6 @@
-// The drum-kit controls' audio side (SDK 1.23, drum_kit_controls.hpp), which a kit's
-// voice adapter (drum_voice.cpp.in) calls at fixed points of every note. A kit
+// The drum-kit controls' audio side (SDK 1.23; trackEnvelope's ADSR SDK 1.44;
+// drum_kit_controls.hpp), which a kit's voice adapter (drum_voice.cpp.in) calls at
+// fixed points of every note. A kit
 // declaring none of them gets DrumKitVoice<0, ...> and an empty DrumKitState: every
 // call is an empty inline function, so its adapter compiles to the code it had
 // before. The functions are internal to each adapter's translation unit (an unnamed
@@ -10,19 +11,21 @@
 #include "drum_kit_controls.hpp"
 
 // Set by the drum renderer's hook just before a voice renders (drum_amp_envelope.cpp):
-// that voice has had its note-off. Read only by an ampEnvelope kit's adapter.
+// that voice has had its note-off. Read only by an ampEnvelope or trackEnvelope kit's adapter.
 extern "C" volatile unsigned char sdk_drum_released __asm__("sdk_drum_released");
 
 namespace opxy { namespace platform {
 // A note's amp envelope (ampEnvelope), as stock's drum sampler keeps one: its gain
 // (Q31), the blocks since its first render, the blocks it holds (~0: to the end),
 // its attack's and fade's per-frame steps (from its key's values, read on its first
-// render), whether it has started and whether it is fading out.
+// render), whether it has started and whether it is fading out. A trackEnvelope note
+// keeps its level, whether it has started, its ADSR stage (kAdsr*) and whether a note-off
+// waits for the first block's attack (pending) alone.
 struct DrumAmp {
     i32 level;
     u32 blocks, hold;
     i32 rise, fall;
-    u8 started, fading, unused[2];
+    u8 started, fading, stage, pending;
 };
 // A voice's state for the controls: fresh, 1 until the note's first render, or 2
 // while a note that cut its pad's sounding voice waits out that voice's fade
@@ -39,13 +42,20 @@ template <> struct DrumKitState<0> {};
 namespace {
 
 // Stock's drum sampler step tables, read in place (11a07dea..e56, 11a07e1c..e60).
+// The first is also stock's synth ADSR attack table (8d50e358), by attack >> 24.
 const i32* const kKitAttackSteps = reinterpret_cast<const i32*>(0x8404650c);
 const i32* const kKitFadeSteps = reinterpret_cast<const i32*>(0x840512e4);
+// Stock's synth ADSR decay table (8d50e358, 0x8404670c): each entry a per-frame factor,
+// decay by decay >> 24, release mirrored by 127 - (release >> 24).
+const i32* const kKitDecaySteps = reinterpret_cast<const i32*>(0x8404670c);
+// A trackEnvelope note's stages, as stock's stepper numbers its own: attack, decay,
+// sustain, release, and done (silent, the voice freed).
+const u8 kAdsrAttack = 1, kAdsrDecay = 2, kAdsrSustain = 3, kAdsrRelease = 4, kAdsrDone = 5;
 
 template <u32 Controls, bool Choke> struct DrumKitVoice {
     typedef DrumKitState<Controls> State;
     static const bool volume = (Controls & kKitVolume) != 0, random = (Controls & kKitRandom) != 0,
-                      amp = (Controls & kKitAmp) != 0;
+                      amp = (Controls & kKitAmp) != 0, track = (Controls & kKitTrack) != 0;
     // With ampEnvelope a same-key cut lands between blocks: the cut voice fades over
     // one block (64 frames, 1.45 ms; the fade's Q31 step is 1 << 25) and the note that
     // cut it starts with the next block, so the two never render in the same block.
@@ -119,14 +129,110 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         // full scale; at full, never.
         e.hold = hold < 0x7fff0000 ? (static_cast<u32>(hold < 0 ? 0 : hold) >> 16) * 1378u >> 15 : ~0u;
     }
-    // The amplitude pass: false leaves it to the adapter's own. With ampEnvelope, in
+    // A per-frame step as stock's stepper takes it from a block's change: over 64
+    // frames, rounded toward zero.
+    static i32 per_frame(i32 change) { return change < 0 ? -((-change) >> 6) : change >> 6; }
+    // A per-frame factor over a block (64 frames): six squarings, as stock's.
+    static i32 per_block(i32 factor) {
+        for (u32 i = 0; i < 6; ++i) factor = q31::multiply(factor, factor);
+        return factor;
+    }
+    static u32 top(i32 word) { return static_cast<u32>(word < 0 ? 0 : word) >> 24; }
+    // trackEnvelope: the note's per-frame step this block, from the track's words 8..11
+    // (attack, decay, sustain, release; M2's synth ADSR page), as stock's synth stepper
+    // (8d50e358) computes it: an attack rising by its table's step to full scale (from
+    // 0x7eb851ec on, the decay), a decay falling geometrically toward the sustain level
+    // until within 0x147ae14 of it, a sustain closing a quarter of the way each block, a
+    // release falling geometrically to 0x10624d, where the note is done. A note-off
+    // releases from any stage (as stock's 8d50e110 does), except at the release's lowest
+    // setting (release >> 24 == 0, the page's longest): there the note plays out, as a
+    // kit's hits did without the envelope.
+    static i32 adsr(DrumAmp& e, const i32* words, bool released) {
+        const i32 sustain = words[2];
+        if (!e.started) {
+            e.started = 1;
+            e.level = 0;
+            e.stage = kAdsrAttack;
+            e.pending = 0;
+        }
+        if ((released || e.pending) && e.stage < kAdsrRelease && top(words[3])) {
+            // A note-off before the note has sounded (one as short as its first render, which
+            // stock flags at once): the first block's attack plays, then the release.
+            if (e.stage == kAdsrAttack && e.level == 0) e.pending = 1;
+            else { e.stage = kAdsrRelease; e.pending = 0; }
+        }
+        if (e.stage == kAdsrAttack) {
+            // Attack 0 is full at once (stock's table holds full scale there; taken as such,
+            // as the ampEnvelope path takes its own attack 0).
+            if (e.level < 0x7eb851ec) return top(words[0]) ? kKitAttackSteps[top(words[0])] : 0x7fffffff;
+            e.stage = kAdsrDecay;
+        }
+        if (e.stage == kAdsrDecay) {
+            const i32 off = q31::add(e.level, -sustain);
+            if (off > 0x147ae14 || off < -0x147ae14) {
+                const i32 floor = kKitDecaySteps[1], factor = kKitDecaySteps[top(words[1])];
+                const i32 target = q31::add(sustain, q31::multiply(off, per_block(factor > floor ? factor : floor)));
+                return per_frame(q31::add(target, -e.level));
+            }
+            e.stage = kAdsrSustain;
+        }
+        if (e.stage == kAdsrSustain) {
+            // A sustain at silence: once the level is there too the note is done and freed,
+            // as a release would leave it, so a held note at a sustain at or near 0 holds no voice.
+            if (sustain <= 0x10624d && e.level <= 0x10624d) e.stage = kAdsrDone;
+            else return per_frame(q31::add(sustain, -e.level) >> 2);
+        }
+        if (e.stage == kAdsrRelease) {
+            if (e.level > 0x10624d) {
+                // At least one unit a frame, so the release always reaches its floor and frees.
+                const i32 step = per_frame(q31::add(q31::multiply(e.level, per_block(kKitDecaySteps[127 - top(words[3])])), -e.level));
+                return step < 0 ? step : -1;
+            }
+            e.stage = kAdsrDone;
+        }
+        e.level = 0;
+        return 0;
+    }
+    // trackEnvelope's amplitude pass: each frame's product with the gain vector times
+    // the level, which then steps. A block whose every frame is at or above 0x7fff0000
+    // (a held full sustain, the kit's default) is left to the adapter's own pass, so a
+    // kit at its defaults plays exactly as it did without the envelope.
+    static bool adsr_shape(State& s, i32* output, const i32* amplitude, const i32* words, bool released) {
+        DrumAmp& e = s.amp;
+        const i32 step = adsr(e, words, released);
+        const i32 first = q31::add(e.level, step);
+        i32 last = first;
+        for (u32 i = 1; i < block_frames; ++i) last = q31::add(last, step);
+        if (e.stage == kAdsrDone || (first >= 0x7fff0000 && last >= 0x7fff0000)) {
+            e.level = e.stage == kAdsrDone ? 0 : last;
+            if (e.stage != kAdsrDone) return false;
+            for (u32 i = 0; i < block_frames; ++i) output[i] = 0;
+            return true;
+        }
+        i32 level = e.level;
+        for (u32 i = 0; i < block_frames; ++i) {
+            level = q31::add(level, step);
+            if (level < 0) level = 0;
+            output[i] = q31::multiply(q31::multiply(output[i], amplitude[i]), level);
+        }
+        e.level = level;
+        return true;
+    }
+    // The amplitude pass: false leaves it to the adapter's own. With trackEnvelope, the
+    // track's ADSR (adsr_shape; `words`, the track's words 8..11). With ampEnvelope, in
     // a block the envelope shapes (attack not over, or fading out), each frame's
     // product with the gain vector times the level, which then steps, staying at or
     // above zero; the fade begins at the hold point, counted once the attack is over (so
     // a hold of 0 still lets the attack finish), or at the note-off. The note-off is
     // the hook's for this voice's render (drum_amp_envelope.cpp), taken and cleared here
     // so no later render reads it.
-    static bool shape(State& s, i32* output, const i32* amplitude, const i32* region, const i32* defaults) {
+    static bool shape(State& s, i32* output, const i32* amplitude, const i32* region, const i32* defaults,
+                      const i32* words) {
+        if (track) {
+            const bool released = sdk_drum_released;
+            sdk_drum_released = 0;
+            return adsr_shape(s, output, amplitude, words, released);
+        }
         if (!amp) return false;
         DrumAmp& e = s.amp;
         if (!e.started) amp_draw(e, region, defaults);
@@ -161,6 +267,7 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // saturates.
     static bool after(State& s, i32* output, const i32* region) {
         if (amp && s.amp.fading && !s.amp.level) return true;
+        if (track && s.amp.stage == kAdsrDone) return true;
         if (!volume) return false;
         const i32 unity = kDrumUnityGain;
         const i32 word = region && drum_marked_q31(region[0]) ? region[kDrumGainWord] : unity;
@@ -196,7 +303,7 @@ template <bool Choke> struct DrumKitVoice<0, Choke> {
         return drum_unpack(words, model, controls, codec);
     }
     static void played(const State&, u8*) {}
-    static bool shape(State&, i32*, const i32*, const i32*, const i32*) { return false; }
+    static bool shape(State&, i32*, const i32*, const i32*, const i32*, const i32*) { return false; }
     static bool after(State&, i32*, const i32*) { return false; }
     static bool unsounded(const State&) { return false; }
 };

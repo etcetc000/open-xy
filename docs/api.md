@@ -1358,10 +1358,11 @@ never sounds. A note on a pad with nothing sounding starts at once.
 ### The drum-kit controls
 
 From SDK 1.23 a kit without `padMix` may ask for each of three controls of a
-key's own, each `0` or `1` in `resources` (omitted means 0). A kit declaring
+key's own, each `0` or `1` in `resources` (omitted means 0), and from SDK 1.44
+for a fourth, the track's own `trackEnvelope` (below). A kit declaring
 none of them builds and plays exactly as before, and a build without such a
-kit compiles the SDK's code as before. They play on keys the kit has marked as
-its own (any edit, scramble, reset or kit preset marks a key): a key never
+kit compiles the SDK's code as before. The three per-key controls play on keys
+the kit has marked as its own (any edit, scramble, reset or kit preset marks a key): a key never
 marked plays at 0 dB, with no random and the kit's default amp envelope,
 whatever stock left in its record. The first time the kit marks a key it sets
 the key's volume to 0 dB and its random to none, so it sounds as it did. A key
@@ -1387,9 +1388,10 @@ they are set on Shift.
   the note, after the track's offsets, clamped to 0..127. It is stock Drumline's
   per-pad random: saved with the pad and carried by presets as the region's
   `random`. The generator is the SDK's own and runs on the audio side only.
-- **`ampEnvelope`**: M2 shows the drum sampler's amp page for the kit (start,
-  attack, hold, decay), and each key keeps its own four values: selecting a key
-  puts its values on the page, and turning M2 stores them to that key alone.
+- **`ampEnvelope`** (not with `trackEnvelope`): M2 shows the drum sampler's amp
+  page for the kit (start, attack, hold, decay), and each key keeps its own four
+  values: selecting a key puts its values on the page, and turning M2 stores
+  them to that key alone.
   The adapter shapes each note with them after stock's gain, as stock's drum
   sampler shapes a sample: the attack is a linear fade-in by stock's own step
   table (0 starts at full); the hold is when the fade-out begins, hold × 2 s
@@ -1406,13 +1408,39 @@ they are set on Shift.
   set `presetDefaults.amp.decay` to 0 for an instant attack. A
   note takes its key's values when it first renders; step locks and modulation
   of the amp words do not reach it.
+- **`trackEnvelope`** (SDK 1.44, not with `ampEnvelope`): M2 shows the synth
+  ADSR page for the kit instead of the drum sampler's, with a synth's tabs, and its four
+  values (attack, decay, sustain, release; track words 8..11) shape every note
+  of the track after stock's gain, on stock's synth curves: the attack rises by
+  stock's attack step table, the decay falls toward the sustain level, and a
+  note-off releases from any stage; a note released to silence, or held at a
+  sustain at or near 0 once it gets there, is freed. Nothing is kept per key;
+  the values are the track's and saved with the project. Presets should carry
+  them and steps lock them as a synth's; neither is checked on the device yet.
+  As on a synth, a larger release is a shorter one, except that at its lowest
+  setting (the page's longest; stored values 0 to 255) a note-off does nothing and the hit plays out;
+  the note-off stays pending, so a release raised later (by hand, a step lock
+  or the LFO) releases the note then. Envelope copy and paste on the page may
+  still treat the kit's envelope as a drum's (not yet checked). At an attack of 0, a
+  full sustain and a release of 0 (`presetDefaults.amp`: `attack` 0, `sustain`
+  32767, `release` 0) every note plays exactly as without the envelope. Such a
+  kit names its init preset's release in `presetDefaults.amp.release` (the
+  shared template's 32767 is the page's shortest and would cut every hit at
+  note-off); 0 lets each hit play out, and the SDK warns about a kit preset of
+  its own at 32767. Shift + M2 stays the filter envelope. A kit that adds
+  `trackEnvelope` reads the amp words its projects and presets already hold as
+  attack, decay, sustain and release: a project saved from the shared template
+  holds 32767 in the fourth word, which now cuts every hit at note-off until
+  M2's release is turned fully down.
 
 The display's `Input::choices` holds the third and fourth Shift choices at
 all times: a `padVolume` kit's volume as dB + 30 (0..50, 30 is 0 dB) and a
 `padRandom` kit's random in percent ([display](display.md#shift-and-a-drum-kits-machine-sdk-18)).
 For a kit with `padRandom` or `ampEnvelope`, `finished` is not asked for a voice
 that has not rendered its note yet. The profiling workload plays such a kit's
-keys with a 6 dB boost (`padVolume`), no random and the kit's amp defaults.
+keys with a 6 dB boost (`padVolume`), no random and the kit's amp defaults; a
+`trackEnvelope` kit's with a half sustain and release 0, so every note holds on
+the envelope's shaped path.
 The browser preview shows the Shift choices of a key it has not set up (0 dB,
 no random) and plays neither the volume, the random nor the envelope.
 
@@ -1588,7 +1616,8 @@ means 0. Callbacks are functions in the machine's namespace.
 | `padMix` | 0 or 1; drum kits, SDK 1.10 | Shift: the model, choke group and each key's stock pan and level; on the second row the key's pad controls and its own FX I and FX II sends; a held step locks pan, level, pad controls and sends per hit ([drum kits](#synthesis-drum-kits)) | |
 | `padVolume` | 0 or 1; drum kits without `padMix`, SDK 1.23 | Shift's third encoder sets each key's volume, -30..+20 dB, which its notes play at ([drum-kit controls](#the-drum-kit-controls)) | |
 | `padRandom` | 0 or 1; drum kits without `padMix`, SDK 1.23 | Shift's fourth encoder sets each key's random, which moves each hit's controls by up to ±32 steps ([drum-kit controls](#the-drum-kit-controls)) | |
-| `ampEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.23 | M2's start, attack, hold and decay kept per key and shaping each note, fading on note-off ([drum-kit controls](#the-drum-kit-controls)) | |
+| `ampEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.23; not with `trackEnvelope` | M2's start, attack, hold and decay kept per key and shaping each note, fading on note-off ([drum-kit controls](#the-drum-kit-controls)) | |
+| `trackEnvelope` | 0 or 1; drum kits without `padMix`, SDK 1.44; not with `ampEnvelope`; needs `presetDefaults.amp.release` | M2 is the synth ADSR page, the track's amp envelope on every note ([drum-kit controls](#the-drum-kit-controls)) | |
 | `parameterEdit` | 0 or 1; drum kits, SDK 1.21 | A turn of an available control (below the model's count and named), without Shift and with no step held, asks the kit for the control's next stored value instead of moving it one unit a detent ([drum kits](#synthesis-drum-kits)) | `edit_parameter` |
 | `modelEdit` | 0 or 1; drum kits, SDK 1.25; not with `parameterEdit` | The same turns ask the kit for the key's next model and value, so one encoder can run through every model ([drum kits](#synthesis-drum-kits)) | `edit_model_parameter` |
 | `trackInstrument` | 0 or 1; note players, SDK 1.31 | `Controls.instrument`: the kind of instrument the player's track holds ([track instrument](#a-players-track-instrument-sdk-131)) | |
@@ -2206,14 +2235,14 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.43 and builds 1.0 to 1.43 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.44 and builds 1.0 to 1.44 machines (1.40 is unused: the numbering skips it). From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
 | `base` | Sample engines only, and required for them: the stock sampler it forks, `"sampler"` or `"drumSampler"` ([sample engines](#sample-engines)) |
 | `sources`, `includes` | Optional extra translation units and include folders inside the machine folder; synths only, since the native plan compiles one source for the other kinds |
 | `icon` | Optional builder glyph: SVG path data in a 46 × 48 box, drawn as a stroke. The kind's glyph is used otherwise |
-| `presetDefaults` | Optional `{"amp": {...}, "volume": n}` overriding generated factory preset values: the envelope's `attack`, `decay`, `release` and `sustain`, and the track `volume` (16384 by default; 32767 is full), each 0..32767. It does not rewrite existing projects or presets |
+| `presetDefaults` | Optional `{"amp": {...}, "volume": n}` overriding generated factory preset values: the envelope's `attack`, `decay`, `release` and `sustain`, and the track `volume` (16384 by default; 32767 is full), each 0..32767. It does not rewrite existing projects or presets. A drum kit declaring `trackEnvelope` must set `amp.release` |
 | `presets` | Optional folder inside the machine folder holding the machine's own [presets](#presets); `sdk` 1.3, instruments only |
 | `samples` | Optional folder inside the machine folder holding a sample engine's own [samples](#own-samples), which its presets load; `sdk` 1.10, sample engines forking the sampler |
 | `graphics` | Optional `{"grayscale": "panel.grayscale.svg.fragment"}` for developer-authored [grayscale artwork](display.md#grayscale-artwork): a synth's (`sdk` 1.5), or an effect's that draws its own page (`sdk` 1.7) |

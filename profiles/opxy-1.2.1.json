@@ -248,7 +248,11 @@
       "kitControls"
     ],
     "amp_envelope": [
-      "ampEnvelope"
+      "ampEnvelope",
+      "trackEnvelope"
+    ],
+    "track_envelope": [
+      "trackEnvelope"
     ],
     "players": [
       "player",
@@ -1930,13 +1934,35 @@
     },
     {
       "kind": "hook",
-      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope or trackEnvelope kit's adapter reads the voice's note-off",
       "address": "0x8d51b38a",
       "file_offset": "0x1525e6",
       "length": 4,
       "before": "ffe3e797",
       "symbol": "sdk_drum_envelope_setup",
       "service": "amp_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Instrument controller's M2 page choice, its drum test: a trackEnvelope kit gets the synth ADSR page (0x18)",
+      "address": "0x8c0b127c",
+      "file_offset": "0xe84b8",
+      "length": 8,
+      "before": "00de5b8df0790000",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Envelope page frame's drum test: a trackEnvelope kit's page draws a synth's tabs",
+      "address": "0x8d529384",
+      "file_offset": "0x1605e0",
+      "length": 4,
+      "before": "04e33673",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
       "call": true
     },
     {

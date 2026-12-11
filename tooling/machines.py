@@ -14,14 +14,18 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
 from .memory import LAYOUT_STEP, mib_name
 from . import track_stage, voice_heap
 from .pipeline import config
+
+# trackEnvelope kits whose own presets keep the template's release, warned about once a process.
+_WARNED_RELEASE = set()
 
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
@@ -132,9 +136,10 @@ MACHINE_TITLE_SDK = (1, 32)
 # (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
 # projectState player keep device-wide bytes in user storage (resources.globalState; the
 # player_global service); and a lifecycle player defining running() keep stepping after
-# stock's reset or all-notes-off (resources.runAfterReset); and a note player read the detents
+# stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
 # of its page's turns without Shift as wrapping counts that never stop at a control's ends
-# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py).
+# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); and a drum kit
+# take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -774,8 +779,12 @@ def machine_at(root, identity=None):
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
+    # trackEnvelope's own gate first: its 1.44 is the version such a kit needs.
+    # The declaration itself, even as 0, as the other 1.44 options.
+    if kind == 'drum' and 'trackEnvelope' in definition['resources']:
+        require_sdk(version, TRACK_ENVELOPE_SDK, "A drum kit's track envelope (trackEnvelope)")
     if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
-        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope)')
+        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope; trackEnvelope from 1.44)')
     if definition['resources'].get('parameterEdit'):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):
@@ -951,6 +960,10 @@ def machine_at(root, identity=None):
     amp = defaults.get('amp', {})
     require(isinstance(amp, dict) and set(amp) <= {'attack', 'decay', 'release', 'sustain'} and
             all(type(v) is int and 0 <= v <= 32767 for v in amp.values()), 'Invalid preset amp defaults')
+    # A trackEnvelope kit's init preset is its envelope: the shared template's release (32767, the page's shortest)
+    # would cut every hit at note-off, so the kit names its release (0 lets hits play out).
+    require(not (kind == 'drum' and definition['resources'].get('trackEnvelope')) or 'release' in amp,
+            'A trackEnvelope kit sets presetDefaults.amp.release (0: a note-off lets each hit play out)')
     samples = None
     if 'samples' in value:
         require_sdk(version, (1, 10), "A sample engine's own samples (samples)")
@@ -967,6 +980,14 @@ def machine_at(root, identity=None):
                                pad_mix=kind == 'drum' and bool(definition['resources'].get('padMix', 0)))
         if kind == 'drum' and any(preset['regions'] for preset in presets.values()):
             require_sdk(version, (1, 21), 'Sample-free drum-kit preset records')
+        if kind == 'drum' and definition['resources'].get('trackEnvelope'):
+            # Allowed (a kit may want note-offs to cut), but rarely meant: the template's release.
+            cutting = sorted(name for name, preset in presets.items()
+                             if preset.get('envelope', {}).get('amp', {}).get('release') == 32767)
+            if cutting and (identity, tuple(cutting)) not in _WARNED_RELEASE:
+                _WARNED_RELEASE.add((identity, tuple(cutting)))   # once a process per kit and set of such presets
+                print(f'{identity}: preset(s) {", ".join(cutting)} keep amp release 32767, the shortest: with trackEnvelope '
+                      'every hit is cut at its note-off (0 lets hits play out)', file=sys.stderr)
     if samples:
         # Every sample is there for a preset: one no preset loads only takes up the player's storage.
         loaded = {region['sample'] for preset in (presets or {}).values() for region in preset['regions']}
