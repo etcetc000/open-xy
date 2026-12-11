@@ -2029,6 +2029,11 @@ Shift is held, and the display reads them all, the shift row too
 comes to draw its own page keeps its effect number and is given a page in its
 firmware's layout.
 
+In a build with a [`third_send` extension](extensions.md#third-send), every
+send effect is also listed on the third send, Aux 5, where it runs as on FX II,
+its own page and shift row included; its buffer is FX II's slot's scratch,
+past what FX II's own effect can use.
+
 ### Effect buffers
 
 An effect that needs memory beyond its state, such as a delay line, declares

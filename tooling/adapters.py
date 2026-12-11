@@ -23,7 +23,7 @@ from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, 
 # An effect's shift-row controls follow its eight parameter words (slots 8..11).
 SHIFT_SLOT = 8
 from .formats import require
-from .stock_tables import REGISTRATION as RELOCATED
+from .stock_tables import REGISTRATION as RELOCATED, THIRD_SEND_LIMIT
 from .voice_heap import STANDARD, on_heap, placement
 from . import track_stage
 
@@ -1380,18 +1380,62 @@ def generate_project_companion_table(directory, machines):
                        [('opxy::platform::CompanionMachine', 'sdk_companion_machines', None, companion_row)],
                        sorted(machines, key=lambda m: m.id))
 
+# The third send lists stock's send effects and the collection's, at most THIRD_SEND_LIMIT.
+STOCK_CATALOG = ROOT / 'profiles/opxy-1.2.1/content/op1_factory.json'
+
+
+def third_send_effects(machines, catalog=None):
+    """The third send's effects as (id expression, ready expression, label, eight Q31 defaults):
+    the stock catalog's fx_types, then each send effect in the collection, in its order."""
+    stock = json.loads(catalog if catalog is not None else STOCK_CATALOG.read_bytes())['fx_types']
+    rows = [(str(t['id']), 'nullptr', t['type'], t['default_params']) for t in stock]
+    rows += [(m.prefix + '_fx_id', m.prefix + '_ready', m.native_name, catalog_defaults(m.definition))
+             for m in machines if m.kind == 'effect']
+    require(len(rows) <= THIRD_SEND_LIMIT, 'The third send lists at most %d effects' % THIRD_SEND_LIMIT)
+    result = []
+    for number, ready, label, defaults in rows:
+        label = label[:15]
+        require(label and all(0x20 <= ord(c) < 0x7f for c in label) and len(defaults) == 8 and
+                all(isinstance(v, int) and 0 <= v <= 32767 for v in defaults), 'Invalid third send effect')
+        result.append((number, ready, label, [v << 16 for v in defaults]))
+    return result
+
+
+def generate_third_send_table(directory, machines):
+    """The third send's effect list and the stock table facts it reads (third_send.hpp)."""
+    from .definitions import EFFECT_BUFFER_LIMIT
+    from .stock_tables import RECORD_BYTES
+    declarations, effects = [], []
+    for number, ready, label, defaults in third_send_effects(machines):
+        stock = ready == 'nullptr'
+        if not stock:
+            declarations += [f'extern const char {number}[] __asm__("{number}");',
+                             f'int {ready}() __asm__("{ready}");']
+        identity = f'reinterpret_cast<const char*>({number})' if stock else number
+        effects.append(f'    {{{identity}, {ready}, {json.dumps(label)}, {{{", ".join(map(str, defaults))}}}}},')
+    return expand('third_send_table.cpp.in', dict(DECLARATIONS='\n'.join(declarations), EFFECTS='\n'.join(effects),
+                                                  COUNT=len(effects), EFFECT_RECORDS=RELOCATED['EFFECT_RECORDS'],
+                                                  RECORD_BYTES=RECORD_BYTES, EFFECT_LIMIT=RELOCATED['EFFECT_LIMIT'],
+                                                  BUFFER_LIMIT=EFFECT_BUFFER_LIMIT),
+                  Path(directory) / 'third_send_table.cpp')
+
+
 # A send slot's stock scratch memory: scratch(slot, bytes) (0x8d50e048), as stock
 # delay and reverb use it, only for the two send slots (docs/abi-1.2.1.md).
-FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way.
-    object->buffer = slot == 14 || slot == 15
-        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
+# The third send gives its effect Aux 5's slot, 12, and lends it FX II's scratch (third_send.cpp).
+FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way;
+    // on Aux 5 (the third send), FX II's.
+    const opxy::u32 send = slot == 12 ? 15u : slot;
+    object->buffer = send == 14 || send == 15
+        ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(send, {bytes}u) : nullptr;'''
 
 # With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
 FX_BUFFER_INIT_L2 = '''    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
     // stock's per-send scratch memory, which stock delay and reverb use (l2_loader.cpp sdk_l2_data_buffer).
-    object->buffer = slot == 14 || slot == 15
-        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;'''
+    // On Aux 5 (the third send), stock's scratch of FX II, never a region the loader offered a send (third_send.cpp).
+    object->buffer = slot == 14 || slot == 15 ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u)
+        : slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(15u, {bytes}u) : nullptr;'''
 FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
 extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
 '''
@@ -1508,7 +1552,7 @@ SHIFT_DECLS = '''static const opxy::u8 kShiftChoices[{count}] = {{{choices}}};
 static void shift_words(opxy::u32 slot, const opxy::i32* parameters, opxy::i32* words) {{
     namespace row = opxy::platform::shift_row;
     for (opxy::u32 i = 0; i < 8; ++i) words[i] = parameters[i];
-    const opxy::i32 packed = slot == 14 || slot == 15
+    const opxy::i32 packed = slot == 12 || slot == 14 || slot == 15
         ? static_cast<opxy::i32>(opxy::platform::word(row::kAudioWords + slot * row::kTrackBytes + row::kWord * 4)) : 0;
     opxy::u32 fields[{count}];
     row::decode(packed, kShiftChoices, {count}, fields);

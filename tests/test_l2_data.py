@@ -266,9 +266,14 @@ class Build(unittest.TestCase):
             on = Path(generate_fx_object(c, m, benchmark=True, l2_data=True)).read_text(encoding='utf-8')
         self.assertEqual(default, off)
         self.assertNotIn('sdk_l2_data', off)
-        self.assertIn(f'? sdk_l2_data_buffer(slot, {m.prefix}_fx_id, 271128u) : nullptr;', on)
+        self.assertIn(f'slot == 14 || slot == 15 ? sdk_l2_data_buffer(slot, {m.prefix}_fx_id, 271128u)', on)
         init = on.split('static void init(', 1)[1].split('static void process(', 1)[0]
-        self.assertNotIn('0x8d50e048', init)       # stock's scratch only through the loader's fallback
+        # A send's scratch only through the loader's fallback. The third send's effect (slot 12) takes FX II's
+        # stock scratch directly: the loader keys regions by send and effect, so asking it as send 15 could hand
+        # out FX II's own region (third_send.cpp).
+        self.assertEqual(init.count('0x8d50e048'), 1)
+        self.assertIn(': slot == 12 ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(15u, 271128u) : nullptr;',
+                      init)
         # Only the init and its declarations differ: the effect's own code and its benchmark run are compiled from
         # the same text (the run's buffer comes from benchmark.cpp's allocate, which borrows it).
         self.assertEqual(off.split('static void init(', 1)[1].split('\n}\n', 1)[1],

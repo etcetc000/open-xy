@@ -455,6 +455,48 @@ buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
 
+## Third send
+
+Declare `"third_send": {}` to give the OP-XY a third send effect on Aux 5. The
+SDK runs it: on the Input encoder's top position, `send`, above main out, Aux 5
+takes every track's aux send and runs it through a send effect, stock's or the
+build's, as FX I and II run theirs; the track's Level and Mix set the return.
+The SDK keeps the chosen effect, its eight controls and shift row and a bypass
+with the project, and shows the effect's own page on M1, or stock's FX page with
+the send's Level on its fourth encoder. One extension per build owns it; the
+builder offers it like a claim.
+
+The extension decides what Aux 5's gestures do while its Input is on send.
+Include `<opxy/third_send.hpp>` and export, from `extension.cpp`, `hooks` (an
+empty `Hooks()` is valid) and the controls:
+
+```cpp
+extern constexpr third_send::Controls send_controls = {gesture};
+```
+
+`gesture(u32)` gets each of `shift_m1`, `shift_track_key`, `m1_again` (M1 while
+M1's page is up; arriving on M1 shows the effect), `encoder1_press` (on the
+Input page) and `track_key_again` (Aux 5's key while Aux 5 is selected and M1's
+page is up) and returns whether it took it; a gesture it leaves goes on as
+without the capability. The send is always FX III: the SDK titles its list and
+badges its FX page. From the callback it can call, on the main board:
+
+| Call | Does |
+| --- | --- |
+| `effect_count()`, `effect_label(i)` | The effects listed: stock's send effects, then the build's |
+| `chosen()`, `choose(i)` | The chosen effect's index; choosing one sets its controls to their defaults |
+| `open_list()` | Stock's list of the effects, titled "fx III", on the chosen one; a pick chooses it |
+| `bypassed()`, `bypass(on)` | The send off: Aux 5 returns silence |
+| `page()`, `show(page)` | M1's page on send: `effect_page` or `input_page`, whose first encoder leaves send |
+
+[FX III](https://github.com/codebrulee/opxy-fx3) is the worked example: it opens
+the list on Shift + Aux 5's key, as stock does on FX I and II, and leaves Shift + M1
+to stock; it swaps pages on M1 again or Aux 5's key again, and turns the send off
+and on with encoder 1's press. On send, as on FX I and II, the keyboard and the octave keys play the last
+instrument track; that is the SDK's, not the extension's. The sites, and how the
+SDK shares Aux 5's controller with aux machines and live input, are in
+[the firmware contract](abi-1.2.1.md#third-send). OS 1.2.1 only.
+
 ## Drumline page
 
 A [Drumline-page extension](drumline-page.md) gives stock Drumline a second page
