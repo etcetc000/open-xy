@@ -236,6 +236,10 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
             input->shift_turns[i] = 0;
         }
         for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
+        volatile PlayerTurns* turns = player_turns(object);
+        for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
+        turns->events = 0;
+        for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -268,7 +272,12 @@ u32 sdk_player_ui_type() {
 // the turn edits that shift control and adds its detents to its shift_turns
 // word, in the input beside State. Whether stock's Maestro controller reaches
 // this hook while Shift is held has not been observed on a device. Without a
-// shift row, or without Shift, turns are handled as before.
+// shift row, or without Shift, turns are handled as before, and (SDK 1.44)
+// each adds its detents to turns[row + k] in the counts after the input (players.hpp
+// PlayerTurns), whatever its control
+// does (an enum's word stops at its ends, the wrapping count never does; an
+// absent slot's encoder counts too), with one more turn event: Controls.turns
+// for a player declaring encoderTurns.
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
@@ -289,6 +298,19 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     }
     if (index >= 4) return 0;  // only Shift's row may come as 4..7
     const u32 slot = index + row;
+    if (track < kTracks) {
+        if (void* object = player_object(track, p->vtable)) {
+            if (event[1]) {
+                volatile PlayerTurns* turns = player_turns(object);
+                turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
+                turns->events = turns->events + 1;
+            }
+            // An encoder the player keeps to its count now (encoderTurns turns_only): handled,
+            // and its control is left as it is, detents or not (a continuous control's editor
+            // moves its word on motion alone).
+            if (p->turns_only && (p->turns_only(object) >> slot & 1)) return 1;
+        }
+    }
     if (p->steps[slot] == 1) return 1;  // an absent slot: the encoder turns nothing
     if (track >= kTracks) return 0;
     const u32 inherited[8] = {128, 8, 0, 4}; // stock's doubled buckets; the second page is continuous

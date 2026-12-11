@@ -2646,6 +2646,24 @@ continuous-motion acceleration, clamp to the choice range, and publish the
 bucket centre through stock's player-parameter setter. Other mappings retain
 stock's bucket counts or continuous editor. Both preserve pattern storage and
 dirty state. Stock players replay the displaced step-count query and continue stock.
+From SDK 1.44 the hook also adds each turn's signed detents without Shift (or
+on a player without a shift row) to the encoder's wrapping count in the
+player's slot (`PlayerTurns::turns[row + k]`, `+0x1048`, right after the
+input, and one more `events`, `+0x1068`), before the edit and whatever the
+control does: an enum's word stops at its ends, the count never does, and an
+absent slot's encoder counts too. They are not part of the input: the
+lifecycle's kept copies leave them out, so their room is unchanged, and
+`sdk_player_build` zeroes them at every build, a restoring one too, with the
+mark beside them (`read`, eight 16-bit words at `+0x106c`) of the counts the
+player's adapter last handed to a press or an update. A player declaring
+`encoderTurns` reads them as `Controls.turns` and, from the mark,
+`Controls.turned` ([api](api.md#a-players-encoder-turns-sdk-144)). Its `Player`
+record's last member (`turns_only`, called with the object) calls its optional
+`turns_only(const State&, const Controls&)` or `turns_only(const State&)`, the
+Controls built from the object as the next tick will read them: an encoder whose
+bit it sets is counted and the hook returns handled
+without editing its control. Every other player's record leaves it null and its
+code is unchanged, and the hook site and its stock addresses are as before.
 
 A paged player's press arrives through the synth press handler
 (`sdk_synth_press`) while the player controller (vtable `8400d320`) is on top,
@@ -2727,11 +2745,13 @@ everything they add to `player_object.cpp.in` is inside those conditions, so a
 player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
-The service keeps 120 bytes of words at `+0x1080` of the track's 64 KiB slot
-(116 before SDK 1.44 appended the global state's generation, 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+The service keeps 124 bytes of words at `+0x1080` of the track's 64 KiB slot
+(120 before SDK 1.44's encoder turns appended the turn events a drain read; 116
+before the global state's generation, also SDK 1.44; 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
-`shift_presses`), and from `+0x1100` one copy of `State`, the input and the
+`shift_presses`) and the turn counts and their mark (`+0x1048` to `+0x107c`, SDK 1.44), and
+from `+0x1100` one copy of `State`, the input and the
 eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
 owned type 6..31, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.

@@ -1628,6 +1628,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `projectState` | 0 or 1; note players declaring `lifecycle`, SDK 1.41 | The player on each instrument track keeps up to 1024 bytes of its own with the project ([project state](#a-players-project-state-sdk-141)) | `save`, `load` |
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
+| `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
@@ -1982,6 +1983,78 @@ void load_global(State& state, const u8* in, u32 size);
 The service keeps about 10.5 KiB of RAM for one declaring player (two copies of
 the bytes, a `State` copy and an output buffer), 4 KiB more for a second; a
 build holds at most two.
+
+#### A player's encoder turns (SDK 1.44)
+
+A control word stops at its ends: an enum's at its first and last choice,
+any other mapping at 0 and 1. A player that reads turns as movement (a jog, a
+crank, a cursor, a pen) from the change in a word therefore stops seeing turns
+in one direction once the word reaches that end, however far the thing it moves
+still has to go. A player declaring `"resources": {"encoderTurns": 1}` (`"sdk":
+"1.44"` or later) gets `Controls.turns[row + k]` instead: the signed detents of
+every turn of encoder k without Shift on its page (every turn, on a player
+without a shift row), summed and wrapping, where
+`row` is 0 on the first page and 4 on the second (as `shift_turns` for Shift +
+turns). The encoder still edits its control as before; the count moves with
+every detent whatever the control does, including an absent slot's encoder.
+
+`Controls.turned[row + k]` is what most players want: the detents since the
+counts the player was last handed in a `press` or an `update` (`update` only
+where the player defines one; the first `update` of a drain, after which the
+rest of that drain see 0, so each detent arrives once): the 16-bit difference of the
+counts, right for up to 32767 detents either way between two takes (more wraps). Act on
+it in each of them and keep nothing in `State`:
+
+```cpp
+if (const i32 detents = controls.turned[0]) jog(state, detents);
+```
+
+The SDK keeps that mark beside `State`, outside it, so nothing that changes
+`State` changes it: a Stop or all-notes-off (the player's `reset`, or the SDK
+zeroing a `State` without one), a lifecycle restore, a project's saved bytes.
+Every build of the player (chosen, a project loading, and with
+[`lifecycle`](#a-players-lifecycle-sdk-138) a build that restores `State`)
+starts the counts and the mark from zero, so a build is never a turn, and a
+turn after a Stop always arrives. `display` gets the turns not yet taken in
+`turned` and takes none, so a page can show them ahead of the sequencer. A
+player that ignores `turned` in a `press` (or an `update`) loses those detents:
+the next one counts from there. The counts and the mark are not saved; a player
+that keeps its own copy of `turns` must not save it either (the next build
+starts from zero), and should clamp a difference, since a count can move far
+while the player does not read it.
+
+An encoder that should only count for a while (a jog that must not drag the
+control it shares with a setting) is kept from editing its control by an
+optional `u32 turns_only(const State&, const Controls&)` (or
+`u32 turns_only(const State&)`) in the player's namespace: bit `row + k` set, a
+turn of encoder k without Shift (or with it, on a player without a shift row) is
+counted and edits nothing; the word, and the
+pattern that stores it, stay as they were. The GUI asks it on every such turn,
+before the next tick has run, reading `State` as the sequencer may be changing
+it, so answer from a single field. The `Controls` it is handed are the ones that
+tick will read: a Shift-row turn made since the last tick is already in
+`shift_value` (and this turn's detents in `turns`), so a mode the player enters
+from its Shift row on that tick can answer from the control rather than from
+`State`, which has not seen it yet. A turn of such an encoder edits nothing
+whether or not it carries detents (a continuous control's editor moves its word
+on motion alone). The SDK calls whatever `turns_only(state, controls)` finds
+through `State`'s namespace, else whatever `turns_only(state)` finds, returning a
+value convertible to `u32`; one it cannot call either way (another namespace,
+other parameters) is never asked, as if there were none, and every turn edits
+its control.
+They arrive like the other controls; with [`controlUpdates`](#a-players-lifecycle-sdk-138) a turn drains `update` at the
+next tick even when its word did not move.
+
+`turns` follows `shift_presses` where the player declares
+[`shiftButtons`](#a-players-shift-buttons-sdk-139), else `clicks` or
+`instrument`, followed by `turned`, the last member of `Controls`. They exist only for a player
+declaring `encoderTurns`: the SDK compiles that player's own code (and its
+preview and page check) with it. The SDK's turn entry counts the turns for
+every player (beside `State`, after the input,
+[firmware](abi-1.2.1.md#note-players)), so the declaration links nothing; every
+other player keeps its `Controls` and its code exactly as without it.
+
+Not verified on a device: none of it has run on an OP-XY.
 
 ## Effect pages and shift rows
 
@@ -2621,7 +2694,8 @@ once per sequencer tick whether it holds one, playing or stopped. With
 and with `lifecycle` not running), the SDK drains `update` before answering
 whenever the controls it reads (`value`, `shift_value`, `shift_turns`,
 `clicks` and, with [Shift buttons](#a-players-shift-buttons-sdk-139),
-`shift_presses`) differ from those the last drain read, and once after the player is
+`shift_presses`, with [encoder turns](#a-players-encoder-turns-sdk-144), any
+turn) differ from those the last drain read, and once after the player is
 built, before any turn. With no record held an update can release nothing, so
 such a drain only reads; a player stock steps keeps draining right before each
 step, as without the option. No step is added and no tone moves: stock's clock,

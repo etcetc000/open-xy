@@ -208,8 +208,12 @@ PLAYER_LOOP_SDK = (1, 44)
 # SDK 1.44 too: runAfterReset, 0 or 1, for a note player declaring lifecycle that defines
 # running(): stock's reset and all-notes-off do not stop it stepping while it stays on its
 # track (docs/api.md#a-players-lifecycle-sdk-138).
+# SDK 1.44 too: encoderTurns, 0 or 1, for a note player that reads Controls.turns, the wrapping
+# detent sums of its page's turns without Shift, which never stop at a control's ends
+# (docs/api.md#a-players-encoder-turns-sdk-144).
+PLAYER_TURNS_SDK = (1, 44)
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState', 'runAfterReset')
+                  'globalState', 'runAfterReset', 'encoderTurns')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -327,6 +331,7 @@ def validate_definition(value, kind):
         require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,
                 'runAfterReset needs lifecycle: running() decides whether the player keeps stepping')
         require(resources.get('globalState', 0) in (0, 1), 'globalState must be 0 or 1')
+        require(resources.get('encoderTurns', 0) in (0, 1), 'encoderTurns must be 0 or 1')
         require(not resources.get('globalState') or resources.get('projectState') == 1,
                 'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
         require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,

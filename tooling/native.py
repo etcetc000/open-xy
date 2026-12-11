@@ -23,7 +23,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -416,6 +416,10 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # the player_buttons service counts them (player_buttons.cpp). No SDK unit, and no other
 # machine's, compiles with it.
 PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
+# Defined for the own units of a note player declaring resources.encoderTurns (SDK 1.44): its
+# Controls.turns (opxy/player.hpp), which players.hpp appends to its controls from the counts
+# players.cpp keeps for every player. No SDK unit, and no other machine's, compiles with it.
+PLAYER_TURNS_DEFINE = '-DOPXY_PLAYER_TURNS=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
@@ -474,9 +478,11 @@ def controls_defines(m):
     compiles its code (its own units, its preview and its page check): Controls.instrument
     for a player reading its track instrument (adapters.player_instrument: one declaring
     resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
-    shiftButtons (adapters.player_buttons, SDK 1.39); none otherwise."""
+    shiftButtons (adapters.player_buttons, SDK 1.39); Controls.turns for one declaring
+    encoderTurns (adapters.player_turns, SDK 1.44); none otherwise."""
     return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
-            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()))
+            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
+            ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()))
 
 
 def own_unit_defines(m):

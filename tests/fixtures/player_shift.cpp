@@ -1,18 +1,13 @@
 // Execute the actual player bridge's Shift layer (players.cpp) with stock
 // calls replaced by fakes: shift-row turns, Shift turn sums, the published
-// Shift flag and encoder clicks, all beside State in the player object, and
-// how they meet a paged player's two pages.
+// Shift flag, encoder clicks and (SDK 1.44) the turn sums without Shift, all
+// beside State in the player object, and how they meet a paged player's two pages.
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <new>
 #include <type_traits>
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
 #include "players_under_test.cpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
@@ -35,7 +30,8 @@ u32 selected_type() { return selected; }
 // player_controls reads the track at object+4, which the 64-bit host vtable overlaps.
 const i32* parameters(u32) { return values; }
 void set_parameter(u32 track,u32 index,i32 value) { require(track==fake_track && index<8); values[index]=value; ++writes; }
-void edit_continuous(u32,u32,const i32*) {}
+u32 continuous_edits=0;
+void edit_continuous(u32,u32,const i32*) { ++continuous_edits; }
 void* factory(u32 track,u32 type,u32 flag) { require(track==0 && type==4 && flag==0); return slot; }
 int placed=1;
 int page_ready() { return placed; }
@@ -64,6 +60,7 @@ const platform::Player* gapped() {
         player->type_id=reinterpret_cast<const char*>(8); player->name="gapped"; player->vtable=gapped_vtable;
         player->page=nullptr; player->page_ready=nullptr; player->shift=&row4; player->paged=false;
         player->steps[0]=4; player->steps[1]=1; player->steps[2]=0; player->steps[3]=0;
+        player->turns_only=nullptr;  // SDK 1.44: the turn entry calls it when set
     }
     return player;
 }
@@ -85,11 +82,34 @@ const platform::Player* clicker() {
                                           {7,14,29,2},false,true,0,&row2};
     return &player;
 }
+// A player declaring encoderTurns whose turns_only keeps some encoders to their counts:
+// `only` is what it answers, from its State (the first word, as a player's own would), and
+// encoder 1 as well while its Shift-row entry 1 is past its first choice (a mode its tick
+// enters), read from the input a Shift turn has just written, before any tick.
+const void* const jogger_vtable[16]={};
+u32 turns_only_calls=0;
+u32 jogger_only(void* object) {
+    ++turns_only_calls;
+    return *static_cast<const u32*>(platform::player_state(object)) | (platform::player_input(object)->shift_value[0] > centre(0,3) ? 1u : 0u);
+}
+// The same on two pages, every slot continuous (stock edits them by motion): bits 4..7 are
+// the second page's encoders.
+const void* const pagedjog_vtable[16]={};
+const platform::Player* pagedjog() {
+    static const platform::Player player={reinterpret_cast<const char*>(12),"pagedjog",pagedjog_vtable,nullptr,&page_ready,
+                                          {0,0,0,0,0,0,0,0},true,false,0,nullptr,nullptr,nullptr,nullptr,&jogger_only};
+    return &player;
+}
+const platform::Player* jogger() {
+    static const platform::Player player={reinterpret_cast<const char*>(11),"jogger",jogger_vtable,nullptr,nullptr,
+                                          {7,0,0,0},false,false,0,&row,nullptr,nullptr,nullptr,&jogger_only};
+    return &player;
+}
 }
 extern "C" {
-static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker}};
+static const platform::PlayerEntry sdk_players_rows[]={{shifted},{plain},{gapped},{paged8},{clicker},{jogger},{pagedjog}};
 const platform::PlayerEntry* sdk_players = sdk_players_rows;
-u32 sdk_player_count =5;
+u32 sdk_player_count =7;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
 }
@@ -110,18 +130,12 @@ const void* stock_address(u32 address) {
     if(address==0x8d57ee6c) return reinterpret_cast<const void*>(&factory);
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
+// Stock's table of each track's player object (read here, not at its OS 1.2.1 address, by
+// the test's copy of players.cpp): track 0 holds the slot.
+void* fixture_player_object(u32 track) { return track==0 ? static_cast<void*>(slot) : nullptr; }
 int main() {
-    // The stock table of each track's player object, at its OS 1.2.1 address.
-    const __UINTPTR_TYPE__ page=0x84ef0000;  // 64 KiB aligned for VirtualAlloc
-#if defined(_WIN32)
-    void* table=VirtualAlloc(reinterpret_cast<void*>(page),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
-    void* table=mmap(reinterpret_cast<void*>(page),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-    if(table==MAP_FAILED) table=nullptr;
-#endif
-    if(table!=reinterpret_cast<void*>(page)) { std::puts("SKIP: the player table address is not mappable here"); return 77; }
-    *reinterpret_cast<void**>(page+0xc768)=slot;
     const volatile platform::PlayerInput* in=platform::player_input(slot);
+    const volatile platform::PlayerTurns* tn=platform::player_turns(slot);  // SDK 1.44, after the input
 
     // Built: State zeroed, the shift row at its defaults, counters zero, whatever a
     // previous player left in the slot (Shift + button presses, SDK 1.39, among them).
@@ -129,11 +143,19 @@ int main() {
     {
         volatile platform::PlayerInput* left=platform::player_input(slot);
         for(u32 i=0;i<4;++i) { left->clicks[i]=static_cast<u8>(0xa5+i); left->shift_presses[i]=static_cast<u8>(0xb5+i); }
+        volatile platform::PlayerTurns* counted=platform::player_turns(slot);
+        for(u32 i=0;i<8;++i) counted->turns[i]=static_cast<i32>(0x100+i);
+        counted->events=77;
+        for(u32 i=0;i<8;++i) counted->read[i]=static_cast<u16>(0x200+i);  // and where it took them
     }
     require(sdk_player_build(0,6,0)==slot && slot[0x900]==0);
+    // The mark the adapter keeps of the counts the player took restarts with them: a build is no turn.
+    for(u32 i=0;i<8;++i) require(tn->read[i]==0);
     require(in->shift_value[0]==centre(0,3) && in->shift_value[1]==centre(3,7) && in->shift_value[2]==0);
     require(in->shift_turns[1]==0 && in->clicks[2]==0);
     for(u32 i=0;i<4;++i) require(in->clicks[i]==0 && in->shift_presses[i]==0);
+    for(u32 i=0;i<8;++i) require(tn->turns[i]==0);
+    require(tn->events==0);
 
     // Shift is published once per compositor frame.
     fake_shift=true;
@@ -167,11 +189,74 @@ int main() {
             c.shift_turns[3]==2 && c.shift_turns[0]==10);
     // A player of one page never reaches the second half of the row.
     for(u32 i=4;i<8;++i) require(in->shift_value[i]==0 && in->shift_turns[i]==0 && c.shift_turns[i]==0);
+    // Shift + turns of a player with a shift row are not turns without Shift.
+    for(u32 i=0;i<8;++i) require(tn->turns[i]==0);
+    require(tn->events==0);
 
-    // Without Shift, turns edit the four controls as before.
+    // Without Shift, turns edit the four controls as before, and (SDK 1.44) sum their
+    // detents in turns, one turn event each; a motion without detents counts nothing.
     fake_shift=false;
     require(sdk_player_turn(0,two)==1 && writes==1 && player::choice(values[0],4)==2);
-    require(sdk_player_turn(4,two)==0);
+    require(tn->turns[0]==2 && tn->events==1);
+    require(sdk_player_turn(0,still)==1 && tn->turns[0]==2 && tn->events==1);
+    require(sdk_player_turn(4,two)==0 && tn->turns[0]==2 && tn->turns[4]==0 && tn->events==1);
+    // The word stops at its last choice; the sum goes on, and back through 0 the other way.
+    for(int i=0;i<10;++i) sdk_player_turn(0,two);
+    require(player::choice(values[0],4)==3 && tn->turns[0]==22 && tn->events==11);
+    for(int i=0;i<30;++i) sdk_player_turn(0,back);
+    require(player::choice(values[0],4)==0 && tn->turns[0]==-8 && tn->events==41);
+    // It wraps rather than stopping at the ends of a word.
+    {
+        volatile platform::PlayerTurns* edge=platform::player_turns(slot);
+        edge->turns[2]=0x7fffffff;
+    }
+    require(sdk_player_turn(2,two)==1 && tn->turns[2]==static_cast<i32>(0x80000001u));
+    require(sdk_player_turn(2,back)==1 && sdk_player_turn(2,back)==1 && tn->turns[2]==0x7fffffff);
+    // Only the player's adapter moves the mark (after a press or an update): turns leave it.
+    for(u32 i=0;i<8;++i) require(tn->read[i]==0);
+
+    // encoderTurns turns_only: an encoder the player keeps to its count is counted and its
+    // control is not edited; the others edit as before. Asked only of a player that has one.
+    {
+        const u32 calls=turns_only_calls;
+        require(sdk_player_turn(0,two)==1 && turns_only_calls==calls);  // the shifted player has none
+        selected=11; fake_shift=false;
+        require(sdk_player_build(0,11,0)==slot && tn->turns[0]==0);
+        u32* only=static_cast<u32*>(platform::player_state(slot));
+        *only=1;                                        // encoder 1 only counts
+        const i32 word=values[0]; const u32 before=writes, events=tn->events;
+        require(sdk_player_turn(0,two)==1 && values[0]==word && writes==before);
+        require(tn->turns[0]==2 && tn->events==events+1 && turns_only_calls>calls);
+        require(sdk_player_turn(1,two)==1 && writes==before+1);   // encoder 2 still edits
+        *only=0;                                        // and encoder 1 edits again
+        require(sdk_player_turn(0,two)==1 && writes==before+2 && tn->turns[0]==4);
+        // A continuous control (encoder 3 here) is edited by motion alone, detents or not: one
+        // kept to its count is never edited, a motion without detents included.
+        const u32 edits=continuous_edits, counted3=static_cast<u32>(tn->turns[2]);
+        *only=4;
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits && tn->turns[2]==static_cast<i32>(counted3));
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits && tn->turns[2]==static_cast<i32>(counted3+2));
+        *only=0;
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits+1);
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits+2 && tn->turns[2]==static_cast<i32>(counted3+4));
+        // A Shift turn entering a mode, then a plain turn before any tick has run: the turn
+        // entry asks with the object, so the answer sees the pending Shift row, and the word
+        // stays. Built, the row is back at its defaults and encoder 1 edits.
+        volatile platform::PlayerInput* in=platform::player_input(slot);
+        require(in->shift_value[0]==centre(0,3));
+        const i32 one[3]={0x7fffffff,1,100}, down[3]={0,-1,0};
+        fake_shift=true;
+        require(sdk_player_turn(0,one)==1 && in->shift_value[0]>centre(0,3));
+        fake_shift=false;
+        const u32 held=writes; const i32 kept=values[0], counted1=tn->turns[0];
+        require(sdk_player_turn(0,one)==1 && writes==held && values[0]==kept && tn->turns[0]==counted1+1);
+        fake_shift=true;
+        require(sdk_player_turn(0,down)==1 && in->shift_value[0]==centre(0,3));
+        fake_shift=false;
+        require(sdk_player_turn(0,one)==1 && writes==held+1);
+        require(sdk_player_build(0,6,0)==slot && tn->turns[0]==0);
+        selected=6;
+    }
 
     // Every player's page registration installs the frame publication and the
     // press dispatch, whether or not stock placed the page.
@@ -251,6 +336,7 @@ int main() {
     fake_shift=false;
     const u32 before=writes;
     require(sdk_player_turn(1,two)==1 && writes==before);  // absent: the encoder turns nothing
+    require(tn->turns[1]==2 && tn->events==1);        // but its turns count
     require(sdk_player_turn(5,two)==0);
 
     // A player without a shift row keeps today's turns, even with Shift held.
@@ -259,6 +345,7 @@ int main() {
     fake_shift=true;
     require(sdk_player_turn(1,two)==1 && writes==before+1 && values[1]!=0);
     require(sdk_player_turn(5,two)==0 && in->shift_turns[1]==0);
+    require(tn->turns[1]==2 && tn->events==1);  // a turn as without Shift: it counts as one
     fake_shift=false;
 
     // A paged player: its row's entry row + k sits under encoder k of the page shown.
@@ -279,6 +366,11 @@ int main() {
     require(platform::player_row(0)==0 && in->clicks[3]==0);
     sdk_player_press(3);
     require(platform::player_row(0)==4);
+    // On the second page a turn without Shift counts under 4 + k.
+    {
+        const u32 events=tn->events;
+        require(sdk_player_turn(2,back)==1 && tn->turns[6]==-1 && tn->turns[2]==0 && tn->events==events+1);
+    }
     // On the second page Shift + encoder k turns entry 4 + k.
     fake_shift=true;
     require(sdk_player_turn(1,two)==1 && player::choice(in->shift_value[5],7)==2 && in->shift_turns[5]==2);
@@ -298,6 +390,26 @@ int main() {
     sdk_player_press(1);
     require(in->clicks[1]==1 && platform::player_row(0)==4);
     placed=1;
+    // turns_only on the second page: bit 4 + k keeps encoder k there to its count, with or
+    // without detents, while the page's other encoders and the first page's still edit.
+    {
+        selected=12;
+        require(sdk_player_build(0,12,0)==slot);
+        while (platform::player_row(0)!=4) sdk_player_press(3);
+        u32* only=static_cast<u32*>(platform::player_state(slot));
+        *only=1u<<6;
+        const i32 two[3]={0x7fffffff,2,100}, still[3]={0x7fffffff,0,100};
+        const u32 edits=continuous_edits;
+        require(sdk_player_turn(2,still)==1 && sdk_player_turn(2,two)==1 && continuous_edits==edits);
+        require(tn->turns[6]==2 && tn->turns[2]==0);
+        require(sdk_player_turn(1,two)==1 && continuous_edits==edits+1 && tn->turns[5]==2);  // encoder 2 edits
+        sdk_player_press(3);
+        require(platform::player_row(0)==0);
+        require(sdk_player_turn(2,two)==1 && continuous_edits==edits+2 && tn->turns[2]==2);  // the first page's 3 edits
+        *only=0;
+        sdk_player_press(3);
+        require(sdk_player_turn(2,still)==1 && continuous_edits==edits+3);                   // released
+    }
     std::puts("player shift row, Shift turn sums, published Shift, clicks and pages passed");
     return 0;
 }

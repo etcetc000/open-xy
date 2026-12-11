@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -135,9 +135,11 @@ MACHINE_TITLE_SDK = (1, 32)
 # before the first sequenced note of each pass through its pattern and of each transport start
 # (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
 # projectState player keep device-wide bytes in user storage (resources.globalState; the
-# player_global service); and a lifecycle player defining running() keep stepping after
-# stock's reset or all-notes-off (resources.runAfterReset). It also gives a drum kit
-# trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py).
+# player_global service); a lifecycle player defining running() keep stepping after
+# stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
+# of its page's turns without Shift as wrapping counts that never stop at a control's ends
+# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); and a drum kit
+# take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py).
 SDK_VERSION = (1, 44)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -808,6 +810,9 @@ def machine_at(root, identity=None):
         require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
         require(not definition['resources'].get('runAfterReset') or defines_running(root),
                 'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'encoderTurns' in definition['resources']:
+        require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")
     # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'patternLoop' in definition['resources']:
         require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")

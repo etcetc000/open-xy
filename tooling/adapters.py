@@ -436,6 +436,13 @@ def player_buttons(m):
     return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
 
 
+def player_turns(m):
+    """Whether a note player reads Controls.turns (resources.encoderTurns, SDK 1.44): its own units
+    compile with OPXY_PLAYER_TURNS (native.py). players.cpp counts the turns for every player, so
+    no service is linked and no other unit of its build changes. False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('encoderTurns', 0))
+
+
 def model_edit(m):
     """Whether a drum kit declares modelEdit (SDK 1.25): its edit_model_parameter may move a key to
     another model. A build with one compiles its SDK units with OPXY_MODEL_EDIT (native.py)."""
@@ -1748,6 +1755,7 @@ def generate_player_object(directory, m):
     values.update(player_saved_values(m, values))
     values.update(player_loop_values(m, values))
     values.update(player_global_values(m, values))
+    values.update(player_turns_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1857,6 +1865,30 @@ def player_global_values(m, values):
     return dict(GLOBAL_TABLE=table, GLOBAL=', &player_global', LOOP=values['LOOP'] or ', nullptr',
                 SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
                 SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_turns_values(m, values):
+    """A player's encoder turns (SDK 1.44): its Player's last member calls its optional
+    turns_only(const State&, const Controls&) or turns_only(const State&) (the first where it has
+    both), the encoders whose turns the turn entry only counts (0 without one), with the Controls
+    its next tick will read, or nothing, which leaves the generated source of a player without encoderTurns as it
+    was. The members before it are written out where they were left to their defaults."""
+    if not player_turns(m):
+        return dict(TURNS_TABLE='', TURNS='')
+    # Found through State's namespace (as running() is), so a player without one compiles.
+    table = ('template<class S, class C> auto turns_only_of(const S& s, const C& c, int)\n'
+             '    -> decltype(opxy::u32(turns_only(s, c))) { return turns_only(s, c); }\n'
+             'template<class S, class C> auto turns_only_of(const S& s, const C&, long)\n'
+             '    -> decltype(opxy::u32(turns_only(s))) { return turns_only(s); }\n'
+             'template<class S, class C> opxy::u32 turns_only_of(const S&, const C&, ...) { return 0; }\n'
+             '// The controls as its next tick will read them: a Shift-row turn the tick has not yet\n'
+             '// applied to State is in them already.\n'
+             'static opxy::u32 turns_only_player(void* object) {\n'
+             '    const auto controls = OPXY_PLAYER_CONTROLS(object);\n'
+             '    return turns_only_of(static_cast<const State&>(state(object)), controls, 0);\n}\n')
+    return dict(TURNS_TABLE=table, TURNS=', &turns_only_player', GLOBAL=values['GLOBAL'] or ', nullptr',
+                LOOP=values['LOOP'] or ', nullptr', SAVED=values['SAVED'] or ', nullptr',
+                BUTTONS=values['BUTTONS'] or ', 0', SHIFT=values['SHIFT'] or ', nullptr')
 
 
 def player_loop_values(m, values):

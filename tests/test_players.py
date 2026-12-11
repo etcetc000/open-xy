@@ -291,9 +291,10 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_owned_turns_never_enter_stock_hold_mode(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -321,7 +322,8 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
-        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_optional_update_and_reset_callbacks(self):
@@ -462,6 +464,7 @@ class PlayerShiftRow(unittest.TestCase):
         before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
         before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '').replace('@LOOP@', '')
         before = before.replace('@GLOBAL_TABLE@', '').replace('@GLOBAL@', '')
+        before = before.replace('@TURNS_TABLE@', '').replace('@TURNS@', '')
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
@@ -510,9 +513,10 @@ int main() {
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_shift_layer_turns_flag_and_clicks(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -544,9 +548,17 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         str(ROOT/'tests/fixtures/player_shift.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
-        if result.returncode == 77:
-            self.skipTest(result.stdout.decode(errors='replace').strip())
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+def write_players_under_test(root):
+    """players.cpp as the GUI-editor fixtures compile it: stock's table of each track's player
+    object sits at a fixed device address, so the copy reads the fixture's
+    fixture_player_object(track) instead, and the fixtures run on any host."""
+    source = (PLATFORM / 'players.cpp').read_bytes().decode()
+    table_read = '*reinterpret_cast<void* const volatile*>(kPlayers + 4 * track)'
+    assert source.count(table_read) == 1, 'players.cpp reads the player table elsewhere'
+    (Path(root) / 'players_under_test.cpp').write_bytes(source.replace(table_read, 'fixture_player_object(track)').encode())
+
 
 # stock.hpp's track engine getter, which the host doubles of registration.hpp repeat word for
 # word (PlayerInstrument checks it).
@@ -1750,6 +1762,186 @@ class PlayerShiftButtons(unittest.TestCase):
         for name in ('probebuttons.o', 'buttonsinst.o', 'service.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
+
+
+TURNS_PLAYER = r"""#include <opxy/player.hpp>
+namespace probeturns {
+// A minimal test player: it records the first control word and encoder 1's and the second
+// page's encoder 4's turns each press and update() sees, and counts update() calls.
+struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates; opxy::i32 turned; opxy::u32 only, resets; };
+void see(State& s, const opxy::player::Controls& c) {
+    s.marker = static_cast<opxy::u32>(c.value[0]);
+    s.first = c.turns[0];
+    s.last = c.turns[7];
+    s.turned += c.turned[0];  // every detent once, across a press and the updates after it
+}
+#if PROBE_RESET
+void reset(State& s) { ++s.resets; }
+#endif
+#if PROBE_PENDING
+// The encoders whose turns the SDK only counts, now, and encoder 8 while the pending Shift
+// row's first entry is set (a mode the next tick would enter).
+opxy::u32 turns_only(const State& s, const opxy::player::Controls& c) { return s.only | (c.shift_value[0] ? 0x80u : 0u); }
+#endif
+#if !PROBE_NO_TURNS_ONLY
+// The encoders whose turns the SDK only counts, now (with PROBE_PENDING, never asked: the
+// two-argument form is preferred).
+opxy::u32 turns_only(const State& s) { return s.only; }
+#endif
+bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
+    plan.count = 0; see(s, c); return true;
+}
+bool release(State&, opxy::u32) { return true; }
+// Its page (display "player"): encoder 1's turns not yet taken, on the screen.
+void display(const State&, const opxy::player::Controls& c, opxy::player::Display& d) { d.lit = static_cast<opxy::u32>(c.turned[0]); }
+#if !PROBE_NO_UPDATE
+bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) { ++s.updates; see(s, c); return false; }
+#endif
+}
+"""
+
+
+class PlayerEncoderTurns(unittest.TestCase):
+    """A note player's encoder turns (SDK 1.44): resources.encoderTurns. players.cpp counts every
+    turn without Shift (tests/fixtures/player_shift.cpp); a declaring player's own units compile
+    with OPXY_PLAYER_TURNS (Controls.turns, appended last) and link nothing more; every other
+    player keeps its Controls and code."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None, shift=False, folder=None):
+        resources = {'encoderTurns': turns} if turns is not None else {}
+        resources.update(extra or {})
+        folder = self.root / (folder or name)
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
+                                                             description='Player turns fixture.')), encoding='utf-8')
+        definition = dict(schema=1, id=name, name='Turns', presets={}, resources=resources,
+                          parameters=[dict(id='p%d' % i, label='P%d' % i, default=0,
+                                           mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
+                                      for i in range(4)])
+        if shift:  # a one-entry shift row, which saveShift keeps in parameter word 4
+            definition['shift'] = [dict(id='s0', label='S0', default=0,
+                                        mapping=dict(kind='enum', labels=['a', 'b']), display='enum')]
+        (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+        (folder / 'player.cpp').write_text(TURNS_PLAYER.replace('namespace probeturns', 'namespace ' + name),
+                                           encoding='utf-8')
+        return assign_numbers([machine_at(folder)])[0][0]
+
+    def test_the_declaration_selects_the_define_and_nothing_else(self):
+        from tooling.adapters import player_turns
+        from tooling.definitions import PLAYER_TURNS_SDK
+        from tooling.machines import SDK_VERSION
+        from off_path_code import player_folder
+        self.assertEqual(PLAYER_TURNS_SDK, (1, 44))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_TURNS_SDK)
+        m = self.player()
+        self.assertTrue(player_turns(m))
+        self.assertEqual(native.own_unit_defines(m), (native.PLAYER_TURNS_DEFINE,))
+        self.assertEqual(native.controls_defines(m), (native.PLAYER_TURNS_DEFINE,))
+        mixed = self.player(name='turnsmixed', extra=dict(trackInstrument=1, shiftButtons=['minus'], controlUpdates=1))
+        self.assertEqual(native.own_unit_defines(mixed), (native.PLAYER_INSTRUMENT_DEFINE, native.PLAYER_BUTTONS_DEFINE,
+                                                          native.PLAYER_TURNS_DEFINE, '-DOPXY_PLAYER_CONTROL_UPDATES=1'))
+        off = self.player(name='turnsoff', turns=0)
+        self.assertFalse(player_turns(off))
+        self.assertEqual(native.own_unit_defines(off), ())
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        self.assertFalse(player_turns(plain))
+        self.assertNotIn('OPXY_PLAYER_TURNS', ' '.join(native.sdk_unit_defines(config(), [m, plain])))
+        # No service of its own: the build's services are a plain player's.
+        profile = config()
+        self.assertEqual(native.active_services(profile, native.service_users([m])),
+                         native.active_services(profile, native.service_users([plain])))
+
+    def test_the_declaration_is_refused_where_it_does_not_apply(self):
+        from tooling.definitions import validate_definition
+        from machine_fixtures import fixture
+        with self.assertRaisesRegex(Exception, "player's encoder turns"):
+            self.player(name='turnsold', sdk='1.43')
+        for i, value in enumerate((2, -1, True, 'yes', [1])):
+            with self.assertRaisesRegex(Exception, 'encoderTurns must be 0 or 1|Numeric resource'):
+                self.player(name='turnsbad%d' % i, turns=value)
+        for m in (fixture('probesynth'), fixture('probekit25')):
+            definition = json.loads(json.dumps(m.definition))
+            definition['resources']['encoderTurns'] = 1
+            with self.assertRaisesRegex(Exception, 'resources'):
+                validate_definition(definition, m.kind)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_adapter_appends_the_counted_turns(self):
+        m = self.player(extra=dict(controlUpdates=1))
+        saved = self.player(name='probeturns', extra=dict(saveShift=1), shift=True, folder='saved')
+        # The fixture's display() look stands for the player's page, which hands display the same
+        # controls (player_page.cpp.in).
+        self.assertIn('display(state(object), OPXY_PLAYER_CONTROLS(object), shown)',
+                      (PLATFORM / 'player_page.cpp.in').read_text(encoding='utf-8'))
+        folder = self.root / 'adapter'
+        folder.mkdir()
+        adapters.generate_player_object(folder, replace(m, display='stock'))
+        (folder / 'player.cpp').write_text(TURNS_PLAYER, encoding='utf-8')
+        (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        turns = native.PLAYER_TURNS_DEFINE
+        for name, defines in (('turns', (turns,)),
+                              ('instrument', (turns, native.PLAYER_INSTRUMENT_DEFINE)),
+                              ('buttons', (turns, native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
+                              ('updates', native.own_unit_defines(m)),
+                              ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1')),
+                              ('pending', (turns, '-DPROBE_PENDING=1')),
+                              ('own-reset', (turns, '-DPROBE_RESET=1')),
+                              ('no-update', (turns, '-DPROBE_NO_UPDATE=1')),
+                              # saveShift: the row is parameter words 4..7 (saved_shift_controls)
+                              ('saved-shift', (*native.own_unit_defines(saved), '-DPROBE_PENDING=1'))):
+            with self.subTest(defines=name):
+                if name == 'saved-shift':
+                    source = adapters.generate_player_object(folder, replace(saved, display='stock'))
+                    self.assertIn('saved_shift_controls', source.read_text(encoding='utf-8'))
+                binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
+                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                str(ROOT / 'tests/fixtures/player_turns.cpp'), '-o', str(binary)],
+                               check=True, capture_output=True, timeout=120, **flags)
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_a_player_without_it_keeps_its_source_and_controls(self):
+        from off_path_code import player_folder
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        folder = self.root / 'plain'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(plain, display='stock'))
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        preprocessed = result.stdout.decode(errors='replace')
+        self.assertNotIn('->turns_seen', preprocessed)
+        self.assertNotIn('controls.turns', preprocessed)
+        self.assertRegex(preprocessed, r'struct Controls \{[^}]*u8 clicks\[4\];\s*\};')
+        self.assertNotIn('controls_with_presses(object)', preprocessed)
+        self.assertIn('opxy::platform::player_controls(object)', preprocessed)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_compiles_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        folder = self.root / 'device'
+        folder.mkdir()
+        for m, display in ((self.player(extra=dict(controlUpdates=1, lifecycle=1)), 'stock'),
+                           (self.player(name='turnsinst', extra=dict(trackInstrument=1, shiftButtons=['plus'])), 'stock'),
+                           # its own page, and the shift row saved with the pattern (saveShift's controls)
+                           (self.player(name='turnspage', extra=dict(lifecycle=1, saveShift=1), shift=True), 'player')):
+            source = adapters.generate_player_object(folder, replace(m, display=display))
+            native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/players.cpp', folder / 'players.o', native.includes())
+        for name in ('probeturns.o', 'turnsinst.o', 'turnspage.o', 'players.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
 
 def player_trace(m, folder, defines=()):
     """Everything player `m` decides over tests/fixtures/player_parity.cpp's seeded sequence, its own

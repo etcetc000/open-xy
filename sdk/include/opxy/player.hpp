@@ -58,7 +58,7 @@ struct Plan {
 //
 // SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
 // - controlUpdates: update() also drains at the sequencer tick after a control
-//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses), and once after
+//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses, turns), and once after
 //   the player is built, while stock does not step it (no chord record, not
 //   running): no step is added and no tone moves. A stepped player drains
 //   before its steps, as without the option.
@@ -137,7 +137,8 @@ struct Update {
 // move one choice per detent. Other mappings retain stock editing: encoder 1
 // in 64 steps, encoder 2 in 4, encoder 3 continuously and encoder 4 off/on.
 // A player whose press switches the page has four more, value[4..7], which
-// edit continuously unless they are enums.
+// edit continuously unless they are enums. Every mapping stops at its ends:
+// for relative turns that never stop, read turns (SDK 1.44, below).
 // lowest_key is the note the keyboard's lowest key (F) plays at the track's
 // current octave, so note - lowest_key is a key's position: 0..11 the lower
 // octave, 12..23 the upper. Sequenced notes keep the pitch they were recorded
@@ -193,6 +194,31 @@ struct Update {
 // zero when the player is built, not saved. The member exists only for a
 // player declaring shiftButtons: the SDK compiles that player's own units with
 // OPXY_PLAYER_BUTTONS. Every other player keeps its Controls and its code.
+//
+// SDK 1.44, appended last (after shift_presses, or instrument, where a player
+// has them): turns[row + k] sums the signed detents of every turn of encoder k
+// without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where row is 0 on the first
+// page and 4 on the second, whatever the encoder's control does: an enum's word
+// stops at its first and last choice, the count never does. turned[row + k] is
+// the detents of those turns since the counts the player was last handed in a
+// press or an update (update only where the player defines one, the first of a
+// drain: the rest of that drain see 0; display never takes them), as the
+// 16-bit difference of the counts (right up to 32767 detents either way between
+// two takes; more wraps): act on it in each of them (an endless jog, a
+// crank, a relative edit) and keep nothing in State. The SDK keeps that mark
+// beside State, outside it: a Stop, all-notes-off, reset() (its own or the
+// SDK's zeroing) and a project's saved bytes never touch it, and every build
+// (a lifecycle build that restores State and a project load too) starts the
+// counts and the mark from zero, so a build is never a turn. An
+// optional
+//   u32 turns_only(const State&, const Controls&);  // or turns_only(const State&)
+// returns the encoders (bit row + k) whose turns without Shift are only
+// counted now: their controls are not edited (e.g. a jog sharing a setting's
+// encoder). The GUI asks it on each such turn, before the next tick, with the
+// Controls that tick will read (a Shift-row turn not yet applied to State is
+// in shift_value), so a mode entered from the Shift row answers at once. The members exist only for a player declaring
+// resources.encoderTurns: the SDK compiles that player's own units with
+// OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
 const u32 minus_button = 0, plus_button = 1;
 struct Controls {
@@ -208,6 +234,10 @@ struct Controls {
 #endif
 #if OPXY_PLAYER_BUTTONS
     u8 shift_presses[4];
+#endif
+#if OPXY_PLAYER_TURNS
+    i32 turns[8];
+    i32 turned[8];
 #endif
 };
 

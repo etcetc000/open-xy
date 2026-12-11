@@ -13,6 +13,10 @@
 // SDK 1.39: a player declaring shiftButtons compiles this unit with OPXY_PLAYER_BUTTONS
 // (its Controls carry shift_presses, players.hpp controls_with_presses) and its build
 // links the player_buttons service, which counts the presses; likewise conditional.
+//
+// SDK 1.44: a player declaring encoderTurns compiles this unit with OPXY_PLAYER_TURNS (its
+// Controls carry turns, which players.cpp's turn entry counts for every player); likewise
+// conditional.
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
@@ -22,7 +26,7 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if OPXY_PLAYER_BUTTONS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
@@ -52,6 +56,19 @@ template<class S> auto next_update(S& s, const opxy::player::Controls& c,
 template<class S> bool next_update(S&, const opxy::player::Controls&, opxy::player::Update&, long) { return false; }
 template<class S> auto clear_state(S& s, int) -> decltype(reset(s), void()) { reset(s); }
 template<class S> void clear_state(S& s, long) { __builtin_memset(&s, 0, sizeof s); }
+#if OPXY_PLAYER_TURNS
+// encoderTurns: the counts a press, or an update the player defines, was handed are taken:
+// Controls.turned counts from them next time. Never in display, nor for a player without
+// update(), whose drains hand it nothing.
+template<class S> auto takes_updates(S* s, int)
+    -> decltype(update(*s, *static_cast<const opxy::player::Controls*>(nullptr),
+                       *static_cast<opxy::player::Update*>(nullptr)), true) { return true; }
+template<class S> bool takes_updates(S*, long) { return false; }
+void turns_taken(void* object, const opxy::player::Controls& c) {
+    volatile opxy::platform::PlayerTurns* turns = opxy::platform::player_turns(object);
+    for (u32 i = 0; i < 8; ++i) turns->read[i] = static_cast<opxy::u16>(c.turns[i]);
+}
+#endif
 #if OPXY_PLAYER_LIFECYCLE
 // lifecycle: an optional running(const State&) keeps stock stepping the player.
 template<class S> auto keeps_running(const S& s, int) -> decltype(bool(running(s))) { return running(s); }
@@ -71,6 +88,9 @@ bool unread(void* object, const opxy::player::Controls& c) {
 #if OPXY_PLAYER_BUTTONS
     for (u32 i = 0; i < 4; ++i)
         if (life->shift_presses[i] != c.shift_presses[i]) return true;
+#endif
+#if OPXY_PLAYER_TURNS
+    if (life->turns_seen != opxy::platform::player_turns(object)->events) return true;
 #endif
     return false;
 }
@@ -134,12 +154,30 @@ void take_global(void* object) {
 #endif
 void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
-    const auto controls = OPXY_PLAYER_CONTROLS(object);
+#if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
+    // Taken before the controls: a turn counted after them leaves the drain owed.
+    const u32 events = opxy::platform::player_turns(object)->events;
+#endif
+    auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
-    for (u32 i = 0; i < 8 && next_update(state(object), controls, change, 0); ++i)
+    for (u32 i = 0; i < 8; ++i) {
+        const bool more = next_update(state(object), controls, change, 0);
+#if OPXY_PLAYER_TURNS
+        // The drain's first update takes the turns; the rest of the drain sees none, so each
+        // detent arrives once.
+        if (i == 0 && takes_updates(static_cast<@NAMESPACE@::State*>(nullptr), 0)) {
+            turns_taken(object, controls);
+            for (u32 k = 0; k < 8; ++k) controls.turned[k] = 0;
+        }
+#endif
+        if (!more) break;
         opxy::platform::update_plan(object, change);
+    }
 #if OPXY_PLAYER_CONTROL_UPDATES
     note_read(object, controls);
+#if OPXY_PLAYER_TURNS
+    opxy::platform::player_life(object)->turns_seen = events;
+#endif
 #endif
 }
 }
@@ -162,7 +200,12 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 #if OPXY_PLAYER_LIFECYCLE
     opxy::platform::player_life(object)->quiet = 0;
 #endif
-    if (!@NAMESPACE@::press(state(object), OPXY_PLAYER_CONTROLS(object), note, velocity, plan)) return 0;
+    const auto controls = OPXY_PLAYER_CONTROLS(object);
+    const bool taken = @NAMESPACE@::press(state(object), controls, note, velocity, plan);
+#if OPXY_PLAYER_TURNS
+    turns_taken(object, controls);  // the press saw them, whether or not it took the note
+#endif
+    if (!taken) return 0;
 #if OPXY_PLAYER_LIFECYCLE
     // A taken press with no chord record held: clear the clock's started byte (+0x08), so
     // stock's clock (8d57e9fc) takes its own start path at its next call, as for a stock
@@ -289,6 +332,6 @@ const void* const @PREFIX@_player_vtable[16] = {
     reinterpret_cast<const void*>(0x8d57d3cc), reinterpret_cast<const void*>(0x8d57d3c0)
 };
 }
-@SHIFT_TABLE@@SAVED_TABLE@@GLOBAL_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@@LOOP@@GLOBAL@};
+@SHIFT_TABLE@@SAVED_TABLE@@GLOBAL_TABLE@@TURNS_TABLE@static const opxy::platform::Player player = {@PREFIX@_player_id, "@NAME@", @PREFIX@_player_vtable, @PAGE@, @PAGE_READY@, {@STEPS@}, @PAGED@, @CLICKS@@BUTTONS@@SHIFT@@SAVED@@LOOP@@GLOBAL@@TURNS@};
 const opxy::platform::Player* @PREFIX@_player() { return &player; }
 @PAGE_UNIT@
