@@ -1388,8 +1388,9 @@ they are set on Shift.
   the note, after the track's offsets, clamped to 0..127. It is stock Drumline's
   per-pad random: saved with the pad and carried by presets as the region's
   `random`. The generator is the SDK's own and runs on the audio side only.
-- **`ampEnvelope`** (not with `trackEnvelope`): M2 shows the drum sampler's amp page for the kit (start,
-  attack, hold, decay), and each key keeps its own four values: selecting a key
+- **`ampEnvelope`** (not with `trackEnvelope`): M2 shows the drum sampler's amp
+  page for the kit (start, attack, hold, decay), and each key keeps its own four
+  values: selecting a key
   puts its values on the page, and turning M2 stores them to that key alone.
   The adapter shapes each note with them after stock's gain, as stock's drum
   sampler shapes a sample: the attack is a linear fade-in by stock's own step
@@ -1422,7 +1423,12 @@ they are set on Shift.
   32767, `release` 0) every note plays exactly as without the envelope. Such a
   kit names its init preset's release in `presetDefaults.amp.release` (the
   shared template's 32767 is the page's shortest and would cut every hit at
-  note-off); 0 lets each hit play out. Shift + M2 stays the filter envelope.
+  note-off); 0 lets each hit play out, and the SDK warns about a kit preset of
+  its own at 32767. Shift + M2 stays the filter envelope. A kit that adds
+  `trackEnvelope` reads the amp words its projects and presets already hold as
+  attack, decay, sustain and release: a project saved from the shared template
+  holds 32767 in the fourth word, which now cuts every hit at note-off until
+  M2's release is turned fully down.
 
 The display's `Input::choices` holds the third and fourth Shift choices at
 all times: a `padVolume` kit's volume as dB + 30 (0..50, 30 is 0 dB) and a

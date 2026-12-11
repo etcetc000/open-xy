@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
 from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
@@ -969,6 +970,13 @@ def machine_at(root, identity=None):
                                pad_mix=kind == 'drum' and bool(definition['resources'].get('padMix', 0)))
         if kind == 'drum' and any(preset['regions'] for preset in presets.values()):
             require_sdk(version, (1, 21), 'Sample-free drum-kit preset records')
+        if kind == 'drum' and definition['resources'].get('trackEnvelope'):
+            # Allowed (a kit may want note-offs to cut), but rarely meant: the template's release.
+            cutting = sorted(name for name, preset in presets.items()
+                             if preset.get('envelope', {}).get('amp', {}).get('release') == 32767)
+            if cutting:
+                print(f'{identity}: presets {", ".join(cutting)} have amp release 32767, the shortest: with trackEnvelope '
+                      'every hit is cut at its note-off (0 lets hits play out)', file=sys.stderr)
     if samples:
         # Every sample is there for a preset: one no preset loads only takes up the player's storage.
         loaded = {region['sample'] for preset in (presets or {}).values() for region in preset['regions']}

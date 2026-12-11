@@ -1,5 +1,5 @@
-// The drum-kit controls (SDK 1.23): resources.padVolume, padRandom, ampEnvelope and
-// trackEnvelope, each asked for on its own by a kit without padMix. What they store in a key's pad
+// The drum-kit controls (SDK 1.23; trackEnvelope SDK 1.44): resources.padVolume, padRandom,
+// ampEnvelope and trackEnvelope, each asked for on its own by a kit without padMix. What they store in a key's pad
 // record, the build's table of kits declaring them (sdk_drum_kits, built at startup from
 // their records, machine_tables.cpp) and the GUI entry points
 // drum_kit_controls.cpp defines (the kit_controls profile service).

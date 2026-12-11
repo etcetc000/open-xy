@@ -4,7 +4,9 @@ Their validation and version gate, what a kit's generated code gets from them (a
 kit without them gets what it had), the adapter's audio on the host, the services and
 fallbacks a build selects, and the fixture kit that declares them. The GUI side runs in
 tests/fixtures/drum_gui.cpp (test_drum_services, with OPXY_KIT_CONTROLS)."""
+import contextlib
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -437,6 +439,21 @@ class Validation(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, 'track envelope'):
                             machine_at(folder)
+            # A kit preset of its own at the template's release builds, with a warning.
+            (folder / 'presets').mkdir()
+            amp = lambda release: {'attack': 0, 'decay': 0, 'sustain': 32767, 'release': release}
+            for name, release in (('cuts', 32767), ('rings', 0)):
+                (folder / 'presets' / (name + '.json')).write_text(json.dumps(
+                    {'version': 4, 'platform': 'OP-XY', 'type': 'probekit23', 'engine': {'params': [16384] * 8},
+                     'envelope': {'amp': amp(release)}, 'regions': []}), encoding='utf-8')
+            record['presets'] = 'presets'
+            (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                self.assertEqual(sorted(machine_at(folder).presets), ['cuts', 'rings'])
+            self.assertIn('presets cuts have amp release 32767', stderr.getvalue())
+            self.assertNotIn('rings', stderr.getvalue())
+
 
 class Generation(unittest.TestCase):
     def machine(self, sdk=(1, 23), **resources):
