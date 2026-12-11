@@ -1452,7 +1452,10 @@ COMPANION_FIXED_BYTES = 2048
 COMPANION_MACHINE_BYTES = 128
 # open-xy.locks at its most (lock_handles.cpp): the step-lock pool's whole saved form
 # (lock_pool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
-LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 64
+LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
+# open-xy.parts, naming the players' part or saying it went unwritten, with a margin
+# (project_companion.cpp kPartsRoom): taken from the locks' room too.
+COMPANION_PARTS_BYTES = 200
 
 
 def check_companion_room(machines, services):
@@ -1463,7 +1466,7 @@ def check_companion_room(machines, services):
     from .definitions import COMPANION_LIMIT
     if 'drum_locks' not in services:
         return
-    need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST
+    need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
     require(need <= COMPANION_LIMIT,
             f'{len(machines)} machines leave a project companion less room than its step locks can take: '
             f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')

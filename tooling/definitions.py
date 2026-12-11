@@ -233,7 +233,7 @@ STATE_EXTRA_MOST = 4096
 KEPT_POOL_BYTES = 5024
 KEPT_RECORD_BYTES = 44
 # The project companion (project_companion.cpp): the .oxy every reader takes at most, and the
-# players' part (song.oxp) that holds open-xy.players when it does not fit beside open-xy.locks
+# players' part (song@players.oxy) that holds open-xy.players when it does not fit beside open-xy.locks
 # (kCompanionLimit, kPartLimit). machines.check_players_part and native.check_companion_room hold
 # a collection's worst case within them, so a save never leaves anything out.
 COMPANION_LIMIT = 64 * 1024

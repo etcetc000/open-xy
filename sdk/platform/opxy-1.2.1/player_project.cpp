@@ -52,7 +52,9 @@
 
 extern "C" {
 opxy::u32 sdk_player_project_size() __asm__("sdk_player_project_size");
-void sdk_player_project_write(void* file) __asm__("sdk_player_project_write");
+opxy::u32 sdk_player_project_write(void* file) __asm__("sdk_player_project_write");
+// sdk_player_project_write's answer when a kept copy no longer fit (project_companion.cpp).
+const opxy::u32 kWriteDropped = 0xffffffffu;
 void sdk_player_project_begin() __asm__("sdk_player_project_begin");
 void sdk_player_project_entry(opxy::u32 track) __asm__("sdk_player_project_entry");
 void sdk_player_project_id(const char* id, opxy::u32 length) __asm__("sdk_player_project_id");
@@ -305,7 +307,9 @@ public:
     void byte(char c) {
         if (length_ == sizeof text_) flush();
         text_[length_++] = c;
+        ++total_;
     }
+    u32 total() const { return total_; }
     void base64(const u8* data, u32 count) {
         for (u32 i = 0; i < count; i += 3) {
             const u32 n = count - i < 3 ? count - i : 3;
@@ -326,6 +330,7 @@ private:
     void* file_;
     char text_[256];
     u32 length_ = 0;
+    u32 total_ = 0;
 };
 
 bool same_id(const Entry& e, const char* id) {
@@ -392,7 +397,9 @@ void big_unstage() {
 #endif
 // What room() measured for the kept object, which write() never exceeds, and whether size()
 // reserved the section around it.
-u32 kept_room;
+u32 kept_room;   // the kept object's bytes as room() measured them
+u32 kept_limit;  // and the room it was given, which write() keeps within
+bool kept_dropped;  // a copy write() left out whole: it did not fit kept_limit
 bool framed;
 bool kept_reading;
 
@@ -446,8 +453,8 @@ bool kept_copy(u32 track, const Player* p, u32& count, bool& has_words, i32* wor
     return false;
 }
 
-// The kept object, measured (file null) or written within `room`: its bytes. Writing opens
-// the section first when it writes anything (`opened`).
+// The kept object, measured (file null) or written within `room`: its bytes (written, the
+// section's opening too). Writing opens the section first when it writes anything (`opened`).
 u32 kept_object(void* file, u32 room, bool& opened) {
     u32 order[kMostPlayers];
     const u32 players = sorted_players(order);
@@ -467,7 +474,10 @@ u32 kept_object(void* file, u32 room, bool& opened) {
                               text(id) + (sizeof kKeptId - 1) + (count ? (sizeof kKeptState - 1) + encoded(count) + 1 : 0) +
                               (count && has_words ? (sizeof kKeptBetween - 1) : 0) +
                               (has_words ? (sizeof kKeptWords - 1) + encoded(kWordBytes) + 1 : 0) + (sizeof kKeptEnd - 1);
-            if (total + bytes + (sizeof kKeptClose - 1) > room) continue;  // left out whole
+            if (total + bytes + (sizeof kKeptClose - 1) > room) {  // left out whole
+                if (file) kept_dropped = true;
+                continue;
+            }
             if (file) {
                 if (!opened) w.put(kSection);
                 opened = true;
@@ -502,7 +512,7 @@ u32 kept_object(void* file, u32 room, bool& opened) {
         if (file) w.put(kKeptClose);
     }
     w.flush();
-    return total;
+    return file ? w.total() : total;  // written: with the section's opening, when it opened it
 }
 
 // Any copy a track keeps of a player declaring projectState that is not its own.
@@ -567,7 +577,7 @@ u32 sdk_player_project_size() {
     // With no track entry, the section still holds the tracks' kept copies, if any.
     const u32 size = tracks ? pp::kSectionBytes + entries : pp::any_kept() ? pp::kEmptySectionBytes : 0;
     pp::framed = size != 0;
-    pp::kept_room = 0;
+    pp::kept_room = pp::kept_limit = 0;
     return size;
 }
 
@@ -577,22 +587,24 @@ u32 sdk_player_project_room(u32 room) {
     sdk_machine_tables();
     bool opened = false;
     pp::kept_room = pp::framed ? pp::kept_object(nullptr, room, opened) : 0;
+    pp::kept_limit = pp::framed ? room : 0;
     return pp::kept_room;
 }
 
-void sdk_player_project_write(void* file) {
+// The section as size() and room() measured it: its bytes, or kWriteDropped when a kept copy
+// (one a build changed or made since room()) no longer fit the room room() was given. It may be
+// written again (a companion's fallback) until the next size().
+u32 sdk_player_project_write(void* file) {
     sdk_machine_tables();
     bool opened = false;
-    if (pp::kept_room) pp::kept_object(file, pp::kept_room, opened);
-    pp::kept_room = 0;
-    pp::framed = false;
+    pp::kept_dropped = false;
+    const u32 kept = pp::kept_limit ? pp::kept_object(file, pp::kept_limit, opened) : 0;
     pp::Writer w(file);
     u32 written = 0;
     for (u32 track = 0; track < kTracks; ++track) {
         // What size() measured: the bytes it kept for the player it found, whatever the track
         // holds now, so the section takes no more than it said.
-        pp::Planned planned = pp::planned[track];
-        pp::planned[track].how = pp::kSkip;
+        const pp::Planned planned = pp::planned[track];
         const Player* p = planned.player;
         if (planned.how == pp::kSkip) continue;
         pp::Entry& e = pp::entries[track];
@@ -620,6 +632,7 @@ void sdk_player_project_write(void* file) {
     if (written) w.put(pp::kClose);
     else if (opened) w.put(pp::kNoTracks);
     w.flush();
+    return pp::kept_dropped ? kWriteDropped : kept + w.total();
 }
 
 void sdk_player_project_part(u32 part) {

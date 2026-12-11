@@ -2988,10 +2988,16 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   locks are sized, whole, the service measures every kept copy
   (`sdk_project_players_room`). When the section and the copies fit in the room
   the locks leave, they go in the companion; else `write_part` writes them all to
-  `song.oxp` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
-  the companion, which then holds `open-xy.parts` with the part's size and CRC-32.
-  The reader measures the part and reads it only when both match and its binding
-  does; else its players stage nothing.
+  `song@players.oxy` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
+  the companion, which then holds `open-xy.parts` with the part's size and CRC-32
+  (`kPartsRoom`, 64 bytes more, comes off the locks' budget). The part counts as
+  written only when its measured size is what the writers wrote and no kept copy
+  was left out; else (or when `song@players.xy` exists) the companion keeps what
+  fits whole and says `"players": "unwritten"` if anything was left out.
+  `sdk_project_players_write` answers its bytes, or `0xffffffff` when a kept copy
+  changed since measuring no longer fits: `sdk_project_save` then writes the
+  companion again with the players in the part. The reader measures the part and
+  reads it only when both match and its binding does; else its players stage nothing.
 - **Kept copies of other players.** The service measures the `kept` object and
   writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
   leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its

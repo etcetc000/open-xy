@@ -1933,7 +1933,7 @@ own, in the builder's and the site's figures for it, and only a build with the
 player has it; the service itself keeps its 1024-byte buffers. In the project's
 companion each track takes the bytes its player saved, not its room. When the
 players and their kept copies do not fit beside the step locks, they all go to
-the project's [players' part](projects.md#players-part) (`song.oxp`), never cut
+the project's [players' part](projects.md#players-part) (`song@players.oxy`), never cut
 short; a build refuses a collection whose players could outgrow that part, or
 whose machines would leave the step locks less than their most. A player cannot
 declare `stateExtraBytes` with `globalState`: `save_global` runs on a `State`

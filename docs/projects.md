@@ -23,12 +23,18 @@ under `/projects`, so Open-XY firmware adds `.oxy` beside `.xy` to that view.
 Copy both files when you share a project.
 
 A project whose players kept more than fits beside its step locks also has
-`song.oxp`, its [players' part](#players-part): copy it too. It lives and dies
-with the companion: every save writes both, or the companion alone when the
-players fit in it, and the companion names the one part written with it. The
+`song@players.oxy`, its [players' part](#players-part). It is an `.oxy`, so the
+MTP view shows it in a project folder and copying a project's `.oxy` files takes
+it too (the workspace's, `workspace@players.oxy`, is not in that view: save the
+workspace under a name to copy it). Every save
+writes the part first and then the companion, which names that part; a save
+whose players fit in the companion empties a part an earlier save left. The
 device's own file operations (rename, duplicate, delete) treat neither file,
-as before; a part that is missing, or is not the one its companion names, is
-not read, and only those players start fresh.
+as before. A part that is missing, empty, or not the one its companion names
+is not read, and only the players it held start fresh. The part's name is
+the companion a project called `song@players` would have: beside such a
+project the firmware writes no part (and says so, below), and never empties
+or reads that project's companion as one.
 
 Firmware back on stock leaves companions in place, unread and hidden from MTP.
 A project saved on stock no longer matches its companion's
@@ -240,7 +246,7 @@ Readers that do not know `kept` ignore it.
 ### Players' part
 
 When `open-xy.players` does not fit in the companion beside `open-xy.locks`,
-the firmware writes it to `song.oxp` instead, and the companion holds
+the firmware writes it to `song@players.oxy` instead, and the companion holds
 `open-xy.parts`, naming that part by its size and CRC-32 as written with it:
 
 ```json
@@ -261,8 +267,16 @@ at its room). The firmware reads the part only after its companion applies,
 and only when the part's size and CRC-32 are the ones the companion names and
 its binding matches the project; otherwise (no part, a part from another save
 or project, an invalid one) the companion still applies and the players load
-nothing, as without the section. `python sdk.py project check` reports a
-project's part as ok, missing or stale.
+nothing, as without the section.
+
+When the part cannot be written whole (no room on the card, the name taken),
+the companion names none. It keeps the players' tracks and as many kept
+copies as fit, each whole, beside the locks, and when anything is left out it
+says so: `"open-xy.parts": {"players": "unwritten", "version": 1}`. A kept copy
+that a build changed between measuring and writing, and no longer fits the
+companion, sends the whole section to the part instead of being left out.
+`python sdk.py project check` reports a project's part as ok, missing, stale
+or unwritten.
 
 Firmware with an older SDK, and any reader without parts, reads the
 companion alone: `open-xy.parts` is another owner's valid section, so its

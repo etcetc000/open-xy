@@ -51,7 +51,9 @@ extern "C" void sdk_project_locks_byte(u32 byte) __asm__("sdk_project_locks_byte
 extern "C" void sdk_project_locks_loaded(void* project, u32 valid) __asm__("sdk_project_locks_loaded");
 // Players' project state (player_project.cpp, open-xy.players), or nothing: generated in startup.cpp.
 extern "C" u32 sdk_project_players_size() __asm__("sdk_project_players_size");
-extern "C" void sdk_project_players_write(void* file) __asm__("sdk_project_players_write");
+// The section's bytes as written, or kPlayersDropped when a kept copy no longer fit.
+extern "C" u32 sdk_project_players_write(void* file) __asm__("sdk_project_players_write");
+const u32 kPlayersDropped = 0xffffffffu;
 extern "C" void sdk_project_players_begin() __asm__("sdk_project_players_begin");
 extern "C" void sdk_project_players_entry(u32 track) __asm__("sdk_project_players_entry");
 extern "C" void sdk_project_players_id(const char* id, u32 length) __asm__("sdk_project_players_id");
@@ -87,7 +89,7 @@ u32 deserialize(void* project, const char* path) {
 const u32 kPathBytes = 256;
 const u32 kTextBytes = 1024;  // the writer streams through it (Writer)
 const u32 kChunkBytes = 4096;
-// The players' part (song.oxp), which only this firmware's readers open: what a build's players
+// The players' part (song@players.oxy), which only this firmware's readers open: what a build's players
 // at their declared rooms, every kept copy and every track can take (tooling/machines.py
 // check_players_part refuses a collection that could need more).
 const u32 kPartLimit = 256 * 1024;
@@ -143,16 +145,34 @@ bool companion_path(const char* path, char* out) {
     return true;
 }
 
-// song.xy -> song.oxp, the players' part of a companion whose players did not fit in it.
-bool part_path(const char* path, char* out) {
-    if (!companion_path(path, out)) return false;
+// song.xy -> song@players.oxy, the players' part of a companion whose players did not fit in it:
+// an .oxy, so whatever shows or copies companions takes it too (the MTP view, in a project folder;
+// its allowlist has no dot in a name, so "@"). It is the
+// companion song@players.xy would have; `project`, when given, gets that name.
+const char kPartName[] = "@players.oxy";
+bool part_path(const char* path, char* out, char* project = nullptr) {
     u32 length = 0;
-    while (out[length]) ++length;
-    out[length - 1] = 'p';
+    while (path[length]) ++length;
+    const u32 more = sizeof kPartName - 1 - 3;
+    if (!companion_path(path, out) || length + more + 1 >= kPathBytes) return false;
+    for (u32 i = 0; i < sizeof kPartName; ++i) out[length - 3 + i] = kPartName[i];
+    if (project) {
+        for (u32 i = 0; i < length - 3 + 8; ++i) project[i] = out[i];  // song@players
+        project[length - 3 + 8] = '.';
+        project[length - 3 + 9] = 'x';
+        project[length - 3 + 10] = 'y';
+        project[length - 3 + 11] = 0;
+    }
     return true;
 }
 char part[kPathBytes];
+char part_project[kPathBytes];
 char read_part_path[kPathBytes];
+bool exists(const char* path) {
+    File* file = file_open(path, "rb");
+    if (file) file_close(file);
+    return file != nullptr;
+}
 
 // Streams the companion through `text`, a buffer at a time, so its size follows the
 // machines listed, not the buffer. As with one write, a card that fills part way leaves
@@ -164,7 +184,9 @@ public:
     void byte(char c) {
         if (length_ == kTextBytes) flush();
         text[length_++] = c;
+        ++total_;
     }
+    u32 total() const { return total_; }
     void flush() {
         if (length_) file_write(text, length_, 1, file_);
         length_ = 0;
@@ -182,6 +204,7 @@ public:
 private:
     File* file_;
     u32 length_ = 0;
+    u32 total_ = 0;
 };
 
 // What the companion's sections besides open-xy.control and open-xy.locks may take: its
@@ -212,44 +235,66 @@ const char kPartsOpen[] = ",\n    \"open-xy.parts\": {\n      \"players\": {\n  
 const char kPartsCrc[] = ",\n        \"crc32\": \"";
 const char kPartsClose[] = "\"\n      },\n      \"version\": 1\n    }";
 const u32 kPartsBytes = (sizeof kPartsOpen - 1) + 10 + (sizeof kPartsCrc - 1) + 8 + (sizeof kPartsClose - 1);
+// A save whose part could not be written says so in its companion: its players kept there
+// what fitted, whole, and the rest start fresh (sdk.py project check reports it).
+const char kPartsUnwritten[] = ",\n    \"open-xy.parts\": {\n      \"players\": \"unwritten\",\n      \"version\": 1\n    }";
+// What the companion keeps for either, with a margin: taken from the locks' budget, so
+// open-xy.locks never leaves it short (tooling/native.py COMPANION_PARTS_BYTES).
+const u32 kPartsRoom = kPartsBytes + 64;
+static_assert(sizeof kPartsUnwritten - 1 <= kPartsBytes, "the parts section's room");
 // The part's own first section, before its open-xy.players.
 const char kPartSection[] = "    \"open-xy.part\": {\n      \"of\": \"oxy\",\n      \"version\": 1\n    }";
 
 // The players' part: the envelope with the same binding, then open-xy.players; written before
-// the companion, which then names it by its size and CRC-32 (false: none to name).
+// the companion, which then names it by its size and CRC-32. False when it could not be written
+// whole (no file, a short write, a copy that no longer fit), or its name is another project's
+// companion (song@players.xy beside song.xy): the companion then names none.
 bool write_part(u32 bytes, u32 crc, u32& part_bytes, u32& part_crc) {
+    if (exists(part_project)) return false;
     File* file = file_open(part, "wb");
     if (!file) return false;
     Writer w(file);
     open_envelope(w, bytes, crc);
     w.put(kPartSection);
     w.flush();
-    sdk_project_players_write(file);
+    const u32 players = sdk_project_players_write(file);
     w.put(kEnvelopeClose);
     w.flush();
     file_close(file);
-    return measure(part, chunk, part_bytes, part_crc);
+    return players != kPlayersDropped && measure(part, chunk, part_bytes, part_crc) &&
+           part_bytes == w.total() + players;
 }
 
-void write_companion(void* project, u32 bytes, u32 crc, bool partable) {
-    // open-xy.locks first, all of it, after its garbage collection (a build guarantees it fits:
-    // tooling/native.py check_companion_room). Then open-xy.players, its tracks' entries at
-    // their saved bytes and every kept copy: in the companion when all of it fits beside the
-    // locks, else all of it in the players' part (song.oxp), never a part of it left out.
-    // open-xy.control, written first, leaves room for what the companion keeps.
-    const u32 budget = locks_budget();
+// Writes the companion, and its players' part when they do not fit in it (or `to_part`). False
+// when a kept copy a build changed since it was measured no longer fit in the companion: the
+// caller writes it again with its players in the part, which has room for any of them.
+bool write_companion(void* project, u32 bytes, u32 crc, bool partable, bool to_part) {
+    // open-xy.locks first, all of it, after its garbage collection (a build guarantees it fits,
+    // with the parts section: tooling/native.py check_companion_room). Then open-xy.players, its
+    // tracks' entries at their saved bytes and every kept copy: in the companion when all of it
+    // fits beside the locks, else all of it in the players' part (song@players.oxy), never a
+    // part of it left out. open-xy.control, written first, leaves room for what the companion keeps.
+    const u32 whole = locks_budget();
+    const u32 budget = whole > kPartsRoom ? whole - kPartsRoom : 0;
     const u32 locks = sdk_project_locks_size(project, budget);
     const u32 room = budget > locks ? budget - locks : 0;
     const u32 players = sdk_project_players_size();
-    const u32 kept = players ? sdk_project_players_room(kPartLimit - 1024 - players) : 0;
-    const bool in_part = players && partable && players + kept > room;
+    const u32 kFrameBytes = 1024;  // the part's envelope and its own section, with a margin
+    const u32 part_room = kPartLimit > kFrameBytes + players ? kPartLimit - kFrameBytes - players : 0;
+    const u32 all_kept = players ? sdk_project_players_room(part_room) : 0;
+    const bool in_part = players && (to_part || players + all_kept > room);
     u32 part_bytes = 0, part_crc = 0;
-    const bool parted = in_part && write_part(bytes, crc, part_bytes, part_crc);
-    sdk_companion_reserved = locks + (in_part ? kPartsBytes : players + kept);
+    const bool parted = in_part && partable && write_part(bytes, crc, part_bytes, part_crc);
+    // In the companion: all of it; or, the part unwritten, the tracks if they fit and the kept
+    // copies that fit after them, each whole, and a word that the rest went unwritten.
+    const bool inline_players = players && (!in_part || (!parted && players <= room));
+    const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
+    const bool unwritten = in_part && !parted && !(inline_players && kept == all_kept);
+    sdk_companion_reserved = locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
-        return;
+        return true;
     }
     Writer w(file);
     open_envelope(w, bytes, crc);
@@ -291,13 +336,21 @@ void write_companion(void* project, u32 bytes, u32 crc, bool partable) {
         w.put(kPartsCrc);
         w.hex(part_crc);
         w.put(kPartsClose);
+    } else if (unwritten) {
+        w.put(kPartsUnwritten);
     }
     // open-xy.players sorts last: written to the file directly.
     w.flush();
-    if (players && !in_part) sdk_project_players_write(file);
+    const u32 written = inline_players ? sdk_project_players_write(file) : 0;
     w.put(kEnvelopeClose);
     w.flush();
     file_close(file);
+    // A part an earlier save left, which this companion does not name: emptied, unless the name
+    // is another project's companion.
+    if (!in_part && partable && !exists(part_project) && exists(part)) {
+        if (File* stale = file_open(part, "wb")) file_close(stale);
+    }
+    return !(written == kPlayersDropped && !in_part);
 }
 
 // Reading, as tooling/projects.py parse() and translation() do. The document streams
@@ -1037,7 +1090,7 @@ bool note_section(const Text& name, bool ok) {
 // Reads the companion: true when it is valid and its machines section applies to this
 // firmware, the maps then filled, with the binding it gives.
 // Whether the last sections object holds open-xy.players, and open-xy.parts naming its players'
-// part (song.oxp) by the part's size and CRC-32.
+// part (song@players.oxy) by the part's size and CRC-32.
 bool players_listed, players_parted;
 u32 part_bytes, part_crc;
 bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
@@ -1115,7 +1168,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
     return read && p.end() && format && version && binding && sections && valid && (applies || master_applies);
 }
 
-// Reads the players' part (song.oxp): true when it is valid, binds the same project and its
+// Reads the players' part (song@players.oxy): true when it is valid, binds the same project and its
 // open-xy.players was read whole, which then stages its entries as the companion's would.
 bool read_part(File* file, u32 bytes, u32 crc) {
     Parser p(file, kPartLimit);
@@ -1213,8 +1266,10 @@ bool apply_companion(void* project, const char* path) {
 u32 sdk_project_save(void* project, const char* path) {
     const u32 saved = save(project, path);
     u32 bytes, crc;
-    if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc))
-        write_companion(project, bytes, crc, part_path(path, part));
+    if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
+        const bool partable = part_path(path, part, part_project);
+        if (!write_companion(project, bytes, crc, partable, false)) write_companion(project, bytes, crc, partable, true);
+    }
     return saved;
 }
 

@@ -1432,9 +1432,10 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
         # base64) beside its machines; a collection whose machines would leave less is refused.
         saved = self.player()
-        native.check_companion_room([saved] * 239, {'drum_locks'})
-        with self.assertRaisesRegex(Exception, '240 machines leave a project companion less room than its step locks'):
-            native.check_companion_room([saved] * 240, {'drum_locks'})
+        # With open-xy.parts beside them (tests/test_projects.py PlayerProjectWorstCase saves at 237).
+        native.check_companion_room([saved] * 237, {'drum_locks'})
+        with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
+            native.check_companion_room([saved] * 238, {'drum_locks'})
         native.check_companion_room([saved] * 256, set())  # no step locks to keep
 
     def test_a_big_rooms_memory_is_its_own_machines(self):
