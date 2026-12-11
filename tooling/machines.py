@@ -115,9 +115,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+# 1.37 adds live note input and press/release routing for aux track controls (trackControl.inputNotes).
 # 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
-# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). 1.37 is left to an open draft
-# that claims it. Players that declare none build as before.
+# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). Players that declare none build as before.
 # 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
 # Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
 # 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
@@ -919,6 +919,8 @@ def machine_at(root, identity=None):
                 'Pad settings and drum controls need the drum sampler base ("base": "drumSampler")')
     if 'trackControl' in definition['resources']:
         require_sdk(version, (1, 9), 'Track control (trackControl)')
+        if definition['resources']['trackControl'].get('inputNotes'):
+            require_sdk(version, (1, 37), 'Track control live input (inputNotes)')
         require((root / 'control.cpp').is_file(), 'A synth with track control supplies control.cpp')
     defaults = value.get('presetDefaults', {})
     require(isinstance(defaults, dict) and set(defaults) <= {'amp', 'volume'}, 'Invalid preset defaults')
