@@ -16,8 +16,6 @@ from pathlib import Path
 import re
 import sys
 
-# trackEnvelope kits whose own presets keep the template's release, warned about once a process.
-_WARNED_RELEASE = set()
 
 from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
@@ -26,6 +24,9 @@ from .formats import require
 from .memory import LAYOUT_STEP, mib_name
 from . import track_stage, voice_heap
 from .pipeline import config
+
+# trackEnvelope kits whose own presets keep the template's release, warned about once a process.
+_WARNED_RELEASE = set()
 
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',

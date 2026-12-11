@@ -619,11 +619,13 @@ class Adapter(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_plays_the_same_beside_the_other_controls(self):
-        # The driver's keys carry no random, so padRandom leaves every value the same, and
-        # chokeSameKey's cut never meets the envelope's own freeing. (padVolume scales by the key's
-        # stored level, which the driver's keys do not set to 0 dB; a note the envelope has
-        # finished returns before that scaling, as an ampEnvelope note's fade does.)
-        self.run_kit(TRACK_DRIVER, trackEnvelope=1, padRandom=1, chokeSameKey=1)
+        # The driver's keys carry no random, so padRandom leaves every value the same;
+        # chokeSameKey's cut never meets the envelope's own freeing; and with the marked key's
+        # level at 0 dB (word 7, Q27) padVolume leaves every sample the same, a finished note
+        # included (it returns before the volume pass).
+        at_0_db = TRACK_DRIVER.replace('    setup();\n', '    setup();\n    marked_key[7] = 1 << 27;\n', 1)
+        self.assertNotEqual(at_0_db, TRACK_DRIVER)
+        self.run_kit(at_0_db, trackEnvelope=1, padVolume=1, padRandom=1, chokeSameKey=1)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):

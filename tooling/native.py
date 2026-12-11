@@ -884,7 +884,7 @@ def service_users(machines):
     they declare ('trackControl', 'auxTrack', 'hidePages', 'padMix', 'synthShift': a synth's
     Shift row, whose presets and step locks use the drums and drum_locks services;
     'playedPad': a drum kit declaring SDK 1.21 or later, whose screen reads the played pad;
-    'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
+    'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom,
     ampEnvelope or trackEnvelope, 'ampEnvelope' one declaring ampEnvelope and 'trackEnvelope' one
     declaring trackEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring

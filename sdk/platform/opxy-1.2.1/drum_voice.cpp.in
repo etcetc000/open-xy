@@ -59,8 +59,9 @@ static Shared shared;
 // (the same pad, at any octave), each fading out linearly over these frames
 // (2.9 ms at 44.1 kHz) inside its own render, then freed.
 const bool kChoke = @CHOKE@;
-// The drum-kit controls (SDK 1.23): padVolume, padRandom and ampEnvelope, which this
-// kit's notes play through Kit (drum_kit_voice.hpp); with none, Kit does nothing.
+// The drum-kit controls (SDK 1.23): padVolume, padRandom and ampEnvelope, and
+// trackEnvelope (SDK 1.44), which this kit's notes play through Kit
+// (drum_kit_voice.hpp); with none, Kit does nothing.
 // kAmpDefaults: with ampEnvelope, the amp words 8..11 a key plays when it keeps none.
 using Kit = opxy::platform::DrumKitVoice<kKitControls, kChoke>;
 static const opxy::i32 kAmpDefaults[opxy::platform::kKitAmpValues] = {@AMP_DEFAULTS@};
