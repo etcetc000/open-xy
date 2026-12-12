@@ -114,6 +114,16 @@
       "kind": "extension",
       "maintainer": "erhenius",
       "status": "reserved"
+    },
+    {
+      "id": "tubes",
+      "kind": "extension",
+      "maintainer": "jessePfammatter",
+      "status": "published",
+      "repository": "https://github.com/jessePfammatter/op1-field-packs",
+      "tag": "opxy-tubes-v1.0.0",
+      "commit": "5fd03a8f29d905ab68e42eb4e02a3939e954f5ed",
+      "path": "opxy-tubes/extension"
     }
   ]
 }
