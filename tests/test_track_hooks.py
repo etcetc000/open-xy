@@ -12,6 +12,7 @@ from tooling import data_moves, native
 from tooling.formats import ldr
 from tooling.pipeline import config
 from test_divide import blackfin_compiler
+import test_floor_hooks
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -78,6 +79,7 @@ class TrackHooks(unittest.TestCase):
             self.assertEqual(data[offset:offset + size].hex(), p['before'])
             self.assertEqual(stock_bytes(stock_regions(data), int(p['address'], 16), size).hex(), p['before'])
 
+    @unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS') and blackfin_compiler() and
                          (CCES / 'System/chipfactory.exe').is_file(), 'Needs the stock OS, the Blackfin compiler and CCES')
     def test_stock_instructions_and_the_hooks_agree_on_the_bf707_simulator(self):

@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 from test_divide import blackfin_compiler
+import test_floor_hooks
 from test_sample_services import HOST_CXX
 from tooling import extensions, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
@@ -1057,6 +1058,7 @@ def encoded(value):
 
 
 class Simulator(unittest.TestCase):
+    @unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
     @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
                          'Needs the Blackfin compiler and CCES')
     def test_both_board_roles_on_the_bf707_simulator(self):
