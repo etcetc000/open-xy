@@ -756,12 +756,16 @@ class PlayerInstrument(unittest.TestCase):
         alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
                          [' return sdk_drum_machine(engine) ? 4 : engine; '])
+        lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
+        lookup = lookup[:lookup.index('\n}\n')]
+        self.assertEqual(re.findall(r'sdk_\w+_machines\b', lookup), ['sdk_drum_machines'])  # the drum table only
         # The only patch on the predicate (its 36 bytes) or the engine getter (its 18) is the drums
         # service's, which calls that alias first.
         profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
         def within(start, size):
             return [(p.get('symbol'), p.get('service')) for p in profile['patches']
-                    if 'address' in p and start <= int(p['address'], 16) < start + size]
+                    if 'address' in p and int(p['address'], 16) < start + size
+                    and start < int(p['address'], 16) + p.get('length', 1)]
         self.assertEqual(within(0x8d5b79f0, 36), [('extensions_drum_classify', 'drums')])
         self.assertEqual(within(0x8d58781c, 18), [])
         hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
