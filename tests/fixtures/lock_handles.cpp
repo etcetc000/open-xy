@@ -24,7 +24,7 @@ extern "C" void sdk_project_locks_byte(opxy::u32 b) { sdk_step_locks_byte(b); }
 extern "C" void sdk_project_locks_loaded(void* p, opxy::u32 v) { sdk_step_locks_loaded(p, v); }
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" void sdk_project_players_write(void*) {}
+extern "C" unsigned sdk_project_players_write(void*) { return 0; }
 extern "C" void sdk_project_players_begin() {}
 extern "C" void sdk_project_players_entry(opxy::u32) {}
 extern "C" void sdk_project_players_id(const char*, opxy::u32) {}

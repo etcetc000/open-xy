@@ -146,7 +146,12 @@ constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & 
 #if OPXY_PLAYER_STATE_EXTRA
 const unsigned state_extra_bytes = OPXY_PLAYER_STATE_EXTRA;
 #if defined(__bfin__)
+// Declared in each of the player's units; only the adapter defines it (and a player may not use
+// it), so neither may warn: unused, or never defined in the other units.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
 __attribute__((unused)) static u8* state_extra(const void* state);
+#pragma GCC diagnostic pop
 #else
 inline u8* state_extra(const void* state) {
     struct Entry {

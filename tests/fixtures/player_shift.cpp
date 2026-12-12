@@ -420,3 +420,4 @@ void sdk_machine_tables() {}
 
 // players.cpp calls the device-wide state service once a GUI frame (player_global.cpp).
 extern "C" void sdk_player_global_frame() {}
+extern "C" void sdk_project_notice_frame() {}
