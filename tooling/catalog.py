@@ -276,13 +276,14 @@ def load_extensions(path=EXTENSION_CATALOG):
 # wait invisibly for input, and check files out exactly as committed on every host.
 GIT_ENVIRONMENT = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
 # No automatic gc either: a kept repository (--repositories) is read by other fetches at the same time.
-GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'gc.auto=0')
+GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'gc.auto=0',
+                '-c', 'maintenance.auto=false')
 
 
 def git(*arguments, cwd=None):
     result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
                             timeout=600, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
-    named = [a for a in arguments if not a.startswith('--git-dir=')]
+    named = [str(a) for a in arguments if not str(a).startswith('--git-dir=')]
     require(result.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + result.stderr.strip())
     return result.stdout
 
@@ -293,7 +294,7 @@ def git(*arguments, cwd=None):
 NETWORK_RETRIES = 2
 NETWORK_WAIT = 2.0
 # What git says when another process is writing the same repository.
-LOCKED = ('.lock', 'shallow file has changed')
+LOCKED = re.compile(r"Unable to create '[^']*\.lock'|cannot lock ref|shallow file has changed")
 
 
 def over_network(*arguments, cwd=None):
@@ -302,7 +303,7 @@ def over_network(*arguments, cwd=None):
         try:
             return git(*arguments, cwd=cwd)
         except ValueError as error:
-            if attempt == NETWORK_RETRIES or any(m in str(error) for m in LOCKED):
+            if attempt == NETWORK_RETRIES or LOCKED.search(str(error)):
                 raise
             time.sleep(NETWORK_WAIT * 2 ** attempt)
 
@@ -418,8 +419,9 @@ def kept_commit(repositories, repository, commit):
         try:
             over_network(*kept_git(folder, 'fetch', '--quiet', '--no-write-fetch-head', '--depth', '1', repository,
                                    f'+{commit}:refs/pinned/{commit}'))
+            break
         except ValueError as error:
-            if not any(m in str(error) for m in LOCKED):
+            if not LOCKED.search(str(error)):
                 raise
             if attempt == LOCK_WAITS:
                 raise ValueError(f'{error}\n{folder} stayed locked; if no other fetch is running, delete its .lock file')
