@@ -752,14 +752,25 @@ class PlayerInstrument(unittest.TestCase):
         unit = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
         self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
+        # The alias, whole: a drum-table machine is 4, any other engine itself.
         alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
-        self.assertIn('return sdk_drum_machine(engine) ? 4 : engine;', alias)
+        self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
+                         [' return sdk_drum_machine(engine) ? 4 : engine; '])
+        # The only patch on the predicate (its 36 bytes) or the engine getter (its 18) is the drums
+        # service's, which calls that alias first.
         profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
-        on_predicate = [(p.get('symbol'), p.get('service')) for p in profile['patches'] if p.get('address') == '0x8d5b79f0']
-        self.assertEqual(on_predicate, [('extensions_drum_classify', 'drums')])
+        def within(start, size):
+            return [(p.get('symbol'), p.get('service')) for p in profile['patches']
+                    if 'address' in p and start <= int(p['address'], 16) < start + size]
+        self.assertEqual(within(0x8d5b79f0, 36), [('extensions_drum_classify', 'drums')])
+        self.assertEqual(within(0x8d58781c, 18), [])
         hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
         entry = hooks[hooks.index('extensions_drum_classify:'):]
         self.assertIn('DRUM_ALIAS_R0', entry[:entry.index('.size')])
+        macro = hooks[hooks.index('.macro DRUM_ALIAS_R0'):]
+        self.assertEqual(re.findall(r'CALL (\w+);', macro[:macro.index('.endm')]), ['sdk_drum_alias'])
+        # A sample engine's number never is stock's drum sampler or drum synth: those are stock's.
+        self.assertTrue({3, 4} <= set(profile['identities']['stock_engines']))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_instrument_kind_is_published_per_track(self):
