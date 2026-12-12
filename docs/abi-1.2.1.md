@@ -2465,8 +2465,11 @@ rest of the pool. The companion then gets `open-xy.locks`
 ([format](projects.md#open-xylocks)). Its size comes first: the writer gives it
 up to 64 KiB less 2 KiB and 128 bytes for each machine listed, and
 `open-xy.control`, written before it, takes what is left
-(`sdk_companion_reserved`), so the locks take room before track control's state.
-Blocks that do not fit, in handle order, are left out; a save of a buffer other
+(`sdk_companion_reserved`), so the locks take room before track control's state
+and the players (which go to their part when they do not fit beside the locks).
+A build with the step-lock service refuses more machines than leave the whole
+pool room (`native.check_companion_room`); blocks that do not fit, in handle
+order, would be left out; a save of a buffer other
 than the active one writes no section. A build without a `padMix` kit, a
 Shift-row synth or a `drumline_page` extension writes no section: a project saved there keeps its steps' handles but loses their values.
 
@@ -2697,6 +2700,45 @@ instrument tracks once per GUI frame, including while another page is selected.
 This covers project loads and instrument changes without an octave key press.
 Note callbacks only read the published word; sample-engine GUI lookups
 publish into the same storage. No audio callback uses GUI pattern getters.
+
+### Players: track mute
+
+Stock keeps a track's mute as its flag byte in the current scene's record, which
+`8d584474(track)` returns (the scene record at the project word `840a0524`
+`+ 0x98 + scene * 0x21`, past its sixteen pattern bytes, plus the track); 2 is muted.
+Stock's note start (`8d595738`) asks it for each of the eight tracks a note reaches
+(`8d5957e2`) and drops the note there when the track is muted and the note's source
+argument is 0, a sequenced note; a note with a source (1 from the key path `8d594278`)
+still plays on a muted track. Notes whose flags carry bit 5 or bit 3 skip that loop
+(`8d5957be`, `8d5957c4`): a player's tones (the arpeggiator's and Maestro's start with
+`0x60` or `0x64`) and notes handed to a track's player. The arpeggiator asks itself before
+each note-on (`8d57d020`, in the note-on `8d57cef8` that its step `8d57d034`, method table
+`8409f54c`, calls) and starts none while it is 2, with the same exception: each held key's
+entry keeps whether its note-on came live (the source test `8d57ede0` passes to a player's
+`+0x14`, stored by `8d580458`, read back by `8d580ef6`), and a live key's notes skip the
+test (`8d57cfc4`). The sequencer's lock pass also skips a muted track (`8d593972`). None
+stops on a mute: the arpeggiator keeps stepping and sounding notes end at their own
+note-off. The byte `860beb60`, which three other callers of the getter test first, is set
+only while `8d58a644` re-sends a track's parameter values to MIDI out; those callers
+(`8d58a584`, `8d58a730`) send parameters, which a muted track skips unless forced, and
+play no note. Maestro's step, which plays an SDK player's chord records (`8d57d5e8`: a
+tone whose delay is 0 starts through note start with `0x60` or `0x64`, then every delay
+counts down), asks nothing, so a player's own notes (a free-running engine's, or a held
+key's) sounded on a muted track.
+
+The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
+(`players.cpp`) after the updates and right before stock's step. On a muted track it
+parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
+starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
+a parked tone is never started or ended. Records, roots and queued or sounding tones are
+left, so the player's records and timing carry through the mute and its next tone due
+after the unmute sounds. An `Add` re-arms a parked pitch (any delay above 2^30: stock keeps
+counting it down, and a plan's delays are at most `0xffff`). The GUI's output keyboard shows
+only negative delays, so a parked tone is not shown as sounding. Unlike the arpeggiator, the gate parks the tones
+of keys played live too: a player's tones are not tied to the key that started them
+(a free-running player's have none), and the player's note-on flag is not kept.
+`tests/test_players.py` checks the getter, note start's and the arpeggiator's tests (with
+the live exception) and Maestro's start and release tests against the authenticated image.
 
 ### Players: track instrument
 
@@ -2979,11 +3021,30 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   bank into the copy's beside each copy of `State` it saves (`copy_state` and
   `kept_copy`, inside the same writing count check). A project load's `load` runs on
   the track's slot, so it fills the track's bank.
-- **Kept copies of other players.** After the locks are sized, the writer passes the
-  room left (`sdk_project_players_room`) and the service measures the `kept`
-  object within it, then writes exactly that or less; `sdk_companion_reserved`
-  includes it, so `open-xy.control` leaves room too and the companion never
-  exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+- **Sizing and the players' part.** `sdk_project_players_size` runs each track's
+  save and answers the section with those bytes; the next write writes them (a
+  track whose entry is being loaded saves then, reserved at its room). After the
+  locks are sized, whole, the service measures every kept copy
+  (`sdk_project_players_room`). When the section and the copies fit in the room
+  the locks leave, they go in the companion; else `write_part` writes them all to
+  `song@players.oxy` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
+  the companion, which then holds `open-xy.parts` with the part's size and CRC-32
+  (`kPartsBytes`, 134, and 64 more: `kPartsRoom`, taken off the locks' budget). The part counts as
+  written only when its measured size is what the writers wrote and no kept copy
+  was left out; else (or when `song@players.xy` exists) the companion keeps what
+  fits whole and says `"players": "unwritten"` if anything was left out.
+  `sdk_project_players_write` answers its bytes, or `0xffffffff` when a kept copy
+  changed since measuring no longer fits: `sdk_project_save` then writes the
+  companion again (`write_companion`'s answer), with the players in the part, or,
+  the part unwritten, saying `"unwritten"`; three writes at most. A save that
+  leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
+  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (players.cpp's
+  GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
+  own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
+  reads it only when both match and its binding does; else its players stage nothing.
+- **Kept copies of other players.** The service measures the `kept` object and
+  writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
+  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a

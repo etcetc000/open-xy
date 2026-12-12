@@ -1930,9 +1930,14 @@ more than 1024 brings the service's buffers for it in its own object: each track
 bytes, its save's output, the kept copy being read and each track's staged kept
 copy, about 18 times its room (67 KiB at 3728). That memory counts as the player's
 own, in the builder's and the site's figures for it, and only a build with the
-player has it; the service itself keeps its 1024-byte buffers. The companion
-reserves that player's tracks at its room, so `open-xy.locks` and kept copies get
-what is left ([companion](projects.md#open-xyplayers)).
+player has it; the service itself keeps its 1024-byte buffers. In the project's
+companion each track takes the bytes its player saved, not its room. When the
+players and their kept copies do not fit beside the step locks, they all go to
+the project's [players' part](projects.md#players-part) (`song@players.oxy`), never cut
+short; a build refuses a collection whose players could outgrow that part, or
+whose machines would leave the step locks less than their most. A player cannot
+declare `stateExtraBytes` with `globalState`: `save_global` runs on a `State`
+outside any track, whose extra bytes would be another `State`'s.
 
 A project load stages each track's kept copies before installing them, in 5,024
 bytes of the track's slot. Each copy takes 44 bytes plus its bytes rounded up to 4;
@@ -2555,6 +2560,15 @@ silences that root. `Add` keeps sounding and queued tones and appends only
 new pitches, up to eight total. A change never starts a root with no current
 record. Invalid MIDI values or counts discard the update without changing
 the chord. Cleared records are immediately reusable, including at capacity.
+
+On a track muted in the current scene, the SDK drops every tone that comes due,
+as stock drops a muted track's sequenced notes and its arpeggiator's notes (stock's
+arpeggiator still plays the keys pressed live; a player's tones are dropped either way): the player
+still gets its presses, releases, updates and steps (a free-running or held
+player keeps its time), tones already sounding end at their own release, and a
+dropped tone is never started or ended. From the unmute the player sounds again
+from its next tone due, in time. An `Add` of a pitch dropped this way asks for it
+again. This applies to every player and needs no declaration.
 
 Optional `void reset(State&)` clears held inputs after stock reset or
 all-notes-off; it can preserve machine settings. Without it, the SDK zeroes

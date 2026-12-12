@@ -345,6 +345,9 @@ static void step_player(void* object) {
     if (!opxy::platform::player_life(object)->quiet) timed_step(state(object), 0);
 #endif
     apply_updates(object);
+    // A muted track's player keeps running; only the tones this step would start are dropped,
+    // as stock drops its own notes on a muted track (players.hpp).
+    opxy::platform::player_mute_gate(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
 }
 // Stock Maestro's method table with type, mode, note-on and note-off replaced.
