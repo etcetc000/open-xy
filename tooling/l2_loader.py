@@ -612,8 +612,10 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     for obj, name, value, size, label in plan['tables']:
         at = link.section(obj, name)
         tables.append(None if at is None else (at[0] + value, size, obj, label))
-    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take.
+    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take. So is a table at an odd
+    # address or of an odd size (bytes, say): the loader copies halfwords (l2_loader.cpp copy).
     over = {k for k, t in enumerate(tables) if t and t[1] > table_cap}
+    odd = {k for k, t in enumerate(tables) if t and (t[0] | t[1]) & 1}
 
     def table_of(target):
         return next((k for k, t in enumerate(tables) if t and target is not None and t[0] <= target < t[0] + t[1]), None)
@@ -631,7 +633,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
             site = address + off
             k = table_of(target)
             if k is not None:
-                if k in over:
+                if k in over or k in odd:
                     kept.add(k)
                 elif (obj, name) in own and kind in (6, 7) and \
                         link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
@@ -726,6 +728,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                   tables_kept=[dict(name=plan['tables'][k][4], object=plan['tables'][k][0], bytes=plan['tables'][k][3],
                                     reason=escaped[k] if k in escaped
                                     else f'over {table_cap} bytes' if k in over
+                                    else 'not on halfwords (the loader copies halfwords)' if k in odd
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')
