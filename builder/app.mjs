@@ -382,8 +382,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (!selectionRemembered) {
           osApplied++;  // a layout read meanwhile would undo it (a memory change is caught by itself)
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
-          // An OS linking grayscale designs' own units was built with every machine set to grayscale; one that could
-          // have and did not, with those machines in their own design. The next build then gives the same OS.
+          // An OS whose machines' grayscale designs have their own units says which look each was built in: those
+          // machines are set to it, so the next build gives the same OS.
           if (graphicsConfiguration.recovered(selectedMachines(), recovered.graphics)) updateOverrideCount();
           renderMachines();
         }
