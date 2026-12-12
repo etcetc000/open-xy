@@ -1366,6 +1366,83 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(native.project_state_sizes(fits[4:]), (
             '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptfour,4)OPXY_PROJECT_SIZE(keptthree,3)',))
 
+    def test_a_whole_extra_state_player_compiles_for_the_device(self):
+        # Every unit of a player declaring a big room and extra state, at the device's flags
+        # (sdk.py compile): its adapter and the units the SDK compiles for it (its catalog record
+        # among them), which see the state_extra declaration but not the adapter's definition; in a
+        # profiling build (per-voice timing, the control sweep and the mixed workload's units) and in
+        # one without. The build's memory report (the site's and the builder's per-machine figure)
+        # counts the buffers and banks as its own.
+        import sys
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        def build(name, values, profiling=('--profiling', 'on', '--sweep', 'on', '--mix', 'on')):
+            # A drawing player, as a whole build has one (its page and display among its units).
+            source = SAVED_PLAYER.replace('bool release(', 'void display(const State&, const opxy::player::Controls&, '
+                                          'opxy::player::Display&) {}\nbool release(')
+            folder = self.root / name
+            if not folder.exists():
+                self.player(name=name, sdk='1.44', values=values, source=source)
+            (folder / 'panel.svg.fragment').write_text(
+                f'<g id="{name}_panel">' + ''.join(
+                    f'<circle id="{name}_dot_{i}" transform="matrix(1 0 0 1 20 80)" r="4" fill="#000000" '
+                    'stroke="#000000" stroke-width="1"/>' for i in range(24)) +
+                f'<text id="{name}_text" transform="matrix(1 0 0 1 240 215)" fill="#FFFFFF" '
+                'font-family="UniversNextPro-Light" font-size="22">probe</text></g>', encoding='utf-8')
+            out = self.root / (name + '-' + profiling[1] + '-module')
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--machine', str(folder),
+                                     '--toolchain', str(compiler.parent), '--compiler', str(compiler.parent.parent),
+                                     *profiling, '--out', str(out)], capture_output=True, text=True, timeout=900)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            return json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))['memory']
+        plain = build('wholeplain', dict(lifecycle=1, projectState=1))
+        big = build('wholebig', dict(lifecycle=1, projectState=1, projectStateBytes=3728, stateExtraBytes=1696))
+        room = 10 * 3728 + 8 * (44 + 3728)
+        self.assertEqual(big['wholebig']['state_bytes'] - plain['wholeplain']['state_bytes'], room + 9 * 1696)
+        self.assertLess(abs(big['sdk']['state_bytes'] - plain['sdk']['state_bytes']), 256)
+        # Without profiling too, the player's figure the same.
+        quiet = build('wholebig', None, ('--profiling', 'off'))
+        self.assertEqual(quiet['wholebig'], big['wholebig'])
+
+    def test_a_collection_whose_players_could_outgrow_their_part_is_refused(self):
+        # A save writes every track's bytes and every kept copy, in the companion or all in its
+        # players' part (256 KiB); a collection that could need more is refused, never cut short.
+        from tooling.definitions import PLAYERS_PART_LIMIT
+        from tooling.machines import check_players_part, players_part_bytes
+        self.assertEqual(PLAYERS_PART_LIMIT, 256 * 1024)
+        def roomed(name, room):
+            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
+            return self.player(name=name, sdk='1.44', values=values)
+        # One player at 3728, two at 1024 and two at 64 (the shape of a real five-player collection).
+        five = [roomed('partbig', 3728), roomed('partone', 1024), roomed('parttwo', 1024),
+                roomed('partsmall', 64), roomed('partless', 64)]
+        check_players_part(five)
+        self.assertEqual(players_part_bytes(five), 512 + 8 * (96 + 4972 + (192 + 4972) + 2 * (192 + 1368) + 2 * (192 + 88)))
+        # Six players at 4096: each track could keep all six, more than the part takes.
+        six = [roomed('partmax%d' % i, 4096) for i in range(6)]
+        with self.assertRaisesRegex(Exception, 'could keep more with a project than its companion holds: .* need up to'):
+            check_players_part(six)
+        self.assertEqual(players_part_bytes([self.player(name='partlife', values=dict(lifecycle=1), source=LIFE_PLAYER)]), 0)
+
+    def test_extra_state_is_refused_with_global_state(self):
+        # save_global runs on a State outside any track, where state_extra would give another
+        # State's bytes: the two are not declared together.
+        with self.assertRaisesRegex(Exception, 'stateExtraBytes cannot be declared with globalState'):
+            self.player(name='extraglobal', sdk='1.44',
+                        values=dict(lifecycle=1, projectState=1, globalState=1, stateExtraBytes=16))
+        self.player(name='extraalone', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
+
+    def test_step_locks_always_fit_in_the_companion(self):
+        # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
+        # base64) beside its machines; a collection whose machines would leave less is refused.
+        saved = self.player()
+        # With open-xy.parts beside them (tests/test_projects.py PlayerProjectWorstCase saves at 237).
+        native.check_companion_room([saved] * 237, {'drum_locks'})
+        with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
+            native.check_companion_room([saved] * 238, {'drum_locks'})
+        native.check_companion_room([saved] * 256, set())  # no step locks to keep
+
     def test_a_big_rooms_memory_is_its_own_machines(self):
         # The site and the builder count each machine's memory by the objects it owns
         # (native.memory_by_owner, builder core.mjs). A room above the default puts the project
@@ -1486,13 +1563,18 @@ int main() {
         roomy = replace(saved, definition={**saved.definition, 'resources': resources})
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
                            native.includes(), native.project_state_sizes([roomy]))
-        # With a player declaring extra state (stateExtraBytes) and a staging pool in RAM: its adapter
-        # (the banks and state_extra) and the service naming them.
+        # With a player declaring extra state (stateExtraBytes) and a big room: its adapter (the banks,
+        # the buffers and state_extra) and the service listing it.
         resources = dict(saved.definition['resources'], projectStateBytes=4096, stateExtraBytes=1700)
         extra = replace(saved, definition={**saved.definition, 'resources': resources})
         (folder / 'extra').mkdir()
         source = adapters.generate_player_object(folder / 'extra', replace(extra, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter_extra.o', native.includes(extra), native.own_unit_defines(extra))
+        # Any other of its units (a record or display file) sees the declaration but not the
+        # adapter's definition, under -Werror.
+        (folder / 'extra' / 'other.cpp').write_text('#include "opxy/player.hpp"\nint other_unit() { return 1; }\n', encoding='utf-8')
+        native.compile_cxx(compiler, assembler, folder / 'extra' / 'other.cpp', folder / 'other_extra.o', native.includes(extra),
+                           native.own_unit_defines(extra))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
         for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',

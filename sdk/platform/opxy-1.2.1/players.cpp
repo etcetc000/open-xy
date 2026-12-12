@@ -29,6 +29,8 @@ opxy::u32 sdk_player_substitute(opxy::u32 selected) __asm__("sdk_player_substitu
 // SDK 1.44: the players' device-wide state, once a GUI frame (player_global.cpp); kit_absent
 // in a build without it (tooling/native.py service_fallbacks).
 void sdk_player_global_frame() __asm__("sdk_player_global_frame");
+// What the last project save left to say on screen (project_companion.cpp), once a GUI frame.
+void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 opxy::u32 sdk_player_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_player_turn");
 opxy::u32 sdk_player_click() __asm__("sdk_player_click");
 extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
@@ -362,6 +364,7 @@ u32 sdk_player_substitute(u32 selected) {
     refresh_keyboard_octaves();
     gui_frames = gui_frames + 1;
     sdk_player_global_frame();
+    sdk_project_notice_frame();
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
     if (selected != kMaestroPage) return 0;

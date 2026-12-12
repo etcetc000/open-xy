@@ -2465,8 +2465,11 @@ rest of the pool. The companion then gets `open-xy.locks`
 ([format](projects.md#open-xylocks)). Its size comes first: the writer gives it
 up to 64 KiB less 2 KiB and 128 bytes for each machine listed, and
 `open-xy.control`, written before it, takes what is left
-(`sdk_companion_reserved`), so the locks take room before track control's state.
-Blocks that do not fit, in handle order, are left out; a save of a buffer other
+(`sdk_companion_reserved`), so the locks take room before track control's state
+and the players (which go to their part when they do not fit beside the locks).
+A build with the step-lock service refuses more machines than leave the whole
+pool room (`native.check_companion_room`); blocks that do not fit, in handle
+order, would be left out; a save of a buffer other
 than the active one writes no section. A build without a `padMix` kit, a
 Shift-row synth or a `drumline_page` extension writes no section: a project saved there keeps its steps' handles but loses their values.
 
@@ -2979,11 +2982,30 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   bank into the copy's beside each copy of `State` it saves (`copy_state` and
   `kept_copy`, inside the same writing count check). A project load's `load` runs on
   the track's slot, so it fills the track's bank.
-- **Kept copies of other players.** After the locks are sized, the writer passes the
-  room left (`sdk_project_players_room`) and the service measures the `kept`
-  object within it, then writes exactly that or less; `sdk_companion_reserved`
-  includes it, so `open-xy.control` leaves room too and the companion never
-  exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+- **Sizing and the players' part.** `sdk_project_players_size` runs each track's
+  save and answers the section with those bytes; the next write writes them (a
+  track whose entry is being loaded saves then, reserved at its room). After the
+  locks are sized, whole, the service measures every kept copy
+  (`sdk_project_players_room`). When the section and the copies fit in the room
+  the locks leave, they go in the companion; else `write_part` writes them all to
+  `song@players.oxy` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
+  the companion, which then holds `open-xy.parts` with the part's size and CRC-32
+  (`kPartsBytes`, 134, and 64 more: `kPartsRoom`, taken off the locks' budget). The part counts as
+  written only when its measured size is what the writers wrote and no kept copy
+  was left out; else (or when `song@players.xy` exists) the companion keeps what
+  fits whole and says `"players": "unwritten"` if anything was left out.
+  `sdk_project_players_write` answers its bytes, or `0xffffffff` when a kept copy
+  changed since measuring no longer fits: `sdk_project_save` then writes the
+  companion again (`write_companion`'s answer), with the players in the part, or,
+  the part unwritten, saying `"unwritten"`; three writes at most. A save that
+  leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
+  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (players.cpp's
+  GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
+  own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
+  reads it only when both match and its binding does; else its players stage nothing.
+- **Kept copies of other players.** The service measures the `kept` object and
+  writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
+  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a

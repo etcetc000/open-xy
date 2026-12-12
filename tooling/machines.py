@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PLAYERS_PART_LIMIT, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -1392,6 +1392,7 @@ def collection(entries=None, layout=None):
     # come and go: the device shares one allowance among them (sample_cache.cpp).
     voice_heap.check_budget(machines)
     check_kept_room(machines)
+    check_players_part(machines)
     return machines
 
 
@@ -1408,6 +1409,34 @@ def kept_room(machines):
     more stages its kept copies in its own memory (player_project.cpp big rooms)."""
     return sum(KEPT_RECORD_BYTES + (project_room(m) + 3) // 4 * 4 for m in machines
                if 0 < project_room(m) <= PROJECT_STATE_DEFAULT)
+
+
+def players_part_bytes(machines):
+    """An upper bound of open-xy.players for `machines` in the players' part (project_companion.cpp
+    write_part): its envelope; on each of the eight instrument tracks, the entry of the largest room
+    and a kept copy (state and words) of every projectState player at its room; each a base64 of
+    its bytes and less than the ID and framing allowed here."""
+    rooms = [project_room(m) for m in machines if project_room(m)]
+    if not rooms:
+        return 0
+    encoded = lambda n: (n + 2) // 3 * 4
+    entry = 96 + encoded(max(rooms))
+    kept = sum(192 + encoded(room) for room in rooms)
+    return 512 + 8 * (entry + kept)
+
+
+def check_players_part(machines):
+    """A save writes every projectState track's bytes and every kept copy, in the companion or,
+    when they do not fit there, all in its players' part, which a reader takes up to
+    PLAYERS_PART_LIMIT. A collection whose players could need more is refused rather than have a
+    save leave any of it out (docs/api.md#more-room)."""
+    need = players_part_bytes(machines)
+    require(need <= PLAYERS_PART_LIMIT,
+            'These note players could keep more with a project than its companion holds: '
+            + ', '.join(f'{m.id} {project_room(m)} bytes' for m in machines if project_room(m))
+            + f' need up to {need} bytes of the {PLAYERS_PART_LIMIT} a project keeps for players (eight '
+              'tracks, each with every such player kept). Declare smaller rooms with resources.projectStateBytes, '
+              'or select fewer of these players')
 
 
 def check_kept_room(machines):
