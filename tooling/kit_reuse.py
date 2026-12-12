@@ -58,7 +58,7 @@ LINKER_INCLUDE = re.compile(r'\bINCLUDE\s+("?)([^\s";]+)\1')
 # A preprocessor's line marker: the file the lines after it come from.
 MARKER = re.compile(rb'^# \d+ "((?:[^"\\]|\\.)*)"', re.MULTILINE)
 # Windows compilers print paths in the ANSI code page.
-MARKER_ENCODING = __import__('locale').getpreferredencoding(False)
+MARKER_ENCODING = __import__('locale').getencoding()
 QUERY_TIMEOUT = 300
 
 _active = None
@@ -154,8 +154,11 @@ class Trace(check_cache.Trace):
     def hook(self, event, args):
         if self.stopped or getattr(self.local, 'busy', False):
             return
+        if event not in ('os.posix_spawn', 'subprocess.Popen', 'open'):
+            self.local.popen = False
         if event == 'subprocess.Popen':
             self.local.busy = True
+            self.local.popen = True  # until this thread's next event other than its own posix_spawn
             try:
                 self.spawn(*args[:4])
             except Exception as error:  # a program read through only in part keeps nothing
@@ -165,6 +168,8 @@ class Trace(check_cache.Trace):
             return
         if event == '_winapi.CreateProcess':
             return  # subprocess.Popen's own, seen above
+        if event == 'os.posix_spawn' and getattr(self.local, 'popen', False):
+            return  # subprocess starting the program it reported as subprocess.Popen (Linux)
         if event in check_cache.SPAWNING and event != 'ctypes.dlopen' or event.startswith(('os.exec', 'os.spawn')):
             self.refusals.add(f'a program started without subprocess ({event})')
             return
