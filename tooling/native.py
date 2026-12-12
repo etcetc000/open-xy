@@ -581,6 +581,49 @@ def build_jobs():
     return max(1, min(8, os.cpu_count() or 1))
 
 
+def link_jobs():
+    """How many module links with their on-chip loader analysis run side by side (OPXY_LINK_JOBS, else at most 4 of
+    build_jobs): each holds a whole module's disassembly and plan, far more memory than a compile."""
+    value = os.environ.get('OPXY_LINK_JOBS')
+    if value is not None:
+        require(value.isdigit() and int(value) >= 1, 'OPXY_LINK_JOBS is a whole number of jobs, 1 or more')
+        return int(value)
+    return min(4, build_jobs())
+
+
+def in_folders(directory, items, work, jobs=None):
+    """work(folder, index, item) for each item, side by side in up to `jobs` (link_jobs) copies of `directory`, each
+    copy taking every jobs-th item in order, so links that write the same file names (records, scripts) never meet.
+    Returns the results in item order; the first failure in item order is raised once all have run, so a kit's
+    contents and messages are the same at any job count."""
+    items = list(items)
+    jobs = max(1, min(link_jobs() if jobs is None else jobs, len(items)))
+    if jobs == 1:
+        return [work(Path(directory), index, item) for index, item in enumerate(items)]
+    results = {}
+
+    def run(worker):
+        folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(directory, folder)
+        try:
+            for index in range(worker, len(items), jobs):
+                try:
+                    results[index] = work(folder, index, items[index])
+                except Exception as error:
+                    results[index] = error
+                    return
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        list(pool.map(run, range(jobs)))
+    for index in sorted(results):
+        if isinstance(results[index], Exception):
+            raise results[index]
+    return [results[index] for index in range(len(items))]
+
+
 def in_parallel(groups, work, jobs=None):
     """Run `work` on each item of each group: a group's items in order, the groups side by side (build_jobs). Every
     group runs to its end or its first failure; then the first failure in group order is raised, so a build fails
@@ -1902,18 +1945,20 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     definitions = configuration(package_collection(package))[2]
     from .catalog import OFFICIAL
     core = [m for m in machines if m.id in OFFICIAL and m.id in report['linked']]
-    for m in machines:
-        if m.id in report['linked'] or m.kind not in l2_loader.SERVED_KINDS:
-            continue
+
+    def alone(folder, _index, m):
         # Beside the official machines when it fits there; otherwise on its own, as the package checked it fits
         # (linked_machines).
         chosen = core + [m]
-        if link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+        if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
             chosen = [m]
-            overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+            overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
             require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
-        found, why, proven = l2_loader_plans(directory, tools, profile, subset(machines, chosen, ()),
-                                             runtime_members, 'l2alone')
+        return l2_loader_plans(folder, tools, profile, subset(machines, chosen, ()), runtime_members, 'l2alone')
+
+    # Each machine the package does not link, in its own link: side by side (in_folders), merged in collection order.
+    unlinked = [m for m in machines if m.id not in report['linked'] and m.kind in l2_loader.SERVED_KINDS]
+    for m, (found, why, proven) in zip(unlinked, in_folders(directory, unlinked, alone)):
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
@@ -1980,12 +2025,11 @@ def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machine
             shutil.copyfile(units_dir / path, child(expanded, path.as_posix()))
     groups = [linked] if any(m.id in owners for m in linked) else []
     groups += [core + [m] for m in machines if m.id in owners and m not in linked]
-    verdicts = {}
-    for n, chosen in enumerate(groups):
+    def group(folder, n, chosen):
         name = f'l2{label}{n}'
-        overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+        overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
         require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
-        program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
+        program, view, code, _symbols = l2_loader_view(folder, tools, larger, subset(machines, chosen, ()),
                                                        runtime_members, name)
         found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
         for owner in owners & set(found):
@@ -1993,9 +2037,16 @@ def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machine
         for p in found.values():
             l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
         mine = {view.identity(n) for n in units}
+        verdicts = {}
         for owner in owners & set(found):
             verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
                              if k.split('|')[0] in mine})
+        return verdicts
+
+    # One link per group, side by side (in_folders), merged in group order.
+    verdicts = {}
+    for found in in_folders(expanded, groups, group):
+        verdicts.update(found)
     return verdicts
 
 

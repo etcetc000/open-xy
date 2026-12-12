@@ -432,6 +432,15 @@ serve it as in [web development](#web-development), to select machines,
 preview them and use the installation guide with your device. It accepts your
 stock OS and builds of its own collection.
 
+### Link jobs
+
+The on-chip loader's analysis links each machine a kit's package does not
+link, and each machine with a grayscale design or larger-layout units, once
+more on its own. Those links run side by side, each in its own copy of the
+build folder, merged in collection order: at most four at once, or
+`OPXY_LINK_JOBS` (each holds a module's disassembly, so size it to memory).
+The kit is the same at any count.
+
 ### Reuse
 
 A personal kit can be kept and reused whole: `--reuse [<folder>]` (default
