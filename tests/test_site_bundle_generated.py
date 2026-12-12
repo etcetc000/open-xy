@@ -472,6 +472,15 @@ class GrayscaleDesignTests(unittest.TestCase):
         self.assertNotIn('error', result)
         self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
                          {k: v for k, v in combined.items() if k != 'linked'})
+        # A grayscaleData rule matching none of the design's units is refused, as a data rule is.
+        for rules in (dict(wisp=['no_such_symbol']), dict(wisp=['wisp_secret'])):
+            with self.subTest(rules=rules):
+                design = [] if rules['wisp'] == ['wisp_secret'] else combined['graphicsObjects']['grayscale']
+                kit = dict(combined, graphicsObjects=dict(grayscale=design)) if design else \
+                    {k: v for k, v in combined.items() if k != 'graphicsObjects'}
+                with self.assertRaisesRegex(ValueError, "grayscale design units matches"):
+                    site_bundle.seal(site, kit, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                     generated=(dict(SPEC, grayscaleData=rules), KEY, dict(FILES)))
 
 
 if __name__ == '__main__':

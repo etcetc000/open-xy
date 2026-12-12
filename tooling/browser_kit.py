@@ -220,15 +220,21 @@ def layout_objects(output, tools, compiler, profile, machines, objects, sweep, w
     return dict(expanded=entries)
 
 
-def graphics_objects(output, tools, compiler, profile, machines, objects, sweep, work):
+def graphics_objects(output, tools, compiler, profile, machines, objects, sweep, work, layout=()):
     """kit.graphicsObjects: {'grayscale': objects} the builder links in place of the native build's, by name, for a
     machine set to grayscale whose grayscale design carries its own display headers (native.graphics_objects,
-    builder/core.mjs graphicsKit). None for a kit without any. Also written under objects/graphics/grayscale/."""
+    builder/core.mjs graphicsKit). None for a kit without any. Also written under objects/graphics/grayscale/, and
+    built in `work`, a folder the caller keeps: the on-chip loader's export reads their assembly there
+    (native.l2_loader_graphics). `layout`: the names of the units the larger layout replaces (layout_objects), which a
+    design's headers may not change: the builder has no unit for both choices at once."""
     if not any(getattr(m, 'grayscale_include', None) for m in machines):
         return None
     require(compiler is not None, 'A kit with a grayscale design carrying its own headers needs the compiler to build it')
     owners = native.object_owners(machines, profile)
     built = native.graphics_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    both = sorted(set(built) & set(layout))
+    require(not both, "A grayscale design's headers change units the larger memory layout also replaces (heap voices), "
+                      'so no unit serves both choices: keep its headers to display code, out of ' + ', '.join(both))
     entries = []
     for name, data in built.items():
         destination = child(output / 'objects/graphics', native.GRAYSCALE + '/' + name)
@@ -238,11 +244,12 @@ def graphics_objects(output, tools, compiler, profile, machines, objects, sweep,
     return {native.GRAYSCALE: entries} if entries else None
 
 
-def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir):
+def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir, graphics_dir=None):
     """The on-chip loader (a switch, l2_loader) in a kit: carried off; its units and every machine's plan let the
     builder turn it on (builder/core.mjs linkKit). Inserts its units into `objects` (the kit's, in link order) where a
     native build with it on links them (native.sdk_plan, loader_position) and returns (kit.l2 or None,
-    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None."""
+    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None;
+    `graphics_dir` the grayscale designs' own (graphics_objects), or None."""
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
     if 'l2_loader' not in declared:
         return None, {}
@@ -250,7 +257,8 @@ def loader_objects(package, tools, compiler, profile, machines, objects, object_
     with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
         units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
                                                machines, native.package_version(package),
-                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir)
+                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir,
+                                               graphics_dir=graphics_dir)
     # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
     # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
     # linkKit). Also written under objects/switch-units/l2_wide/.
@@ -377,19 +385,19 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # Heap voice synths' units for the larger layout, which keeps their voices in module memory (before the on-chip
     # loader's, whose verdicts cover these units too).
     sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    # Grayscale designs' own units too (before the loader's, whose verdicts cover them as well).
     layout_work = Path(tempfile.mkdtemp(prefix='opxy-layout-objects-'))
-    try:
-        moved = layout_objects(output, tools, compiler, profile, machines,
-                               {o['name']: base64.b64decode(o['bytes']) for o in objects}, sweep, layout_work)
-        l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
-                                          layout_work / native.EXPANDED if moved else None)
-    finally:
-        shutil.rmtree(layout_work, ignore_errors=True)
     graphics_work = Path(tempfile.mkdtemp(prefix='opxy-graphics-objects-'))
     try:
-        looks = graphics_objects(output, tools, compiler, profile, machines,
-                                 {o['name']: base64.b64decode(o['bytes']) for o in objects}, sweep, graphics_work)
+        native_objects = {o['name']: base64.b64decode(o['bytes']) for o in objects}
+        moved = layout_objects(output, tools, compiler, profile, machines, native_objects, sweep, layout_work)
+        looks = graphics_objects(output, tools, compiler, profile, machines, native_objects, sweep, graphics_work,
+                                 [o['name'] for o in (moved or {}).get('expanded', [])])
+        l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
+                                          layout_work / native.EXPANDED if moved else None,
+                                          graphics_work / native.GRAYSCALE / 'objects' if looks else None)
     finally:
+        shutil.rmtree(layout_work, ignore_errors=True)
         shutil.rmtree(graphics_work, ignore_errors=True)
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit

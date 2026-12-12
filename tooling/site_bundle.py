@@ -876,6 +876,9 @@ def leave_out(payload, spec, files):
             o['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
     for machine, patterns in data_rules.items():
         require(any(m == machine for look, m, _ in found if not look), f'No data symbol of {machine} matches {patterns}')
+    for machine, patterns in grey_rules.items():
+        require(any(m == machine for look, m, _ in found if look),
+                f'No data symbol of {machine}\'s grayscale design units matches {patterns}')
     for m in payload['machines']:
         # Its preview, and its grayscale design's own (preview.grayscale, SDK 1.45), which may hold that look's parts.
         own = m.get('preview')

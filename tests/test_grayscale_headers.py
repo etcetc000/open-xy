@@ -62,9 +62,15 @@ class DeclarationTests(unittest.TestCase):
         del self.record['graphics']; self.save()
         self.assertEqual((machine_at(self.source).grayscale, machine_at(self.source).grayscale_include), (None, None))
 
-    def test_the_object_form_needs_sdk_1_45(self):
-        self.record['sdk'] = '1.44'; self.save()
-        with self.assertRaisesRegex(ValueError, 'needs "sdk": "1.45"'):
+    def test_the_object_form_keeps_the_machines_own_sdk(self):
+        # Declaring a design asks for no newer sdk, so the machine's other rules stay its own SDK's.
+        for sdk in ('1.44', '1.5'):
+            with self.subTest(sdk=sdk):
+                self.record['sdk'] = sdk; self.save()
+                m = machine_at(self.source)
+                self.assertEqual((m.sdk, m.grayscale_include), (machines.sdk_version(sdk), 'grayscale/include'))
+        self.record['sdk'] = '1.4'; self.save()
+        with self.assertRaisesRegex(ValueError, 'needs "sdk": "1.5"'):
             machine_at(self.source)
 
     def test_bad_declarations_and_headers_are_refused(self):
@@ -102,7 +108,7 @@ class DeclarationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'origin or fill behavior'):
             machine_at(self.source)
 
-    def test_a_drawn_page_of_any_kind_may_declare_a_design_from_sdk_1_45(self):
+    def test_a_drawn_page_of_any_kind_may_declare_a_design(self):
         effect = self.source.parent / 'effect'
         with redirect_stdout(io.StringIO()):
             custom_preview.scaffold(effect, 'grayeffect', 'Gray Effect', kind='effect', repository=True)
@@ -111,9 +117,12 @@ class DeclarationTests(unittest.TestCase):
         record['graphics'] = {'grayscale': 'panel.grayscale.svg.fragment'}
         (effect / 'panel.grayscale.svg.fragment').write_text('<g/>')
         (effect / 'machine.json').write_text(json.dumps(record))
-        self.assertEqual(machines.graphics_variant(record), ('panel.grayscale.svg.fragment', None))
-        record['sdk'] = '1.44'
-        with self.assertRaisesRegex(ValueError, 'needs "sdk": "1.45"'):
+        for kind in ('drum', 'sample', 'player'):
+            for sdk in ('1.0', '1.44'):
+                record.update(kind=kind, sdk=sdk)
+                self.assertEqual(machines.graphics_variant(record), ('panel.grayscale.svg.fragment', None))
+        record['kind'] = 'extension'
+        with self.assertRaisesRegex(ValueError, 'synth, effect, drum kit, sample engine or note player'):
             machines.graphics_variant(record)
 
 
@@ -192,6 +201,40 @@ class GrayscaleKitExport(KitExport, unittest.TestCase):
             plain_entry = next(m for m in plain['machines'] if m['id'] == 'grayprobe')
             self.assertNotIn('grayscaleCode', plain_entry)
             self.assertNotIn('grayscale', plain_entry['preview'])
+
+    def test_with_the_cpu_extension_hot_code_and_the_loader_link_the_designs_units_as_gnu_ld_does(self):
+        # The export's check links the design's units with hot code and the on-chip loader on, alone and together,
+        # in each memory layout, against GNU ld; the loader's verdicts for them come from links with them.
+        with tempfile.TemporaryDirectory(prefix='grayscale-cpu-kit-') as folder:
+            source = Path(folder).resolve() / 'grayprobe'
+            scaffold(source)
+            kit_dir = self.export(source, extensions=[ROOT / 'extensions/cpu'])
+            kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+            self.assertIn('grayprobe', kit['l2']['plans'])
+            self.assertTrue(kit['hotCode'])
+            checked = [json.loads((kit_dir / 'reference' / name).read_text(encoding='utf-8'))
+                       for name in ('selections-grayscale.json', 'selections-grayscale-expanded.json')
+                       if (kit_dir / 'reference' / name).is_file()]
+            self.assertEqual(len(checked), 2 if 'experimental_memory' in kit['profile'] else 1)
+            for results in checked:
+                settings = [r.get('settings', {}) for r in results]
+                for wanted in ({}, {'hot_code': 1}, {'l2_loader': 1}, {'hot_code': 1, 'l2_loader': 1}):
+                    self.assertIn(wanted, settings)
+
+
+class GraphicsLayoutClash(unittest.TestCase):
+    def test_a_header_changing_a_unit_the_larger_layout_replaces_is_refused(self):
+        from unittest import mock
+        from tooling import browser_kit, native
+        m = mock.Mock(grayscale_include='grayscale/include')
+        with tempfile.TemporaryDirectory() as out, \
+                mock.patch.object(native, 'object_owners', return_value={'heapy/voice.o': 'heapy'}), \
+                mock.patch.object(native, 'graphics_objects', return_value={'heapy/voice.o': b'grey'}):
+            with self.assertRaisesRegex(ValueError, 'larger memory layout also replaces.*heapy/voice.o'):
+                browser_kit.graphics_objects(Path(out), {}, 'compiler', {}, [m], {}, False, out, ['heapy/voice.o'])
+            # Units the layout does not replace are carried.
+            looks = browser_kit.graphics_objects(Path(out), {}, 'compiler', {}, [m], {}, False, out, ['heapy/registration.o'])
+            self.assertEqual([o['name'] for o in looks['grayscale']], ['heapy/voice.o'])
 
 if __name__ == '__main__':
     unittest.main()
