@@ -193,21 +193,41 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
         e.level = 0;
         return 0;
     }
+    // A block's last level, from its first and 63 more of the same saturating step, for a
+    // first at or above 0x7fff0000 (the only one adsr_shape keeps it for). The sums move one
+    // way, so they saturate at most once and stay there: one exact add, saturated once. Within
+    // 0x10000 of full scale, a step beyond +-0x10000 takes 63 steps past full scale or below
+    // 0x7fff0000 alike, so it is held there and the product fits.
+    static i32 block_last(i32 first, i32 step) {
+        static_assert(block_frames == 64, "A block's last level is its first and 63 more steps");
+        const i32 held = step > 0x10000 ? 0x10000 : step < -0x10000 ? -0x10000 : step;
+        return q31::add(first, held * 63);
+    }
     // trackEnvelope's amplitude pass: each frame's product with the gain vector times
     // the level, which then steps. A block whose every frame is at or above 0x7fff0000
     // (a held full sustain, the kit's default) is left to the adapter's own pass, so a
     // kit at its defaults plays exactly as it did without the envelope.
     static bool adsr_shape(State& s, i32* output, const i32* amplitude, const i32* words, bool released) {
         DrumAmp& e = s.amp;
+        // That held full sustain, with no note-off to take, steps by 0 (adsr's sustain
+        // stage): the level stays and the block is the adapter's, without the stepper.
+        if (e.stage == kAdsrSustain && e.level >= 0x7fff0000 && !((released || e.pending) && top(words[3]))) {
+            const i32 off = q31::add(words[2], -e.level) >> 2;
+            if (off > -64 && off < 64) return false;
+        }
         const i32 step = adsr(e, words, released);
         const i32 first = q31::add(e.level, step);
-        i32 last = first;
-        for (u32 i = 1; i < block_frames; ++i) last = q31::add(last, step);
-        if (e.stage == kAdsrDone || (first >= 0x7fff0000 && last >= 0x7fff0000)) {
-            e.level = e.stage == kAdsrDone ? 0 : last;
-            if (e.stage != kAdsrDone) return false;
+        if (e.stage == kAdsrDone) {
+            e.level = 0;
             for (u32 i = 0; i < block_frames; ++i) output[i] = 0;
             return true;
+        }
+        if (first >= 0x7fff0000) {
+            const i32 last = block_last(first, step);
+            if (last >= 0x7fff0000) {
+                e.level = last;
+                return false;
+            }
         }
         i32 level = e.level;
         for (u32 i = 0; i < block_frames; ++i) {
