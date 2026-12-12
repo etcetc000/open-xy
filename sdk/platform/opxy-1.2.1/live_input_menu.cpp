@@ -23,6 +23,7 @@ constexpr u32 selected_page = 0x0801eae4;
 u32 selected[live_input::row_count];
 u32 automatic_scale;
 bool initialized, extra_page;
+u32 republish_ticks;
 
 const live_input::Controls* shift_controls() {
     const auto* controls = sdk_live_input_controls();
@@ -115,7 +116,16 @@ void sdk_live_input_publish() {
     const u32 options = sdk_live_input_option_bits();
     const u32 address = gui_parameters + 0x4080 + (track * words + slot) * 4;
     const u32 previous = word(address);
-    const u32 value = (monitoring(previous) ? previous & ~option_mask : tag) | options;
-    if (previous != value)
+    // Stock republishes the track's live words around a sequencer start or
+    // stop, which can leave the audio copy of this word stale while the GUI
+    // copy still holds ours, so a send only on a difference never repairs it.
+    // Every 32 ticks a tagged word is sent again with bit 0 flipped (the
+    // monitor lease bits mean nothing in a tagged word), so the value differs
+    // from what the setter last saw and reaches the audio copy.
+    const bool republish = ++republish_ticks >= 32;
+    if (republish) republish_ticks = 0;
+    u32 value = monitoring(previous) ? (previous & ~option_mask) | options : tag | options | (previous & 1u);
+    if (republish && !monitoring(previous)) value ^= 1u;
+    if (previous != value || republish)
         stock<void(u32, u32, u32, i32)>(0x8d5acea8)(gui_parameters, track, slot, static_cast<i32>(value));
 }
