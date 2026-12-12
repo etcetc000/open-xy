@@ -167,9 +167,17 @@ export async function unmet(kit, requires) {
 // Every number a listing's JSON writes is an integer as Python reads it: no fraction or exponent, which
 // JSON.parse would read as an integer and the tooling would not (tooling.site_bundle.valid_requirements).
 // A string is matched as runs between escapes, not one alternation a character: the sealed payload is one string of
-// megabytes, and a per-character alternation exhausts the regular expression engine's stack on it.
-const integralNumbers = text => [...text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[-0-9][-+0-9.eE]*/g)]
-  .every(([token]) => token[0] === '"' || /^-?(?:0|[1-9][0-9]*)$/.test(token));
+// megabytes, and a per-character alternation exhausts the regular expression engine's stack on it. A string of
+// millions of escapes still can: a file the scan cannot finish is refused like any other it cannot read.
+const integralNumbers = text => {
+  try {
+    return [...text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[-0-9][-+0-9.eE]*/g)]
+      .every(([token]) => token[0] === '"' || /^-?(?:0|[1-9][0-9]*)$/.test(token));
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+};
 
 // A bundle file the site lists (kit.bundles): its public listing, IV and sealed payload. The site kit must still
 // hold every part its listing requires, unchanged: the one check before unlocking.

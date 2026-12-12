@@ -495,6 +495,22 @@ console.log(JSON.stringify(await Promise.all(JSON.parse(readFileSync(listed, 'ut
 }))));''', kit, listed)
         self.assertEqual(read, [True, 'Unsupported site bundle'])
 
+    def test_the_builder_refuses_a_listing_its_number_scan_cannot_finish(self):
+        # Millions of escapes in one string exhaust the regular expression engine's stack: the listing is refused as
+        # unsupported, not left to fail with the engine's own error.
+        site = site_kit()
+        document = json.loads(sealed(site))
+        document['payload'] = '\n' * 5_000_000
+        with tempfile.TemporaryDirectory() as directory:
+            kit, listed = Path(directory) / 'kit.json', Path(directory) / 'listing.json'
+            kit.write_text(json.dumps(site), encoding='utf-8')
+            listed.write_text(json.dumps(document), encoding='utf-8')
+            read = node('''
+const [kit, listed] = process.argv.slice(1), site = JSON.parse(readFileSync(kit, 'utf8'));
+try { await b.readBundle(site, new Uint8Array(readFileSync(listed))); console.log(JSON.stringify(true)); }
+catch (error) { console.log(JSON.stringify(error.message)); }''', kit, listed)
+        self.assertEqual(read, 'Unsupported site bundle')
+
     def test_the_builder_and_the_tooling_take_the_same_unlock_help(self):
         site = site_kit()
         document = json.loads(sealed(site))
