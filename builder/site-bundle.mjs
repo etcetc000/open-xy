@@ -309,7 +309,7 @@ export function spliceBundle(kit, payload) {
           .every(s => !(s.section && isGlobal(s)) || !taken().has(s.name));
       const users = kit.profile?.services?.[o.service];
       return typeof o.service === 'string' && o.runtime === undefined && Array.isArray(users) && users.length > 0 &&
-        users.every(u => theirs.has(u) && !site.has(u)) && !kit.objects.some(x => x.service === o.service);
+        users.some(u => theirs.has(u)) && !users.some(u => site.has(u)) && !kit.objects.some(x => x.service === o.service);
     };
     // Each at its place among the SDK's objects, counted from the first, or after them all where this site has fewer.
     // A runtime member the site already holds byte for byte is the site's.

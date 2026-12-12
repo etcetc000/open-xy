@@ -628,7 +628,9 @@ def splice(site, payload):
         users = kit.get('profile', {}).get('services', {}).get(o.get('service'))
         return ('runtime' not in o and isinstance(o.get('service'), str) and
                 isinstance(users, list) and bool(users) and
-                all(u in traits(machines) and u not in traits(site['machines']) for u in users) and
+                # One of the bundle's machines uses it and none of the site's (a service several
+                # features share, such as a kit's two envelopes, may have users neither declares).
+                any(u in traits(machines) for u in users) and not any(u in traits(site['machines']) for u in users) and
                 all(x.get('service') != o['service'] for x in site['objects']))
 
     if 'shared' in payload:
