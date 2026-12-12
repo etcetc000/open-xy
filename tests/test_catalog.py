@@ -254,6 +254,115 @@ class Fetching(unittest.TestCase):
         self.assertEqual(catalog.commit_date(m), '2026-03-04')
 
 
+class KeptRepositories(Fetching):
+    """--repositories: each repository kept between fetches; the network is read only for a commit it lacks."""
+    def setUp(self):
+        super().setUp()
+        waiting = mock.patch.object(catalog, 'NETWORK_WAIT', 0)
+        waiting.start()
+        self.addCleanup(waiting.stop)
+
+    def test_a_kept_commit_is_fetched_once_and_checked(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        # A later release kept too, whose commit a wrong pin will name below.
+        (self.repository / 'engine.cpp').write_text('// v2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'v2'],
+                       cwd=self.repository, check=True, capture_output=True, creationflags=catalog.NO_WINDOW)
+        later = catalog.git('rev-parse', 'HEAD', cwd=self.repository).strip()
+        catalog.fetch(dict(self.entry, commit=later), self.cache, kept)
+        m = catalog.fetch(self.entry, self.cache, kept)
+        self.assertEqual(catalog.head(m.root), self.entry['commit'])
+        folder = catalog.repository_folder(kept, self.entry['repository'])
+        self.assertTrue(catalog.kept(folder, self.entry['commit']))
+        # Another cache (another checkout) takes the commit from the kept repository, with the original gone.
+        moved = self.repository.with_name('moved')
+        self.repository.rename(moved)
+        other = catalog.fetch(self.entry, Path(self.temporary.name) / 'other', kept)
+        self.assertEqual(catalog.head(other.root), self.entry['commit'])
+        self.assertTrue(catalog.untouched(other.root))
+        # Without it the fetch needs the network repository.
+        with self.assertRaisesRegex(ValueError, 'git fetch'):
+            catalog.fetch(self.entry, Path(self.temporary.name) / 'third')
+        # A pin that names another commit is not taken as the commit: it is fetched again (here the address is gone).
+        catalog.git('update-ref', f"refs/pinned/{self.entry['commit']}", later, cwd=folder)
+        self.assertFalse(catalog.kept(folder, self.entry['commit']))
+        with self.assertRaisesRegex(ValueError, 'git fetch'):
+            catalog.fetch(self.entry, Path(self.temporary.name) / 'fourth', kept)
+
+    def test_another_fetchs_lock_is_waited_out(self):
+        calls = []
+        def git(*arguments, cwd=None):
+            calls.append(arguments)
+            if len(calls) < 3:
+                raise ValueError("git fetch failed: fatal: Unable to create 'x/shallow.lock': File exists.")
+            return 'done'
+        with mock.patch.object(catalog, 'git', git), mock.patch.object(catalog.time, 'sleep') as sleep:
+            self.assertEqual(catalog.waiting_for_locks('fetch', cwd='.'), 'done')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
+        with mock.patch.object(catalog, 'git', mock.Mock(side_effect=ValueError('git fetch failed: no network'))):
+            with self.assertRaisesRegex(ValueError, 'no network'):
+                catalog.waiting_for_locks('fetch', cwd='.')
+
+    def test_a_dropped_connection_is_tried_again(self):
+        answers = [ValueError('git ls-remote failed: Empty reply from server'), 'abc\trefs/tags/v1\n']
+        def git(*arguments, cwd=None):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(catalog, 'git', git):
+            self.assertEqual(catalog.tag_commits('https://github.com/a/b', ['v1']), {'v1': 'abc'})
+        failing = mock.Mock(side_effect=ValueError('git ls-remote failed: Empty reply from server'))
+        with mock.patch.object(catalog, 'git', failing), self.assertRaisesRegex(ValueError, 'Empty reply'):
+            catalog.tag_commits('https://github.com/a/b', ['v1'])
+        self.assertEqual(failing.call_count, catalog.NETWORK_RETRIES + 1)
+
+    def test_addresses_get_their_own_folders(self):
+        a = catalog.repository_folder('kept', 'https://github.com/a/opxy-x')
+        self.assertEqual(a.parent, Path('kept'))
+        self.assertTrue(a.name.startswith('github.com_a_opxy-x-') and a.name.endswith('.git'))
+        self.assertNotEqual(a, catalog.repository_folder('kept', 'https://github.com/a/opxy-x.git'))
+
+
+class FetchingAll(unittest.TestCase):
+    """fetch_all: one tag listing per repository, repositories side by side, results and failures in entry order."""
+    ENTRIES = [dict(PUBLISHED, id=name, repository=f'https://github.com/someone/{repo}', tag=tag, commit=commit)
+               for name, repo, tag, commit in (('a', 'one', 'v1', 'a' * 40), ('b', 'two', 'v2', 'b' * 40),
+                                               ('c', 'one', 'v1', 'a' * 40), ('d', 'two', 'v3', 'd' * 40))]
+
+    def test_tags_are_listed_once_per_repository(self):
+        listed = []
+        def tag_commits(repository, tags):
+            listed.append((repository, tags))
+            return {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'd' * 40}
+        fetched = lambda entry, cache, repositories: SimpleNamespace(id=entry['id'], via=repositories)
+        with mock.patch.object(catalog, 'tag_commits', tag_commits), mock.patch.object(catalog, 'fetch', fetched):
+            found = catalog.fetch_all(self.ENTRIES, 'cache', 'kept', tags=True)
+        self.assertEqual([m.id for m in found], ['a', 'b', 'c', 'd'])
+        self.assertEqual({m.via for m in found}, {'kept'})
+        self.assertEqual(sorted(listed), [('https://github.com/someone/one', ['v1']),
+                                          ('https://github.com/someone/two', ['v2', 'v3'])])
+
+    def test_the_first_failure_in_entry_order_is_raised(self):
+        moved = {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'e' * 40}
+        def fetched(entry, cache, repositories):
+            if entry['id'] == 'c':
+                raise ValueError('c: the fetched commit differs')
+            return SimpleNamespace(id=entry['id'])
+        with mock.patch.object(catalog, 'tag_commits', lambda repository, tags: moved), \
+                mock.patch.object(catalog, 'fetch', fetched):
+            with self.assertRaisesRegex(ValueError, 'c: the fetched commit differs'):
+                catalog.fetch_all(self.ENTRIES, 'cache', tags=True)
+            with self.assertRaisesRegex(ValueError, 'd: tag v3 no longer names'):
+                catalog.fetch_all([e for e in self.ENTRIES if e['id'] != 'c'], 'cache', tags=True)
+        # A listing that fails stops its repository's entries, as a failed tag would.
+        with mock.patch.object(catalog, 'tag_commits', mock.Mock(side_effect=ValueError('git ls-remote failed'))), \
+                mock.patch.object(catalog, 'fetch', fetched):
+            with self.assertRaisesRegex(ValueError, 'ls-remote'):
+                catalog.fetch_all(self.ENTRIES, 'cache', tags=True)
+
+
 class KeywordOnlyChanges(unittest.TestCase):
     """`check --base` and `test --changed-from` pass over an entry whose keywords alone
     changed, and still take one whose release moved with them."""
@@ -274,7 +383,8 @@ class KeywordOnlyChanges(unittest.TestCase):
                         mock.patch.object(catalog, 'release_controls', lambda *args: []),
                         mock.patch.object(catalog, 'stage_records', lambda *args: None),
                         mock.patch.object(catalog, 'fetch',
-                                          lambda entry, cache: SimpleNamespace(id=entry['id'], root=self.cache / entry['id']))]
+                                          lambda entry, cache, repositories=None:
+                                          SimpleNamespace(id=entry['id'], root=self.cache / entry['id']))]
         for patcher in self.patches:
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -14,6 +14,8 @@ effect and page numbers are not the catalog's: each firmware's layout gives them
 (tooling.machines.assign_numbers).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +24,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
+import time
 
 from .definitions import stock_name
 from . import cpu_measurement, stock_content, track_stage
@@ -281,11 +285,35 @@ def git(*arguments, cwd=None):
     return result.stdout
 
 
+# A command that reads a repository over the network is tried this many times more after a failure, waiting
+# NETWORK_WAIT, then twice that: a host that drops one connection (an empty reply, a reset) does not fail the fetch.
+NETWORK_RETRIES = 2
+NETWORK_WAIT = 2.0
+
+
+def over_network(*arguments, cwd=None):
+    """git for a command that reads a remote repository, tried again after a failure (NETWORK_RETRIES)."""
+    for attempt in range(NETWORK_RETRIES + 1):
+        try:
+            return git(*arguments, cwd=cwd)
+        except ValueError:
+            if attempt == NETWORK_RETRIES:
+                raise
+            time.sleep(NETWORK_WAIT * 2 ** attempt)
+
+
+def tag_commits(repository, tags):
+    """The commit each of a repository's remote tags names, peeled through an annotated tag (None for a tag it lacks),
+    from one ls-remote for them all."""
+    patterns = [p for tag in tags for p in (f'refs/tags/{tag}', f'refs/tags/{tag}^{{}}')]
+    lines = over_network('ls-remote', '--tags', repository, *patterns).split('\n')
+    found = dict(line.split('\t')[::-1] for line in lines if '\t' in line)
+    return {tag: found.get(f'refs/tags/{tag}^{{}}') or found.get(f'refs/tags/{tag}') for tag in tags}
+
+
 def tag_commit(repository, tag):
     """The commit a remote tag names, peeled through an annotated tag."""
-    lines = git('ls-remote', '--tags', repository, f'refs/tags/{tag}', f'refs/tags/{tag}^{{}}').split('\n')
-    found = dict(line.split('\t')[::-1] for line in lines if '\t' in line)
-    return found.get(f'refs/tags/{tag}^{{}}') or found.get(f'refs/tags/{tag}')
+    return tag_commits(repository, [tag])[tag]
 
 
 # The SDK's hot-code plan for its firmware (docs/cpu-capabilities.md#hot_code). Every fetched collection names it,
@@ -316,9 +344,67 @@ def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN):
     return collection
 
 
-def fetch(entry, cache=CACHE):
+# Repositories kept between fetches (--repositories, or the OPXY_CATALOG_REPOSITORIES folder): one bare repository per
+# catalog repository, holding each commit a fetch pinned under refs/pinned/<commit>. A commit is taken over the network
+# only when its repository there lacks it; every fetched folder is then made from it locally. The folders hold only
+# what a fetch without them would: the commit, checked out and checked against its entry.
+REPOSITORIES_VARIABLE = 'OPXY_CATALOG_REPOSITORIES'
+# Repositories read at once (each repository's entries one after another, so no two fetches share one).
+FETCH_JOBS = 8
+# Another fetch writing the same kept repository holds git's lock files: wait for it, this many times, doubling.
+LOCK_WAITS = 6
+
+
+def repository_folder(repositories, repository):
+    """The bare repository under `repositories` that keeps `repository`: its name for reading, its address's hash
+    for uniqueness."""
+    name = re.sub(r'[^A-Za-z0-9._-]+', '_', repository.split('://', 1)[-1]).strip('_.')[-60:]
+    return Path(repositories) / f"{name}-{hashlib.sha256(repository.encode('utf-8')).hexdigest()[:12]}.git"
+
+
+def kept(folder, commit):
+    """Whether a kept repository holds `commit` under its pin."""
+    try:
+        return git('rev-parse', '--verify', '--quiet', f'refs/pinned/{commit}^{{commit}}', cwd=folder).strip() == commit
+    except ValueError:
+        return False
+
+
+def waiting_for_locks(*arguments, cwd, network=False):
+    """git, waiting out another process's lock files on the same repository (over_network for a remote's)."""
+    for attempt in range(LOCK_WAITS + 1):
+        try:
+            return (over_network if network else git)(*arguments, cwd=cwd)
+        except ValueError as error:
+            if attempt == LOCK_WAITS or '.lock' not in str(error):
+                raise
+            time.sleep(0.5 * 2 ** attempt)
+
+
+def kept_commit(repositories, repository, commit):
+    """The kept repository of `repository`, holding `commit`: fetched over the network only when absent."""
+    folder = repository_folder(repositories, repository)
+    if not (folder / 'HEAD').is_file():
+        partial = folder.with_name(f'{folder.name}.partial-{os.getpid()}-{threading.get_ident()}')
+        if partial.exists():
+            remove_tree(partial)
+        partial.parent.mkdir(parents=True, exist_ok=True)
+        git('init', '--quiet', '--bare', str(partial))
+        try:
+            partial.rename(folder)
+        except OSError:  # another fetch made it first
+            remove_tree(partial)
+    if not kept(folder, commit):
+        waiting_for_locks('fetch', '--quiet', '--depth', '1', repository, f'+{commit}:refs/pinned/{commit}', cwd=folder,
+                          network=True)
+    require(kept(folder, commit), f'{repository}: the fetched commit is not {commit}')
+    return folder
+
+
+def fetch(entry, cache=CACHE, repositories=None):
     """One published machine's or extension's folder at exactly its catalog commit,
-    checked against its entry."""
+    checked against its entry. With `repositories` (REPOSITORIES_VARIABLE), the commit comes
+    from the repository kept there, fetched into it first when it lacks it."""
     extension = entry['kind'] == 'extension'
     folder = Path(cache) / f"{'extension-' if extension else ''}{entry['id']}-{entry['commit'][:12]}"
     if folder.exists() and not head(folder):
@@ -328,7 +414,12 @@ def fetch(entry, cache=CACHE):
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir(parents=True)
         git('init', '--quiet', cwd=partial)
-        git('fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
+        if repositories is None:
+            over_network('fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
+        else:
+            source = kept_commit(repositories, entry['repository'], entry['commit'])
+            git('fetch', '--quiet', '--depth', '1', source.resolve().as_uri(), f"refs/pinned/{entry['commit']}",
+                cwd=partial)
         git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD', cwd=partial)
         partial.rename(folder)
     require(head(folder) == entry['commit'], f"{entry['id']}: the fetched commit differs from the catalog's")
@@ -342,6 +433,39 @@ def fetch(entry, cache=CACHE):
     require(m.id == entry['id'] and m.kind == entry['kind'],
             f"{entry['id']}: the machine at the pinned commit differs from its catalog entry")
     return m
+
+
+def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS):
+    """fetch() of each entry, in their order; with `tags`, first confirms each release tag still names its commit
+    (one ls-remote per repository). Repositories are read side by side, each one's entries one after another;
+    the first failure in entry order is raised once all have run, so the message does not depend on timing."""
+    groups = {}
+    for index, entry in enumerate(entries):
+        groups.setdefault(entry['repository'], []).append(index)
+
+    def repository(indexes):
+        results, i = {}, indexes[0]
+        try:
+            if tags:
+                named = tag_commits(entries[i]['repository'], sorted({entries[j]['tag'] for j in indexes}))
+            for i in indexes:
+                entry = entries[i]
+                if tags:
+                    require(named[entry['tag']] == entry['commit'],
+                            f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
+                results[i] = fetch(entry, cache, repositories)
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            results[i] = error
+        return results
+
+    found = {}
+    with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
+        for results in pool.map(repository, groups.values()):
+            found.update(results)
+    failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
+    if failed:
+        raise failed[0]
+    return [found[i] for i in range(len(entries))]
 
 
 def remove_tree(folder):
@@ -436,6 +560,9 @@ def main(argv=None):
         sub.add_argument('--tags', action='store_true', help='also confirm each release tag still names its commit')
         sub.add_argument('--prune', action='store_true',
                          help='then delete fetched folders the catalog no longer pins, such as earlier releases')
+        sub.add_argument('--repositories', type=Path, default=os.environ.get(REPOSITORIES_VARIABLE) or None,
+                         help='keep each catalog repository in this folder between fetches and take a pinned commit '
+                              f'over the network only when it lacks it (default: ${REPOSITORIES_VARIABLE}, else none)')
     testing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth previews')
     testing.add_argument('--host-cxx', default='c++', help="host C++11 compiler for each machine's tests")
     testing.add_argument('--changed-from', metavar='REVISION',
@@ -475,11 +602,8 @@ def main(argv=None):
             found[listed], tested[listed] = [], []
             earlier = ({e['id']: e for e in base_entries(args.changed_from, listed, path)}
                        if getattr(args, 'changed_from', None) else {})
-            for entry in (e for e in entries if e['status'] == 'published'):
-                if args.tags:
-                    require(tag_commit(entry['repository'], entry['tag']) == entry['commit'],
-                            f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
-                fetched = fetch(entry, args.cache)
+            published = [e for e in entries if e['status'] == 'published']
+            for entry, fetched in zip(published, fetch_all(published, args.cache, args.repositories, args.tags)):
                 found[listed].append(fetched.root)
                 # An entry whose keywords alone changed builds as before, so it needs no test of its own.
                 if not earlier or release_fields(earlier.get(entry['id'])) != release_fields(entry):
