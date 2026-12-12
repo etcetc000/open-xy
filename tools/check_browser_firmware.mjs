@@ -69,6 +69,9 @@ const hotRefused = async (name, run) => {
     return null;
   }
 };
+// A selection with a grayscale design's own units comes back with the look it was built in: these are built in the
+// machines' own designs (recoverFirmware's graphics).
+const lookOf = selected => (kit.graphicsObjects?.grayscale ?? []).some(o => selected.includes(o.owner)) ? {graphics: 'colorful'} : {};
 for (const {name, selected, extensions, layout, settings: chosen = {}} of share(selections)) {
   const linked = linkKit(kit, selected, layout, extensions, chosen), target = resolve(directory, 'reference', name);
   const firmware = await hotRefused(name, () => patchFirmware(kit, linked, stock, {settings: chosen}));
@@ -76,12 +79,12 @@ for (const {name, selected, extensions, layout, settings: chosen = {}} of share(
   const recovered = await recoverFirmware(kit, firmware, layout);
   // Capability settings an image holds come back with its selection.
   const settings = recoveredSettings(linked, firmware, chosen);
-  assert.deepEqual(recovered, {stock, selected, extensions, memory: 'standard', ...settings});
+  assert.deepEqual(recovered, {stock, selected, extensions, memory: 'standard', ...settings, ...lookOf(selected)});
   assert.deepEqual(await patchFirmware(kit, linkKit(kit, recovered.selected, layout, recovered.extensions, recovered.settings),
     recovered.stock, {settings: recovered.settings}), firmware);
   const profilingOff = await patchFirmware(kit, linked, stock, {profiling: false, settings: chosen});
   assert.notDeepEqual(profilingOff, firmware);
-  assert.deepEqual(await recoverFirmware(kit, profilingOff, layout), {stock, selected, extensions, memory: 'standard', ...settings});
+  assert.deepEqual(await recoverFirmware(kit, profilingOff, layout), {stock, selected, extensions, memory: 'standard', ...settings, ...lookOf(selected)});
   assert.deepEqual(await patchFirmware(kit, linkKit(kit, selected, layout, extensions, chosen), stock, {profiling: false, settings: chosen}), profilingOff);
   writeFileSync(target + '.profiling-off.ldr', profilingOff);
   const timingHooks = kit.profile.patches.filter(edit => edit.profiling === false);
@@ -135,7 +138,7 @@ if (offersExpandedMemory(kit.profile)) {
       const recovered = await recoverFirmware(kit, firmware, layout);
       const settings = recoveredSettings(linked, firmware, chosen);
       assert.deepEqual(recovered, name === 'collection-expanded' && kit.machines.length > RECOVERABLE_MACHINES && recovered.earlier
-        ? {stock, selected: null, earlier: true, memory: 'expanded'} : {stock, selected, extensions, memory: 'expanded', ...settings});
+        ? {stock, selected: null, earlier: true, memory: 'expanded'} : {stock, selected, extensions, memory: 'expanded', ...settings, ...lookOf(selected)});
       await assert.rejects(patchFirmware(kit, linked, stock, {profiling, settings: chosen}), /outside module|exceeds its profile/);
       writeFileSync(resolve(directory, 'reference', name) + (profiling ? '.ldr' : '.profiling-off.ldr'), firmware);
     }
