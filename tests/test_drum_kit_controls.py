@@ -447,6 +447,9 @@ def host_kit_header(test):
 # trackEnvelope's amplitude pass as SDK 1.44 shipped it (a 63-step loop for the block's last
 # level, the stepper every block), kept here word for word as the reference the SDK's pass
 # must match bit for bit: every sample, the answer and the note's whole state, every block.
+# The SDK's pass is driven through shape(), with the note-off in sdk_drum_released as the
+# hook leaves it. A negative sustain (which M2's page never writes) was undefined there (the
+# stepper negated -2^31); the SDK takes it as 0, so the reference is given 0 for it.
 TRACK_EQUIVALENCE_DRIVER = r'''
 #include <opxy/audio.hpp>
 #include <opxy/q31.hpp>
@@ -563,10 +566,25 @@ void tables() {
 }
 
 int failures = 0;
-u64 blocks = 0, stage_blocks[6], kept = 0, shaped = 0, silenced = 0, attack_releases = 0, long_notes = 0;
+u64 blocks = 0, stage_blocks[6], kept = 0, shaped = 0, silenced = 0, attack_releases = 0, long_notes = 0,
+    negative_sustains = 0;
 bool same(const DrumAmp& a, const DrumAmp& b) {
     return a.level == b.level && a.blocks == b.blocks && a.hold == b.hold && a.rise == b.rise && a.fall == b.fall &&
            a.started == b.started && a.fading == b.fading && a.stage == b.stage && a.pending == b.pending;
+}
+// The SDK's pass as the adapter calls it: the note-off in the hook's flag, which shape()
+// takes and clears.
+bool sdk_pass(Kit::State& s, i32* output, const i32* amplitude, const i32* words, bool released) {
+    sdk_drum_released = released;
+    const bool shaped = Kit::shape(s, output, amplitude, nullptr, nullptr, words);
+    if (sdk_drum_released) ++failures;
+    return shaped;
+}
+// The reference's words: a negative sustain as 0, as the SDK takes it.
+bool reference_pass(DrumAmp& e, i32* output, const i32* amplitude, const i32* words, bool released) {
+    const i32 taken[4] = {words[0], words[1], words[2] < 0 ? 0 : words[2], words[3]};
+    if (words[2] < 0) ++negative_sustains;
+    return reference::adsr_shape(e, output, amplitude, taken, released);
 }
 // One note: `length` blocks from its start with the track's words `from` (random without),
 // the words changing now and then (`turns` in 1000 blocks), a note-off now and then (`offs`
@@ -587,8 +605,8 @@ void note(u32 length, u32 turns, u32 offs, bool off_first, const i32* from = nul
             output[i] = expect[i] = static_cast<i32>(next());
             amplitude[i] = below(4) ? static_cast<i32>(next() >> 1) : 0x7fffffff;
         }
-        const bool want = reference::adsr_shape(old, expect, amplitude, words, released);
-        const bool got = Kit::adsr_shape(s, output, amplitude, words, released);
+        const bool want = reference_pass(old, expect, amplitude, words, released);
+        const bool got = sdk_pass(s, output, amplitude, words, released);
         ++blocks;
         ++stage_blocks[old.stage < 6 ? old.stage : 0];
         if (!want) ++kept;
@@ -622,8 +640,8 @@ void pending_note() {
             output[i] = expect[i] = static_cast<i32>(next());
             amplitude[i] = 0x7fffffff;
         }
-        const bool want = reference::adsr_shape(old, expect, amplitude, words, b == 0);
-        const bool got = Kit::adsr_shape(s, output, amplitude, words, b == 0);
+        const bool want = reference_pass(old, expect, amplitude, words, b == 0);
+        const bool got = sdk_pass(s, output, amplitude, words, b == 0);
         if (b == 299 && (old.stage != reference::kAdsrSustain || !old.pending || want)) failures += 100;
         if (want != got || !same(old, s.amp) || std::memcmp(expect, output, sizeof output)) {
             if (++failures <= 10) std::printf("pending note, block %u: answer %d/%d stage %u/%u\n", b, want, got,
@@ -639,7 +657,7 @@ int main() {
     for (i32 first = 0x7fff0000;; ++first) {
         for (u32 k = 0; k < 48; ++k) {
             const i32 step = k < 16 ? static_cast<i32>(k) * 2 - 16 + (k & 1 ? 0x10000 : -0x10000)
-                           : k < 20 ? (k & 1 ? 0x7fffffff : static_cast<i32>(0x80000000u)) + static_cast<i32>(k & 2)
+                           : k < 20 ? (k & 1 ? 0x7fffffff - static_cast<i32>(k & 2) : static_cast<i32>(0x80000000u) + static_cast<i32>(k & 2))
                            : k < 34 ? static_cast<i32>(next() >> (1 + below(31))) * (k & 1 ? 1 : -1)
                            : static_cast<i32>(next());
             i32 loop = first;
@@ -658,6 +676,11 @@ int main() {
         const i32 defaults[4] = {0, 0, 0x7fff0000, 0}, full[4] = {0, 0, 0x7fffffff, 0x40000000};
         note(5000, 0, 1, false, defaults);
         note(5000, 0, 1, false, full);
+        // A negative sustain from the start, at the words' extremes.
+        const i32 negative[4] = {0x7fffffff, 0x7f000000, static_cast<i32>(0x80000000u), 0x7fffffff},
+                  just_below[4] = {0, 0x01000000, -1, 0};
+        note(2000, 0, 5, false, negative);
+        note(2000, 0, 0, false, just_below);
         pending_note();
         for (u32 n = 0; n < 300 && failures < 20; ++n) {
             const u32 kind = below(10);
@@ -666,13 +689,14 @@ int main() {
         }
     }
     std::printf("blocks %llu: kept %llu, shaped %llu, silenced %llu; per stage %llu/%llu/%llu/%llu/%llu; note-offs in the "
-                "attack %llu; long notes %llu; failures %d\n",
+                "attack %llu; long notes %llu; negative sustains %llu; failures %d\n",
                 (unsigned long long)blocks, (unsigned long long)kept, (unsigned long long)shaped,
                 (unsigned long long)silenced, (unsigned long long)stage_blocks[1], (unsigned long long)stage_blocks[2],
                 (unsigned long long)stage_blocks[3], (unsigned long long)stage_blocks[4], (unsigned long long)stage_blocks[5],
-                (unsigned long long)attack_releases, (unsigned long long)long_notes, failures);
+                (unsigned long long)attack_releases, (unsigned long long)long_notes,
+                (unsigned long long)negative_sustains, failures);
     // Every path met: the adapter's pass, the envelope's, silence, each stage, note-offs in the attack.
-    if (!kept || !shaped || !silenced || !attack_releases || !long_notes) return 2;
+    if (!kept || !shaped || !silenced || !attack_releases || !long_notes || !negative_sustains) return 2;
     for (u32 i = 1; i < 6; ++i) if (!stage_blocks[i]) return 3;
     return failures ? 1 : 0;
 }
@@ -953,7 +977,7 @@ int main() {
 class TrackEnvelopeEquivalence(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_the_track_envelope_pass_matches_its_first_form_bit_for_bit(self):
-        """trackEnvelope's pass (its block's last level in one step, a held full sustain skipped)
+        """trackEnvelope's pass through shape() (its block's last level in one step, a held full sustain skipped)
         against the pass SDK 1.44 shipped (TRACK_EQUIVALENCE_DRIVER), on the host: randomised
         notes through every stage, the words' extremes, note-offs in the attack, long notes."""
         with tempfile.TemporaryDirectory() as directory:
@@ -962,9 +986,7 @@ class TrackEnvelopeEquivalence(unittest.TestCase):
             (folder / 'test.cpp').write_text(TRACK_EQUIVALENCE_DRIVER, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            # -fwrapv: a negative sustain (which M2's page never writes) has the stepper negate a
-            # full-scale negative change, undefined in C++; wrapped, both passes compute the same.
-            command = [HOST_CXX, '-std=c++11', '-O2', '-fwrapv', '-Wall', '-Werror', '-Wno-unused-function',
+            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                        *('-I' + str(path) for path in (folder, ROOT / 'sdk/include', PLATFORM)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)

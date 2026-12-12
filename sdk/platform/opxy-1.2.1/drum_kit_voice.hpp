@@ -146,9 +146,10 @@ template <u32 Controls, bool Choke> struct DrumKitVoice {
     // release falling geometrically to 0x10624d, where the note is done. A note-off
     // releases from any stage (as stock's 8d50e110 does), except at the release's lowest
     // setting (release >> 24 == 0, the page's longest): there the note plays out, as a
-    // kit's hits did without the envelope.
+    // kit's hits did without the envelope. A negative sustain (the page never writes one)
+    // is taken as 0, so no change below reaches -2^31, which per_frame could not negate.
     static i32 adsr(DrumAmp& e, const i32* words, bool released) {
-        const i32 sustain = words[2];
+        const i32 sustain = words[2] < 0 ? 0 : words[2];
         if (!e.started) {
             e.started = 1;
             e.level = 0;
