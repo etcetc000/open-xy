@@ -9,7 +9,8 @@
      "synth"
     ],
     "wisp_service": [
-     "wispFeature"
+     "wispFeature",
+     "wispShared"
     ]
    }
   },
@@ -477,6 +478,24 @@
       0,
       "object",
       "service"
+     ]
+    ]
+   ]
+  },
+  {
+   "name": "a unit a site machine also uses",
+   "message": "Unsupported site bundle objects",
+   "edits": [
+    [
+     "set",
+     [
+      "site",
+      "machines",
+      0,
+      "features"
+     ],
+     [
+      "wispShared"
      ]
     ]
    ]
