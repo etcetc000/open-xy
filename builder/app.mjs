@@ -85,13 +85,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const memoryInput = $('expanded-memory');
   memoryInput.checked = false; memoryInput.disabled = true;
   const expandedMemory = () => memoryInput.checked;
-  const kitFor = expanded => expanded ? expandedKit : kit, chosenKit = () => kitFor(expandedMemory());
+  // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
+  // units links them.
+  // The kit with each machine's graphics choice: the selected machines', or those of a selection about to be applied
+  // (a saved layout's, a does-not-fit hint's), by ID.
+  const graphicsFor = (memory, selection) => core.graphicsKit(memory, graphicsConfiguration.settings(
+    selection ? kit.machines.filter(m => selection.includes(m.id)) : selectedMachines()));
+  const kitFor = (expanded, selection) => graphicsFor(expanded ? expandedKit : kit, selection), chosenKit = () => kitFor(expandedMemory());
   const expandedSize = () => mib(expandedKit.profile.reserved_bytes);
   // A does-not-fit message, pointing to the larger option when this site offers it and
   // the selection would fit it (any failure there means no hint).
   // Only after a selection fails to fit: one more in-browser link, under a millisecond.
   const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(expandedKit, selection, layoutNumbers, extensions)); }
+    try { return Boolean(expandedKit && core.linkKit(graphicsFor(expandedKit, selection), selection, layoutNumbers, extensions)); }
     catch { return false; }
   };
   // No hint while an OS is being checked: it sets the option itself.
@@ -336,6 +342,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   function graphicsChanged(machine) {
     updateOverrideCount(); invalidate(); ready();
+    // A grayscale design with its own display units links other code: the memory it takes is linked again.
+    if (kit?.graphicsObjects) recalculate();
     if (kit) renderMachines();  // the cards' screens follow each machine's graphics
     if (inspected && (!machine || inspected === machine.id)) inspect(inspected);
   }
@@ -374,6 +382,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (!selectionRemembered) {
           osApplied++;  // a layout read meanwhile would undo it (a memory change is caught by itself)
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
+          // An OS whose machines' grayscale designs have their own units says which look each was built in: those
+          // machines are set to it, so the next build gives the same OS.
+          if (graphicsConfiguration.recovered(selectedMachines(), recovered.graphics)) updateOverrideCount();
           renderMachines();
         }
         // The capability values recovery reports (recovered.settings) are not carried: an extension has no
@@ -383,7 +394,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           ? '✓ open-xy OS verified · your saved choices are kept'
           : '✓ open-xy OS with ' + selectionNames().join(' + ')) + memoryNote;
       } else {
-        $('firmware-result').textContent = (recovered.earlier
+        $('firmware-result').textContent = (recovered.looksUnmatched
+          ? '✓ OP–XY OS 1.2.1 verified · this OS’s machine graphics could not be matched (more than ' +
+            core.RECOVERABLE_LOOK_OWNERS + ' machines with their own grayscale design, set differently) · choose your machines, extensions and graphics again'
+          : recovered.earlier
           ? '✓ OP–XY OS 1.2.1 recovered from an earlier open-xy OS · choose your machines and extensions again'
           : '✓ OP–XY OS 1.2.1 verified · ' + file.name) + memoryNote;
       }
@@ -510,8 +524,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {})});
     if (m.preview) {
       try {
-        const wasm = core.decode64(m.preview.wasm);
-        core.requireThat(await core.sha256(wasm) === m.preview.sha256, 'Preview module hash mismatch');
+        // A grayscale design with its own display code runs its own module under its artwork.
+        const module = core.previewModule(m, graphicsConfiguration.modeFor(m));
+        const wasm = core.decode64(module.wasm);
+        core.requireThat(await core.sha256(wasm) === module.sha256, 'Preview module hash mismatch');
         const compiled = await WebAssembly.compile(wasm);
         if (ticket !== previewRevision) return;
         const display = new retained.PreviewDisplay(compiled);
@@ -1539,7 +1555,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ? `This layout used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer. ` : '';
       let wanted = loaded.selected && !loaded.memoryUnavailable ? loaded.expanded === true : expandedMemory(), grown = false;
       if (loaded.selected) {
-        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions);
+        // With the loaded selection's own graphics choices, as the build after it links.
+        const link = memory => core.linkKit(kitFor(memory, loaded.selected), loaded.selected, loaded.machines, extensions);
         try { link(wanted); }
         catch (error) {
           if (error.capacity !== true) throw error;

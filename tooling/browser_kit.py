@@ -150,6 +150,10 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         entry['artwork'] = native.page_artwork(m).decode('utf-8')
         if m.grayscale:
             entry['grayscaleArtwork'] = read(m.root / m.grayscale).decode('utf-8')
+            # A design with its own display headers (SDK 1.45): the builder links its units (kit.graphicsObjects)
+            # whenever it uses this artwork, and keeps the artwork's bindings, not their origins.
+            if m.grayscale_include:
+                entry['grayscaleCode'] = True
         entry['asset'] = m.native_name + '.svg'
         # A whole-screen canvas: its display file has no stock header (core.mjs buildAssets).
         if m.definition['resources'].get('display', {}).get('fullCanvas'):
@@ -162,6 +166,16 @@ def machine_entry(m, profile, sources, output, preview_cxx):
         entry['preview'] = dict(wasm=base64.b64encode(wasm).decode('ascii'), sha256=sha(wasm),
                                 graphics=preview.graphics_metadata(m),
                                 defaults=[round(p['default'] * 0x7fffffff) for p in m.definition['parameters']])
+        # A grayscale design with its own display headers (SDK 1.45): its preview runs its own display code, which the
+        # builder shows under the design's artwork (core.previewModule).
+        if m.grayscale_include:
+            with tempfile.TemporaryDirectory(prefix='opxy-grayscale-preview-') as work:
+                grey = native.machine_copy(m, Path(work) / 'machine' / m.id, True)
+                grey_dir = output / ('preview-' + m.id + '-grayscale')
+                preview.build(preview_cxx, grey, grey_dir)
+                preview.preview_bundle(grey_dir, require_reference=True)
+                data = read(grey_dir / 'engine.wasm')
+            entry['preview']['grayscale'] = dict(wasm=base64.b64encode(data).decode('ascii'), sha256=sha(data))
         # A synth's Shift row (SDK 1.13): the eight words its preview renders after the controls.
         if synth_shift(m.definition):
             entry['preview']['shift'] = shift_words(m.definition)
@@ -206,11 +220,36 @@ def layout_objects(output, tools, compiler, profile, machines, objects, sweep, w
     return dict(expanded=entries)
 
 
-def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir):
+def graphics_objects(output, tools, compiler, profile, machines, objects, sweep, work, layout=()):
+    """kit.graphicsObjects: {'grayscale': objects} the builder links in place of the native build's, by name, for a
+    machine set to grayscale whose grayscale design carries its own display headers (native.graphics_objects,
+    builder/core.mjs graphicsKit). None for a kit without any. Also written under objects/graphics/grayscale/, and
+    built in `work`, a folder the caller keeps: the on-chip loader's export reads their assembly there
+    (native.l2_loader_graphics). `layout`: the names of the units the larger layout replaces (layout_objects), which a
+    design's headers may not change: the builder has no unit for both choices at once."""
+    if not any(getattr(m, 'grayscale_include', None) for m in machines):
+        return None
+    require(compiler is not None, 'A kit with a grayscale design carrying its own headers needs the compiler to build it')
+    owners = native.object_owners(machines, profile)
+    built = native.graphics_objects(Path(work), tools, compiler, profile, machines, objects, sweep)
+    both = sorted(set(built) & set(layout))
+    require(not both, "A grayscale design's headers change units the larger memory layout also replaces (heap voices), "
+                      'so no unit serves both choices: keep its headers to display code, out of ' + ', '.join(both))
+    entries = []
+    for name, data in built.items():
+        destination = child(output / 'objects/graphics', native.GRAYSCALE + '/' + name)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_bytes(data)
+        entries.append(dict(name=name, owner=owners[name], bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data)))
+    return {native.GRAYSCALE: entries} if entries else None
+
+
+def loader_objects(package, tools, compiler, profile, machines, objects, object_dir, layout_dir, graphics_dir=None):
     """The on-chip loader (a switch, l2_loader) in a kit: carried off; its units and every machine's plan let the
     builder turn it on (builder/core.mjs linkKit). Inserts its units into `objects` (the kit's, in link order) where a
     native build with it on links them (native.sdk_plan, loader_position) and returns (kit.l2 or None,
-    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None."""
+    kit.switchUnits). `layout_dir`: the larger layout's units with their assembly (layout_objects), or None;
+    `graphics_dir` the grayscale designs' own (graphics_objects), or None."""
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
     if 'l2_loader' not in declared:
         return None, {}
@@ -218,7 +257,8 @@ def loader_objects(package, tools, compiler, profile, machines, objects, object_
     with tempfile.TemporaryDirectory(prefix='kit-l2-') as scratch:
         units, l2, wide = native.l2_loader_kit(package, Path(scratch) / 'analysis', tools, compiler, profile,
                                                machines, native.package_version(package),
-                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir)
+                                               wide=l2_loader.WIDE_SERVICE in declared, layout_dir=layout_dir,
+                                               graphics_dir=graphics_dir)
     # l2_wide (a switch beside it, docs/cpu-capabilities.md#l2_wide): the loader unit a native build with it on
     # compiles, which the builder links in place of the kit's own of that name (kit.switchUnits, core.mjs
     # linkKit). Also written under objects/switch-units/l2_wide/.
@@ -345,14 +385,20 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # Heap voice synths' units for the larger layout, which keeps their voices in module memory (before the on-chip
     # loader's, whose verdicts cover these units too).
     sweep = document(package / 'analysis/compile-report.json').get('benchmark_sweep', False)
+    # Grayscale designs' own units too (before the loader's, whose verdicts cover them as well).
     layout_work = Path(tempfile.mkdtemp(prefix='opxy-layout-objects-'))
+    graphics_work = Path(tempfile.mkdtemp(prefix='opxy-graphics-objects-'))
     try:
-        moved = layout_objects(output, tools, compiler, profile, machines,
-                               {o['name']: base64.b64decode(o['bytes']) for o in objects}, sweep, layout_work)
+        native_objects = {o['name']: base64.b64decode(o['bytes']) for o in objects}
+        moved = layout_objects(output, tools, compiler, profile, machines, native_objects, sweep, layout_work)
+        looks = graphics_objects(output, tools, compiler, profile, machines, native_objects, sweep, graphics_work,
+                                 [o['name'] for o in (moved or {}).get('expanded', [])])
         l2, switch_units = loader_objects(package, tools, compiler, profile, machines, objects, object_dir,
-                                          layout_work / native.EXPANDED if moved else None)
+                                          layout_work / native.EXPANDED if moved else None,
+                                          graphics_work / native.GRAYSCALE / 'objects' if looks else None)
     finally:
         shutil.rmtree(layout_work, ignore_errors=True)
+        shutil.rmtree(graphics_work, ignore_errors=True)
     declared = {c for e in native.extensions_of(machines) for c in e.capabilities}
     # Stock addresses only: each selection's machine numbers are the builder's. Every kit
     # carries the same stock calls (native.DEFINITIONS, the audio transport's included), whatever
@@ -411,6 +457,8 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                 child(object_dir, o['name']).write_bytes(base64.b64decode(o['bytes']))
     if moved:
         kit['layoutObjects'] = moved
+    if looks:
+        kit['graphicsObjects'] = looks
     list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
@@ -454,7 +502,7 @@ def write_builder(kit, output):
                "import * as Bundles from './site-bundle.mjs';\n")
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
-    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit openKit linkKit readLdr '
+    exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit graphicsKit previewModule openKit linkKit readLdr '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset').split()
@@ -504,10 +552,12 @@ def write_builder(kit, output):
     modules = [
         ('graphics-configuration.mjs', "import {graphicsForMachine} from './core.mjs';\n",
          'const {graphicsForMachine} = Core;', 'createGraphicsConfiguration'),
-        ('machine-snapshots.mjs', "import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, requireThat, sha256} from './core.mjs';\n"
+        ('machine-snapshots.mjs', "import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} "
+         "from './core.mjs';\n"
          "import * as Retained from '../sdk/browser/display.mjs';\n"
          "import {shownControls} from '../sdk/browser/controls.mjs';\n",
-         'const {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, requireThat, sha256} = Core;', 'createSnapshotService'),
+         'const {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} = Core;',
+         'createSnapshotService'),
         ('graphics-dialog.mjs', "import {selectArtwork} from '../sdk/browser/graphics.mjs';\n",
          'const {selectArtwork} = Graphics;', 'createGraphicsDialog'),
     ]

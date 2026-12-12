@@ -8,6 +8,7 @@ so their naming scheme is fixed.
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import copy
+import dataclasses
 import functools
 import hashlib
 import json
@@ -246,6 +247,67 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
     return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
             for m in moved for step in voice_heap.PLACED_STEPS}
+
+
+# A grayscale design's look (graphics_objects): the builder links its objects for a machine set to grayscale.
+GRAYSCALE = 'grayscale'
+
+
+def machine_copy(m, root, grayscale):
+    """Machine `m` read from a copy of its folder at `root` (a new folder), with its grayscale design's own headers
+    (graphics.grayscale.include) in place of its own when `grayscale`: the machine that design builds."""
+    from .machines import grayscale_headers
+    require(not Path(root).exists(), f'{root} exists: a machine copy goes to a new folder')
+    shutil.copytree(m.root, root)
+    if grayscale:
+        for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
+            shutil.copyfile(path, child(root, relative))
+    return dataclasses.replace(m, root=Path(root))
+
+
+def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
+    """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder links in place of
+    the native build's `objects` (by name) for a machine set to grayscale whose grayscale design carries its own
+    display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ units
+    compile twice, as compile_collection compiles them, from two copies of its folder: as it is, which must give
+    the native build's objects back, and with the design's headers in place of the machine's. Only the units that
+    differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
+    chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
+    if not chosen:
+        return {}
+    gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    offered = hot_code_offered(machines, profile)
+    looks = ('colorful', GRAYSCALE)
+    staged = {}
+    for look in looks:
+        for m in chosen:
+            staged[look, m.id] = machine_copy(m, child(Path(directory) / look / 'machines', m.id), look == GRAYSCALE)
+    units = [(name, m, step) for name, m, step in plan(machines, profile)
+             if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
+    built = {}
+
+    def build(unit):
+        look, name, m, step = unit
+        mv = staged[look, m.id]
+        require(name in objects, f'The native build has no {name}')
+        obj = child(Path(directory) / look / 'objects', name)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        if step.startswith('source:'):
+            source = mv.source(step.removeprefix('source:'))
+        else:
+            source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
+        compile_machine_cxx(gcc, tools, mv, source, obj, offered)
+        obj.write_bytes(finish_machine_object(read(obj), mv, step))
+        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        if look == 'colorful':
+            require(read(obj) == objects[name], f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
+        else:
+            built[name] = read(obj)
+
+    # Each machine's units for one look in order in one job (they share its generated-source folders), the jobs side
+    # by side (in_parallel); the result in plan order whatever the timing.
+    in_parallel([[(look, name, m, step) for name, m, step in units if m is c] for look in looks for c in chosen], build)
+    return {name: built[name] for name, _m, _step in units if built[name] != objects[name]}
 
 
 def fixed_after(patch, services, profiling, chosen):
@@ -1790,12 +1852,15 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None,
+                  graphics_dir=None):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
     a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
     and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
     that machine alone. `layout_dir`: where layout_objects built the units of the larger layout (its EXPANDED folder,
-    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout). With
+    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout).
+    `graphics_dir`: where graphics_objects built the grayscale designs' own units (its GRAYSCALE folder, each object
+    with its assembly), or None: their verdicts come from links with those units (l2_loader_graphics). With
     `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
     under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
     {'plans', 'left', 'verdicts'}, wide objects)."""
@@ -1839,6 +1904,10 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         verdicts.update(l2_loader_layout(directory, Path(layout_dir), tools, profile, definitions, machines,
                                          [m for m in machines if m.id in report['linked']], core, runtime_members,
                                          plans))
+    if graphics_dir is not None:
+        verdicts.update(l2_loader_graphics(directory, Path(graphics_dir), tools, profile, definitions, machines,
+                                           [m for m in machines if m.id in report['linked']], core, runtime_members,
+                                           plans))
     wide_objects = {}
     if wide:
         # After every link above, which read the scratch folder's units: the wide unit is built where they were.
@@ -1852,6 +1921,20 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
 
 
+def l2_loader_graphics(directory, graphics_dir, tools, profile, definitions, machines, linked, core, runtime_members,
+                       plans):
+    """The table verdicts of the grayscale designs' own units (graphics_objects, built in `graphics_dir` with their
+    assembly), which the builder links in place of the native units of the same names for a machine set to grayscale
+    (builder/core.mjs graphicsKit). As l2_loader_layout does for the larger layout's: a verdict's key names the
+    object's bytes, so the original units' verdicts never stand for these; these come from links with these units, of
+    the package's machines and of each other such machine beside the official machines. Each machine's plan there must
+    be its plan in `plans`: a design's headers may not change the code the loader moves. Returns {site key: verdict}
+    for those units' sites alone."""
+    return l2_loader_replaced(directory, graphics_dir, tools, profile, definitions, machines, linked, core,
+                              runtime_members, plans, GRAYSCALE, 'its grayscale design changes the code it moves; keep '
+                              "the design's headers to display code")
+
+
 def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machines, linked, core, runtime_members, plans):
     """The table verdicts of the larger layout's units (layout_objects, built in `layout_dir` with their assembly),
     which the builder links in place of the standard units of the same names (builder/core.mjs memoryKit). A verdict's
@@ -1859,29 +1942,37 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
     come from links of that layout, as sdk.py build --memory expanded links it, of the package's machines and of each
     other heap synth beside the official machines. Each such machine's plan there must be its plan in `plans` (the
     one the kit carries for both layouts). Returns {site key: verdict} for those units' sites alone."""
-    units = sorted(p.relative_to(layout_dir).as_posix() for p in layout_dir.rglob('*.o'))
+    return l2_loader_replaced(directory, layout_dir, tools, memory_profile(profile, EXPANDED), definitions, machines,
+                              linked, core, runtime_members, plans, EXPANDED, 'its on-chip L2 plan differs between '
+                              'the two memory layouts')
+
+
+def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machines, linked, core, runtime_members, plans,
+                       label, differs):
+    """l2_loader_layout and l2_loader_graphics: links, under `larger` (a profile), with the units in `units_dir` in
+    place of the same names, every plan required to be the one in `plans` (else `differs`), and the verdicts of those
+    units' sites."""
+    units = sorted(p.relative_to(units_dir).as_posix() for p in units_dir.rglob('*.o'))
     if not units:
         return {}
     owners = {name.split('/')[0] for name in units}
-    expanded = directory.parent / (directory.name + '-' + EXPANDED)
+    expanded = directory.parent / (directory.name + '-' + label)
     shutil.copytree(directory, expanded, dirs_exist_ok=True)
     for name in units:
         for path in (Path(name), Path(name).with_suffix('.s')):
-            shutil.copyfile(layout_dir / path, child(expanded, path.as_posix()))
-    larger = memory_profile(profile, EXPANDED)
+            shutil.copyfile(units_dir / path, child(expanded, path.as_posix()))
     groups = [linked] if any(m.id in owners for m in linked) else []
     groups += [core + [m] for m in machines if m.id in owners and m not in linked]
     verdicts = {}
     for n, chosen in enumerate(groups):
-        name = f'l2layout{n}'
+        name = f'l2{label}{n}'
         overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
-        require(overflow is None, 'The larger layout does not fit its machines, ' + str(overflow))
+        require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
         program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
                                                        runtime_members, name)
         found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
         for owner in owners & set(found):
-            require(found[owner] == plans.get(owner),
-                    f'{owner}: its on-chip L2 plan differs between the two memory layouts')
+            require(found[owner] == plans.get(owner), f'{owner}: {differs}')
         for p in found.values():
             l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
         mine = {view.identity(n) for n in units}

@@ -71,7 +71,7 @@ LISTING_MACHINES = 64
 # Kit keys a bundle never compares: the bundles the site lists.
 UNSIGNED_KEYS = ('bundles',)
 # Kit keys a splice changes: everything else is the site's own.
-SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
+SPLICED_KEYS = ('machines', 'objects', 'layoutObjects', 'graphicsObjects', 'l2', 'notices', 'definitions', 'serviceFallbacks')
 # Kit keys the combined kit may differ in without the splice: the machines its own package linked
 # (check_browser_kit's reference selection), which a site kit keeps.
 IGNORED_KEYS = ('linked',)
@@ -389,7 +389,7 @@ def requirements(site, payload):
     symbols = {o['name']: object_names(base64.b64decode(o['bytes'])) for o in sdk}
     kept = {o['name'] for o in sdk if o.get('runtime') is not True and o['name'] not in UNBOUND}
     shared = [e['object'] for e in payload.get('shared', [])]
-    carried = [*payload['objects'], *payload.get('layoutObjects', []), *shared]
+    carried = [*payload['objects'], *payload.get('layoutObjects', []), *payload.get('graphicsObjects', []), *shared]
     own, pending = set(), []
     for o in carried:
         defined, imported = object_names(base64.b64decode(o['bytes']))
@@ -592,6 +592,12 @@ def splice(site, payload):
                 'Unsupported site bundle objects')
         expanded = (kit.get('layoutObjects') or {}).get('expanded', [])
         kit['layoutObjects'] = dict(expanded=expanded + payload['layoutObjects'])
+    if 'graphicsObjects' in payload:
+        # A grayscale design's own display units (SDK 1.45), each in place of one of the bundle's own objects.
+        require(isinstance(payload['graphicsObjects'], list) and all(owned(o) for o in payload['graphicsObjects']),
+                'Unsupported site bundle objects')
+        grayscale = (kit.get('graphicsObjects') or {}).get('grayscale', [])
+        kit['graphicsObjects'] = dict(grayscale=grayscale + payload['graphicsObjects'])
     if 'l2' in payload:
         require(isinstance(kit.get('l2'), dict),
                 'This bundle carries on-chip loader plans, which this site does not.')
@@ -696,6 +702,9 @@ def carve(site, combined):
     moved = [o for o in (combined.get('layoutObjects') or {}).get('expanded', []) if o.get('owner') in owned]
     if moved:
         payload['layoutObjects'] = moved
+    looks = [o for o in (combined.get('graphicsObjects') or {}).get('grayscale', []) if o.get('owner') in owned]
+    if looks:
+        payload['graphicsObjects'] = looks
     if 'l2' in combined:
         extra = {part: {k: v for k, v in combined['l2'].get(part, {}).items() if k not in site.get('l2', {}).get(part, {})}
                  for part in ('plans', 'left', 'verdicts')}
@@ -734,7 +743,7 @@ def carve(site, combined):
 # data symbols of its machines' objects (their bytes zeroed; also wherever the same bytes sit in a machine's preview
 # Wasm) and whole fields of its machine entries (artwork, presets). Each part keeps its SHA-256, and each object its own,
 # so the builder links only what was sealed, byte for byte, or refuses.
-GENERATED_FIELDS = ('artwork', 'presets')
+GENERATED_FIELDS = ('artwork', 'presets', 'grayscaleArtwork')
 GENERATOR_BYTES = 4 * 1024 * 1024
 # What the builder reads from an unlock folder (builder/site-bundle.mjs readFolder): each file and all together.
 FOLDER_FILE_BYTES = 64 * 1024 * 1024
@@ -807,14 +816,18 @@ def leave_out(payload, spec, files):
     """The payload with the spec's parts left out and its 'generated' entry; `files` are the folder's files the
     generator reads (path -> bytes, or a list of the bytes each accepted folder holds there), whose SHA-256 the payload
     pins: each path's distinct digests, sorted."""
-    require(isinstance(spec, dict) and set(spec) <= {'generator', 'key', 'files', 'data', 'fields'} and
+    require(isinstance(spec, dict) and set(spec) <= {'generator', 'key', 'files', 'data', 'grayscaleData', 'fields'} and
             isinstance(spec.get('generator'), str) and 0 < len(spec['generator'].encode('utf-8')) <= GENERATOR_BYTES,
             'A generated-content spec needs its generator (an ES module, at most 4 MiB) and nothing unknown')
     ids = [m['id'] for m in payload['machines']]
     data_rules = spec.get('data', {})
+    # A grayscale design's own units (graphicsObjects, SDK 1.45) keep their bytes in the payload unless grayscaleData
+    # names their symbols too: the generator then makes those as the grayscale look's.
+    grey_rules = spec.get('grayscaleData', {})
     field_rules = spec.get('fields', {})
-    require(isinstance(data_rules, dict) and isinstance(field_rules, dict) and
-            set(data_rules) | set(field_rules) <= set(ids), 'A generated-content spec names a machine the bundle lacks')
+    require(isinstance(data_rules, dict) and isinstance(grey_rules, dict) and isinstance(field_rules, dict) and
+            set(data_rules) | set(grey_rules) | set(field_rules) <= set(ids),
+            'A generated-content spec names a machine the bundle lacks')
     require(all(isinstance(v, list) and all(f in GENERATED_FIELDS for f in v) for v in field_rules.values()),
             'Generated fields are ' + ', '.join(GENERATED_FIELDS))
     paths = list(files)
@@ -833,9 +846,12 @@ def leave_out(payload, spec, files):
                      files={p: sorted({hashlib.sha256(b).hexdigest() for b in files[p]}) for p in sorted(paths)},
                      data=[], previews=[], fields=[])
     found = {}
-    for part in ('objects', 'layoutObjects'):
+    for part in ('objects', 'layoutObjects', 'graphicsObjects'):
+        # A grayscale design's own units (SDK 1.45) may hold other bytes under a symbol's name: the generator makes
+        # them as that look's (builder/site-bundle.mjs makeGenerated).
+        look = 'grayscale' if part == 'graphicsObjects' else ''
         for o in payload.get(part, []):
-            rules = [re.compile(r) for r in data_rules.get(o['owner'], [])]
+            rules = [re.compile(r) for r in (grey_rules if look else data_rules).get(o['owner'], [])]
             if not rules:
                 continue
             original = base64.b64decode(o['bytes'])
@@ -852,43 +868,61 @@ def leave_out(payload, spec, files):
                 taken.append((name, offset, offset + size))
                 part_bytes = original[offset:offset + size]
                 digest = hashlib.sha256(part_bytes).hexdigest()
-                require(found.setdefault((o['owner'], name), part_bytes) == part_bytes,
+                require(found.setdefault((look, o['owner'], name), part_bytes) == part_bytes,
                         f'{name} differs between {o["owner"]} objects')
                 generated['data'].append(dict(list=part, object=o['name'], machine=o['owner'], symbol=name,
                                               offset=offset, size=size, sha256=digest))
                 data[offset:offset + size] = bytes(size)
             o['bytes'] = base64.b64encode(bytes(data)).decode('ascii')
     for machine, patterns in data_rules.items():
-        require(any(m == machine for m, _ in found), f'No data symbol of {machine} matches {patterns}')
+        require(any(m == machine for look, m, _ in found if not look), f'No data symbol of {machine} matches {patterns}')
+    for machine, patterns in grey_rules.items():
+        require(any(m == machine for look, m, _ in found if look),
+                f'No data symbol of {machine}\'s grayscale design units matches {patterns}')
+    # A part cut from a machine's own units must not ship in its grayscale design's units, sealed as they are: a design
+    # unit holding the same bytes (its headers recompiled that data) names the symbol in grayscaleData, so it is cut
+    # there too. Parts shorter than a preview's search, or all zeros, say nothing.
+    for o in payload.get('graphicsObjects', []):
+        unit = base64.b64decode(o['bytes'])
+        for (look, machine, name), part_bytes in found.items():
+            require(look or machine != o['owner'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes) or
+                    part_bytes not in unit,
+                    f'{o["name"]}: its grayscale design unit still holds the bytes of {name}, which the bundle generates; '
+                    'name the symbol in grayscaleData so they are cut there too')
     for m in payload['machines']:
-        preview = m.get('preview')
-        if isinstance(preview, dict) and isinstance(preview.get('wasm'), str):
-            original = base64.b64decode(preview['wasm'])
-            wasm = bytearray(original)
-            taken = []
-            # Longest first: a symbol whose bytes begin or continue a longer one's (one table extending another)
-            # is found again inside that one's place, which brings those bytes back with it.
-            for (machine, name), part_bytes in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
-                if machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
-                    continue
-                at = original.find(part_bytes)
-                while at >= 0:
-                    end = at + len(part_bytes)
-                    if any(a <= at and end <= b and (a, b) != (at, end) for _n, a, b in taken):
-                        at = original.find(part_bytes, at + 1)
+        # Its preview, and its grayscale design's own (preview.grayscale, SDK 1.45), which may hold that look's parts.
+        own = m.get('preview')
+        designed = own.get('grayscale') if isinstance(own, dict) else None
+        for target, preview in (('', own), ('grayscale', designed)):
+            if isinstance(preview, dict) and isinstance(preview.get('wasm'), str):
+                original = base64.b64decode(preview['wasm'])
+                wasm = bytearray(original)
+                taken = []
+                # Longest first: a symbol whose bytes begin or continue a longer one's (one table extending another)
+                # is found again inside that one's place, which brings those bytes back with it.
+                for (look, machine, name), part_bytes in sorted(found.items(), key=lambda item: (-len(item[1]), item[0])):
+                    if (look and not target) or machine != m['id'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes):
                         continue
-                    # Symbols with the same bytes may share one place (the compiler merged them): both are recorded
-                    # and the builder fills it once. A place that only partly overlaps another cannot be filled.
-                    clash = next((n for n, a, b in taken if a < end and at < b and
-                                  (a, b) != (at, end)), None)
-                    require(clash is None, f"{m['id']}'s preview: the bytes of {name} overlap those of {clash}; "
-                                           'generate one of them only')
-                    taken.append((name, at, end))
-                    generated['previews'].append(dict(machine=machine, symbol=name, offset=at, size=len(part_bytes),
-                                                      sha256=hashlib.sha256(part_bytes).hexdigest()))
-                    wasm[at:end] = bytes(len(part_bytes))
-                    at = original.find(part_bytes, end)
-            preview['wasm'] = base64.b64encode(bytes(wasm)).decode('ascii')
+                    at = original.find(part_bytes)
+                    while at >= 0:
+                        end = at + len(part_bytes)
+                        if any(a <= at and end <= b and (a, b) != (at, end) for _n, a, b in taken):
+                            at = original.find(part_bytes, at + 1)
+                            continue
+                        # Symbols with the same bytes may share one place (the compiler merged them): both are recorded
+                        # and the builder fills it once. A place that only partly overlaps another cannot be filled.
+                        clash = next((n for n, a, b in taken if a < end and at < b and
+                                      (a, b) != (at, end)), None)
+                        require(clash is None, f"{m['id']}'s preview: the bytes of {name} overlap those of {clash}; "
+                                               'generate one of them only')
+                        taken.append((name, at, end))
+                        generated['previews'].append(dict(machine=machine, symbol=name, offset=at, size=len(part_bytes),
+                                                          sha256=hashlib.sha256(part_bytes).hexdigest(),
+                                                          **({'look': look} if look else {}),
+                                                          **({'preview': target} if target else {})))
+                        wasm[at:end] = bytes(len(part_bytes))
+                        at = original.find(part_bytes, end)
+                preview['wasm'] = base64.b64encode(bytes(wasm)).decode('ascii')
         for field in field_rules.get(m['id'], []):
             require(field in m, f'{m["id"]} has no {field} to generate')
             generated['fields'].append(dict(machine=m['id'], field=field, sha256=field_digest(m.pop(field))))

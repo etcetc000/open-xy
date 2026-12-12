@@ -246,14 +246,20 @@ from files in it. The payload then holds the code that makes those parts, not
 the parts. Two kinds of part can be left out:
 
 - **data symbols**: the bytes of named data symbols (`OBJECT` symbols of
-  read-only or initialized data) in the machines' objects and larger-memory layout
-  units. They are zeroed in the payload; the same bytes found in a machine's
+  read-only or initialized data) in the machines' objects, larger-memory layout
+  units and grayscale designs' own units. They are zeroed in the payload; the same bytes found in a machine's
   preview Wasm (symbols of at least 8 bytes) are zeroed there too. A symbol a
   relocation writes into cannot be left out;
-- **fields** of the machines' kit entries: `artwork` and `presets`.
+- **fields** of the machines' kit entries: `artwork`, `presets` and
+  `grayscaleArtwork`.
 
 Nothing else changes: machine code compiles exactly as before, and the objects
-the builder links after filling are the sealed ones byte for byte. Describe
+the builder links after filling are the sealed ones byte for byte. A machine whose
+[grayscale design carries its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
+carries both sets of units in the payload. They keep their bytes there unless the spec's
+`grayscaleData` names their symbols too; the generator then makes those as the design's
+(each such `wanted.data` entry has `look: "grayscale"`, and the generator returns them under
+`grayscale.data`). Its grayscale artwork may be generated like its artwork. Describe
 the parts in a spec file and give the folder holding the unlock file and every
 file the generator reads:
 
@@ -261,6 +267,7 @@ file the generator reads:
 {"generator": "generator.mjs", "key": "upgrade/license.bin",
  "files": ["content/screens/main.svg", "content/tables.bin"],
  "data": {"<machine>": ["<regular expression matching whole symbol names>"]},
+ "grayscaleData": {"<machine>": ["<the same, for its grayscale design's own units>"]},
  "fields": {"<machine>": ["artwork", "presets"]}}
 ```
 
@@ -424,7 +431,7 @@ unlock file's key itself) and refuses earlier ones:
 | `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for, and, beside it, `version`: the path there of a file naming the unlock file's version. `wraps`: the content key wrapped for each accepted unlock file, 1 to 16 distinct base64 strings of 60 bytes (a 12-byte IV, the 32-byte key sealed with AES-256-GCM, the 16-byte tag), in sorted order. Bundles without `help`, `folder` or `version` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their grayscale designs' own units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
 The payload is sealed under a random 32-byte content key, drawn anew at each
 seal. Each unlock file's key is HKDF-SHA-256 with the file's SHA-256 as input
