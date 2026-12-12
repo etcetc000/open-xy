@@ -332,6 +332,28 @@ test('a kept key reopens its bundle on load; one that no longer opens it is drop
   assert.equal(other.result(), "This browser's kept unlock no longer opens Bundle A. Drop Bundle A file again.");
 });
 
+test('a machine a new release of a bundle adds joins its saved selection when the kept key reopens it', async t => {
+  // The earlier release listed wisp alone: unlocked, and its section selected, as the page saves it.
+  const first = await bundlePage(t, {bundles: [{...A(), ids: ['wisp']}]});
+  await first.tick(() => first.locked().length);
+  await first.unlock('Bundle A', A().file);
+  first.ofClass(first.section('Bundle A'), 'section-select')[0].onclick();
+  const stored = Object.fromEntries(first.storage), checked = (page, id) => page.ofClass(page.card(id), 'card-check')[0].checked;
+  assert.deepEqual(JSON.parse(stored['open-xy-selection']).offered, ['wisp']);
+  // This release adds glint; so does a selection saved before offered was kept.
+  const legacy = JSON.parse(stored['open-xy-selection']); delete legacy.offered;
+  for (const selection of [stored['open-xy-selection'], JSON.stringify(legacy)]) {
+    const again = await bundlePage(t, {bundles: [A()], stored: {...stored, 'open-xy-selection': selection}});
+    await again.tick(() => again.lastKit()?.machines.length === 3);
+    assert.deepEqual(['wisp', 'glint'].map(id => checked(again, id)), [true, true]);
+  }
+  // A fresh browser's unlock selects none of them.
+  const fresh = await bundlePage(t, {bundles: [A()]});
+  await fresh.tick(() => fresh.locked().length);
+  await fresh.unlock('Bundle A', A().file);
+  assert.deepEqual(['wisp', 'glint'].map(id => checked(fresh, id)), [false, false]);
+});
+
 test('a kept key stays when its bundle opens but cannot be read, or cannot be fetched, and the page says why', async t => {
   const first = await bundlePage(t, {bundles: [A()]});
   await first.tick(() => first.locked().length);
