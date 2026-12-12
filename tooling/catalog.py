@@ -293,14 +293,23 @@ def tag_commit(repository, tag):
 HOT_CODE_PLAN = ROOT / 'profiles/opxy-1.2.1-hot-code.json'
 
 
+def from_collection(path, cache):
+    """A path as the collection file names it: relative to the file's folder, or absolute when it is on another
+    drive (Windows has no relative path between drives); tooling.machines.read_collection resolves both."""
+    try:
+        return os.path.relpath(path, cache)
+    except ValueError:
+        return str(Path(path).resolve())
+
+
 def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN):
     """The collection file of fetched machine and extension folders, in catalog order, naming the hot-code plan
     relative to the file (as tooling.machines.read_collection resolves it)."""
     cache = Path(cache).resolve()
-    relative = lambda folders: [{'path': os.path.relpath(f, cache)} for f in folders]
+    relative = lambda folders: [{'path': from_collection(f, cache)} for f in folders]
     value = {'schema': 1, 'machines': relative(machines), 'extensions': relative(extensions)}
     if plan is not None:
-        value['hot_code'] = Path(os.path.relpath(plan, cache)).as_posix()
+        value['hot_code'] = Path(from_collection(plan, cache)).as_posix()
     collection = cache / 'collection.json'
     collection.parent.mkdir(parents=True, exist_ok=True)
     collection.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
