@@ -166,7 +166,9 @@ export async function unmet(kit, requires) {
 
 // Every number a listing's JSON writes is an integer as Python reads it: no fraction or exponent, which
 // JSON.parse would read as an integer and the tooling would not (tooling.site_bundle.valid_requirements).
-const integralNumbers = text => [...text.matchAll(/"(?:[^"\\]|\\.)*"|[-0-9][-+0-9.eE]*/g)]
+// A string is matched as runs between escapes, not one alternation a character: the sealed payload is one string of
+// megabytes, and a per-character alternation exhausts the regular expression engine's stack on it.
+const integralNumbers = text => [...text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[-0-9][-+0-9.eE]*/g)]
   .every(([token]) => token[0] === '"' || /^-?(?:0|[1-9][0-9]*)$/.test(token));
 
 // A bundle file the site lists (kit.bundles): its public listing, IV and sealed payload. The site kit must still
