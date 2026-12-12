@@ -192,6 +192,22 @@ class Records(unittest.TestCase):
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_table_off_halfwords_stays_in_ddr(self):
+        # The loader copies halfwords: a table at an odd address (a byte table, say) stays in DDR in both builders.
+        odd = copy.deepcopy(FAKE)
+        odd['sections'][3] = ['m.o', '.rodata.t', 0x8d002005, 0x40]
+        blob, reason = l2_loader.finalize(odd['plan'], odd['verdicts'], FakeLink(odd), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual((blob['tables'], blob['addresses']), ([], []))
+        self.assertEqual(blob['tables_kept'][0]['reason'], 'not on halfwords (the loader copies halfwords)')
+        js = json.dumps({**odd, 'halves': {str(k): v for k, v in odd['halves'].items()},
+                         'words': {str(k): v for k, v in odd['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_blob_over_64_kib(self):
         # With l2_wide a blob may pass 64 KiB (32-bit record offsets): a 72 KiB code section whose last instruction
         # calls out of the blob (a veneer), and a 48 KiB table after it. The patch, the table and its address records

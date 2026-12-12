@@ -1255,7 +1255,8 @@ export function l2Finalize(plan, proven, link, capacity, tableCap = L2.tableCap)
     const at = link.section(obj, name);
     return at ? [at[0] + value, size, obj, label] : null;
   });
-  const over = new Set(tables.flatMap((t, k) => t && t[1] > tableCap ? [k] : []));
+  // Over the cap, or at an odd address or of an odd size (the loader copies halfwords): kept in DDR.
+  const over = new Set(tables.flatMap((t, k) => t && (t[1] > tableCap || t[0] % 2 || t[1] % 2) ? [k] : []));
   const tableOf = target => { const k = tables.findIndex(t => t && target !== null && t[0] <= target && target < t[0] + t[1]); return k < 0 ? null : k; };
   const own = new Set(plan.code.map(([o, n]) => o + '\u0000' + n));
   const refs = tables.map(() => []), kept = new Set(), patches = [], veneers = new Set();
