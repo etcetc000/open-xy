@@ -736,6 +736,31 @@ class PlayerInstrument(unittest.TestCase):
         self.assertEqual(sum('CALL sdk_screen_next' in line for line in screen), 1)
         self.assertEqual(sum('CALL sdk_instrument_next' in line for line in instrument), 1)
 
+    def test_a_sample_engine_track_is_not_a_drum_track(self):
+        # Decided: an SDK sample engine, even one built on stock's drum sampler, holds a track
+        # that a note player sees as OtherInstrument, as a synth. The kind is stock's drum
+        # predicate on the track's engine (track_instrument.cpp): engine 3 or 4, or an engine
+        # the drums service aliases to 4, which it does only for a machine in the drum table.
+        # A sample engine has its own engine number and no row there, and nothing else hooks the
+        # predicate. Giving sample engines the drum kind would change what players do on their
+        # tracks: change this test only with that decision.
+        from machine_fixtures import fixture
+        sample = fixture('probesample')
+        self.assertEqual(sample.kind, 'sample')
+        self.assertIsNone(adapters.drum_row(sample))
+        self.assertIsNotNone(adapters.sample_row(sample))
+        unit = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
+        self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
+        self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
+        alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
+        self.assertIn('return sdk_drum_machine(engine) ? 4 : engine;', alias)
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        on_predicate = [(p.get('symbol'), p.get('service')) for p in profile['patches'] if p.get('address') == '0x8d5b79f0']
+        self.assertEqual(on_predicate, [('extensions_drum_classify', 'drums')])
+        hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        entry = hooks[hooks.index('extensions_drum_classify:'):]
+        self.assertIn('DRUM_ALIAS_R0', entry[:entry.index('.size')])
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_instrument_kind_is_published_per_track(self):
         # The GUI publishes each instrument track's kind at a frame's first slot, from stock's
