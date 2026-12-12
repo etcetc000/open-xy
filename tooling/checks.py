@@ -59,9 +59,9 @@ def fixture_environment(options, inherited):
 
 
 # A hang guard, not a budget: with every fixture the suite compiles and links whole collections and runs stock code
-# on a simulator (about 31 minutes on the release host), so each step gets an hour. The parallel suite ends its
-# processes, and whatever they started, a minute before.
-STEP_TIMEOUT = 3600
+# on a simulator. On the release host it once took about 31 minutes; with nothing to reuse it now runs past an hour,
+# so each step gets two. The parallel suite ends its processes, and whatever they started, a minute before.
+STEP_TIMEOUT = 7200
 SUITE_TIMEOUT = STEP_TIMEOUT - 60
 # The default number of processes at most: the tests' own subprocess timeouts were set for one module at a time,
 # and four is what the suite is checked with (a few modules dominate it beyond that).
