@@ -30,6 +30,7 @@ from machine_fixtures import FOLDER, fixture
 from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+import test_floor_hooks
 import test_service_links
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -447,6 +448,7 @@ int main() {
                              ['1500', '100', '100', '150000', '1', '1'])
 
 
+@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
 @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
                      'Needs the Blackfin compiler and CCES')
 class Simulator(unittest.TestCase):
