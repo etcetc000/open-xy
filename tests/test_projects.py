@@ -576,14 +576,24 @@ class PlayerProjectWorstCase(unittest.TestCase):
         self.song = Path(self.temp.name) / 'song.xy'
         self.companion, self.part = self.song.with_suffix('.oxy'), self.song.with_name('song@players.oxy')
 
-    def run_fixture(self, *args):
-        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=60, cwd=self.temp.name)
+    def run_fixture(self, *args, env=None):
+        result = subprocess.run([str(self.binary), *args], capture_output=True, text=True, timeout=60, cwd=self.temp.name,
+                                env={**os.environ, **(env or {})})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result.stdout.splitlines()
 
-    def save(self, shape='worst'):
-        self.run_fixture('worst', 'save', str(self.song), shape)
-        return projects.parse(self.companion.read_bytes())  # the tooling's 64 KiB reader, as any older one
+    def save(self, shape='worst', song=None, env=None):
+        lines = self.run_fixture('worst', 'save', str(song or self.song), shape, env=env)
+        # What the screen showed in the four GUI frames after the save: stock's own popup is up for the
+        # first two, so a notice shows in the third, for two seconds (binary32 2.0).
+        self.popups = [line for line in lines if line.startswith('popup:')]
+        self.gamma_saves = [line for line in lines if line.startswith('gamma-saves:')]
+        return projects.parse((song or self.song).with_suffix('.oxy').read_bytes())  # the tooling's 64 KiB reader
+
+    NOT_SAVED = ['popup:players not saved:2:1:40000000']
+    # gamma's save after which track 2's copy grows: after the second write measured it, before it is
+    # written (gamma saves twice in each measuring and once in each write: 6 a write).
+    RACE_AT = 10
 
     def load(self):
         return self.run_fixture('worst', 'load', str(self.song))
@@ -614,7 +624,13 @@ class PlayerProjectWorstCase(unittest.TestCase):
         self.assertEqual(sorted(players['kept']), [str(t) for t in range(8)])
         self.assertLess(len(data), 256 * 1024)
         self.assertEqual(self.load(), self.expected())
+        self.assertEqual(self.popups, [])
         self.assertEqual(projects.part_status(document, self.song), 'ok')  # sdk.py project check
+        # The tooling reads the players from the part, as the firmware does.
+        states = projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}, project=self.song)
+        self.assertEqual(sorted(states), list(range(8)))
+        self.assertEqual(states[3], ('alpha', player_bytes((17 * 3 + 1) & 255, 3728)))
+        self.assertEqual(projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}), {})
         # The part is an .oxy beside the project, which the MTP view shows in a project folder (the
         # profile's allowlist patches, as patched), and no project's companion: song@players.xy does not exist.
         self.assertEqual(projects.part_path(self.song), self.part)
@@ -623,11 +639,13 @@ class PlayerProjectWorstCase(unittest.TestCase):
         allowed = [re.compile(bytes.fromhex(patch['after']).split(b'\0')[0].decode('ascii'))
                    for patch in profile['patches'] if patch.get('name', '').startswith('MTP path allowlist')]
         self.assertTrue(any(a.match('/projects/live set/' + self.part.name) for a in allowed))
+        self.assertTrue(any(a.match('/projects/workspace@players.oxy') for a in allowed))
         self.assertTrue(any(a.match('/projects/live set/song.oxy') for a in allowed))
         self.assertFalse(any(a.match('/projects/live set/song.players.oxy') for a in allowed))  # why "@"
         # Without its part: the locks and machines still load, the players nothing.
         self.part.unlink()
         self.assertEqual(projects.part_status(document, self.song), 'missing')
+        self.assertEqual(projects.player_states(document, self.song.read_bytes(), {'alpha': 3728}, project=self.song), {})
         self.assertEqual(self.load(), self.none())
 
     def test_a_part_another_save_or_project_wrote_is_not_read(self):
@@ -711,6 +729,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
         self.assertNotIn('open-xy.players', document['sections'])
         self.assertEqual(projects.part_status(document, self.song), 'unwritten')
+        self.assertEqual(self.popups, self.NOT_SAVED)  # on screen, after stock's own popup
         self.assertEqual(self.load(), self.none())
         self.part.rmdir()
         # The grown copy with no part to go to: the companion keeps what fits whole, here all of it,
@@ -720,6 +739,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
         self.assertNotIn('open-xy.parts', document['sections'])
         kept = document['sections']['open-xy.players']['kept']
         self.assertEqual(len(base64.b64decode(kept['1']['gamma']['state'])), 1024)
+        self.assertEqual(self.popups, [])  # nothing was left out
         self.part.rmdir()
         # song@players.xy, a project of that name: its companion is never taken for a part, nor
         # overwritten or emptied by song.xy's saves.
@@ -729,8 +749,76 @@ class PlayerProjectWorstCase(unittest.TestCase):
         document = self.save()
         self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
         self.assertEqual(self.part.read_bytes(), b'{"other": "companion"}\n')
+        self.assertEqual(self.popups, self.NOT_SAVED)
         self.save('small')
         self.assertEqual(self.part.read_bytes(), b'{"other": "companion"}\n')
+
+    def test_a_part_left_unwritten_keeps_the_tracks_and_the_kept_copies_that_fit(self):
+        # Six tracks of alpha at its room and every track keeping gamma, no step locks: more than the
+        # companion holds, so a part; its name taken, the companion keeps all six tracks and as many
+        # kept copies as fit after them, each whole, and says the rest went unwritten.
+        self.part.mkdir()
+        document = self.save('middle')
+        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
+        players = document['sections']['open-xy.players']
+        self.assertEqual(sorted(players['tracks']), [str(t) for t in range(6)])
+        kept = sorted(players['kept'])
+        self.assertTrue(0 < len(kept) < 8, kept)
+        for track in kept:
+            self.assertEqual(len(base64.b64decode(players['kept'][track]['gamma']['state'])), 1024)
+        self.assertEqual(self.popups, self.NOT_SAVED)
+        self.assertEqual(projects.part_status(document, self.song), 'unwritten')
+        lines = self.load()
+        self.assertEqual(lines[:8], ['%d:3728:%d' % (t, player_sum(player_bytes((17 * t + 1) & 255, 3728)))
+                                     for t in range(6)] + ['6:none', '7:none'])
+        self.assertEqual(lines[8:-1], ['%s:gamma:1024:%d' % (t, 8 << 16) for t in kept])
+
+    def test_a_part_cut_short_is_never_named(self):
+        # The card fills part way through the part: the companion names none and says so, the players
+        # start fresh, and the screen says so; a later save with room writes and names the part.
+        document = self.save(env={'FIXTURE_SHORT_PART': '5000'})
+        self.assertEqual(len(self.part.read_bytes()), 5000)
+        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
+        self.assertNotIn('open-xy.players', document['sections'])
+        self.assertEqual(self.popups, self.NOT_SAVED)
+        self.assertEqual(self.load(), self.none())
+        document = self.save()
+        self.assertEqual(projects.part_status(document, self.song), 'ok')
+        self.assertEqual(self.load(), self.expected())
+
+    def test_a_copy_that_grows_while_the_part_is_unwritten_is_said(self):
+        # Track 1's kept gamma grows after measuring, so the save goes again for the part; the part's
+        # name taken, all of it now fits in the companion, until track 2's grows between measuring
+        # and writing too: that copy is left out, and the companion, written again, says so.
+        self.part.mkdir()
+        document = self.save('race', env={'FIXTURE_GROW_AGAIN': str(self.RACE_AT)})
+        self.assertEqual(document['sections']['open-xy.parts'], {'players': 'unwritten', 'version': 1})
+        kept = document['sections']['open-xy.players']['kept']
+        self.assertEqual(len(base64.b64decode(kept['1']['gamma']['state'])), 1024)
+        self.assertNotIn('2', kept)
+        self.assertEqual(self.popups, self.NOT_SAVED)
+        self.assertEqual(self.gamma_saves, ['gamma-saves:18'])  # three writes
+        # Without track 2's growth the same save keeps everything and says nothing.
+        document = self.save('race')
+        self.assertNotIn('open-xy.parts', document['sections'])
+        self.assertEqual(sorted(document['sections']['open-xy.players']['kept']), ['1', '2'])
+        self.assertEqual(self.popups, [])
+        self.assertEqual(self.gamma_saves, ['gamma-saves:12'])
+
+    def test_a_project_named_for_anothers_part_says_it_replaced_it(self):
+        # song.xy saves its part; then a project is saved as song@players.xy, whose companion has the
+        # part's name. Its companion is written; the screen says song's players went, and song loads
+        # with its machines and locks and its players fresh.
+        self.save()
+        other = self.song.with_name('song@players.xy')
+        document = self.save('small', song=other)
+        self.assertIn('open-xy.players', document['sections'])
+        self.assertEqual(self.popups, ["popup:other song's players lost:2:1:40000000"])
+        self.assertEqual(projects.part_status(projects.parse(self.companion.read_bytes()), self.song), 'stale')
+        self.assertEqual(self.load(), self.none())
+        # Saved again, its own companion was no part: nothing to say.
+        self.save('small', song=other)
+        self.assertEqual(self.popups, [])
 
 
 class FirmwareWriter(unittest.TestCase):
@@ -877,11 +965,27 @@ class FirmwareWriter(unittest.TestCase):
         for edit in edits:
             before = bytes.fromhex(edit['before']).rstrip(b'\0').decode()
             after = bytes.fromhex(edit['after']).rstrip(b'\0').decode()
+            # The patched bytes: the pattern, NUL-terminated, in the stock string's own slot.
+            raw = bytes.fromhex(edit['after'])
+            self.assertEqual(len(raw), edit['length'])
+            self.assertEqual(len(bytes.fromhex(edit['before'])), edit['length'])
+            self.assertIn(b'\0', raw)
             for name in ('/projects/workspace', '/projects/a b/song', '/projects/x/y 2/song'):
-                for suffix, stock, ours in (('.xy', True, True), ('.oxy', False, True), ('.txt', False, False)):
+                for suffix, stock, ours in (('.xy', True, True), ('.oxy', False, True), ('.txt', False, False),
+                                            ('@players.oxy', False, True), ('@players.txt', False, False)):
                     if re.fullmatch(before, name + '.xy'):
                         self.assertEqual(bool(re.fullmatch(before, name + suffix)), stock)
                         self.assertEqual(bool(re.fullmatch(after, name + suffix)), ours, (after, name + suffix))
+        # The workspace's: its own files at the top of /projects, none of another name there, nothing
+        # elsewhere that the folder patterns do not take already.
+        workspace = next(bytes.fromhex(e['after']).split(b'\0')[0].decode() for e in edits
+                         if bytes.fromhex(e['before']).startswith(b'^/projects/workspace'))
+        self.assertEqual(workspace, '^/projects/workspace.*xy$')
+        for path, shown in (('/projects/workspace.xy', True), ('/projects/workspace.oxy', True),
+                            ('/projects/workspace@players.oxy', True), ('/projects/song.xy', False),
+                            ('/projects/song@players.oxy', False), ('/projects/workspace.txt', False),
+                            ('/samples/workspace.xy', False), ('/projects/workspace.xy.wav', False)):
+            self.assertEqual(bool(re.fullmatch(workspace, path)), shown, path)
 
     def test_table_lists_each_machine_by_id_with_its_number_symbols(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -25,16 +25,20 @@ Copy both files when you share a project.
 A project whose players kept more than fits beside its step locks also has
 `song@players.oxy`, its [players' part](#players-part). It is an `.oxy`, so the
 MTP view shows it in a project folder and copying a project's `.oxy` files takes
-it too (the workspace's, `workspace@players.oxy`, is not in that view: save the
-workspace under a name to copy it). Every save
+it too, the workspace's `workspace@players.oxy` included. Every save
 writes the part first and then the companion, which names that part; a save
-whose players fit in the companion empties a part an earlier save left. The
+whose players fit in the companion empties a part an earlier save left, and
+the empty `song@players.oxy` stays, shown over MTP like any other file (delete
+it with the project, or leave it: an empty part is never read). The
 device's own file operations (rename, duplicate, delete) treat neither file,
 as before. A part that is missing, empty, or not the one its companion names
 is not read, and only the players it held start fresh. The part's name is
 the companion a project called `song@players` would have: beside such a
 project the firmware writes no part (and says so, below), and never empties
-or reads that project's companion as one.
+or reads that project's companion as one. A project saved as `song@players`
+after `song` has a part still writes its own companion over that part: the
+screen then shows "other song's players lost", and `song` loads with its
+players fresh.
 
 Firmware back on stock leaves companions in place, unread and hidden from MTP.
 A project saved on stock no longer matches its companion's
@@ -213,7 +217,8 @@ the section does. `open-xy.locks` is sized first, all of it; the section goes
 in the companion when all of it, kept copies included, fits in what is left,
 else all of it goes to the [players' part](#players-part); `open-xy.control`
 gets the room left. Nothing is ever cut short to fit.
-[`tooling/projects.py`](../tooling/projects.py) `player_states` reads it.
+[`tooling/projects.py`](../tooling/projects.py) `player_states` reads it, from
+the part too when given the project's path.
 
 The section may also hold `kept`: by track index, then by
 machine ID, the copy a track keeps of a player the player menu switched away
@@ -272,9 +277,11 @@ nothing, as without the section.
 When the part cannot be written whole (no room on the card, the name taken),
 the companion names none. It keeps the players' tracks and as many kept
 copies as fit, each whole, beside the locks, and when anything is left out it
-says so: `"open-xy.parts": {"players": "unwritten", "version": 1}`. A kept copy
+says so: `"open-xy.parts": {"players": "unwritten", "version": 1}`; the screen
+shows "players not saved" once stock's own popup has gone. A kept copy
 that a build changed between measuring and writing, and no longer fits the
-companion, sends the whole section to the part instead of being left out.
+companion, sends the whole section to the part instead of being left out; with
+the part unwritten too, the companion is written again saying so.
 `python sdk.py project check` reports a project's part as ok, missing, stale
 or unwritten.
 

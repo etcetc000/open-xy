@@ -116,14 +116,44 @@ using opxy::u32;
 using opxy::u8;
 
 namespace {
-void* open_file(const char* path, const char* mode) { return std::fopen(path, mode); }
+// With FIXTURE_SHORT_PART=<n> in the environment, a players' part opened for writing takes only
+// its first <n> bytes, as a card that fills part way: each later write writes nothing.
+void* short_file = nullptr;
+unsigned long short_left = 0;
+void* open_file(const char* path, const char* mode) {
+    std::FILE* file = std::fopen(path, mode);
+    const char* limit = std::getenv("FIXTURE_SHORT_PART");
+    const std::size_t length = std::strlen(path), name = std::strlen("@players.oxy");
+    if (file && limit && mode[0] == 'w' && length >= name && !std::strcmp(path + length - name, "@players.oxy")) {
+        short_file = file;
+        short_left = std::strtoul(limit, nullptr, 10);
+    }
+    return file;
+}
 u32 read_file(void* data, u32 size, u32 count, void* file) {
     return static_cast<u32>(std::fread(data, size, count, static_cast<std::FILE*>(file)));
 }
 u32 write_file(const void* data, u32 size, u32 count, void* file) {
+    if (file == short_file) {
+        const unsigned long want = static_cast<unsigned long>(size) * count;
+        const unsigned long some = want < short_left ? want : short_left;
+        std::fwrite(data, 1, some, static_cast<std::FILE*>(file));
+        short_left -= some;
+        return some == want ? count : 0;
+    }
     return static_cast<u32>(std::fwrite(data, size, count, static_cast<std::FILE*>(file)));
 }
-int close_file(void* file) { return std::fclose(static_cast<std::FILE*>(file)); }
+int close_file(void* file) {
+    if (file == short_file) short_file = nullptr;
+    return std::fclose(static_cast<std::FILE*>(file));
+}
+// Stock's popup: busy for the GUI frames popup_busy counts down; a notice prints
+// "popup:<text>:<frame>", the frame it was shown in.
+u32 popup_busy = 0, frame = 0;
+int popup_active() { return popup_busy ? (--popup_busy, 1) : 0; }
+void popup(const char* text, u32 kind, u32, u32 seconds) {
+    std::printf("popup:%s:%u:%u:%08x\n", text, frame, kind, seconds);
+}
 u32 stock_save(void*, const char* path) {
     std::FILE* file = std::fopen(path, "wb");
     if (!file) return 0;
@@ -189,14 +219,18 @@ const opxy::platform::PlayerSavedMore alpha_more = {{"alpha", save_alpha, load_a
 const opxy::platform::PlayerSaved& alpha_saved = alpha_more.saved;
 // The worst mode's "grow": after gamma's first save (the companion measuring its kept copies),
 // track 1's kept gamma grows from 40 to 1024 bytes, as a build between measuring and writing can.
+// With grow_again, track 2's does too, after gamma's save number grow_again.
 bool grow_gamma = false;
+u32 gamma_saves = 0, grow_again = 0;
 u32 save_gamma(const void* state, u8* out, u32 capacity) {
     const u32 count = save(state, out, capacity);
+    const u32 more = opxy::player::project_state_bytes;
+    ++gamma_saves;
     if (grow_gamma) {
         grow_gamma = false;
-        const u32 more = opxy::player::project_state_bytes;
         std::memcpy(kept_area_of_gamma(1), &more, 4);
     }
+    if (grow_again && gamma_saves == grow_again) std::memcpy(kept_area_of_gamma(2), &more, 4);
     return count;
 }
 const opxy::platform::PlayerSaved gamma_saved = {"gamma", save_gamma, load_gamma};
@@ -283,6 +317,8 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8fed00ae: return reinterpret_cast<Address>(&close_file);
     case 0x8d599074: return reinterpret_cast<Address>(&stock_save);
     case 0x8d599b10: return reinterpret_cast<Address>(&stock_deserialize);
+    case 0x8d5492b0: return reinterpret_cast<Address>(&popup_active);
+    case 0x8d549168: return reinterpret_cast<Address>(&popup);
     }
     std::abort();
 }
@@ -451,7 +487,10 @@ int kept(int argc, char** argv, u8* project) {
 // The worst a build of alpha at FIXTURE_ALPHA_ROOM can save: alpha on all eight tracks saving
 // its whole room, each track keeping gamma (1024 bytes and its words), and
 // open-xy.locks at its most. `save`: saves (shapes: worst; kept, every track's kept copies alone;
-// small, track 0 alone and no step locks; grow, track 0 alone and a kept copy growing). `load`: loads, publishes,
+// small, track 0 alone and no step locks; grow, track 0 alone and a kept copy growing; middle,
+// tracks 0..5 and every kept copy, no step locks; race, tracks 0..5 and two kept copies growing
+// (the second after gamma's save FIXTURE_GROW_AGAIN), no step locks), then runs four GUI frames,
+// stock's popup busy for the first two. `load`: loads, publishes,
 // builds each track's alpha and installs the kept copies, printing
 // "<track>:<bytes>:<sum>" for each load, "<track>:<id>:<state bytes>:<words>" for each kept copy
 // and "locks:<bytes read>:<valid>".
@@ -463,19 +502,32 @@ int worst(const char* how, const char* path, u8* project, const char* shape) {
                 keep(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(13 * track + 2), true, true);
             } else if (!std::strcmp(shape, "worst")) {
                 place(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(17 * track + 1));
+            } else if (!std::strcmp(shape, "middle") || !std::strcmp(shape, "race")) {
+                if (track < 6) place(track, alpha, FIXTURE_ALPHA_ROOM, static_cast<u8>(17 * track + 1));
+                else place(track, beta, 50, 3);
             } else {  // small, grow: track 0 alone, 300 bytes
                 if (track == 0) place(track, alpha, 300, 1);
                 else place(track, beta, 50, 3);
             }
-            if (std::strcmp(shape, "small") && std::strcmp(shape, "grow"))
+            if (std::strcmp(shape, "small") && std::strcmp(shape, "grow") && std::strcmp(shape, "race"))
                 keep(track, gamma_player, opxy::player::project_state_bytes, static_cast<u8>(31 * track + 5), true, true);
         }
-        no_locks = !std::strcmp(shape, "small") || !std::strcmp(shape, "grow");
-        if (!std::strcmp(shape, "grow")) {
+        no_locks = !std::strcmp(shape, "small") || !std::strcmp(shape, "grow") || !std::strcmp(shape, "middle") ||
+                   !std::strcmp(shape, "race");
+        if (!std::strcmp(shape, "grow") || !std::strcmp(shape, "race")) {
             keep(1, gamma_player, 40, 9, true, true);
             grow_gamma = true;
         }
-        return sdk_project_save(project, path) ? 0 : 1;
+        if (!std::strcmp(shape, "race")) {
+            keep(2, gamma_player, 40, 11, true, true);
+            const char* at = std::getenv("FIXTURE_GROW_AGAIN");
+            grow_again = at ? static_cast<u32>(std::strtoul(at, nullptr, 10)) : 0;
+        }
+        if (!sdk_project_save(project, path)) return 1;
+        std::printf("gamma-saves:%u\n", gamma_saves);
+        popup_busy = 2;
+        for (frame = 0; frame < 4; ++frame) sdk_project_notice_frame();
+        return 0;
     }
     std::memset(kept_bits, 0, sizeof kept_bits);
     std::memset(kept_word_bits, 0, sizeof kept_word_bits);

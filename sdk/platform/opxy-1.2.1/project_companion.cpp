@@ -67,6 +67,8 @@ extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) 
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
 // What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
+// The GUI's frame shows what the last save left to say (players.cpp sdk_player_substitute).
+extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 
 namespace {
 typedef void File;
@@ -167,6 +169,27 @@ bool part_path(const char* path, char* out, char* project = nullptr) {
 }
 char part[kPathBytes];
 char part_project[kPathBytes];
+// song@players.xy -> song.xy: the project whose players' part this project's companion is; false
+// for any other name.
+bool parted_project(const char* path, char* out) {
+    const char kStem[] = "@players";
+    const u32 stem = sizeof kStem - 1;
+    u32 length = 0;
+    while (path[length]) ++length;
+    if (length < stem + 5 || length >= kPathBytes || path[length - 3] != '.' || path[length - 2] != 'x' ||
+        path[length - 1] != 'y' || path[length - 3 - stem - 1] == '/')
+        return false;
+    for (u32 i = 0; i < stem; ++i)
+        if (path[length - 3 - stem + i] != kStem[i]) return false;
+    const u32 base = length - 3 - stem;
+    for (u32 i = 0; i < base; ++i) out[i] = path[i];
+    out[base] = '.';
+    out[base + 1] = 'x';
+    out[base + 2] = 'y';
+    out[base + 3] = 0;
+    return true;
+}
+char parted_by[kPathBytes];
 char read_part_path[kPathBytes];
 bool exists(const char* path) {
     File* file = file_open(path, "rb");
@@ -265,10 +288,39 @@ bool write_part(u32 bytes, u32 crc, u32& part_bytes, u32& part_crc) {
            part_bytes == w.total() + players;
 }
 
-// Writes the companion, and its players' part when they do not fit in it (or `to_part`). False
-// when a kept copy a build changed since it was measured no longer fit in the companion: the
-// caller writes it again with its players in the part, which has room for any of them.
-bool write_companion(void* project, u32 bytes, u32 crc, bool partable, bool to_part) {
+// A players' part is there: its own section opens its first chunk, after the envelope's opening.
+bool is_part(const char* path) {
+    File* file = file_open(path, "rb");
+    if (!file) return false;
+    const u32 count = file_read(chunk, 1, kChunkBytes, file);
+    file_close(file);
+    const char kMark[] = "\"open-xy.part\":";
+    const u32 mark = sizeof kMark - 1;
+    for (u32 i = 0; i + mark <= count; ++i) {
+        u32 n = 0;
+        while (n < mark && chunk[i + n] == static_cast<unsigned char>(kMark[n])) ++n;
+        if (n == mark) return true;
+    }
+    return false;
+}
+
+// What a save leaves for the screen: stock's popup, from the GUI's next frame
+// (sdk_project_notice_frame). The players' part could not be written and some players went
+// unsaved; or this project's companion replaced another project's players' part.
+const char kPlayersNotSaved[] = "players not saved";
+const char kOtherPlayersLost[] = "other song's players lost";
+const char* volatile notice;
+u32 notice_wait;
+// GUI frames a notice waits for stock's own popup (its save's included) to go, then shows anyway.
+const u32 kNoticeWait = 300;
+
+// How write_companion writes: its players all in the part; "unwritten" said whatever fits.
+const u32 kToPart = 1, kSayUnwritten = 2;
+// Writes the companion, and its players' part when they do not fit in it (or kToPart). 0 when
+// written; else how to write it again: kToPart when a kept copy a build changed since it was
+// measured no longer fit in the companion (the part has room for any of them), kSayUnwritten when
+// that happened with the part unwritten and the companion did not say so yet.
+u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
     // open-xy.locks first, all of it, after its garbage collection (a build guarantees it fits,
     // with the parts section: tooling/native.py check_companion_room). Then open-xy.players, its
     // tracks' entries at their saved bytes and every kept copy: in the companion when all of it
@@ -282,19 +334,20 @@ bool write_companion(void* project, u32 bytes, u32 crc, bool partable, bool to_p
     const u32 kFrameBytes = 1024;  // the part's envelope and its own section, with a margin
     const u32 part_room = kPartLimit > kFrameBytes + players ? kPartLimit - kFrameBytes - players : 0;
     const u32 all_kept = players ? sdk_project_players_room(part_room) : 0;
-    const bool in_part = players && (to_part || players + all_kept > room);
+    const bool in_part = players && ((how & kToPart) || players + all_kept > room);
     u32 part_bytes = 0, part_crc = 0;
     const bool parted = in_part && partable && write_part(bytes, crc, part_bytes, part_crc);
     // In the companion: all of it; or, the part unwritten, the tracks if they fit and the kept
     // copies that fit after them, each whole, and a word that the rest went unwritten.
     const bool inline_players = players && (!in_part || (!parted && players <= room));
     const u32 kept = inline_players ? sdk_project_players_room(in_part ? room - players : all_kept) : 0;
-    const bool unwritten = in_part && !parted && !(inline_players && kept == all_kept);
+    const bool unwritten = in_part && !parted && ((how & kSayUnwritten) || !(inline_players && kept == all_kept));
     sdk_companion_reserved = locks + (in_part ? kPartsBytes : 0) + (inline_players ? players + kept : 0);
     File* file = file_open(companion, "wb");
     if (!file) {
         sdk_companion_reserved = 0;
-        return true;
+        if (players) notice = kPlayersNotSaved;
+        return 0;
     }
     Writer w(file);
     open_envelope(w, bytes, crc);
@@ -350,7 +403,12 @@ bool write_companion(void* project, u32 bytes, u32 crc, bool partable, bool to_p
     if (!in_part && partable && !exists(part_project) && exists(part)) {
         if (File* stale = file_open(part, "wb")) file_close(stale);
     }
-    return !(written == kPlayersDropped && !in_part);
+    // A copy that changed since measuring and no longer fit: the companion is written again, with
+    // its players in the part, or, the part unwritten, saying so.
+    if (written == kPlayersDropped && !in_part) return how | kToPart;
+    if (written == kPlayersDropped && !unwritten) return how | kSayUnwritten;
+    if (unwritten) notice = kPlayersNotSaved;
+    return 0;
 }
 
 // Reading, as tooling/projects.py parse() and translation() do. The document streams
@@ -1268,9 +1326,27 @@ u32 sdk_project_save(void* project, const char* path) {
     u32 bytes, crc;
     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
         const bool partable = part_path(path, part, part_project);
-        if (!write_companion(project, bytes, crc, partable, false)) write_companion(project, bytes, crc, partable, true);
+        // song@players.xy beside song.xy: its companion's name is song's players' part. When a part
+        // is there, this project's companion still replaces it, and the screen says that song's
+        // players went (song's saves never write over this project's companion: write_part).
+        const bool takes_part = parted_project(path, parted_by) && exists(parted_by) && is_part(companion);
+        // At most three writes: kToPart, then kSayUnwritten, each set once.
+        for (u32 how = 0, writes = 0; writes < 3; ++writes)
+            if (!(how = write_companion(project, bytes, crc, partable, how))) break;
+        if (takes_part) notice = kOtherPlayersLost;
     }
     return saved;
+}
+
+void sdk_project_notice_frame() {
+    const char* text = notice;
+    if (!text) return;
+    // Stock's popup is showing (its save's "saved", say): this one waits, so neither hides the other.
+    if (stock<int()>(0x8d5492b0)() && ++notice_wait < kNoticeWait) return;
+    notice = nullptr;
+    notice_wait = 0;
+    // As extension_stock.cpp extension_notify; the fourth argument is the seconds as binary32, 2.0.
+    stock<void(const char*, u32, u32, u32)>(0x8d549168)(text, 1, 0, 0x40000000u);
 }
 
 // Stock's deserialize, then the companion's numbers and step locks. The project is the inactive buffer,

@@ -76,14 +76,17 @@ def part_path(project):
 
 
 def part_status(document, project):
-    """None for a companion without a players' part; else 'ok', 'missing', 'stale' (another save's
-    part, another project's, or not a valid part) or 'unwritten' (the save could not write it), as
-    the firmware reader decides (apply_companion, read_part)."""
+    """None for a companion without a players' part (none named, open-xy.parts not version 1, or
+    its own open-xy.players, which the firmware reads instead); else 'ok', 'missing', 'stale'
+    (another save's part, another project's, or not a valid part) or 'unwritten' (the save could
+    not write it), as the firmware reader decides (apply_companion, parts_section, read_part)."""
     section = document['sections'].get(PARTS)
-    named = section.get('players') if isinstance(section, dict) else None
+    if not isinstance(section, dict) or type(section.get('version')) is not int or section['version'] != 1:
+        return None
+    named = section.get('players')
     if named == 'unwritten':
         return 'unwritten'
-    if not isinstance(named, dict):
+    if not isinstance(named, dict) or PLAYERS in document['sections']:
         return None
     path = part_path(project)
     if not path.is_file():
@@ -214,14 +217,18 @@ def aux_kept(document, data):
 PLAYER_STATE_BASE64 = re.compile(r'(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?')
 
 
-def player_states(document, data, rooms=None):
+def player_states(document, data, rooms=None, project=None):
     """What each instrument track's note player kept with these project bytes, by track
     index: (player ID, bytes). As the firmware reads it (project_companion.cpp,
     player_project.cpp), an entry is kept whole or not at all: a track key "0".."7", a
     valid machine ID and 1..PLAYER_STATE_BYTES bytes of base64, or up to the room `rooms`
     gives that ID (a player declaring projectStateBytes, SDK 1.44); anything else is skipped,
-    never cut short. A newer section version gives nothing."""
+    never cut short. A newer section version gives nothing. Given the `project` path, players
+    in the companion's part are read from it when part_status finds it 'ok'; without it, or
+    any other status, such a companion's players are {}."""
     section = document['sections'].get(PLAYERS)
+    if section is None and project is not None and part_status(document, project) == 'ok':
+        section = json.loads(part_path(project).read_bytes())['sections'][PLAYERS]
     if not describes(document, data) or not isinstance(section, dict) or section.get('version') != PLAYERS_VERSION:
         return {}
     tracks = section.get('tracks')
