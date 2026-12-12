@@ -382,3 +382,28 @@ and ran; `--report <file>` (`sdk.py kit --check-report`) writes it as JSON, and
 module and refreshes the records. CI (`CI` set) and `--jobs 1` always run
 every module. Changing a file a program-starting module could read, such as
 any SDK source or test, reruns every such module: most of the suite's time.
+
+### Kept units
+
+With `OPXY_BUILD_CACHE` naming a folder, every firmware C++ unit a build,
+kit or compile compiles is kept there, and a later compile of the same unit
+copies it instead (`tooling/object_cache.py`). Its key is everything that
+decides the unit's files: the reviewed compiler files by contents (a compiler
+that differs from `profiles/toolchains.json` never uses the cache), the
+assembler, the driver's arguments but the output path, the hot functions it
+renames, GCC's environment variables, and the unit as the preprocessor sees it
+(the driver run again with `-E`), which holds every header it includes and
+every macro. Kept per unit: the object, its assembly and its stack-usage
+file. Each entry is written whole, so a stopped build keeps every unit it
+finished. The folder is trimmed as a build ends, at most once an hour: entries unused for 30 days,
+then the least recently used beyond 200,000 entries or 4 GiB
+(`OPXY_BUILD_CACHE_MAX_DAYS`, `_MAX_ENTRIES`, `_MAX_BYTES`).
+
+The key also holds the source of the code that marks and assembles a unit, so
+a change to it compiles every unit again. A unit whose assembly includes a file
+(`.include`, `.incbin`) is never kept. A package's verification compiles every
+unit again without the cache, so a build that took units from it still proves,
+byte for byte, that they are what its sources compile to: a stale unit fails
+the build (delete the folder and build again). The units only a kit export
+compiles (the larger layout's, grayscale designs', unit sources and the on-chip
+loader's) have no such second compile.

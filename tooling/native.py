@@ -23,7 +23,7 @@ import tempfile
 import threading
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
 from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
@@ -637,6 +637,16 @@ def include_folder(path):
     return str((ROOT / path).resolve())
 
 
+@functools.lru_cache(maxsize=1)
+def compile_recipe():
+    """What compile_cxx does with the compiler's output, by source: kept units (object_cache) are keyed on it, so a
+    change to how assembly is marked or assembled compiles every unit again."""
+    import inspect
+    parts = [inspect.getsource(f) for f in (compile_cxx, mark_hot_functions, function_of_section)]
+    parts += [HOT_SECTION, _FUNCTION_SECTION.pattern, repr(_GCC_INFIXES), inspect.getsource(object_cache)]
+    return hashlib.sha256('\n'.join(parts).encode('utf-8')).hexdigest()
+
+
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
@@ -653,11 +663,18 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     generated = Path(source).is_absolute()
     flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
              *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
-    subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
-                   cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
+    name, cwd = (Path(source).name, Path(source).parent) if generated else (source, ROOT)
+    # With OPXY_BUILD_CACHE: the same unit compiled before, by everything that decides its files (object_cache).
+    kept = object_cache.Unit(cxx, assembler, flags, str(name), cwd, hot, compile_recipe())
+    restored, found = kept.restore(obj)
+    if restored:
+        return obj if hot is None else found
+    subprocess.run([str(cxx), *flags, '-S', str(name), '-o', str(assembly)],
+                   cwd=cwd, check=True, capture_output=True, text=True,
                    timeout=300, **hidden_process())
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
+    kept.keep(obj, found)
     return obj if hot is None else found
 
 
@@ -2837,7 +2854,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     late = manifest.get('late_blocks', False)
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
     profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
-    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
+    # A fresh rebuild: every unit compiled again, none taken from the kept units (object_cache), so the comparison
+    # below also proves the units the build took from them.
+    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.bypassed():
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
                                                            definitions, package_version(package), profiling, sweep,
