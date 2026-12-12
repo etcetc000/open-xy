@@ -2705,14 +2705,26 @@ publish into the same storage. No audio callback uses GUI pattern getters.
 
 Stock keeps a track's mute as its flag byte in the current scene's record, which
 `8d584474(track)` returns (the scene record at the project word `840a0524`
-`+ 0x98 + scene * 0x21`, past its sixteen pattern bytes); 2 is muted. Its sequencer pass asks
-it before each step note (`8d593972`) and its arpeggiator before each note-on (`8d57d020`,
-in the note-on `8d57cef8` that its step `8d57d034`, method table `8409f54c`, calls), and
-starts none while it is 2. Neither stops on a mute: the arpeggiator keeps stepping and its
-sounding notes end at their own note-off. Maestro's step, which plays an SDK player's chord
-records (`8d57d5e8`: a tone whose delay is 0 starts through note start `8d595738`, then
-every delay counts down), asks nothing, so a player's own notes (a free-running engine's,
-or a held key's) sounded on a muted track.
+`+ 0x98 + scene * 0x21`, past its sixteen pattern bytes, plus the track); 2 is muted.
+Stock's note start (`8d595738`) asks it for each of the eight tracks a note reaches
+(`8d5957e2`) and drops the note there when the track is muted and the note's source
+argument is 0, a sequenced note; a note with a source (1 from the key path `8d594278`)
+still plays on a muted track. Notes whose flags carry bit 5 or bit 3 skip that loop
+(`8d5957be`, `8d5957c4`): a player's tones (the arpeggiator's and Maestro's start with
+`0x60` or `0x64`) and notes handed to a track's player. The arpeggiator asks itself before
+each note-on (`8d57d020`, in the note-on `8d57cef8` that its step `8d57d034`, method table
+`8409f54c`, calls) and starts none while it is 2, with the same exception: each held key's
+entry keeps whether its note-on came live (the source test `8d57ede0` passes to a player's
+`+0x14`, stored by `8d580458`, read back by `8d580ef6`), and a live key's notes skip the
+test (`8d57cfc4`). The sequencer's lock pass also skips a muted track (`8d593972`). None
+stops on a mute: the arpeggiator keeps stepping and sounding notes end at their own
+note-off. The byte `860beb60`, which three other callers of the getter test first, is set
+only while `8d58a644` re-sends a track's parameter values to MIDI out; those callers
+(`8d58a584`, `8d58a730`) send parameters, which a muted track skips unless forced, and
+play no note. Maestro's step, which plays an SDK player's chord records (`8d57d5e8`: a
+tone whose delay is 0 starts through note start with `0x60` or `0x64`, then every delay
+counts down), asks nothing, so a player's own notes (a free-running engine's, or a held
+key's) sounded on a muted track.
 
 The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
 (`players.cpp`) after the updates and right before stock's step. On a muted track it
@@ -2722,9 +2734,11 @@ a parked tone is never started or ended. Records, roots and queued or sounding t
 left, so the player's records and timing carry through the mute and its next tone due
 after the unmute sounds. An `Add` re-arms a parked pitch (any delay above 2^30: stock keeps
 counting it down, and a plan's delays are at most `0xffff`). The GUI's output keyboard shows
-only negative delays, so a parked tone is not shown as sounding. `tests/test_players.py`
-checks the getter, both stock gates and Maestro's start and release tests against the
-authenticated image.
+only negative delays, so a parked tone is not shown as sounding. Unlike the arpeggiator, the gate parks the tones
+of keys played live too: a player's tones are not tied to the key that started them
+(a free-running player's have none), and the player's note-on flag is not kept.
+`tests/test_players.py` checks the getter, note start's and the arpeggiator's tests (with
+the live exception) and Maestro's start and release tests against the authenticated image.
 
 ### Players: track instrument
 

@@ -10,7 +10,7 @@ inline bool valid_player_plan(const player::Plan& plan) {
 }
 // Track mute (players.cpp player_mute_gate): a tone due while the track is muted is parked
 // at this delay instead of sounding. Stock's step counts it down one a step, which would take
-// months to reach zero, and stock's release ends only tones at or below zero, so a parked tone
+// weeks to reach zero, and stock's release ends only tones at or below zero, so a parked tone
 // is never started and never ended: the note is dropped, as stock's arpeggiator drops its
 // notes on a muted track. Its record, and the root it keeps, stay.
 const i32 kPlayerParked = 0x7fffffff;
@@ -28,6 +28,21 @@ inline void player_park_due(PlayerChord* records, u32 held) {
         for (u32 j = 0; j < count; ++j)
             if (records[i].tones[j].delay == 0) records[i].tones[j].delay = kPlayerParked;
     }
+}
+// The track mute's whole decision on a stock player object, which players.cpp's
+// player_mute_gate runs with stock's getter of the track's flags in the current scene
+// (8d584474) and host tests with their own: the object's track (its word at +4, as stock's
+// factory stores it), muted when its flags are exactly 2 (stock's own test after that getter),
+// then the object's records (from +0x10c, their count at +0x34c, players.cpp kRecords and kHeld).
+const u32 kPlayerTrackAt = 4, kPlayerRecordsAt = 0x10c, kPlayerHeldAt = 0x34c, kPlayerTracks = 8;
+const u32 kTrackMuted = 2;
+inline bool player_track_muted(u32 scene_flags) { return scene_flags == kTrackMuted; }
+template <class SceneFlags> void player_mute_gate_at(void* object, SceneFlags scene_flags) {
+    char* at = static_cast<char*>(object);
+    const u32 track = *reinterpret_cast<const volatile u32*>(at + kPlayerTrackAt);
+    if (track >= kPlayerTracks || !player_track_muted(scene_flags(track))) return;
+    player_park_due(reinterpret_cast<PlayerChord*>(at + kPlayerRecordsAt),
+                    *reinterpret_cast<const volatile u32*>(at + kPlayerHeldAt));
 }
 inline void player_append(PlayerChord& record, const player::Plan& plan) {
     u32 count = record.count;

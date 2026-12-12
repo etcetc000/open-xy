@@ -2562,7 +2562,8 @@ record. Invalid MIDI values or counts discard the update without changing
 the chord. Cleared records are immediately reusable, including at capacity.
 
 On a track muted in the current scene, the SDK drops every tone that comes due,
-as stock's sequencer and arpeggiator start no note on a muted track: the player
+as stock drops a muted track's sequenced notes and its arpeggiator's notes (stock's
+arpeggiator still plays the keys pressed live; a player's tones are dropped either way): the player
 still gets its presses, releases, updates and steps (a free-running or held
 player keeps its time), tones already sounding end at their own release, and a
 dropped tone is never started or ended. From the unmute the player sounds again
