@@ -2998,8 +2998,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   changed since measuring no longer fits: `sdk_project_save` then writes the
   companion again (`write_companion`'s answer), with the players in the part, or,
   the part unwritten, saying `"unwritten"`; three writes at most. A save that
-  leaves players unsaved, or whose project (`song@players.xy`) replaced another
-  project's part, sets a notice that `sdk_project_notice_frame` (players.cpp's
+  leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
+  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (players.cpp's
   GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
   own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
   reads it only when both match and its binding does; else its players stage nothing.

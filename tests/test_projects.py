@@ -813,12 +813,43 @@ class PlayerProjectWorstCase(unittest.TestCase):
         other = self.song.with_name('song@players.xy')
         document = self.save('small', song=other)
         self.assertIn('open-xy.players', document['sections'])
-        self.assertEqual(self.popups, ["popup:other song's players lost:2:1:40000000"])
+        self.assertEqual(self.popups, ['popup:players overwritten:2:1:40000000'])
         self.assertEqual(projects.part_status(projects.parse(self.companion.read_bytes()), self.song), 'stale')
         self.assertEqual(self.load(), self.none())
         # Saved again, its own companion was no part: nothing to say.
         self.save('small', song=other)
         self.assertEqual(self.popups, [])
+        # A part song no longer binds (song.xy saved since, here by another tool): nothing it held
+        # would load, so replacing it is no loss to tell.
+        other.unlink()
+        self.save()
+        self.assertTrue(json.loads(self.part.read_bytes())['sections']['open-xy.part'])
+        self.song.write_bytes(self.song.read_bytes() + b'changed')
+        self.save('small', song=other)
+        self.assertEqual(self.popups, [])
+
+    def test_a_notice_an_earlier_save_left_unshown_goes_with_a_good_save(self):
+        # The part's name taken by a 5000-byte card: the first save's players went unsaved; the
+        # second, before any GUI frame, saved them all: nothing on screen.
+        document = self.save(env={'FIXTURE_SHORT_PART': '5000', 'FIXTURE_SAVE_TWICE': '1'})
+        self.assertEqual(projects.part_status(document, self.song), 'ok')
+        self.assertEqual(self.popups, [])
+
+    def test_a_notice_waits_for_stocks_popup_at_most_300_frames(self):
+        # Stock's popup up far longer: the notice shows at the 300th frame anyway (frame 299).
+        self.part.mkdir()
+        self.save(env={'FIXTURE_POPUP_BUSY': '1000'})
+        self.assertEqual(self.popups, ['popup:players not saved:299:1:40000000'])
+        self.save(env={'FIXTURE_POPUP_BUSY': '298'})
+        self.assertEqual(self.popups, ['popup:players not saved:298:1:40000000'])
+
+    def test_notices_fit_the_screen(self):
+        # Each notice no longer than the longest text stock's popup shows (21 characters).
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/project_companion.cpp').read_text(encoding='utf-8')
+        texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost)\[\] = "([^"]*)";', source)
+        self.assertEqual(texts, ['players not saved', 'players overwritten'])
+        for text in texts:
+            self.assertLessEqual(len(text), 21, text)
 
 
 class FirmwareWriter(unittest.TestCase):
@@ -976,15 +1007,25 @@ class FirmwareWriter(unittest.TestCase):
                     if re.fullmatch(before, name + '.xy'):
                         self.assertEqual(bool(re.fullmatch(before, name + suffix)), stock)
                         self.assertEqual(bool(re.fullmatch(after, name + suffix)), ours, (after, name + suffix))
-        # The workspace's: its own files at the top of /projects, none of another name there, nothing
-        # elsewhere that the folder patterns do not take already.
+        # The workspace's pattern, wider than the workspace's own files: any path under /projects
+        # starting "workspace" and ending "xy". What it adds to the view, besides workspace.oxy and
+        # workspace@players.oxy: other top-level files so named (workspace2.xy, workspace-old.oxy,
+        # workspace.foxy, workspacexy), and files at any depth under a top-level folder so named. The
+        # firmware itself writes there only projects and their backups (.xy, NNNN.xy), which stock's
+        # own patterns show already; a deeper file sits in a folder the folder patterns do not list,
+        # so it is matched but never reached. Nothing stock writes and hides matches.
         workspace = next(bytes.fromhex(e['after']).split(b'\0')[0].decode() for e in edits
                          if bytes.fromhex(e['before']).startswith(b'^/projects/workspace'))
         self.assertEqual(workspace, '^/projects/workspace.*xy$')
         for path, shown in (('/projects/workspace.xy', True), ('/projects/workspace.oxy', True),
                             ('/projects/workspace@players.oxy', True), ('/projects/song.xy', False),
                             ('/projects/song@players.oxy', False), ('/projects/workspace.txt', False),
-                            ('/samples/workspace.xy', False), ('/projects/workspace.xy.wav', False)):
+                            ('/samples/workspace.xy', False), ('/projects/workspace.xy.wav', False),
+                            ('/projects/workspace2.xy', True), ('/projects/workspace-old.oxy', True),
+                            ('/projects/workspace.foxy', True), ('/projects/workspacexy', True),
+                            ('/projects/workspace set/song.xy', True), ('/projects/workspace/a/b/c.xy', True),
+                            ('/projects/workspace set/backups/song.xy/0001.xy', True),
+                            ('/projects/workspace set/song.wav', False), ('/projects/workspace', False)):
             self.assertEqual(bool(re.fullmatch(workspace, path)), shown, path)
 
     def test_table_lists_each_machine_by_id_with_its_number_symbols(self):

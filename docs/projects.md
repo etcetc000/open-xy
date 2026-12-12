@@ -25,7 +25,8 @@ Copy both files when you share a project.
 A project whose players kept more than fits beside its step locks also has
 `song@players.oxy`, its [players' part](#players-part). It is an `.oxy`, so the
 MTP view shows it in a project folder and copying a project's `.oxy` files takes
-it too, the workspace's `workspace@players.oxy` included. Every save
+it too, the workspace's `workspace@players.oxy` included (the workspace's
+pattern also shows other files under `/projects` named `workspace…xy`). Every save
 writes the part first and then the companion, which names that part; a save
 whose players fit in the companion empties a part an earlier save left, and
 the empty `song@players.oxy` stays, shown over MTP like any other file (delete
@@ -36,9 +37,9 @@ is not read, and only the players it held start fresh. The part's name is
 the companion a project called `song@players` would have: beside such a
 project the firmware writes no part (and says so, below), and never empties
 or reads that project's companion as one. A project saved as `song@players`
-after `song` has a part still writes its own companion over that part: the
-screen then shows "other song's players lost", and `song` loads with its
-players fresh.
+after `song` has a part still writes its own companion over that part: in a
+build with players, the screen then shows "players overwritten" (only when
+that part still binds `song.xy`), and `song` loads with its players fresh.
 
 Firmware back on stock leaves companions in place, unread and hidden from MTP.
 A project saved on stock no longer matches its companion's
@@ -278,7 +279,9 @@ When the part cannot be written whole (no room on the card, the name taken),
 the companion names none. It keeps the players' tracks and as many kept
 copies as fit, each whole, beside the locks, and when anything is left out it
 says so: `"open-xy.parts": {"players": "unwritten", "version": 1}`; the screen
-shows "players not saved" once stock's own popup has gone. A kept copy
+shows "players not saved" once stock's own popup has gone (in a build with
+players; when both notices apply, only the last is shown; a later good save
+before it shows clears it). A kept copy
 that a build changed between measuring and writing, and no longer fits the
 companion, sends the whole section to the part instead of being left out; with
 the part unwritten too, the companion is written again saying so.

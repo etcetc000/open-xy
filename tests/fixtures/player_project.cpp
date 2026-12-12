@@ -117,14 +117,18 @@ using opxy::u8;
 
 namespace {
 // With FIXTURE_SHORT_PART=<n> in the environment, a players' part opened for writing takes only
-// its first <n> bytes, as a card that fills part way: each later write writes nothing.
+// its first <n> bytes, as a card that fills part way: each later write writes nothing. Only the
+// first part opened: a later save has room.
 void* short_file = nullptr;
 unsigned long short_left = 0;
+bool short_used = false;
 void* open_file(const char* path, const char* mode) {
     std::FILE* file = std::fopen(path, mode);
     const char* limit = std::getenv("FIXTURE_SHORT_PART");
     const std::size_t length = std::strlen(path), name = std::strlen("@players.oxy");
-    if (file && limit && mode[0] == 'w' && length >= name && !std::strcmp(path + length - name, "@players.oxy")) {
+    if (file && limit && !short_used && mode[0] == 'w' && length >= name &&
+        !std::strcmp(path + length - name, "@players.oxy")) {
+        short_used = true;
         short_file = file;
         short_left = std::strtoul(limit, nullptr, 10);
     }
@@ -489,8 +493,8 @@ int kept(int argc, char** argv, u8* project) {
 // open-xy.locks at its most. `save`: saves (shapes: worst; kept, every track's kept copies alone;
 // small, track 0 alone and no step locks; grow, track 0 alone and a kept copy growing; middle,
 // tracks 0..5 and every kept copy, no step locks; race, tracks 0..5 and two kept copies growing
-// (the second after gamma's save FIXTURE_GROW_AGAIN), no step locks), then runs four GUI frames,
-// stock's popup busy for the first two. `load`: loads, publishes,
+// (the second after gamma's save FIXTURE_GROW_AGAIN), no step locks), then runs GUI frames, stock's
+// popup busy for the first two (or FIXTURE_POPUP_BUSY) and two more. `load`: loads, publishes,
 // builds each track's alpha and installs the kept copies, printing
 // "<track>:<bytes>:<sum>" for each load, "<track>:<id>:<state bytes>:<words>" for each kept copy
 // and "locks:<bytes read>:<valid>".
@@ -524,9 +528,15 @@ int worst(const char* how, const char* path, u8* project, const char* shape) {
             grow_again = at ? static_cast<u32>(std::strtoul(at, nullptr, 10)) : 0;
         }
         if (!sdk_project_save(project, path)) return 1;
+        // FIXTURE_SAVE_TWICE: saved again before any GUI frame.
+        if (std::getenv("FIXTURE_SAVE_TWICE") && !sdk_project_save(project, path)) return 1;
         std::printf("gamma-saves:%u\n", gamma_saves);
-        popup_busy = 2;
-        for (frame = 0; frame < 4; ++frame) sdk_project_notice_frame();
+        // FIXTURE_POPUP_BUSY=<n>: stock's popup up for <n> frames (2 by default); frames run until
+        // two after it goes.
+        const char* busy = std::getenv("FIXTURE_POPUP_BUSY");
+        popup_busy = busy ? static_cast<u32>(std::strtoul(busy, nullptr, 10)) : 2;
+        const u32 frames = popup_busy + 2;
+        for (frame = 0; frame < frames; ++frame) sdk_project_notice_frame();
         return 0;
     }
     std::memset(kept_bits, 0, sizeof kept_bits);

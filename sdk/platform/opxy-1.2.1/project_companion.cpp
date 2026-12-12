@@ -288,27 +288,44 @@ bool write_part(u32 bytes, u32 crc, u32& part_bytes, u32& part_crc) {
            part_bytes == w.total() + players;
 }
 
-// A players' part is there: its own section opens its first chunk, after the envelope's opening.
-bool is_part(const char* path) {
+// `text` (`length` bytes) is in the first `count` bytes of chunk.
+bool chunk_has(u32 count, const char* text, u32 length) {
+    for (u32 i = 0; i + length <= count; ++i) {
+        u32 n = 0;
+        while (n < length && chunk[i + n] == static_cast<unsigned char>(text[n])) ++n;
+        if (n == length) return true;
+    }
+    return false;
+}
+// A players' part of the project `bytes` and `crc` describe is there: its own section and that
+// binding, as open_envelope wrote it, are in its first chunk. A part another save of the
+// project left, which it no longer binds, is not: nothing it held would load.
+bool is_part(const char* path, u32 bytes, u32 crc) {
     File* file = file_open(path, "rb");
     if (!file) return false;
     const u32 count = file_read(chunk, 1, kChunkBytes, file);
     file_close(file);
     const char kMark[] = "\"open-xy.part\":";
-    const u32 mark = sizeof kMark - 1;
-    for (u32 i = 0; i + mark <= count; ++i) {
-        u32 n = 0;
-        while (n < mark && chunk[i + n] == static_cast<unsigned char>(kMark[n])) ++n;
-        if (n == mark) return true;
-    }
-    return false;
+    char binding[64];
+    const char kBytes[] = "\"bytes\": ", kCrc[] = ",\n    \"crc32\": \"";
+    u32 n = 0;
+    for (u32 i = 0; kBytes[i]; ++i) binding[n++] = kBytes[i];
+    char digits[10];
+    u32 d = 0;
+    do { digits[d++] = static_cast<char>('0' + bytes % 10); bytes /= 10; } while (bytes);
+    while (d) binding[n++] = digits[--d];
+    for (u32 i = 0; kCrc[i]; ++i) binding[n++] = kCrc[i];
+    for (int shift = 28; shift >= 0; shift -= 4) binding[n++] = "0123456789abcdef"[(crc >> shift) & 15];
+    binding[n++] = '"';
+    return chunk_has(count, kMark, sizeof kMark - 1) && chunk_has(count, binding, n);
 }
 
 // What a save leaves for the screen: stock's popup, from the GUI's next frame
 // (sdk_project_notice_frame). The players' part could not be written and some players went
 // unsaved; or this project's companion replaced another project's players' part.
 const char kPlayersNotSaved[] = "players not saved";
-const char kOtherPlayersLost[] = "other song's players lost";
+const char kOtherPlayersLost[] = "players overwritten";
+// No longer than stock's longest popup text (tests/test_projects.py).
 const char* volatile notice;
 u32 notice_wait;
 // GUI frames a notice waits for stock's own popup (its save's included) to go, then shows anyway.
@@ -1322,14 +1339,19 @@ bool apply_companion(void* project, const char* path) {
 }
 
 u32 sdk_project_save(void* project, const char* path) {
+    notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
     const u32 saved = save(project, path);
     u32 bytes, crc;
     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
         const bool partable = part_path(path, part, part_project);
-        // song@players.xy beside song.xy: its companion's name is song's players' part. When a part
-        // is there, this project's companion still replaces it, and the screen says that song's
-        // players went (song's saves never write over this project's companion: write_part).
-        const bool takes_part = parted_project(path, parted_by) && exists(parted_by) && is_part(companion);
+        // song@players.xy beside song.xy: its companion's name is song's players' part. When song's
+        // part is there (binding song.xy as it is), this project's companion still replaces it, and,
+        // in a build with players, the screen says so (song's saves never write over this
+        // project's companion: write_part).
+        u32 other_bytes = 0, other_crc = 0;
+        const bool takes_part = sdk_project_players_size() && parted_project(path, parted_by) &&
+                                measure(parted_by, chunk, other_bytes, other_crc) &&
+                                is_part(companion, other_bytes, other_crc);
         // At most three writes: kToPart, then kSayUnwritten, each set once.
         for (u32 how = 0, writes = 0; writes < 3; ++writes)
             if (!(how = write_companion(project, bytes, crc, partable, how))) break;
