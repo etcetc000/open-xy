@@ -116,11 +116,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // on, as it has no settings); a saved selection keeps its own extensions.
   const DEFAULT_EXTENSIONS = ['cpu'];
   let selectionError = '', selectionRemembered = false;
+  // Each unlocked bundle's machines, as its listing names them.
+  const bundleMachines = bundles => bundles.map(b => b.listing.machines.map(m => m.id));
   function rememberSelection() {
     selectionRemembered = true;
     try {
+      let saved = null;
+      try { saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null'); } catch { /* none to carry */ }
+      // The bundle machines this browser has been offered, so one a bundle adds later is taken (core.bundleSelection).
       localStorage.setItem(SELECTION_KEY, JSON.stringify({format:'opxy-selection/1', profile:kit.profile.id,
-        selected, extensions:selectedExtensions, expandedMemory:expandedMemory()}));
+        selected, extensions:selectedExtensions, expandedMemory:expandedMemory(),
+        offered:core.offeredMachines(saved, bundleMachines(unlockedBundles))}));
       $('selection-memory').textContent = 'Selections are saved automatically in this browser.';
     } catch {
       $('selection-memory').textContent = 'Browser storage is unavailable. Selections will not survive a refresh.';
@@ -1627,7 +1633,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     selected = selected.filter(id => kit.machines.some(m => m.id === id));
     try {
       const saved = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? 'null');
-      if (saved) selected = [...selected, ...core.readSelection(kit, saved).selected.filter(id => !selected.includes(id))];
+      const restored = saved ? core.readSelection(kit, saved).selected : [];
+      // And, for a bundle it holds machines of, those the bundle has added since it was saved.
+      const taken = [...restored, ...core.bundleSelection(saved, bundleMachines(unlocked))];
+      selected = [...selected, ...taken.filter((id, i) => !selected.includes(id) && taken.indexOf(id) === i)];
     } catch { /* A malformed convenience save adds nothing. */ }
     invalidate();
     $('notices').textContent = kit.notices;
@@ -1685,8 +1694,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         useBundledKit(value, unlocked);
         if (!keepable) Bundles.forgetBundleKey(bundleStorage(), bundle);
         const kept = keepable && Bundles.rememberBundleKey(bundleStorage(), bundle, key), count = bundle.listing.machines.length;
+        const chosen = bundle.listing.machines.filter(m => selected.includes(m.id)).length;
         const again = bundle.listing.unlock.folder === undefined ? 'drop the file' : 'choose the folder';
-        sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked. Select them below. ` +
+        sayUnlock(bundle, `${count} ${count === 1 ? 'machine' : 'machines'} unlocked` +
+          (chosen === count ? ' and selected. ' : chosen ? `, ${chosen} of them selected. ` : '. Select them below. ') +
           (kept ? 'This browser keeps the unlock; Forget unlock removes it.'
             : `This browser could not keep the unlock, so it lasts until this page is reloaded: then ${again} again.`));
       } catch (error) {

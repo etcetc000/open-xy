@@ -415,6 +415,21 @@ export function readSelection(kit, saved) {
     extensions: (kit.extensions ?? []).filter(e => saved.extensions.includes(e.id)).map(e => e.id),
   };
 }
+// The machines of opened site bundles (each a list of ids, as its listing names them) a selection takes: those the
+// saved selection holds, and, of a bundle it holds machines of, those this browser had not been offered when it was
+// saved (a machine a new release of the bundle adds), so they join the rest. A bundle the selection holds none of
+// takes none: an unlock leaves its machines for the person to choose. A save from before `offered` was kept had been
+// offered just the machines it holds.
+export function bundleSelection(saved, bundles) {
+  const held = Array.isArray(saved?.selected) ? saved.selected : [];
+  const offered = Array.isArray(saved?.offered) ? saved.offered : [];
+  return bundles.flatMap(ids => ids.some(id => held.includes(id))
+    ? ids.filter(id => held.includes(id) || !offered.includes(id)) : []);
+}
+// The bundle machines a saved selection records as offered: those offered before, and the opened bundles' now.
+export const offeredMachines = (saved, bundles) =>
+  [...new Set([...(Array.isArray(saved?.offered) ? saved.offered.filter(id => typeof id === 'string') : []),
+    ...bundles.flat()])];
 // The kit's machines numbered for this selection, in kit order, and the layout after.
 export function assignNumbers(kit, selection, layout = null) {
   return numberLayout(kit.profile.identities, Object.entries(kit.fixed).map(([id, identity]) => [id, null, identity]),

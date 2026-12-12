@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, graphicsKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1313,6 +1313,24 @@ test('saved selections retain empty choices and available entries after catalog 
   assert.deepEqual(readSelection(kit,{...saved,selected:[],extensions:[]}), {selected:[],extensions:[]});
   for (const invalid of [null, {...saved,profile:'other'}, {...saved,selected:'a'}, {...saved,extensions:[null]}])
     assert.throws(() => readSelection(kit,invalid), /Invalid saved selection/);
+});
+
+test('an opened bundle takes the machines a saved selection holds and those it adds since', () => {
+  // A bundle whose release adds 'added' to the three a browser saved its selection with.
+  const bundle = ['added', 'first', 'second', 'third'], other = ['elsewhere'];
+  const saved = {format:'opxy-selection/1', profile:'test', selected:['core', 'first', 'second', 'third'], extensions:[]};
+  // A save from before offered was kept: a bundle it holds machines of takes the rest, one it holds none of nothing.
+  assert.deepEqual(bundleSelection(saved, [bundle, other]), bundle);
+  assert.deepEqual(bundleSelection({...saved, selected:['core']}, [bundle]), []);
+  // With offered kept: a machine new since joins, one offered and left unselected stays so.
+  const offered = offeredMachines(null, [bundle.slice(1)]);
+  assert.deepEqual(bundleSelection({...saved, offered}, [bundle]), bundle);
+  assert.deepEqual(bundleSelection({...saved, selected:['first'], offered}, [bundle]), ['added', 'first']);
+  assert.deepEqual(bundleSelection({...saved, selected:['core'], offered}, [bundle]), []);
+  // No save, as in a fresh browser: an unlock selects none of a bundle's machines.
+  assert.deepEqual(bundleSelection(null, [bundle, other]), []);
+  // Offered carries what was offered before, whatever is unlocked now.
+  assert.deepEqual(offeredMachines({offered:['gone', 3]}, [['first']]), ['gone', 'first']);
 });
 
 test('new extension conflicts preserve saved machines and remain visible until resolved', () => {
