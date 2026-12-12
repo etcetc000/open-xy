@@ -15,8 +15,15 @@ u32 sdk_master_buttons(void *, const u32 *) __asm__("sdk_master_buttons");
 u32 sdk_master_shift_buttons(void *, const u32 *) __asm__("sdk_master_shift_buttons");
 void sdk_master_turn(void *, u32, const i32 *) __asm__("sdk_master_turn");
 void sdk_master_frame(void *, i32) __asm__("sdk_master_frame");
+#ifdef OPXY_MASTER_SHARED
+// Beside Sample Studio, the master bus's shared handler (master_bus.cpp) owns both calls and
+// enters these.
+void sdk_master_receive(u32, u32, i32) __asm__("sdk_processor_receive");
+void sdk_master_process(void *, i32 *, i32 *) __asm__("sdk_processor_process");
+#else
 void sdk_master_receive(u32, u32, i32) __asm__("sdk_master_receive");
 void sdk_master_process(void *, i32 *, i32 *) __asm__("sdk_master_process");
+#endif
 u32 sdk_master_project() __asm__("sdk_master_project");
 u32 sdk_master_stock_buttons(void *, const u32 *) __asm__("sdk_master_stock_buttons");
 u32 sdk_master_stock_shift_buttons(void *, const u32 *) __asm__("sdk_master_stock_shift_buttons");
@@ -203,13 +210,13 @@ void sdk_master_process(void* object,i32* left,i32* right) {
         }
     }
     if(!audio_processor) {
-        stock<void(void*,i32*,i32*)>(0x11a02c10)(object,left,right);return;
+        stock_whole<void(void*,i32*,i32*),0x11a02c10>()(object,left,right);return;
     }
     if(!fading_out)active_state=audio_state;
     const bool run_stock=fading_out || selection_remaining || selection<32768;
     if(run_stock) {
         for(u32 i=0;i<block_frames;++i){eq_left[i]=left[i];eq_right[i]=right[i];}
-        stock<void(void*,i32*,i32*)>(0x11a02c10)(object,eq_left,eq_right);
+        stock_whole<void(void*,i32*,i32*),0x11a02c10>()(object,eq_left,eq_right);
     }
     audio_processor->prepare(active_state.values);
     audio_processor->process(left,right);

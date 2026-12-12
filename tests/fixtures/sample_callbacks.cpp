@@ -1,4 +1,5 @@
 #include <sample_callbacks.cpp>
+#include <sample_table.cpp>
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
@@ -45,13 +46,13 @@ extern "C" void probe_drum_panel(opxy::PadSettings value, const opxy::SampleRegi
 static void check(bool value) { if (!value) std::abort(); }
 static opxy::u16 project[2] = {1230, 0xffff};
 static bool project_present = true;
-static opxy::u32 audio_tempo = 0x42f00000u; // Cached audio tempo: 120 BPM.
+// The audio clock's cached tempo (the data symbol stock_audio_tempo, stock.hpp): 120 BPM.
+extern "C" const volatile opxy::u32 stock_audio_tempo[2] __asm__("stock_audio_tempo") = {0x42f00000u, 0};
 static const volatile opxy::u16* project_data() { return project_present ? project : nullptr; }
 static unsigned assignment_engine(unsigned track) { check(track == 0); return kProbe; }
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x8d584210) return reinterpret_cast<Address>(&project_data);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&assignment_engine);
-    if (address == kAudioBpm) return reinterpret_cast<Address>(&audio_tempo);
     std::abort();
 }
 int main() {

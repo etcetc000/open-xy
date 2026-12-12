@@ -1,5 +1,19 @@
 // SDK ABI fixture: exercise dispatch through the actual generated method table.
+#include <cstdlib>
+#include "stock.hpp"
 #include "fx_object_probefx.cpp"
+
+// The sends' stock words (send_fade.hpp): no send holds the object here, so a declared Dry
+// comes back unchanged; tests/test_send_fade.py covers the fade.
+static const void* objects[16];
+static opxy::u32 words[3][16];
+opxy::platform::Address opxy::platform::host_stock_address(Address address) {
+    if (address >= 0x11b01d88 && address < 0x11b01d88 + 64) return reinterpret_cast<Address>(&objects[(address - 0x11b01d88) / 4]);
+    const Address bases[3] = {0x84042700, 0x8404cb38, 0x8404caf8};
+    for (int k = 0; k < 3; ++k)
+        if (address >= bases[k] && address < bases[k] + 64) return reinterpret_cast<Address>(&words[k][0]) + (address - bases[k]);
+    std::abort();
+}
 
 int main() {
     if (probefx_fx_factory(nullptr)) return 1;

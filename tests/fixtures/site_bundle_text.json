@@ -1,0 +1,133 @@
+{
+ "description": "Listing text both tooling/site_bundle.py text() and builder/site-bundle.mjs printable() take or refuse: a bundle title, its unlock label and its tag.",
+ "cases": [
+  {
+   "text": "Plain",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": true
+   }
+  },
+  {
+   "text": "Accents \u00e9 and \u6f22\u5b57",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": true
+   }
+  },
+  {
+   "text": "Next \u0085 \uffff",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": true
+   }
+  },
+  {
+   "text": "",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "tab\there",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "line\nbreak",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "delete\u007f",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "lone \ud800 surrogate",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "emoji \ud83d\ude00",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "\ud800\udc00",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": true
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": false
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": true,
+    "label": true,
+    "tag": false
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": false,
+    "label": true,
+    "tag": false
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": false,
+    "label": true,
+    "tag": false
+   }
+  },
+  {
+   "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "ok": {
+    "title": false,
+    "label": false,
+    "tag": false
+   }
+  }
+ ]
+}
