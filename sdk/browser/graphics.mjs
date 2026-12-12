@@ -162,7 +162,9 @@ export function artworkForGraphics(artwork, graphics = 'colorful') {
   return converted;
 }
 
-export function validateGrayscaleArtwork(original, variant, bindings = null) {
+// ownCode: the design carries its own display code (grayscaleCode, SDK 1.45), which may place its nodes elsewhere, so
+// its bindings keep their IDs and types (and palettes their form), not their origins (tooling/graphics.py).
+export function validateGrayscaleArtwork(original, variant, bindings = null, ownCode = false) {
   check(typeof variant === 'string' && variant.length > 0 && new TextEncoder().encode(variant).length <= 131072,
     'Invalid grayscale artwork size');
   check(artworkForGraphics(variant, 'grayscale') === variant, 'Developer grayscale artwork contains color');
@@ -194,15 +196,26 @@ export function validateGrayscaleArtwork(original, variant, bindings = null) {
         'Invalid grayscale palette: ' + id);
       continue;
     }
-    check((a.values.fill !== 'none') === (b.values.fill !== 'none') &&
+    check(ownCode || (a.values.fill !== 'none') === (b.values.fill !== 'none') &&
       (a.values.transform ?? '') === (b.values.transform ?? '') &&
       JSON.stringify(a.ancestors) === JSON.stringify(b.ancestors), 'Grayscale binding origin or fill behavior changed: ' + id);
+    // A mutable outline: a closed path of the display's point count, its points distinct. An extended display's paths
+    // (open, segmented or of no fixed count) keep the original's commands and number of coordinates instead.
+    // The export checks a variant against the display contract itself (tooling/graphics.py validate_grayscale runs
+    // native.validate_panel's binding checks on it), so it needs no comparison of this kind: this one guards a kit's
+    // artwork in the builder, where only the original and the variant are at hand.
     if (bindings && bindings.nodes.indexOf(id) >= 0 && bindings.nodes.indexOf(id) < bindings.paths) {
-      const points = b.values.d?.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)/g) ?? [];
-      check(b.values.fill === 'none' && b.values.d?.match(/[a-z]/gi)?.join('') === 'M' + 'L'.repeat(bindings.points - 1) + 'Z' &&
-        points.length === bindings.points * 2 && new Set(Array.from({length:bindings.points}, (_, i) =>
-          points.slice(i * 2, i * 2 + 2).map(n => Math.round(Number(n) * 1024)).join(','))).size === bindings.points,
-        'Invalid grayscale mutable outline: ' + id);
+      const commands = v => v.d?.match(/[a-z]/gi)?.join('') ?? '', numbers = v => v.d?.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)/g) ?? [];
+      const closed = bindings.points > 0 ? 'M' + 'L'.repeat(bindings.points - 1) + 'Z' : null;
+      const points = numbers(b.values);
+      if (closed === null || commands(a.values) !== closed)
+        check(b.values.fill === a.values.fill && commands(b.values) === commands(a.values) &&
+          points.length === numbers(a.values).length, 'Invalid grayscale mutable outline: ' + id);
+      else
+        check(b.values.fill === 'none' && commands(b.values) === closed &&
+          points.length === bindings.points * 2 && new Set(Array.from({length:bindings.points}, (_, i) =>
+            points.slice(i * 2, i * 2 + 2).map(n => Math.round(Number(n) * 1024)).join(','))).size === bindings.points,
+          'Invalid grayscale mutable outline: ' + id);
     }
   }
   return variant;
@@ -211,8 +224,11 @@ export function validateGrayscaleArtwork(original, variant, bindings = null) {
 export function selectArtwork(machine, graphics = 'colorful') {
   check(['colorful', 'grayscale'].includes(graphics), 'Invalid machine graphics setting');
   const original = machine.artwork, variant = machine.grayscaleArtwork;
-  if (variant !== undefined) validateGrayscaleArtwork(original, variant, machine.preview?.graphics);
+  if (variant !== undefined) validateGrayscaleArtwork(original, variant, machine.preview?.graphics, machine.grayscaleCode === true);
   if (graphics === 'colorful') return original;
+  // A design with its own display code is used whole: its artwork always goes with its code (graphicsKit).
+  if (variant !== undefined && machine.grayscaleCode === true) return variant;
+  // A machine with a developer design is never converted automatically.
   if (variant !== undefined) {
     let alreadyGray = true;
     artworkPaint(original, value => {

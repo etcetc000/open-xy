@@ -39,10 +39,10 @@ export default async function generate({files, wanted}) {
 """ % json.dumps(ARTWORK)
 
 
-def data_elf(alias=False, extra=()):
-    """A Blackfin relocatable object whose .rodata holds a local data symbol (SECRET) and a global one (KEPT), base64;
-    with `alias`, a second global name for the first half of SECRET; `extra`: more global symbols, (name, bytes)."""
-    rodata = SECRET + KEPT + b''.join(b for _n, b in extra)
+def data_elf(alias=False, extra=(), secret=SECRET):
+    """A Blackfin relocatable object whose .rodata holds a local data symbol (`secret`) and a global one (KEPT), base64;
+    with `alias`, a second global name for the first half of it; `extra`: more global symbols, (name, bytes)."""
+    rodata = secret + KEPT + b''.join(b for _n, b in extra)
     names = [b'wisp_secret', b'wisp_table', b'wisp_alias'] + [n.encode() for n, _b in extra]
     strtab = b'\0' + b'\0'.join(names) + b'\0'
     shstr = b'\0.rodata\0.symtab\0.strtab\0.shstrtab\0'
@@ -401,6 +401,104 @@ class BuilderTests(unittest.TestCase):
         self.assertIn('more than once', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/B'))['error'])
         # A copy too deep to count does not get in the way.
         self.assertNotIn('error', unlock_folder(site, data, device_folder('Top/A') + device_folder('Top/X/Y/Z')))
+
+
+# A grayscale design with its own display units (SDK 1.45): the grey unit holds other bytes under the secret's name,
+# made from another file as the grayscale look's, and its artwork is made too.
+GREY = bytes(range(140, 156))
+GREY_ARTWORK = ARTWORK.replace('#FFFFFF', '#BBBBBB')
+GREY_FILES = dict(FILES, **{'content/grey.bin': GREY})
+GREY_GENERATOR = """
+export default async function generate({files, wanted}) {
+  const data = {}, fields = {}, grey = {};
+  for (const {machine, symbol, look} of wanted.data)
+    ((look === 'grayscale' ? grey : data)[machine] ??= {})[symbol] = files.get(look === 'grayscale' ? 'content/grey.bin' : 'content/table.bin');
+  for (const {machine, field} of wanted.fields) (fields[machine] ??= {})[field] = field === 'artwork' ? %s : %s;
+  return {data, fields, grayscale: {data: grey}};
+}
+""" % (json.dumps(ARTWORK), json.dumps(GREY_ARTWORK))
+
+
+class GrayscaleDesignTests(unittest.TestCase):
+    def test_a_design_with_its_own_units_is_sealed_and_made_again_as_its_look(self):
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        # Its own preview holds its grey table and the shared one.
+        wisp['preview']['grayscale'] = dict(wasm=base64.b64encode(b'\0asm' + GREY + b'mid' + SECRET).decode(), sha256='8' * 64)
+        unit = data_elf(secret=GREY)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        spec = dict(SPEC, generator=GREY_GENERATOR, files=list(GREY_FILES), grayscaleData=dict(wisp=['wisp_secret']),
+                    fields=dict(wisp=['artwork', 'grayscaleArtwork']))
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(spec, KEY, dict(GREY_FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        g = payload['generated']
+        self.assertEqual(sorted((e['list'], e['sha256']) for e in g['data']),
+                         sorted([('objects', hashlib.sha256(SECRET).hexdigest()),
+                                 ('graphicsObjects', hashlib.sha256(GREY).hexdigest())]))
+        self.assertNotIn(GREY, base64.b64decode(payload['graphicsObjects'][0]['bytes']))
+        self.assertEqual(sorted(e['field'] for e in g['fields']), ['artwork', 'grayscaleArtwork'])
+        self.assertNotIn('grayscaleArtwork', next(m for m in payload['machines'] if m['id'] == 'wisp'))
+        # The original preview holds the original's parts only; the design's, both looks'.
+        self.assertEqual(sorted((e.get('preview', ''), e.get('look', ''), e['offset']) for e in g['previews']),
+                         [('', '', 4), ('', '', 24), ('grayscale', '', 23), ('grayscale', 'grayscale', 4)])
+        grey_preview = base64.b64decode(next(m for m in payload['machines'] if m['id'] == 'wisp')['preview']['grayscale']['wasm'])
+        self.assertNotIn(GREY, grey_preview)
+        self.assertNotIn(SECRET, grey_preview)
+        folder = [(f'Copy/{p}', b) for p, b in {KEY: UNLOCK, **GREY_FILES}.items()]
+        result = unlock_folder(site, data, folder)
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+
+
+    def test_without_grayscale_rules_a_design_keeps_its_units_and_artwork_in_the_payload(self):
+        # The design ships sealed: only the original units' parts and fields are made at unlock.
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        unit = data_elf(secret=GREY)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(SPEC, KEY, dict(FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertEqual([e['list'] for e in payload['generated']['data']], ['objects'])
+        self.assertEqual(payload['graphicsObjects'][0]['bytes'], unit)
+        self.assertEqual(next(m for m in payload['machines'] if m['id'] == 'wisp')['grayscaleArtwork'], GREY_ARTWORK)
+        result = unlock_folder(site, data, device_folder())
+        self.assertNotIn('error', result)
+        self.assertEqual({k: v for k, v in result['kit'].items() if k != 'linked'},
+                         {k: v for k, v in combined.items() if k != 'linked'})
+        # A grayscaleData rule matching none of the design's units is refused, as a data rule is.
+        for rules in (dict(wisp=['no_such_symbol']), dict(wisp=['wisp_secret'])):
+            with self.subTest(rules=rules):
+                design = [] if rules['wisp'] == ['wisp_secret'] else combined['graphicsObjects']['grayscale']
+                kit = dict(combined, graphicsObjects=dict(grayscale=design)) if design else \
+                    {k: v for k, v in combined.items() if k != 'graphicsObjects'}
+                with self.assertRaisesRegex(ValueError, "grayscale design units matches"):
+                    site_bundle.seal(site, kit, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                     generated=(dict(SPEC, grayscaleData=rules), KEY, dict(FILES)))
+
+
+    def test_a_design_unit_still_holding_a_generated_part_is_refused(self):
+        # Its headers recompiled the same data: unless grayscaleData names it there, those bytes would ship sealed.
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        unit = data_elf(secret=SECRET)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        with self.assertRaisesRegex(ValueError, 'still holds the bytes of wisp_secret'):
+            site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                             generated=(SPEC, KEY, dict(FILES)))
+        # Named there too, it is cut from the design unit as well, and the bundle seals.
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(dict(SPEC, grayscaleData=dict(wisp=['wisp_secret'])), KEY, dict(FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertNotIn(SECRET, base64.b64decode(payload['graphicsObjects'][0]['bytes']))
 
 
 if __name__ == '__main__':
