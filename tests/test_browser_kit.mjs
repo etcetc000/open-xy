@@ -1551,8 +1551,8 @@ test('recovery rebuilds an OS with or without a grayscale design\'s own units an
 
 test('recovery finds each mix of looks, and sets only the design machines\' choices', async () => {
   // Two machines whose designs carry their own units, and one without a design. With code recovery can find in the
-  // module, each design machine's look is read from it, whatever the mix; with code too small to find, the search
-  // of every selection tries all-colour and all-grey only, and says a mix could not be matched.
+  // module, each design machine's look is read from it, whatever the mix; with code too small to find, only the
+  // search of every selection is left, which tries all-colour and all-grey only.
   for (const findable of [true, false]) {
     const {kit, stock} = await profilingFixture(256);
     const unit = (symbol, seed) => {
@@ -1572,7 +1572,7 @@ test('recovery finds each mix of looks, and sets only the design machines\' choi
       const image = await patchFirmware(built, linkKit(built, selected), stock, {profiling:false});
       const recovered = await recoverFirmware(kit, image);
       if (!findable && looks.a !== looks.b) {
-        assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
+        assert.deepEqual([recovered.selected, recovered.earlier, 'looksUnmatched' in recovered], [null, true, false]);
         continue;
       }
       assert.deepEqual([recovered.selected, recovered.graphics], [selected, looks], JSON.stringify({findable, looks}));
@@ -1624,4 +1624,24 @@ test('recovery reads each design machine\'s look from the module, and mixes only
   const payload = new Uint8Array([...text(kit.graphicsObjects.grayscale[0]), ...text(kit.objects[1]), 0, 0]);
   const read = recoveryLooks(kit, ['a', 'b', 'c'], payload);
   assert.deepEqual(read.looks.map(o => o.graphicsOverrides), [{a: 'grayscale', b: 'colorful', c: 'colorful'}, {a: 'grayscale', b: 'colorful', c: 'grayscale'}]);
+});
+
+test('recovery says a mix of more than four design machines\' looks could not be matched', async () => {
+  // Five machines, each found in the module by a large unit both looks share, and with a small design unit whose
+  // code says nothing of its look: more open looks than are mixed.
+  const {kit, stock} = await profilingFixture(512);
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const small = (symbol, last) => { const code = elf(symbol); code.set([0, 0, last, 0], 52); return readObject(code); };
+  kit.machines = ids.map((id, i) => ({...machine(id, 34 + i, 82 + i), artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true}));
+  kit.fixed = Object.fromEntries(ids.map((id, i) => [id, {engine:34 + i, page:82 + i}]));
+  kit.objects = ids.flatMap((id, i) => [{...readObject(elfCode(i ? 'big' + id : 'entry', seededCode(i + 1))), name:id + '/big.o', owner:id},
+    {...small('small' + id, 8 + i), name:id + '/small.o', owner:id}]);
+  kit.graphicsObjects = {grayscale: ids.map((id, i) => ({...small('small' + id, 40 + i), name:id + '/small.o', owner:id,
+    path:'graphics/grayscale/' + id + '/small.o'}))};
+  const uniform = graphicsKit(kit, {graphics:'grayscale'});
+  const image = look => patchFirmware(look, linkKit(look, ids), stock, {profiling:false});
+  assert.deepEqual((await recoverFirmware(kit, await image(uniform))).graphics, Object.fromEntries(ids.map(id => [id, 'grayscale'])));
+  const mixed = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:{a:'grayscale'}});
+  const recovered = await recoverFirmware(kit, await image(mixed));
+  assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
 });

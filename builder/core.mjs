@@ -2102,7 +2102,8 @@ export async function recoverFirmware(kit, input, layout = null) {
       // Machine graphics (graphicsKit): where selected machines' grayscale designs carry their own display units, each
       // mix of those machines in their designs and in grayscale (recoveryLooks).
       const {looks, unmixed: some} = recoveryLooks(built, selected, payload, mix);
-      unmixed ||= some;
+      // Said only for the machines found in the module: the search of every selection tries none and all for any.
+      if (mix) unmixed ||= some;
       for (const options of looks) {
         if (await rebuildsAs(graphicsKit(built, options), selected, extensions)) {
           look = options.graphicsOverrides ? Object.fromEntries((built.graphicsObjects?.grayscale ?? [])
