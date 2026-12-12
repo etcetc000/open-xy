@@ -177,4 +177,24 @@ int main() {
     const auto roundtrip = parameters(controls, packed);
     for (u32 row = 0; row < live_input::row_count; ++row) CHECK(roundtrip.choices[row] == choices[row]);
     CHECK((packed & ~option_mask) == 0 && roundtrip.brain == 0xd9au);
+
+    // An unchanged tagged word is sent again once every 32 ticks, toggling
+    // only bit 0, so a stale audio copy is repaired without changing a choice.
+    const u32 published = tag | sdk_live_input_option_bits();
+    const auto kept = parameters(controls, published);
+    gui_word = published;
+    u32 sent = writes;
+    for (u32 tick = 0; tick < 64; ++tick) {
+        sdk_live_input_publish();
+        const auto now = parameters(controls, gui_word);
+        for (u32 row = 0; row < live_input::row_count; ++row) CHECK(now.choices[row] == kept.choices[row]);
+        CHECK((gui_word & ~1u) == published && now.brain == kept.brain);
+    }
+    CHECK(writes == sent + 2 && gui_word == published);
+    // A monitored word is resent unchanged.
+    gui_word = input_monitor::mark | 3u | sdk_live_input_option_bits();
+    const u32 monitored = gui_word;
+    sent = writes;
+    for (u32 tick = 0; tick < 32; ++tick) sdk_live_input_publish();
+    CHECK(writes == sent + 1 && gui_word == monitored && !bad);
 }
