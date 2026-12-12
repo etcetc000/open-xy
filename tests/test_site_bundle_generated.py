@@ -483,5 +483,23 @@ class GrayscaleDesignTests(unittest.TestCase):
                                      generated=(dict(SPEC, grayscaleData=rules), KEY, dict(FILES)))
 
 
+    def test_a_design_unit_still_holding_a_generated_part_is_refused(self):
+        # Its headers recompiled the same data: unless grayscaleData names it there, those bytes would ship sealed.
+        site, combined = kits()
+        wisp = next(m for m in combined['machines'] if m['id'] == 'wisp')
+        wisp.update(grayscaleArtwork=GREY_ARTWORK, grayscaleCode=True)
+        unit = data_elf(secret=SECRET)
+        combined['graphicsObjects'] = dict(grayscale=[dict(name='wisp/voice.o', owner='wisp', bytes=unit,
+                                                           sha256=hashlib.sha256(base64.b64decode(unit)).hexdigest())])
+        with self.assertRaisesRegex(ValueError, 'still holds the bytes of wisp_secret'):
+            site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                             generated=(SPEC, KEY, dict(FILES)))
+        # Named there too, it is cut from the design unit as well, and the bundle seals.
+        data = site_bundle.seal(site, combined, UNLOCK, 'your device folder', salt=SALT, iv=IV,
+                                generated=(dict(SPEC, grayscaleData=dict(wisp=['wisp_secret'])), KEY, dict(FILES)))
+        _public, payload = site_bundle.unseal(data, UNLOCK)
+        self.assertNotIn(SECRET, base64.b64decode(payload['graphicsObjects'][0]['bytes']))
+
+
 if __name__ == '__main__':
     unittest.main()

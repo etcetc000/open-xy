@@ -1928,18 +1928,42 @@ const machineLooks = (kit, id) => {
 };
 const presentMachines = (kit, payload) =>
   kit.machines.filter(m => machineLooks(kit, m.id).some(objects => holdsCode(objects, payload))).map(m => m.id);
-// The looks recovery tries for a selection (graphicsKit options): each subset of its machines whose grayscale design
-// has its own units set to grayscale, the others in their own design: none first, then all, then the mixes. Up to
-// RECOVERABLE_LOOK_OWNERS such machines (2^n links each); beyond, none and all only.
+// The looks recovery tries for a selection (graphicsKit options), for the machines in it whose grayscale design has
+// its own units. Each such machine's look is read from the module where its units' code tells (lookCandidates): only
+// that look is tried. The others, where both looks' code may be there, are mixed: none set to grayscale first, then
+// all, then each mix, for up to RECOVERABLE_LOOK_OWNERS of them (2^n links); beyond, or without `mix` (the
+// exhaustive search of every selection, where mixes would multiply its links), none and all only (unmixed).
 export const RECOVERABLE_LOOK_OWNERS = 4;
-export function recoveryLooks(kit, selected) {
-  const owners = [...new Set((kit.graphicsObjects?.grayscale ?? []).map(o => o.owner))].filter(id => selected.includes(id));
-  const subset = ids => ({graphics: 'colorful', graphicsOverrides: Object.fromEntries(ids.map(id => [id, 'grayscale']))});
-  if (!owners.length) return [{}];
-  const looks = [subset([]), subset(owners)];
-  if (owners.length <= RECOVERABLE_LOOK_OWNERS)
-    for (let mask = 1; mask < 2 ** owners.length - 1; mask++) looks.push(subset(owners.filter((_, i) => mask & 2 ** i)));
-  return looks;
+const designOwners = (kit, selected) =>
+  [...new Set((kit.graphicsObjects?.grayscale ?? []).map(o => o.owner))].filter(id => selected.includes(id));
+// Which looks of machine `id` the module may hold: its design's own units, and the units they replace, each looked
+// for in the module (holdsCode); both when both or neither are found.
+// Each answer once per module and kit: the exhaustive search asks again for every selection holding the machine.
+const lookCache = new WeakMap();
+function lookCandidates(kit, id, payload) {
+  const byKit = lookCache.get(payload) ?? lookCache.set(payload, new WeakMap()).get(payload);
+  const known = byKit.get(kit) ?? byKit.set(kit, new Map()).get(kit);
+  if (!known.has(id)) known.set(id, lookCandidatesOf(kit, id, payload));
+  return known.get(id);
+}
+function lookCandidatesOf(kit, id, payload) {
+  const units = (kit.graphicsObjects?.grayscale ?? []).filter(o => o.owner === id), names = new Set(units.map(o => o.name));
+  const colour = holdsCode(kit.objects.filter(o => names.has(o.name)), payload), grey = holdsCode(units, payload);
+  return colour === grey ? ['colorful', 'grayscale'] : [colour ? 'colorful' : 'grayscale'];
+}
+export function recoveryLooks(kit, selected, payload = null, mix = true) {
+  const owners = designOwners(kit, selected);
+  if (!owners.length) return {looks: [{}], unmixed: false};
+  const candidates = new Map(owners.map(id => [id, payload ? lookCandidates(kit, id, payload) : ['colorful', 'grayscale']]));
+  const fixed = owners.filter(id => candidates.get(id).length === 1), open = owners.filter(id => !fixed.includes(id));
+  const options = grey => ({graphics: 'colorful', graphicsOverrides: Object.fromEntries(owners.map(id =>
+    [id, fixed.includes(id) ? candidates.get(id)[0] : grey.includes(id) ? 'grayscale' : 'colorful']))});
+  const looks = [options([])];
+  if (open.length) looks.push(options(open));
+  const unmixed = open.length > (mix ? RECOVERABLE_LOOK_OWNERS : 1);
+  if (open.length > 1 && !unmixed)
+    for (let mask = 1; mask < 2 ** open.length - 1; mask++) looks.push(options(open.filter((_, i) => mask & 2 ** i)));
+  return {looks, unmixed};
 }
 // Machines built from the same source can share code, so one of them in a module
 // makes another look present when its largest code section lies within the
@@ -2014,6 +2038,8 @@ export function stepSettings(kit, extensionIds, settings = {}) {
 }
 
 export async function recoverFirmware(kit, input, layout = null) {
+  // Whether a selection tried had more design machines than recoveryLooks mixes (only all and none tried).
+  let unmixed = false;
   const p = kit.profile;
   if (input.length === p.stock_bytes && await sha256(input) === p.stock_sha256) {
     readLdr(input);
@@ -2072,10 +2098,12 @@ export async function recoverFirmware(kit, input, layout = null) {
     // No image site shows a unit capability's value (fast_helpers): each of its values is tried,
     // and the one that rebuilds the image is reported with the image's settings.
     let found = null, look = null;
-    const rebuilds = async (selected, extensions) => {
+    const rebuilds = async (selected, extensions, mix = true) => {
       // Machine graphics (graphicsKit): where selected machines' grayscale designs carry their own display units, each
       // mix of those machines in their designs and in grayscale (recoveryLooks).
-      for (const options of recoveryLooks(built, selected)) {
+      const {looks, unmixed: some} = recoveryLooks(built, selected, payload, mix);
+      unmixed ||= some;
+      for (const options of looks) {
         if (await rebuildsAs(graphicsKit(built, options), selected, extensions)) {
           look = options.graphicsOverrides ? Object.fromEntries((built.graphicsObjects?.grayscale ?? [])
             .filter(o => selected.includes(o.owner)).map(o => [o.owner, options.graphicsOverrides[o.owner] ?? 'colorful'])) : null;
@@ -2137,15 +2165,17 @@ export async function recoverFirmware(kit, input, layout = null) {
       for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
-          if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
+          if (await rebuilds(selected, extensions, false)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
         }
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
   }
   // Another open-xy OS: an earlier release, other machines or another build.
-  // Its stock OS is verified above; its machines and extensions are chosen again.
-  return {stock, selected: null, earlier: true, ...memory};
+  // Its stock OS is verified above; its machines and extensions are chosen again. Where a selection tried had more
+  // grayscale design machines than are mixed (recoveryLooks), it may be this kit's with their looks mixed: said so
+  // (looksUnmatched), as the builder cannot tell.
+  return {stock, selected: null, earlier: true, ...memory, ...(unmixed ? {looksUnmatched: true} : {})};
 }
 
 export function presetPath(machine) {

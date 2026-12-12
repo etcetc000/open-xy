@@ -879,6 +879,16 @@ def leave_out(payload, spec, files):
     for machine, patterns in grey_rules.items():
         require(any(m == machine for look, m, _ in found if look),
                 f'No data symbol of {machine}\'s grayscale design units matches {patterns}')
+    # A part cut from a machine's own units must not ship in its grayscale design's units, sealed as they are: a design
+    # unit holding the same bytes (its headers recompiled that data) names the symbol in grayscaleData, so it is cut
+    # there too. Parts shorter than a preview's search, or all zeros, say nothing.
+    for o in payload.get('graphicsObjects', []):
+        unit = base64.b64decode(o['bytes'])
+        for (look, machine, name), part_bytes in found.items():
+            require(look or machine != o['owner'] or len(part_bytes) < PREVIEW_MINIMUM or not any(part_bytes) or
+                    part_bytes not in unit,
+                    f'{o["name"]}: its grayscale design unit still holds the bytes of {name}, which the bundle generates; '
+                    'name the symbol in grayscaleData so they are cut there too')
     for m in payload['machines']:
         # Its preview, and its grayscale design's own (preview.grayscale, SDK 1.45), which may hold that look's parts.
         own = m.get('preview')

@@ -201,6 +201,9 @@ export function validateGrayscaleArtwork(original, variant, bindings = null, own
       JSON.stringify(a.ancestors) === JSON.stringify(b.ancestors), 'Grayscale binding origin or fill behavior changed: ' + id);
     // A mutable outline: a closed path of the display's point count, its points distinct. An extended display's paths
     // (open, segmented or of no fixed count) keep the original's commands and number of coordinates instead.
+    // The export checks a variant against the display contract itself (tooling/graphics.py validate_grayscale runs
+    // native.validate_panel's binding checks on it), so it needs no comparison of this kind: this one guards a kit's
+    // artwork in the builder, where only the original and the variant are at hand.
     if (bindings && bindings.nodes.indexOf(id) >= 0 && bindings.nodes.indexOf(id) < bindings.paths) {
       const commands = v => v.d?.match(/[a-z]/gi)?.join('') ?? '', numbers = v => v.d?.match(/[-+]?(?:\d+(?:\.\d*)?|\.\d+)/g) ?? [];
       const closed = bindings.points > 0 ? 'M' + 'L'.repeat(bindings.points - 1) + 'Z' : null;

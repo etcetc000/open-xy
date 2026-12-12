@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
-import {l2Lookup} from '../builder/core.mjs';
+import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, graphicsKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
@@ -70,6 +70,25 @@ test('a machine title names it in the builder: searched and sorted by it', () =>
 
 // An authored loader with two diagnostic hooks and one ordinary hook. No stock
 // instructions or firmware bytes are needed to exercise full reconstruction.
+// One 32-byte code section per object, its last word a return: distinct code for each seed.
+function elfCode(symbol, code) {
+  const n = code.length, symtab = 52 + n + ((4 - n % 4) % 4), strtab = symtab + 32;
+  const strings = Buffer.from('\0' + symbol + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
+  const at = strtab + strings.length, table = (at + names.length + 3) & ~3;
+  const bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
+  const w16 = (o, v) => d.setUint16(o, v, true), w32 = (o, v) => d.setUint32(o, v, true);
+  bytes.set([127, 69, 76, 70, 1, 1, 1]); w16(16, 1); w16(18, 106); w32(20, 1); w32(32, table);
+  w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
+  bytes.set(code, 52);
+  w32(symtab + 16, 1); w32(symtab + 24, n); bytes[symtab + 28] = 0x12; w16(symtab + 30, 1);
+  bytes.set(strings, strtab); bytes.set(names, at);
+  const section = (i, f) => f.forEach((v, j) => w32(table + i * 40 + j * 4, v));
+  section(1, [1, 1, 6, 0, 52, n, 0, 0, 4, 0]); section(2, [7, 2, 0, 0, symtab, 32, 3, 1, 4, 16]);
+  section(3, [15, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]); section(4, [23, 3, 0, 0, at, names.length, 0, 0, 1, 0]);
+  return bytes;
+}
+const seededCode = seed => Array.from({length: 32}, (_, i) => i >= 30 ? [16, 0][i - 30] : (seed * 37 + i * 11 + 1) & 0xff);
+
 async function profilingFixture(extra = 0) {
   const kit = fixture(), stock = new Uint8Array(96 + extra), d = new DataView(stock.buffer);
   const record = (at, flags, address, size, argument = 0) => {
@@ -1531,29 +1550,41 @@ test('recovery rebuilds an OS with or without a grayscale design\'s own units an
 });
 
 test('recovery finds each mix of looks, and sets only the design machines\' choices', async () => {
-  const {kit, stock} = await profilingFixture();
-  // Two machines whose designs carry their own units, and one without a design.
-  const unit = (symbol, last) => { const code = elf(symbol); code.set([0, 0, last, 0], 52); return code; };
-  kit.machines = [{...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true},
-    {...machine('b', 35, 83), artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true}, {...machine('c', 36, 84), artwork:'<g/>'}];
-  kit.fixed = {a:{engine:34, page:82}, b:{engine:35, page:83}, c:{engine:36, page:84}};
-  kit.objects = [kit.objects[0], {...readObject(unit('bentry', 8)), name:'b.o', owner:'b'}, {...readObject(unit('centry', 9)), name:'c.o', owner:'c'}];
-  kit.graphicsObjects = {grayscale:[{...readObject(unit('entry', 16)), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'},
-    {...readObject(unit('bentry', 24)), name:'b.o', owner:'b', path:'graphics/grayscale/b.o'}]};
-  const selected = ['a', 'b', 'c'];
-  for (const looks of [{a:'colorful', b:'colorful'}, {a:'grayscale', b:'grayscale'}, {a:'grayscale', b:'colorful'}, {a:'colorful', b:'grayscale'}]) {
-    const built = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:looks});
-    const image = await patchFirmware(built, linkKit(built, selected), stock, {profiling:false});
-    const recovered = await recoverFirmware(kit, image);
-    assert.deepEqual([recovered.selected, recovered.graphics], [selected, looks]);
-    // Only the design machines follow; the switch for all and the other machine's choice stay.
-    const configuration = createGraphicsConfiguration();
-    configuration.setAll(kit.machines, 'grayscale');
-    configuration.setMachine(kit.machines[2], 'colorful');
-    configuration.recovered(kit.machines, recovered.graphics);
-    assert.deepEqual(kit.machines.map(m => configuration.modeFor(m)), [looks.a, looks.b, 'colorful']);
-    assert.equal(configuration.settings(kit.machines).graphics, 'grayscale');
-    assert.deepEqual(linkKit(graphicsKit(kit, configuration.settings(kit.machines)), selected).module, linkKit(built, selected).module);
+  // Two machines whose designs carry their own units, and one without a design. With code recovery can find in the
+  // module, each design machine's look is read from it, whatever the mix; with code too small to find, the search
+  // of every selection tries all-colour and all-grey only, and says a mix could not be matched.
+  for (const findable of [true, false]) {
+    const {kit, stock} = await profilingFixture(256);
+    const unit = (symbol, seed) => {
+      if (findable) return readObject(elfCode(symbol, seededCode(seed)));
+      const code = elf(symbol); code.set([0, 0, seed, 0], 52); return readObject(code);
+    };
+    kit.machines = [{...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true},
+      {...machine('b', 35, 83), artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true}, {...machine('c', 36, 84), artwork:'<g/>'}];
+    kit.fixed = {a:{engine:34, page:82}, b:{engine:35, page:83}, c:{engine:36, page:84}};
+    kit.objects = [{...unit('entry', 7), name:'a.o', owner:'a'}, {...unit('bentry', 8), name:'b.o', owner:'b'},
+      {...unit('centry', 9), name:'c.o', owner:'c'}];
+    kit.graphicsObjects = {grayscale:[{...unit('entry', 16), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'},
+      {...unit('bentry', 24), name:'b.o', owner:'b', path:'graphics/grayscale/b.o'}]};
+    const selected = ['a', 'b', 'c'];
+    for (const looks of [{a:'colorful', b:'colorful'}, {a:'grayscale', b:'grayscale'}, {a:'grayscale', b:'colorful'}, {a:'colorful', b:'grayscale'}]) {
+      const built = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:looks});
+      const image = await patchFirmware(built, linkKit(built, selected), stock, {profiling:false});
+      const recovered = await recoverFirmware(kit, image);
+      if (!findable && looks.a !== looks.b) {
+        assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
+        continue;
+      }
+      assert.deepEqual([recovered.selected, recovered.graphics], [selected, looks], JSON.stringify({findable, looks}));
+      // Only the design machines follow; the switch for all and the other machine's choice stay.
+      const configuration = createGraphicsConfiguration();
+      configuration.setAll(kit.machines, 'grayscale');
+      configuration.setMachine(kit.machines[2], 'colorful');
+      configuration.recovered(kit.machines, recovered.graphics);
+      assert.deepEqual(kit.machines.map(m => configuration.modeFor(m)), [looks.a, looks.b, 'colorful']);
+      assert.equal(configuration.settings(kit.machines).graphics, 'grayscale');
+      assert.deepEqual(linkKit(graphicsKit(kit, configuration.settings(kit.machines)), selected).module, linkKit(built, selected).module);
+    }
   }
 });
 
@@ -1561,34 +1592,36 @@ test('recovery finds a grey OS in a kit too large to search whose design replace
   // More than RECOVERABLE_MACHINES machines: only machines whose code the module holds are tried, which must
   // include the code of a design's own units (here the unit holding its machine's largest code).
   const {kit, stock} = await profilingFixture(256);
-  // One 32-byte code section per object, its last word a return: distinct code for each seed.
-  const elfCode = (symbol, code) => {
-    const n = code.length, symtab = 52 + n + ((4 - n % 4) % 4), strtab = symtab + 32;
-    const strings = Buffer.from('\0' + symbol + '\0'), names = Buffer.from('\0.text\0.symtab\0.strtab\0.shstrtab\0');
-    const at = strtab + strings.length, table = (at + names.length + 3) & ~3;
-    const bytes = new Uint8Array(table + 5 * 40), d = new DataView(bytes.buffer);
-    const w16 = (o, v) => d.setUint16(o, v, true), w32 = (o, v) => d.setUint32(o, v, true);
-    bytes.set([127, 69, 76, 70, 1, 1, 1]); w16(16, 1); w16(18, 106); w32(20, 1); w32(32, table);
-    w16(40, 52); w16(46, 40); w16(48, 5); w16(50, 4);
-    bytes.set(code, 52);
-    w32(symtab + 16, 1); w32(symtab + 24, n); bytes[symtab + 28] = 0x12; w16(symtab + 30, 1);
-    bytes.set(strings, strtab); bytes.set(names, at);
-    const section = (i, f) => f.forEach((v, j) => w32(table + i * 40 + j * 4, v));
-    section(1, [1, 1, 6, 0, 52, n, 0, 0, 4, 0]); section(2, [7, 2, 0, 0, symtab, 32, 3, 1, 4, 16]);
-    section(3, [15, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]); section(4, [23, 3, 0, 0, at, names.length, 0, 0, 1, 0]);
-    return bytes;
-  };
-  const code = seed => Array.from({length: 32}, (_, i) => i >= 30 ? [16, 0][i - 30] : (seed * 37 + i * 11 + 1) & 0xff);
   const ids = Array.from({length: 12}, (_, i) => 'm' + i);
   kit.machines = ids.map((id, i) => machine(id, 34 + i, 82 + i));
   kit.machines[0] = {...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true};
   kit.fixed = Object.fromEntries(kit.machines.map((m, i) => [m.id, {engine:34 + i, page:82 + i}]));
-  kit.objects = ids.map((id, i) => ({...readObject(elfCode(i ? 'sym' + i : 'entry', code(i + 1))), name:id + '.o', owner:id}));
-  kit.graphicsObjects = {grayscale:[{...readObject(elfCode('entry', code(99))), name:'m0.o', owner:'m0', path:'graphics/grayscale/m0.o'}]};
+  kit.objects = ids.map((id, i) => ({...readObject(elfCode(i ? 'sym' + i : 'entry', seededCode(i + 1))), name:id + '.o', owner:id}));
+  kit.graphicsObjects = {grayscale:[{...readObject(elfCode('entry', seededCode(99))), name:'m0.o', owner:'m0', path:'graphics/grayscale/m0.o'}]};
   for (const graphics of ['colorful', 'grayscale']) {
     const built = graphicsKit(kit, {graphics});
     const image = await patchFirmware(built, linkKit(built, ['m0']), stock, {profiling:false});
     const recovered = await recoverFirmware(kit, image);
     assert.deepEqual([recovered.selected, recovered.graphics], [['m0'], {m0:graphics}]);
   }
+});
+
+test('recovery reads each design machine\'s look from the module, and mixes only those it cannot tell', () => {
+  const unit = (symbol, seed) => readObject(elfCode(symbol, seededCode(seed)));
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const kit = {machines: ids.map((id, i) => ({...machine(id, 34 + i, 82 + i), grayscaleCode: true})),
+    objects: ids.map((id, i) => ({...unit('s' + id, 8 + i), name: id + '.o', owner: id})),
+    graphicsObjects: {grayscale: ids.map((id, i) => ({...unit('s' + id, 40 + i), name: id + '.o', owner: id}))}};
+  const mixes = n => recoveryLooks(kit, ids.slice(0, n));
+  // Without a module to read, every mix up to RECOVERABLE_LOOK_OWNERS machines, none first and all second.
+  assert.equal(RECOVERABLE_LOOK_OWNERS, 4);
+  for (const n of [1, 2, 4]) assert.deepEqual([mixes(n).looks.length, mixes(n).unmixed], [2 ** n, false]);
+  assert.deepEqual(mixes(2).looks.slice(0, 2).map(o => o.graphicsOverrides), [{a: 'colorful', b: 'colorful'}, {a: 'grayscale', b: 'grayscale'}]);
+  // Beyond, none and all only, and said so (recoverFirmware's looksUnmatched).
+  assert.deepEqual([mixes(5).looks.length, mixes(5).unmixed], [2, true]);
+  // A module holding a's grey code and b's own: one look, read from it; c stays open.
+  const text = o => o.sections.find(s => s.group === 'text').data;
+  const payload = new Uint8Array([...text(kit.graphicsObjects.grayscale[0]), ...text(kit.objects[1]), 0, 0]);
+  const read = recoveryLooks(kit, ['a', 'b', 'c'], payload);
+  assert.deepEqual(read.looks.map(o => o.graphicsOverrides), [{a: 'grayscale', b: 'colorful', c: 'colorful'}, {a: 'grayscale', b: 'colorful', c: 'grayscale'}]);
 });

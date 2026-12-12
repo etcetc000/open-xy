@@ -394,7 +394,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           ? '✓ open-xy OS verified · your saved choices are kept'
           : '✓ open-xy OS with ' + selectionNames().join(' + ')) + memoryNote;
       } else {
-        $('firmware-result').textContent = (recovered.earlier
+        $('firmware-result').textContent = (recovered.looksUnmatched
+          ? '✓ OP–XY OS 1.2.1 verified · this OS’s machine graphics could not be matched (more than ' +
+            core.RECOVERABLE_LOOK_OWNERS + ' machines with their own grayscale design, set differently) · choose your machines, extensions and graphics again'
+          : recovered.earlier
           ? '✓ OP–XY OS 1.2.1 recovered from an earlier open-xy OS · choose your machines and extensions again'
           : '✓ OP–XY OS 1.2.1 verified · ' + file.name) + memoryNote;
       }
