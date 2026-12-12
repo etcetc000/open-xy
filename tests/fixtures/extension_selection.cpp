@@ -27,5 +27,19 @@ int main() {
     entries = extension_collection(count);
     CHECK(count == 1 && entries[0].hooks == &capture_hooks &&
           entries[0].claims == 1u && entries[0].actions == action_edit_notes);
+    // Claims carry their conditions: Record anywhere; Metronome's chords, with
+    // none; Shift + M1 and Shift + M4 on the song page and Stop with Record held
+    // (not Shift) anywhere, withheld from stock when their owner says so.
+    const ExtensionRegistry& known = extension_registry();
+    const ClaimCondition* when = known.claim_conditions;
+    CHECK(known.claim_count == 5 && known.claim_keys[0] == 50 && !when[0].page_count &&
+          when[0].shift == ClaimHold::any && when[0].record == ClaimHold::any && !when[0].withholds);
+    CHECK(known.claim_keys[1] == 1 && known.claim_chords[1] && !when[1].page_count && !when[1].withholds);
+    for (u32 c = 2; c <= 3; ++c)
+        CHECK(known.claim_keys[c] == (c == 2 ? 6u : 9u) && !known.claim_chords[c] && when[c].withholds &&
+              when[c].page_count == 1 && when[c].pages[0] == 48 &&
+              when[c].shift == ClaimHold::held && when[c].record == ClaimHold::any);
+    CHECK(known.claim_keys[4] == 52 && when[4].withholds && !when[4].page_count &&
+          when[4].shift == ClaimHold::released && when[4].record == ClaimHold::held);
     return 0;
 }

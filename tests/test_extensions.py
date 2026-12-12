@@ -114,6 +114,61 @@ class Extensions(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'multiple owners'):
             extensions.check_collection([first, second])
 
+    def test_a_claim_may_name_its_pages_shift_and_record(self):
+        claims, _ = extensions.registry()
+        self.assertEqual(extensions.claim_condition(claims['record_double_tap']),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::any, false}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, pages=[48, 12], shift='released')),
+                         '{{48u, 12u}, 2u, ClaimHold::released, ClaimHold::any, false}')
+        self.assertEqual(extensions.claim_condition(dict(key=7, record='released')),
+                         '{{0}, 0u, ClaimHold::any, ClaimHold::released, false}')
+        for good in (dict(pages=[0, 255]), dict(shift='held'), dict(shift='released'), dict(pages=[1, 2, 3, 4]),
+                     dict(key=52, record='held'), dict(key=52, record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(good)
+            with self.subTest(**{k: str(v) for k, v in good.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data):
+                extensions.registry()
+        for bad in (dict(pages=[]), dict(pages=[1, 2, 3, 4, 5]), dict(pages=[48, 48]), dict(pages=[256]),
+                    dict(pages=48), dict(pages=[True]), dict(shift='any'), dict(shift=True), dict(opens='page'),
+                    dict(key=52, record='any'), dict(key=52, record=True),
+                    dict(record='held')):  # Record's own claim cannot ask whether Record is held
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['record_double_tap'].update(bad)
+            with self.subTest(**{k: str(v) for k, v in bad.items()}), \
+                    mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
+    def test_a_withholding_claim_keeps_a_press_and_its_release_from_stock(self):
+        claims, _ = extensions.registry()
+        for name, key in (('song_page_shift_m1', 6), ('song_page_shift_m4', 9)):
+            self.assertEqual((claims[name]['key'], claims[name]['pages'], claims[name]['shift'], claims[name]['withholds']),
+                             (key, [48], 'held', True))
+            self.assertEqual(extensions.claim_condition(claims[name]),
+                             '{{48u}, 1u, ClaimHold::held, ClaimHold::any, true}')
+        # Rec + Stop, on every page: Stop with Record held and Shift released.
+        stop = claims['record_stop']
+        self.assertEqual((stop['key'], stop['record'], stop['shift'], stop['withholds'], 'pages' in stop),
+                         (52, 'held', 'released', True, False))
+        self.assertEqual(extensions.claim_condition(stop), '{{0}, 0u, ClaimHold::released, ClaimHold::held, true}')
+        self.assertFalse(claims['record_double_tap'].get('withholds'))
+        # A chord claim belongs to the router: no conditions and no withholding.
+        chord = claims['metronome_checkpoint']
+        for extra in (dict(withholds=True), dict(pages=[48]), dict(shift='held'), dict(record='released')):
+            data = document(ROOT / extensions.PROFILE)
+            data['claims']['metronome_checkpoint'] = dict(chord, **extra)
+            with self.subTest(chord=str(extra)), mock.patch.object(extensions, 'document', return_value=data), \
+                    self.assertRaisesRegex(ValueError, 'chord claim takes no'):
+                extensions.registry()
+        for mutate in (lambda c: c.update(withholds=False),                  # only true declares it
+                       lambda c: c.update(withholds=1),
+                       lambda c: c.update(key=10),                           # an encoder
+                       lambda c: c.update(key=55)):                          # Shift
+            data = document(ROOT / extensions.PROFILE)
+            mutate(data['claims']['song_page_shift_m1'])
+            with mock.patch.object(extensions, 'document', return_value=data), self.assertRaises(ValueError):
+                extensions.registry()
+
     def test_actions_match_the_runtime_bits_and_claims_are_data(self):
         # An action is SDK code: one registry entry and one runtime constant, in
         # registry order. A claim is data: a registry entry naming its key.
@@ -132,7 +187,7 @@ class Extensions(unittest.TestCase):
                 source = extensions.generate_collection(Path(output), [configured],
                                                         input_features=input_features).read_text()
                 self.assertIn('{"probe", 0x2u, 0x8u, hooks}', source)
-                self.assertIn('claim_keys, 2, action_claims, 4, claim_chords', source)
+                self.assertIn('claim_keys, 5, action_claims, 4, claim_chords, claim_conditions', source)
 
     def test_every_extension_hook_names_its_events_and_every_event_has_a_site(self):
         profile = config()
