@@ -290,19 +290,42 @@ class KeptRepositories(Fetching):
             catalog.fetch(self.entry, Path(self.temporary.name) / 'fourth', kept)
 
     def test_another_fetchs_lock_is_waited_out(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        folder = catalog.kept_folder(kept, self.entry['repository'])
         calls = []
+        real = catalog.git
         def git(*arguments, cwd=None):
-            calls.append(arguments)
-            if len(calls) < 3:
-                raise ValueError("git fetch failed: fatal: Unable to create 'x/shallow.lock': File exists.")
-            return 'done'
+            if 'fetch' in arguments:
+                calls.append(arguments)
+                if len(calls) < 3:
+                    raise ValueError("git fetch failed: fatal: Unable to create 'x/shallow.lock': File exists.")
+            return real(*arguments, cwd=cwd)
         with mock.patch.object(catalog, 'git', git), mock.patch.object(catalog.time, 'sleep') as sleep:
-            self.assertEqual(catalog.waiting_for_locks('fetch', cwd='.'), 'done')
-        self.assertEqual(len(calls), 3)
+            self.assertEqual(catalog.kept_commit(kept, self.entry['repository'], self.entry['commit']), folder)
+        self.assertEqual(len(calls), 3)  # a lock is not also retried as a network failure
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
-        with mock.patch.object(catalog, 'git', mock.Mock(side_effect=ValueError('git fetch failed: no network'))):
-            with self.assertRaisesRegex(ValueError, 'no network'):
-                catalog.waiting_for_locks('fetch', cwd='.')
+        self.assertTrue(all(c[0] == f'--git-dir={folder}' for c in calls))
+        # A commit another process brought in meanwhile is not fetched again.
+        with mock.patch.object(catalog, 'git', mock.Mock(side_effect=AssertionError('no git fetch'))) as none:
+            with mock.patch.object(catalog, 'kept', lambda folder, commit: True):
+                catalog.kept_commit(kept, self.entry['repository'], self.entry['commit'])
+        # A lock that never clears names itself.
+        locked = mock.Mock(side_effect=ValueError("git fetch failed: Unable to create 'x/shallow.lock'"))
+        with mock.patch.object(catalog, 'over_network', locked), mock.patch.object(catalog.time, 'sleep'), \
+                mock.patch.object(catalog, 'kept', lambda folder, commit: False):
+            with self.assertRaisesRegex(ValueError, 'stayed locked'):
+                catalog.kept_commit(kept, self.entry['repository'], '1' * 40)
+        self.assertEqual(locked.call_count, catalog.LOCK_WAITS + 1)
+
+    def test_a_kept_folder_that_is_no_repository_is_replaced_not_its_parent(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        folder = catalog.repository_folder(kept, self.entry['repository'])
+        folder.mkdir(parents=True)  # emptied: git run inside it would find an enclosing repository
+        catalog.git('init', '-q', str(kept))  # the enclosing repository
+        catalog.kept_commit(kept, self.entry['repository'], self.entry['commit'])
+        self.assertTrue((folder / 'HEAD').is_file())
+        self.assertEqual(catalog.git('for-each-ref', 'refs/pinned', cwd=kept).strip(), '')
+        self.assertFalse((kept / '.git' / 'shallow').exists())
 
     def test_a_dropped_connection_is_tried_again(self):
         answers = [ValueError('git ls-remote failed: Empty reply from server'), 'abc\trefs/tags/v1\n']

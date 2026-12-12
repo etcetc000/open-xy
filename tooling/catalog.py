@@ -275,20 +275,25 @@ def load_extensions(path=EXTENSION_CATALOG):
 # Remote machine repositories are public: never ask for credentials, which would
 # wait invisibly for input, and check files out exactly as committed on every host.
 GIT_ENVIRONMENT = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
-GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf')
+# No automatic gc either: a kept repository (--repositories) is read by other fetches at the same time.
+GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'gc.auto=0')
 
 
 def git(*arguments, cwd=None):
     result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
                             timeout=600, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'git ' + ' '.join(arguments[:2]) + ' failed: ' + result.stderr.strip())
+    named = [a for a in arguments if not a.startswith('--git-dir=')]
+    require(result.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + result.stderr.strip())
     return result.stdout
 
 
-# A command that reads a repository over the network is tried this many times more after a failure, waiting
-# NETWORK_WAIT, then twice that: a host that drops one connection (an empty reply, a reset) does not fail the fetch.
+# A command that reads a repository over the network is tried this many times more after any failure, waiting
+# NETWORK_WAIT, then twice that, so a host that drops one connection (an empty reply, a reset) does not fail the fetch.
+# A failure that is another process's git lock is not retried here: kept_commit waits it out.
 NETWORK_RETRIES = 2
 NETWORK_WAIT = 2.0
+# What git says when another process is writing the same repository.
+LOCKED = ('.lock', 'shallow file has changed')
 
 
 def over_network(*arguments, cwd=None):
@@ -296,8 +301,8 @@ def over_network(*arguments, cwd=None):
     for attempt in range(NETWORK_RETRIES + 1):
         try:
             return git(*arguments, cwd=cwd)
-        except ValueError:
-            if attempt == NETWORK_RETRIES:
+        except ValueError as error:
+            if attempt == NETWORK_RETRIES or any(m in str(error) for m in LOCKED):
                 raise
             time.sleep(NETWORK_WAIT * 2 ** attempt)
 
@@ -362,41 +367,63 @@ def repository_folder(repositories, repository):
     return Path(repositories) / f"{name}-{hashlib.sha256(repository.encode('utf-8')).hexdigest()[:12]}.git"
 
 
+def kept_git(folder, *arguments):
+    """git on a kept repository by its own folder (--git-dir), never one that encloses it."""
+    return f'--git-dir={folder}', *arguments
+
+
 def kept(folder, commit):
     """Whether a kept repository holds `commit` under its pin."""
     try:
-        return git('rev-parse', '--verify', '--quiet', f'refs/pinned/{commit}^{{commit}}', cwd=folder).strip() == commit
+        return git(*kept_git(folder, 'rev-parse', '--verify', '--quiet', f'refs/pinned/{commit}^{{commit}}')).strip() == commit
     except ValueError:
         return False
 
 
-def waiting_for_locks(*arguments, cwd, network=False):
-    """git, waiting out another process's lock files on the same repository (over_network for a remote's)."""
-    for attempt in range(LOCK_WAITS + 1):
-        try:
-            return (over_network if network else git)(*arguments, cwd=cwd)
-        except ValueError as error:
-            if attempt == LOCK_WAITS or '.lock' not in str(error):
-                raise
-            time.sleep(0.5 * 2 ** attempt)
-
-
-def kept_commit(repositories, repository, commit):
-    """The kept repository of `repository`, holding `commit`: fetched over the network only when absent."""
+def kept_folder(repositories, repository):
+    """The kept repository of `repository`, made when absent; a folder there that is no repository is replaced."""
     folder = repository_folder(repositories, repository)
+    if folder.exists() and not (folder / 'HEAD').is_file():
+        remove_tree(folder)  # a damaged or emptied one
     if not (folder / 'HEAD').is_file():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        # A stopped fetch's leftovers (an hour old) go first.
+        for stale in folder.parent.glob(folder.name + '.partial-*'):
+            try:
+                if time.time() - stale.stat().st_mtime > 3600:
+                    remove_tree(stale)
+            except OSError:
+                pass
         partial = folder.with_name(f'{folder.name}.partial-{os.getpid()}-{threading.get_ident()}')
         if partial.exists():
             remove_tree(partial)
-        partial.parent.mkdir(parents=True, exist_ok=True)
         git('init', '--quiet', '--bare', str(partial))
         try:
             partial.rename(folder)
-        except OSError:  # another fetch made it first
+        except OSError:
             remove_tree(partial)
-    if not kept(folder, commit):
-        waiting_for_locks('fetch', '--quiet', '--depth', '1', repository, f'+{commit}:refs/pinned/{commit}', cwd=folder,
-                          network=True)
+            # Another fetch made it first, or the rename was refused (such as a scanner holding a new file).
+            require((folder / 'HEAD').is_file(), f'{repository}: could not make its kept repository {folder}')
+    return folder
+
+
+def kept_commit(repositories, repository, commit):
+    """The kept repository of `repository`, holding `commit`: fetched over the network only when absent. Another
+    process writing the same repository is waited out (LOCK_WAITS), and the commit is not fetched again if it
+    brought it meanwhile."""
+    folder = kept_folder(repositories, repository)
+    for attempt in range(LOCK_WAITS + 1):
+        if kept(folder, commit):
+            break
+        try:
+            over_network(*kept_git(folder, 'fetch', '--quiet', '--no-write-fetch-head', '--depth', '1', repository,
+                                   f'+{commit}:refs/pinned/{commit}'))
+        except ValueError as error:
+            if not any(m in str(error) for m in LOCKED):
+                raise
+            if attempt == LOCK_WAITS:
+                raise ValueError(f'{error}\n{folder} stayed locked; if no other fetch is running, delete its .lock file')
+            time.sleep(0.5 * 2 ** attempt)
     require(kept(folder, commit), f'{repository}: the fetched commit is not {commit}')
     return folder
 
@@ -454,7 +481,7 @@ def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JO
                     require(named[entry['tag']] == entry['commit'],
                             f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
                 results[i] = fetch(entry, cache, repositories)
-        except (ValueError, OSError, subprocess.SubprocessError) as error:
+        except Exception as error:  # every failure, so the first in entry order is the one raised
             results[i] = error
         return results
 
