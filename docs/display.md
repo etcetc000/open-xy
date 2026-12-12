@@ -523,13 +523,12 @@ original, whether or not **Grayscale machine graphics** is on.
 
 ### A grayscale design with its own display headers
 
-From SDK 1.45, a grayscale design can carry its own versions of the machine's
+SDK 1.45 lets a grayscale design carry its own versions of the machine's
 headers, for display code that holds colours or layout of its own (colour words
 written to nodes at run time, animations blending between compiled colours,
 generated tables of node colours or positions):
 
 ```json
-"sdk": "1.45",
 "graphics": {"grayscale": {"artwork": "grayscale/panel.svg.fragment", "include": "grayscale/include"}}
 ```
 
@@ -538,8 +537,12 @@ below the folder, takes the place of the machine's header at that path in the
 grayscale build. Only `.h`, `.hpp` and `.inc` files, each replacing a header the
 machine has outside the folder, 1 to 64 of them, each at most 4 MiB. Sources,
 `definition.json`, presets, resources and the sound path stay shared; keep the
-headers' changes to display code. Any machine with its own drawn page
-(`resources.display`) may declare grayscale artwork from SDK 1.45, in either form.
+headers' changes to display code. From SDK 1.45 any machine with its own drawn
+page (`resources.display`) may declare grayscale artwork, in either form.
+
+Neither needs a newer `sdk` in machine.json: the machine keeps the rules of the
+SDK it targets, and an SDK before 1.45 refuses the declaration instead of
+misreading it. A synth's artwork still needs `sdk` 1.5, and an effect's 1.7.
 
 A browser kit compiles each such machine's units twice, from a copy of its
 folder as it is (which must give the native build's objects back) and with the

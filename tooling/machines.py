@@ -144,10 +144,10 @@ MACHINE_TITLE_SDK = (1, 32)
 # (resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py), a collection's players
 # together within each track's kept-copy room (check_kept_room), and extra bytes kept beside
 # State on each track (resources.stateExtraBytes; STATE_EXTRA_MOST).
-# 1.45 lets a grayscale design carry its own display headers (machine.json `graphics.grayscale` as
-# {"artwork", "include"}; GRAYSCALE_CODE_SDK) and lets any machine with its own drawn page
-# (resources.display) declare grayscale artwork. Machines without the object form build as before.
-GRAYSCALE_CODE_SDK = (1, 45)
+# 1.45 understands a grayscale design with its own display headers (machine.json `graphics.grayscale` as
+# {"artwork", "include"}) and grayscale artwork on any machine with its own drawn page (resources.display).
+# Declaring either needs no newer `sdk`: an SDK before 1.45 refuses the declaration outright, and the
+# machine keeps the rules of the SDK it targets. Machines without one build as before.
 SDK_VERSION = (1, 45)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
@@ -262,7 +262,7 @@ def _relative(machine_root, value):
     return value
 
 
-# A grayscale design's own display headers (GRAYSCALE_CODE_SDK): at most this many files, each this large.
+# A grayscale design's own display headers (SDK 1.45): at most this many files, each this large.
 GRAYSCALE_HEADERS = 64
 GRAYSCALE_HEADER_BYTES = 4 * 1024 * 1024
 GRAYSCALE_HEADER_SUFFIXES = ('.h', '.hpp', '.inc')
@@ -270,30 +270,28 @@ GRAYSCALE_HEADER_SUFFIXES = ('.h', '.hpp', '.inc')
 
 def graphics_variant(record):
     """The optional grayscale design machine.json declares, as (artwork path, include folder or None), or
-    (None, None): `"graphics": {"grayscale": "<artwork>"}` (SDK 1.5 synths, SDK 1.7 effects with their own page),
-    or from SDK 1.45 `"graphics": {"grayscale": {"artwork": "<artwork>", "include": "<folder>"}}`, whose folder
-    holds the design's own versions of the machine's headers (grayscale_headers)."""
+    (None, None): `"graphics": {"grayscale": "<artwork>"}`, or `"graphics": {"grayscale": {"artwork": "<artwork>",
+    "include": "<folder>"}}`, whose folder holds the design's own versions of the machine's headers
+    (grayscale_headers). A synth (sdk 1.5) or an effect (sdk 1.7) may declare one as before; from SDK 1.45 a drum kit,
+    sample engine or note player with its own drawn page may too, and any of them the object form. Those need no
+    newer `sdk`: an SDK before 1.45 refuses the declaration, and the machine keeps its own SDK's rules."""
     if 'graphics' not in record:
         return None, None
     kind = record.get('kind')
     graphics = record['graphics']
-    require(isinstance(graphics, dict) and set(graphics) == {'grayscale'},
-            'graphics requires a synth or an effect with its own page, and exactly one grayscale artwork path')
+    require(kind in KINDS and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
+            'graphics declares exactly one grayscale design, {"grayscale": ...}, on a synth, effect, drum kit, '
+            'sample engine or note player with its own drawn page')
     value, include = graphics['grayscale'], None
-    version = sdk_version(record.get('sdk'))
     if isinstance(value, dict):
-        require_sdk(version, GRAYSCALE_CODE_SDK, 'A grayscale design with its own display headers')
         require(set(value) <= {'artwork', 'include'} and 'artwork' in value,
                 'graphics.grayscale is a path, or {"artwork": path, "include": folder}')
         value, include = value['artwork'], value.get('include')
-        require(include is None or (relative_path(include) and include.strip('/') == include and include != '.'),
+        require(include is None or (isinstance(include, str) and relative_path(include) and
+                                    include.strip('/') == include and include != '.'),
                 'graphics.grayscale.include names a folder inside the machine')
-    elif kind not in ('synth', 'effect'):
-        require_sdk(version, GRAYSCALE_CODE_SDK, 'Grayscale artwork on a drum kit, sample engine or note player')
     if kind in ('synth', 'effect'):
-        require_sdk(version, (1, 7) if kind == 'effect' else (1, 5), 'Developer grayscale artwork')
-    require(kind in KINDS and (kind in ('synth', 'effect') or version >= GRAYSCALE_CODE_SDK),
-            'graphics requires a synth or an effect with its own page, and exactly one grayscale artwork path')
+        require_sdk(sdk_version(record.get('sdk')), (1, 7) if kind == 'effect' else (1, 5), 'Developer grayscale artwork')
     require(isinstance(value, str) and relative_path(value) and value.endswith('.svg.fragment') and
             value != 'panel.svg.fragment', 'graphics.grayscale names a separate local .svg.fragment file')
     return value, include
