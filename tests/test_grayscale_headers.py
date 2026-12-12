@@ -41,6 +41,55 @@ def scaffold(folder, include=True):
     return record
 
 
+FIXTURES = ROOT / 'tests/fixtures/machines'
+GREY_TAG = '\n[[gnu::used]] static const char grayscale_look[] = "grey";\n'
+
+
+def grey_hex(match):
+    """A #RRGGBB colour as the grey of its luminance."""
+    r, g, b = (int(match.group(1)[i:i + 2], 16) for i in (0, 2, 4))
+    level = round(0.299 * r + 0.587 * g + 0.114 * b)
+    return '#%02x%02x%02x' % (level, level, level)
+
+
+def other_kinds(folder):
+    """A drum kit, a sample engine drawing its own screen and a note player drawing its page, each copied from a
+    fixture, with a grey design: its artwork in greys and its own display.h (a marked copy, so its display unit
+    differs). Returns their folders."""
+    import re
+    import shutil
+    made = []
+    for name, source in (('probekit16', 'probekit16'), ('probesample', 'probesample'), ('probeplayer', 'probeplayer')):
+        target = folder / name
+        shutil.copytree(FIXTURES / source, target)
+        if name == 'probesample':
+            # The sampler fork drawing its own screen (SDK 1.8), with the synth fixture's display code.
+            definition = json.loads((target / 'definition.json').read_text(encoding='utf-8'))
+            synth = json.loads((FIXTURES / 'probesynth/definition.json').read_text(encoding='utf-8'))
+            for key in ('padSettings', 'drumControls'):
+                definition['resources'].pop(key)
+            definition['resources']['display'] = synth['resources']['display']
+            (target / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            for file in ('display.cpp', 'display.h', 'core.h', 'panel.svg.fragment'):
+                text = (FIXTURES / 'probesynth' / file).read_text(encoding='utf-8')
+                (target / file).write_text(text.replace('probesynth', 'probesample'), encoding='utf-8')
+            record = json.loads((target / 'machine.json').read_text(encoding='utf-8'))
+            record.pop('identity', None)
+            record.update(sdk='1.8', base='sampler')
+            (target / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+        (target / 'grayscale/include').mkdir(parents=True)
+        panel = (target / 'panel.svg.fragment').read_text(encoding='utf-8')
+        (target / 'grayscale/panel.svg.fragment').write_text(
+            re.sub(r'#([0-9a-fA-F]{6})\b', grey_hex, panel), encoding='utf-8')
+        (target / 'grayscale/include/display.h').write_text(
+            (target / 'display.h').read_text(encoding='utf-8') + GREY_TAG, encoding='utf-8')
+        record = json.loads((target / 'machine.json').read_text(encoding='utf-8'))
+        record['graphics'] = {'grayscale': {'artwork': 'grayscale/panel.svg.fragment', 'include': 'grayscale/include'}}
+        (target / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+        made.append(target)
+    return made
+
+
 class DeclarationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -107,6 +156,13 @@ class DeclarationTests(unittest.TestCase):
         self.record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}; self.save()
         with self.assertRaisesRegex(ValueError, 'origin or fill behavior'):
             machine_at(self.source)
+
+    def test_a_drum_kit_a_sample_engine_and_a_player_read_their_designs(self):
+        for folder in other_kinds(self.source.parent):
+            with self.subTest(machine=folder.name):
+                m = machine_at(folder)
+                self.assertEqual((m.grayscale, m.grayscale_include), ('grayscale/panel.svg.fragment', 'grayscale/include'))
+                self.assertEqual(sorted(machines.grayscale_headers(m.root, m.grayscale_include)), ['display.h'])
 
     def test_a_drawn_page_of_any_kind_may_declare_a_design(self):
         effect = self.source.parent / 'effect'
@@ -221,6 +277,22 @@ class GrayscaleKitExport(KitExport, unittest.TestCase):
                 for wanted in ({}, {'hot_code': 1}, {'l2_loader': 1}, {'hot_code': 1, 'l2_loader': 1}):
                     self.assertIn(wanted, settings)
 
+    def test_a_drum_kit_a_sample_engine_and_a_player_link_their_designs_and_preview_them(self):
+        # Each kind's design units ship in the kit and link as GNU ld links them (the export's check); a machine with
+        # a browser preview gets the design's own.
+        with tempfile.TemporaryDirectory(prefix='grayscale-kinds-') as folder:
+            folders = other_kinds(Path(folder).resolve())
+            kit_dir = self.export(*folders)
+            kit = json.loads((kit_dir / 'kit.json').read_text(encoding='utf-8'))
+            owners = {o['owner'] for o in kit['graphicsObjects']['grayscale']}
+            self.assertEqual(owners, {f.name for f in folders})
+            for f in folders:
+                entry = next(m for m in kit['machines'] if m['id'] == f.name)
+                self.assertTrue(entry['grayscaleCode'], f.name)
+                if 'wasm' in entry.get('preview', {}):
+                    self.assertNotEqual(entry['preview']['grayscale']['wasm'], entry['preview']['wasm'], f.name)
+            checked = json.loads((kit_dir / 'reference/selections-grayscale.json').read_text(encoding='utf-8'))
+            self.assertTrue({f.name for f in folders} <= {id for r in checked for id in r['selected']})
 
 class GraphicsLayoutClash(unittest.TestCase):
     def test_a_header_changing_a_unit_the_larger_layout_replaces_is_refused(self):

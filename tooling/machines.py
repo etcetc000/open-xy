@@ -950,7 +950,8 @@ def machine_at(root, identity=None):
     require(definition['id'] == identity, 'Machine directory and definition identity disagree')
     grayscale, grayscale_include = graphics_variant(value)
     require(not grayscale or kind == 'synth' or 'display' in definition['resources'],
-            'An effect\'s grayscale artwork needs its own page (resources.display)')
+            'Grayscale artwork on an effect, drum kit, sample engine or note player needs its own drawn page '
+            '(resources.display)')
     # After the feature checks, which name the SDK version each feature needs.
     requested = requested_numbers(config()['identities'], kind, value, version,
                                   'drawing' if 'display' in definition['resources'] else 'stock')
