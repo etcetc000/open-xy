@@ -218,7 +218,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       : !linked ? 'This selection cannot be built. ' + (selectionError || 'Review the memory usage and choose fewer machines.') : '';
     $('build').disabled = !!reason || building;
     $('expert-mode').disabled = builderPreview || !acknowledged || !kit;
-    $('just-browsing').hidden = builderPreview;
+    $('just-browsing').hidden = builderPreview || !!stock;
     $('expert-build').disabled = !!reason || building;
     $('expert-run').disabled = !!reason || building || !wizard.supportsQuickInstall();
     $('expert-save').disabled = !kit || builderPreview;
