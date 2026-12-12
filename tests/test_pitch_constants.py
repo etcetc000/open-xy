@@ -112,6 +112,7 @@ class PitchConstants(unittest.TestCase):
             offset = ((hi & 0xff) << 16 | lo) - (1 << 24 if hi & 0x80 else 0)
             self.assertEqual(site + 2 * offset, 0x8d5bf5ec)
 
+    @unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS') and blackfin_compiler() and
                          (CCES / 'System/chipfactory.exe').is_file(), 'Needs the stock OS, the Blackfin compiler and CCES')
     def test_stock_and_the_edits_agree_on_the_bf707_simulator(self):

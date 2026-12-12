@@ -231,12 +231,29 @@ def save_order(order, start, finished):
             pass
 
 
+# The skip reason of the BF707 simulator tests when CCES is installed but its licence has expired
+# (tests/test_floor_hooks.py SIMULATOR_UNLICENSED). Private qualification accepts that skip only when asked:
+# OPXY_ALLOW_UNLICENSED_SIMULATOR=1, each accepted skip named. Every other skip still fails it.
+SIMULATOR_UNLICENSED = 'CCES licence expired'
+
+
+def required_skips(skips):
+    """How many of the skips ('test id: reason') private qualification refuses."""
+    if os.environ.get('OPXY_ALLOW_UNLICENSED_SIMULATOR') == '1':
+        accepted = [s for s in skips if s.partition(': ')[2].startswith(SIMULATOR_UNLICENSED)]
+        for skip in accepted:
+            print(f'ACCEPTED SKIP (OPXY_ALLOW_UNLICENSED_SIMULATOR=1) {skip}', file=sys.stderr)
+        skips = [s for s in skips if s not in accepted]
+    return len(skips)
+
+
 def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_skips=False, fail_fast=False,
                    order=None, cache=None, report=None):
     """Every module matching pattern under start, each in a process of its own, jobs at a time. A module fails when
     its tests fail or its process does not end cleanly (a crash, an exit code, a hang past the timeout). At the
     timeout, or on an interrupt, every process and what it started is ended. Prints each failing module's report as
-    it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped).
+    it fails, then every skip (with name_skips) and a summary; returns (ok, tests run, tests skipped
+    that private qualification refuses: required_skips).
     fail_fast: the first failing module stops the suite: no module starts after it, and every running one is ended
     with what it started, as at the timeout. order (record path, kind): starts modules in the recorded order
     (run_order) and records this run's (save_order). cache (check_cache.Cache): a module that passed earlier with
@@ -415,7 +432,7 @@ def parallel_suite(start, jobs, pattern=PATTERN, timeout=SUITE_TIMEOUT, name_ski
         print('Ended unfinished: ' + listed(m for m in finished if m.get('cut') and m['seconds']))
         print('Not run: ' + listed(m for m in finished if m.get('cut') and not m['seconds']))
     print('FAILED: ' + ', '.join(m['name'] for m in failures) if failures else 'OK')
-    return not failures, run_count, skipped
+    return not failures, run_count, required_skips([skip for m in finished for skip in m['skipped']])
 
 
 def write_report(path, finished, unrecorded, cache):
@@ -585,7 +602,7 @@ def run_suite(require_all=False, jobs=1, pattern=PATTERN, fail_fast=False, reuse
     else:  # one process: unittest's own failfast stops at the first failing test
         suite = unittest.TestLoader().discover(str(TESTS), pattern=pattern)
         result = unittest.TextTestRunner(verbosity=1, failfast=fail_fast).run(suite)
-        ok, skipped = result.wasSuccessful(), len(result.skipped)
+        ok, skipped = result.wasSuccessful(), required_skips([f'{t}: {why}' for t, why in result.skipped])
     if require_all and skipped:
         print('FAIL: private qualification may not skip tests.', file=sys.stderr)
         return 1
