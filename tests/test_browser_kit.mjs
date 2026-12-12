@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createGraphicsConfiguration} from '../builder/graphics-configuration.mjs';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
@@ -1503,15 +1504,28 @@ test('cards say New or Updated for two weeks after a release this browser had no
   assert.ok(!('bad' in kept.machines) && !('Not an id' in kept.machines));
 });
 
-test('recovery rebuilds an OS linking a grayscale design\'s own units and says it was set to grayscale', async () => {
+test('recovery rebuilds an OS with or without a grayscale design\'s own units and says which look it was built in', async () => {
   const {kit, stock} = await profilingFixture();
   const code = elf(); code.set([0, 0, 16, 0], 52);  // the design's own unit: other code under the same name
   kit.machines[0] = {...kit.machines[0], artwork:'<g/>', grayscaleArtwork:'<g/>', grayscaleCode:true};
   kit.graphicsObjects = {grayscale:[{...readObject(code), name:'a.o', owner:'a', path:'graphics/grayscale/a.o'}]};
   const grey = graphicsKit(kit, {graphics:'grayscale'});
   assert.notDeepEqual(linkKit(grey, ['a']).module, linkKit(kit, ['a']).module);
-  for (const [built, graphics] of [[kit, {}], [grey, {graphics:'grayscale'}]]) {
+  for (const [built, graphics] of [[kit, 'colorful'], [grey, 'grayscale']]) {
     const image = await patchFirmware(built, linkKit(built, ['a']), stock, {profiling:false});
-    assert.deepEqual(await recoverFirmware(kit, image), {stock, selected:['a'], extensions:[], memory:'standard', ...graphics});
+    const recovered = await recoverFirmware(kit, image);
+    assert.deepEqual(recovered, {stock, selected:['a'], extensions:[], memory:'standard', graphics});
+    // The builder's choices follow, whatever they were, so the next build is this OS.
+    for (const before of ['colorful', 'grayscale']) {
+      const configuration = createGraphicsConfiguration();
+      configuration.setAll(kit.machines, before);
+      configuration.recovered(kit.machines, recovered.graphics);
+      assert.equal(configuration.modeFor(kit.machines[0]), graphics);
+      assert.deepEqual(linkKit(graphicsKit(kit, configuration.settings(kit.machines)), ['a']).module, linkKit(built, ['a']).module);
+    }
   }
+  // A kit with no design units in the selection says nothing of its look.
+  const plain = {...kit, graphicsObjects:undefined};
+  const image = await patchFirmware(plain, linkKit(plain, ['a']), stock, {profiling:false});
+  assert.equal('graphics' in await recoverFirmware(plain, image), false);
 });

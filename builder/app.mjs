@@ -87,14 +87,17 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const expandedMemory = () => memoryInput.checked;
   // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
   // units links them.
-  const graphicsFor = memory => core.graphicsKit(memory, graphicsConfiguration.settings(selectedMachines()));
-  const kitFor = expanded => graphicsFor(expanded ? expandedKit : kit), chosenKit = () => kitFor(expandedMemory());
+  // The kit with each machine's graphics choice: the selected machines', or those of a selection about to be applied
+  // (a saved layout's, a does-not-fit hint's), by ID.
+  const graphicsFor = (memory, selection) => core.graphicsKit(memory, graphicsConfiguration.settings(
+    selection ? kit.machines.filter(m => selection.includes(m.id)) : selectedMachines()));
+  const kitFor = (expanded, selection) => graphicsFor(expanded ? expandedKit : kit, selection), chosenKit = () => kitFor(expandedMemory());
   const expandedSize = () => mib(expandedKit.profile.reserved_bytes);
   // A does-not-fit message, pointing to the larger option when this site offers it and
   // the selection would fit it (any failure there means no hint).
   // Only after a selection fails to fit: one more in-browser link, under a millisecond.
   const fitsLarger = (selection, layoutNumbers, extensions) => {
-    try { return Boolean(expandedKit && core.linkKit(graphicsFor(expandedKit), selection, layoutNumbers, extensions)); }
+    try { return Boolean(expandedKit && core.linkKit(graphicsFor(expandedKit, selection), selection, layoutNumbers, extensions)); }
     catch { return false; }
   };
   // No hint while an OS is being checked: it sets the option itself.
@@ -379,8 +382,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         if (!selectionRemembered) {
           osApplied++;  // a layout read meanwhile would undo it (a memory change is caught by itself)
           selected = recovered.selected; selectedExtensions = recovered.extensions ?? [];
-          // An OS linking grayscale designs' own units was built with every machine set to grayscale.
-          if (recovered.graphics === 'grayscale') { graphicsConfiguration.setAll(selectedMachines(), 'grayscale'); updateOverrideCount(); }
+          // An OS linking grayscale designs' own units was built with every machine set to grayscale; one that could
+          // have and did not, with those machines in their own design. The next build then gives the same OS.
+          if (graphicsConfiguration.recovered(selectedMachines(), recovered.graphics)) updateOverrideCount();
           renderMachines();
         }
         // The capability values recovery reports (recovered.settings) are not carried: an extension has no
@@ -1548,7 +1552,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         ? `This layout used ${mib(loaded.memoryUnavailable)} experimental memory, which this site doesn’t offer. ` : '';
       let wanted = loaded.selected && !loaded.memoryUnavailable ? loaded.expanded === true : expandedMemory(), grown = false;
       if (loaded.selected) {
-        const link = memory => core.linkKit(kitFor(memory), loaded.selected, loaded.machines, extensions);
+        // With the loaded selection's own graphics choices, as the build after it links.
+        const link = memory => core.linkKit(kitFor(memory, loaded.selected), loaded.selected, loaded.machines, extensions);
         try { link(wanted); }
         catch (error) {
           if (error.capacity !== true) throw error;

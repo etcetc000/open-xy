@@ -31,6 +31,17 @@ export function createGraphicsConfiguration() {
       }
       return changed;
     },
+    // The look a recovered OS was built in (recoverFirmware's graphics): grayscale sets every machine to grayscale;
+    // colorful sets the machines whose grayscale design has its own units (grayscaleCode) to their own design, the
+    // others' choices changing no byte. Nothing else changes. Returns whether a choice changed.
+    recovered(machines, look) {
+      if (look === 'grayscale') return this.setAll(machines, 'grayscale');
+      if (look !== 'colorful') return false;
+      let changed = false;
+      for (const machine of machines.filter(machine => machine.grayscaleCode === true && modeFor(machine) !== 'colorful'))
+        changed = this.setMachine(machine, 'colorful') || changed;
+      return changed;
+    },
     settings(machines) {
       const overrides = Object.fromEntries(machines.filter(machine => machine.artwork && Object.hasOwn(graphicsOverrides, machine.id))
         .map(machine => [machine.id, graphicsOverrides[machine.id]]));

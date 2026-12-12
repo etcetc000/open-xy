@@ -2056,7 +2056,7 @@ export async function recoverFirmware(kit, input, layout = null) {
       // carries its own display units, every machine set to grayscale. Per-machine choices are not searched.
       const looks = ['colorful', ...(built.graphicsObjects?.grayscale ?? []).some(o => selected.includes(o.owner)) ? ['grayscale'] : []];
       for (const graphics of looks) {
-        if (await rebuildsAs(graphicsKit(built, {graphics}), selected, extensions)) { look = graphics; return true; }
+        if (await rebuildsAs(graphicsKit(built, {graphics}), selected, extensions)) { look = looks.length > 1 ? graphics : null; return true; }
       }
       return false;
     };
@@ -2084,8 +2084,9 @@ export async function recoverFirmware(kit, input, layout = null) {
       return false;
     };
     const withSettings = () => Object.keys(found).length ? {settings: found} : {};
-    // A build that links grayscale designs' own units says so (graphics), so its choices can be shown again.
-    const withGraphics = () => look === 'grayscale' ? {graphics: look} : {};
+    // Where a selected machine's grayscale design has its own units, the look the OS was built in (graphics): every
+    // machine set to grayscale, or none of those machines, so the next build gives the same OS.
+    const withGraphics = () => look ? {graphics: look} : {};
     // First the machines and extensions whose code the module holds, one link at
     // any kit size. Then every extension choice for a small collection, or the
     // present ones and none for a larger one, so links never grow exponentially.
