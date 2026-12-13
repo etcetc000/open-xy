@@ -56,7 +56,7 @@ u32 file_read(void* to, u32 size, u32 count, File* file);
 u32 file_write(const void* from, u32 size, u32 count, File* file);
 void file_close(File* file);
 bool rename_file(const char* from, const char* to);
-void remove_file(const char* path);
+bool remove_file(const char* path);   // true when the file was deleted
 void make_folder(const char* path);
 bool file_exists(const char* path);
 

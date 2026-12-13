@@ -684,8 +684,12 @@ then one past its first 8 blocks (as stock spares young voices), then the one
 rendered least recently, then the one whose note started first. As stock does
 with a voice it takes, that note fades linearly to silence over its next
 block, and the new note starts in the voice once it has, or once stock has
-stopped rendering the old note. A handle that has lost its
-voice renders silence. One adapter serves every synth.
+stopped rendering the old note. A note the adapter took renders silence. A
+note whose voice was freed as ended while stock still renders it (its index
+missed renders, or the cycle clock jumped past 60 ticks during an audio stall)
+takes a free voice at its next render and restarts there, instead of staying
+silent until its index's next note (`tests/test_voice_chords.py`). One adapter
+serves every synth.
 
 **Heap voices (SDK 1.19).** A synth whose voices take more than 128 KiB
 (`voiceBytes × (min(voiceCapacity, 27) + 1)`) and that declares SDK 1.19 keeps

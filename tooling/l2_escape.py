@@ -776,7 +776,6 @@ def flow(code, function, origin, seed, frame, stack=(), entry=False, returns=Non
     return None
 
 
-_frames = {}
 # How many calls deep an address is followed into callees (callee_keeps); deeper, or a cycle, keeps the table in DDR.
 CALLEE_DEPTH = 4
 
@@ -796,10 +795,11 @@ def checked(code, start, last):
 
 
 def frame_of(code, start, last):
-    key = (id(code), start)
-    if key not in _frames or _frames[key][0] is not code:
-        _frames[key] = (code, Frame(code, start, last))
-    return _frames[key][1]
+    # Kept on the disassembly itself, so they go with it: a kit's many links never accumulate.
+    frames = code.__dict__.setdefault('_frames', {})
+    if start not in frames:
+        frames[start] = Frame(code, start, last)
+    return frames[start]
 
 
 def callee_keeps(code, target, keys, stack):

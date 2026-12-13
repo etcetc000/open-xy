@@ -80,8 +80,9 @@ def link_wasm(compiler, out, units, paths, exports, defines=()):
 
 def run_check(script, *arguments):
     """Run a preview contract check from tools/ under node and print what it reports."""
-    result = subprocess.run(['node', str(ROOT / 'tools' / script), *(str(argument) for argument in arguments)],
-                            capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
+    from .kit_reuse import check
+    result = check(['node', str(ROOT / 'tools' / script), *(str(argument) for argument in arguments)],
+                   capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
     require(result.returncode == 0, 'Preview contract check failed:\n' + result.stdout + result.stderr)
     print(result.stdout.strip())
 

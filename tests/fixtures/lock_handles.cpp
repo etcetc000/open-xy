@@ -514,6 +514,36 @@ int main(int argc, char** argv) {
         CHECK(kept.get(h, kSnare, 0, v) && v == -15 && kept.get(h3, kKick, 0, v) && v == 22);
     }
 
+    // Stock saves from a copy of the active project: the copy's section is the
+    // project's own. A buffer that holds other handles saves none.
+    {
+        unsigned char* copy = buffers[1];
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text() == text);
+        const Address c = pattern_at(reinterpret_cast<Address>(copy), 0, 0);
+        const u32 h12 = handle(c, 12);
+        u32 cleared = 0;
+        for (u32 s = 0; s < 128; ++s)   // the copy lacks h, on every step that held it
+            if (handle(c, s) == h12) { mask(c, s)[1] &= ~kBit; ++cleared; }
+        CHECK(cleared > 0);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        CHECK(!handle(c, 30));
+        row(c, 30)[kWord] = 0x3ff;  // the copy holds a handle the project does not
+        mask(c, 30)[1] |= kBit;
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memset(copy, 0, kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
+        CHECK(companion_text() == text);
+    }
+
     // Loading it back into the other buffer: staged, nothing swept, then active.
     hold(~0u);
     CHECK(sdk_project_load(buffers[1], path) == 1);

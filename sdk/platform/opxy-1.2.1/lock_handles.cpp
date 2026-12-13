@@ -133,6 +133,27 @@ Pool& live() {
     return pools[active_pool];
 }
 
+// Whether every handle one project's patterns hold, another's hold too.
+struct Covered {
+    bool all = true;
+    void operator()(const Slot&, u32 h) {
+        if (!(marks[h >> 3] & 1u << (h & 7))) all = false;
+    }
+};
+bool covers(Address marked, Address other) {
+    for (u32 i = 0; i < kMarkBytes; ++i) marks[i] = 0;
+    Marker marker;
+    each_reference(marked, false, marker);
+    Covered covered;
+    each_reference(other, false, covered);
+    return covered.all;
+}
+// Stock saves from a copy of the active project, not from the project itself: a
+// buffer whose patterns hold exactly the active project's handles is that copy.
+bool same_handles(Address saved, Address active) {
+    return saved == active || (active && covers(saved, active) && covers(active, saved));
+}
+
 // Garbage collection: only what the active project and stock's copies hold stays.
 void collect() {
     mark(active_project());
@@ -379,9 +400,10 @@ u32 sdk_lock_step(u32 project, u32 track, u32 position) {
 u32 sdk_step_locks_size(void* project, u32 budget) {
     saved_limit = 0;
     Pool& pool = live();
-    // Only the active project's values are known; another buffer saves no section.
+    // Only the active project's values are known: a buffer holding other handles
+    // saves no section.
     const Address saved = reinterpret_cast<Address>(project);
-    if (!saved || saved != active_project()) return 0;
+    if (!saved || !same_handles(saved, active_project())) return 0;
     collect();
     const u32 fixed = length_of(kOpen) + length_of(kClose);
     if (budget <= fixed + 4) return 0;
