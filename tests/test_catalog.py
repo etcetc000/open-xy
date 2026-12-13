@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -294,7 +295,7 @@ class KeptRepositories(Fetching):
         folder = catalog.kept_folder(kept, self.entry['repository'])
         calls = []
         real = catalog.git
-        def git(*arguments, cwd=None):
+        def git(*arguments, cwd=None, timeout=None):
             if 'fetch' in arguments:
                 calls.append(arguments)
                 if len(calls) < 3:
@@ -329,7 +330,7 @@ class KeptRepositories(Fetching):
 
     def test_a_dropped_connection_is_tried_again(self):
         answers = [ValueError('git ls-remote failed: Empty reply from server'), 'abc\trefs/tags/v1\n']
-        def git(*arguments, cwd=None):
+        def git(*arguments, cwd=None, timeout=None):
             answer = answers.pop(0)
             if isinstance(answer, Exception):
                 raise answer
@@ -340,6 +341,25 @@ class KeptRepositories(Fetching):
         with mock.patch.object(catalog, 'git', failing), self.assertRaisesRegex(ValueError, 'Empty reply'):
             catalog.tag_commits('https://github.com/a/b', ['v1'])
         self.assertEqual(failing.call_count, catalog.NETWORK_RETRIES + 1)
+
+    def test_a_silent_host_times_out_and_the_fetch_has_a_deadline(self):
+        def silent(command, **options):
+            raise subprocess.TimeoutExpired(command, options['timeout'])
+        with mock.patch.object(catalog.subprocess, 'run', silent), \
+                self.assertRaisesRegex(ValueError, r'git ls-remote .*no answer within 180 s'):
+            catalog.tag_commits('https://github.com/a/b', ['v1'])
+        self.assertIn('http.lowSpeedTime=30', catalog.GIT_SETTINGS)
+        calls = []
+        def slow(*arguments, cwd=None, timeout=None):
+            calls.append(timeout)
+            raise ValueError('git ls-remote failed: no answer')
+        with mock.patch.object(catalog, 'git', slow), mock.patch.object(catalog, '_deadline', time.monotonic() + 5):
+            with self.assertRaises(ValueError):
+                catalog.tag_commits('https://github.com/a/b', ['v1'])
+            self.assertTrue(all(t <= 5 for t in calls))
+        with mock.patch.object(catalog, '_deadline', time.monotonic() - 1), \
+                self.assertRaisesRegex(ValueError, 'ran past its'):
+            catalog.tag_commits('https://github.com/a/b', ['v1'])
 
     def test_addresses_get_their_own_folders(self):
         a = catalog.repository_folder('kept', 'https://github.com/a/opxy-x')

@@ -277,13 +277,16 @@ def load_extensions(path=EXTENSION_CATALOG):
 GIT_ENVIRONMENT = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
 # No automatic gc either: a kept repository (--repositories) is read by other fetches at the same time.
 GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'gc.auto=0',
-                '-c', 'maintenance.auto=false')
+                '-c', 'maintenance.auto=false', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=30')
 
 
-def git(*arguments, cwd=None):
-    result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
-                            timeout=600, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
+def git(*arguments, cwd=None, timeout=600):
     named = [str(a) for a in arguments if not str(a).startswith('--git-dir=')]
+    try:
+        result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
+                                timeout=timeout, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ValueError('git ' + ' '.join(named[:2]) + f' failed: no answer within {timeout:.0f} s') from None
     require(result.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + result.stderr.strip())
     return result.stdout
 
@@ -297,11 +300,23 @@ NETWORK_WAIT = 2.0
 LOCKED = re.compile(r"Unable to create '[^']*\.lock'|cannot lock ref|shallow file has changed")
 
 
+# Each network command must finish within NETWORK_TIMEOUT (git also drops a transfer slower than 1 KB/s for 30 s,
+# GIT_SETTINGS), and a whole fetch_all within FETCH_DEADLINE (OPXY_CATALOG_FETCH_DEADLINE, seconds): a host that stops
+# answering fails the fetch in minutes, never hangs it.
+NETWORK_TIMEOUT = 180
+FETCH_DEADLINE = 1200
+_deadline = None
+
+
 def over_network(*arguments, cwd=None):
-    """git for a command that reads a remote repository, tried again after a failure (NETWORK_RETRIES)."""
+    """git for a command that reads a remote repository, tried again after a failure (NETWORK_RETRIES), each try
+    within NETWORK_TIMEOUT and all of them within fetch_all's deadline."""
     for attempt in range(NETWORK_RETRIES + 1):
+        left = None if _deadline is None else _deadline - time.monotonic()
+        require(left is None or left > 0, f'the catalog fetch ran past its {FETCH_DEADLINE} s deadline '
+                                          '(OPXY_CATALOG_FETCH_DEADLINE)')
         try:
-            return git(*arguments, cwd=cwd)
+            return git(*arguments, cwd=cwd, timeout=NETWORK_TIMEOUT if left is None else min(NETWORK_TIMEOUT, left))
         except ValueError as error:
             if attempt == NETWORK_RETRIES or LOCKED.search(str(error)):
                 raise
@@ -487,10 +502,16 @@ def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JO
             results[i] = error
         return results
 
+    global _deadline
     found = {}
-    with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
-        for results in pool.map(repository, groups.values()):
-            found.update(results)
+    value = os.environ.get('OPXY_CATALOG_FETCH_DEADLINE', '')
+    _deadline = time.monotonic() + (int(value) if value.isdigit() else FETCH_DEADLINE)
+    try:
+        with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
+            for results in pool.map(repository, groups.values()):
+                found.update(results)
+    finally:
+        _deadline = None
     failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
     if failed:
         raise failed[0]
