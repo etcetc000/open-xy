@@ -87,12 +87,27 @@ inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Pl
 // for a note no message preceded), and read wherever stock computes the pitch of a voice for
 // a key: at the voice's start and at a legato retune to that key. key: the key stock is
 // computing the pitch for (its argument, + 1; 0 outside those two calls), since a legato
-// retune computes the new key's pitch before the voice holds it.
+// retune computes the new key's pitch before the voice holds it), and voice: the pitch state
+// (voice + 0x74) it is computed for, so another voice's computation never takes that key.
 struct ToneAudio {
     i8 pending[kPlayerTracks];
     i8 offsets[kPlayerTracks][128];
     u32 key;
+    const void* voice;
 };
+// Whether stock's message queue sends the service's kind as it sends any other, in order: the
+// queue object the note-message channel names (its word at + 0x3f4f8: the authenticated
+// intercore queue, vtable 0803f134) with the kind's bit clear in its per-kind bitmap at
+// + 0x38, which stock's enqueue (11a00838) tests to send a kind another way. The telemetry
+// service makes the same test for its own kind (telemetry/xy_stock.hpp). Otherwise the
+// service sends nothing and the tone plays unmoved.
+inline bool tone_queue_plain(const volatile u8* channel, const volatile u8* (*at)(u32)) {
+    const u32 pointer = *reinterpret_cast<const volatile u32*>(channel + 0x3f4f8);
+    if (pointer != 0x84185824u) return false;
+    const volatile u8* queue = at(pointer);
+    return *reinterpret_cast<const volatile u32*>(queue) == 0x0803f134u &&
+           !(queue[0x38 + (kToneKind >> 3)] & (1u << (kToneKind & 7)));
+}
 inline void tone_receive(ToneAudio& audio, const u8* message) {
     if (!message || message[2] != kToneKind || message[3] != kToneBytes) return;
     const u32 track = message[4];
@@ -103,9 +118,10 @@ inline void tone_note_on(ToneAudio& audio, u32 track, u32 key) {
     if (key < 128) audio.offsets[track][key] = audio.pending[track];
     audio.pending[track] = 0;
 }
-// `held`: the key the voice holds (its byte at +0x50), used when no key is being computed.
-inline i32 tone_target(const ToneAudio& audio, u32 track, u32 held, i32 increment) {
-    const u32 key = audio.key ? audio.key - 1 : held;
+// `held`: the key the voice holds (its byte at +0x50), used unless this voice's pitch is being
+// computed for a key (stock's renderer recomputes a held voice's pitch with that key too).
+inline i32 tone_target(const ToneAudio& audio, const void* pitch, u32 track, u32 held, i32 increment) {
+    const u32 key = audio.key && audio.voice == pitch ? audio.key - 1 : held;
     return track < kPlayerTracks && key < 128 ? tone_scaled(increment, audio.offsets[track][key]) : increment;
 }
 }}

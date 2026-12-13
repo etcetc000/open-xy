@@ -2227,8 +2227,9 @@ Limits:
   note-on never comes, the track's next note-on takes it instead.
 - Tones of an `Update` with `Add` keep the offsets their pitches already had in
   the chord; new pitches take the plan's.
-- Offsets past ±48 are held at ±48, and a pitch moved above the highest stock
-  rate stays at it.
+- Offsets past ±48 are held at ±48. An offset can move a voice above any rate
+  stock's own keys reach (a drum sampler pad at +48 plays its sample 16 times
+  faster); only the largest increment stock can represent caps it.
 
 `offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
 declaring `tonePitch`: the SDK compiles that player's own code with it and links
@@ -2236,10 +2237,11 @@ the tone pitch service: eight hooks, 1 KB of audio-side state and two messages
 around each tone that has an offset. Every other player keeps its `Plan` and its
 code exactly as without it, and a build without a declaring player links nothing
 of it. In a build with the service, on the audio processor each note-on costs
-about 10 more instructions and each computation of a voice's pitch (at its start
-and at a legato retune) about 40, or about 100 for a key with an
-offset; on the GUI each tone a declaring player starts costs about 10, and one
-with an offset two more messages to the audio processor.
+about 25 more instructions and each computation of a voice's pitch about 40, or
+about 100 for a key with an offset. Stock computes it at a voice's start, at a
+legato retune, and in each block for every sounding voice of a track whose pitch
+it recomputes. On the GUI each tone a declaring player starts costs about 10,
+and one with an offset two more messages to the audio processor.
 
 Not verified on a device: none of it has run on an OP-XY.
 

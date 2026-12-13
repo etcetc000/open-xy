@@ -312,6 +312,9 @@ class StockBytes(unittest.TestCase):
         self.assertEqual(self.at(0x8d51adf0, 8).hex(), '71a3ffe33ffed72f')
         self.assertEqual(self.at(0x8d51ada4, 14).hex(), '04cc0942' '73a30000' '0a60' 'abe65000')
         self.assertEqual(self.at(0x8d51aec4, 4).hex(), 'a1e45000')
+        # The renderer's own recompute (not hooked): R2 = 1; R1 = B[P1 + 0x50], the key the
+        # voice holds; an absolute CALL 8d51aa70, which the target setter's fallback covers.
+        self.assertEqual(self.at(0x11a09f18, 14).hex(), '0a6089e45000' '00de518d70aa0000')
 
 if __name__ == '__main__':
     unittest.main()

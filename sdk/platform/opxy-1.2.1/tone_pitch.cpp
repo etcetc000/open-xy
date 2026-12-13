@@ -16,8 +16,10 @@
 // records it for the note's track and key (sdk_tone_note_on); and stock's pitch of a voice
 // (8d51aa70, which computes the phase increment from the voice's key for every kind of
 // instrument and hands it to 8d51a6d2 at three calls) is moved by the offset of the key it is
-// computed for (sdk_tone_target): the key its two callers pass (sdk_tone_pitch), which at a
-// legato retune is the new key before the voice holds it. The key and its release are stock's own, so a release ends
+// computed for (sdk_tone_target): the key its hooked callers pass (sdk_tone_pitch), which at a
+// legato retune is the new key before the voice holds it, else (stock's renderer recomputing a
+// sounding voice) the key the voice holds. A message goes only through a queue that sends its
+// kind in order (tone_queue_plain). The key and its release are stock's own, so a release ends
 // exactly the voice its tone started, and the instrument chooses the sound by that key.
 #define OPXY_PLAYER_TONE_PITCH 1
 #include "tone_pitch.hpp"
@@ -92,7 +94,10 @@ void sdk_tone_start(opxy::u32 controller, opxy::u32 track, opxy::u32 pitch, opxy
                     opxy::u32 velocity, opxy::u32 a6, opxy::u32 source, opxy::u32 low, opxy::u32 high,
                     opxy::u32 flags, const void* event) {
     using namespace opxy::platform;
-    const opxy::i32 offset = sdk_tone_due;
+    const opxy::i32 offset =
+        tone_queue_plain(stock<const volatile opxy::u8>(kMessages),
+                         [](opxy::u32 at) -> const volatile opxy::u8* { return stock<const volatile opxy::u8>(at); })
+            ? sdk_tone_due : 0;
     if (offset) send(track, offset);
     stock<void(opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32,
                opxy::u32, opxy::u32, const void*)>(kNoteStart)(controller, track, pitch, a3, a4, velocity, a6, source,
@@ -116,6 +121,7 @@ void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 pa
 // start): stock's calls of a voice's pitch for a key, which the target setter's hook reads.
 opxy::u32 sdk_tone_pitch(void* voice, opxy::u32 key, opxy::u32 flag) {
     using namespace opxy::platform;
+    audio.voice = static_cast<char*>(voice) + 0x74;
     audio.key = (key & 0xff) + 1;
     const opxy::u32 result = stock<opxy::u32(void*, opxy::u32, opxy::u32)>(kVoiceKeyPitch)(voice, key, flag);
     audio.key = 0;
@@ -129,5 +135,5 @@ void sdk_tone_target(void* pitch, opxy::u32 track, opxy::u32 flag, opxy::i32 inc
     using namespace opxy::platform;
     const opxy::u32 key = *(static_cast<const volatile opxy::u8*>(pitch) + kVoiceKeyFromPitch);
     stock<void(void*, opxy::u32, opxy::u32, opxy::i32, opxy::i32, opxy::u32)>(kVoicePitch)(
-        pitch, track, flag, tone_target(audio, track, key, increment), glide, shape);
+        pitch, track, flag, tone_target(audio, pitch, track, key, increment), glide, shape);
 }

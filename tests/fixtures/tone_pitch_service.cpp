@@ -146,8 +146,20 @@ void update_plan(void* self, const player::Update& update) {
 }
 }}
 
+// Stock's note-message channel (841460b4) naming its queue object (84185824) at + 0x3f4f8,
+// and the queue: its vtable, and its per-kind bitmap at + 0x38.
+alignas(4) unsigned char channel[0x3f500];
+alignas(4) unsigned char queue[0x60];
+void plain_queue() {
+    const u32 pointer = 0x84185824u, vtable = 0x0803f134u;
+    std::memcpy(channel + 0x3f4f8, &pointer, 4);
+    std::memset(queue, 0, sizeof queue);
+    std::memcpy(queue, &vtable, 4);
+}
 const void* stock_address(u32 address) {
     switch (address) {
+    case 0x841460b4: return channel;
+    case 0x84185824: return queue;
     case 0x11a00ec0: return reinterpret_cast<const void*>(&send);
     case 0x8d595738: return reinterpret_cast<const void*>(&note_start);
     case 0x8d57d8cc: return reinterpret_cast<const void*>(&maestro_step);
@@ -173,6 +185,7 @@ int main() {
     }
     require(platform::tone_clamped(-100) == -48 && platform::tone_clamped(100) == 48 && platform::tone_clamped(-3) == -3);
 
+    plain_queue();
     // GUI: a press's plan keeps each tone's offset in its record.
     *reinterpret_cast<u32*>(object + platform::kPlayerTrackAt) = 5;
     platform::tone_play(object, 60, plan_of({{60, 7}, {64, -5}, {67, 0}}));
@@ -220,6 +233,20 @@ int main() {
     platform::tone_step(object);  // the queued tone, one step later
     require(events.size() == 3 && events[0].what == 'm' && static_cast<i32>(events[0].b) == -3 &&
             events[1].what == 'n' && events[1].b == 41 && events[2].what == 'm' && events[2].b == 0);
+    // A queue that would send the service's kind another way (its bit set), or another queue
+    // object: no message, and the tone starts unmoved, as stock starts it.
+    for (int how = 0; how < 3; ++how) {
+        held() = 0;
+        events.clear();
+        plain_queue();
+        if (how == 0) queue[0x38 + (0x9a >> 3)] |= 1u << (0x9a & 7);
+        if (how == 1) queue[0] ^= 1;
+        if (how == 2) channel[0x3f4f8] ^= 4;
+        platform::tone_play(object, 40, plan_of({{40, 5}}));
+        platform::tone_step(object);
+        require(events.size() == 1 && events[0].what == 'n' && events[0].b == 40);
+    }
+    plain_queue();
     // Stock's step of any other player (not through tone_step) reads no spare byte.
     records()[0].tones[0].delay = 0;
     events.clear();
@@ -267,9 +294,16 @@ int main() {
     require(sdk_tone_pitch(wrapper, 60, 1) == 0x77 && pitch_increment == platform::tone_scaled(base, 7));
     wrapper[0x50] = 60;  // and back to 62 from the moved 60
     require(sdk_tone_pitch(wrapper, 62, 0) == 0x77 && pitch_increment == base);
-    // Outside those calls the voice's own key is read.
+    // Outside those calls the voice's own key is read; and inside them, for any other voice.
     sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);
     require(pitch_increment == platform::tone_scaled(base, 7));
+    alignas(4) static unsigned char other_voice[0x140];
+    other_voice[0x50] = 62;
+    platform::audio.voice = wrapper + 0x74;
+    platform::audio.key = 60 + 1;
+    sdk_tone_target(other_voice + 0x74, 5, 1, base, 0x1234, 7);
+    require(pitch_increment == base);
+    platform::audio.key = 0;
 
     // A kit voice: stock's drum renderer publishes the increment's top half (8d51b440), which
     // the drum adapter expands to Pitch (drum_voice.cpp.in); the phase follows the moved pitch.

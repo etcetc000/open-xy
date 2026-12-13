@@ -3193,7 +3193,17 @@ as stock does, then repeats the exit. The voice manager's note-on call
 `CALL 8d51ddc4` at `8d50e954` (in `8d50e81c`, kind `0x98`'s handler, tracks 0..7)
 enters `sdk_tone_note_on`, which records the track's pending offset for the
 note's key (8 × 128 signed bytes), clears the pending one (so a lost end message
-moves one note at most) and calls `8d51ddc4` with its arguments. A
+moves one note at most) and calls `8d51ddc4` with its arguments. That handler
+returns early for engine `0x1d` before the call, and `8d51ddc4`'s other caller,
+`8d51e33c` (a mono voice returning to a key still held), passes no message:
+there the key keeps the offset its own note-on recorded.
+
+Messages are sent only when stock's queue sends kind `0x9a` as it sends any
+other kind, in order: the queue object the channel names (its word at
+`+ 0x3f4f8`, the intercore queue `84185824`, vtable `0803f134`) with `0x9a`'s bit
+clear in its per-kind bitmap at `+ 0x38`, which stock's enqueue (`11a00838`)
+tests to send a kind by another path. The telemetry service tests the same for
+its own kind. Otherwise the tone starts unmoved. A
 voice's pitch (`8d51aa70`, the voice's key at wrapper `+0x50`) computes the target
 phase increment for every kind of instrument (from the key and transpose for a
 synth or sampler voice, from the tune table `840ad1b8` for Drumline, from the
@@ -3206,9 +3216,12 @@ two callers: a voice's start (`CALL` at `8d51aed6` in `8d51adf8`, with
 `R1 = B[voice + 0x50]`, the key it holds) and a legato retune (`CALL` at
 `8d51adf2` in `8d51ad04`, with `R1` the new key, which the voice takes only
 after, at `8d51adae`). Both calls enter `sdk_tone_pitch`, which notes the key
-argument for `sdk_tone_target` and calls `8d51aa70`; outside them (no other
-caller was found) `sdk_tone_target` reads the key the voice holds
-(`B[wrapper + 0x50]`, its pitch state's address − 0x24). The renderers read
+argument and the voice for `sdk_tone_target` and calls `8d51aa70`. Its third
+caller, stock's normal voice renderer in L1 (an absolute `CALL` at `11a09f1e`,
+with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
+whose pitch stock asks to recompute, `8d5be958`), is not hooked: there, and for
+any voice other than the noted one, `sdk_tone_target` reads the key the voice
+holds (`B[wrapper + 0x50]`, its pitch state's address − 0x24). The renderers read
 the result: the synth renderer and SDK synths and sample engines through the
 per-voice increments (`11902c00`), the drum renderer (`8d51b274`) through the
 increment's top half (`8d51b440`), from which SDK kits get `pitch`
