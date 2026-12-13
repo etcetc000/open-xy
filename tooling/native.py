@@ -328,8 +328,32 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
 
     # Each machine's units in order in one job (they share its generated-source folders), the jobs side by side
     # (in_parallel); only a unit that includes one of its design's headers compiles, once per look. The result in plan
-    # order whatever the timing.
-    in_parallel([[u for u in units if u[1] is c] for c in chosen], build)
+    # order whatever the timing. With kept units (object_cache.remembered), a machine's result is kept by its folder,
+    # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back.
+    lock = threading.Lock()
+
+    def machine(m):
+        mine = [u for u in units if u[1] is m]
+
+        def compute():
+            before = set(built), set(shared)
+            for unit in mine:
+                build(unit)
+            return ({n: built[n] for n in set(built) - before[0]}, sorted(set(shared) - before[1]))
+        facts = dict(kind='graphics', machine=object_cache.machine_identity(m), id=m.id, prefix=m.prefix,
+                     design=m.grayscale_include, sdk=object_cache.sdk_identity(),
+                     compiler=object_cache.compiler_identity(gcc['cxx']),
+                     assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
+                     services=sorted(services), offered=offered, sweep=sweep, profile=profile,
+                     units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
+        if object_cache.folder() is None or facts['compiler'] is None:
+            compute()
+            return
+        own, same = object_cache.remembered(facts, directory, (), compute)
+        with lock:
+            built.update(own)
+            shared.update(same)
+    in_parallel([[c] for c in chosen], machine)
     print(f'Grayscale designs: {len(built)} units compiled for both looks, {len(shared)} shared (they include none of '
           'the design headers)', flush=True)
     return {name: built[name] for name, _m, _step in units if name in built and built[name] != objects[name]}

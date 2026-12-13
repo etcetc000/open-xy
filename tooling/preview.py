@@ -267,31 +267,18 @@ def build(compiler, m, out, overwrite=False):
         print(run_hint(m, out))
 
 
-_sdk = []
-
-
 def preview_facts(m, compiler, version, compiler_sha):
     """Everything but the tooling (object_cache.remembered) that decides machine `m`'s preview module and its contract
     checks: the machine (its definition and every file of it, by its name in it: not where it is, which no byte of the
     module names), the whole SDK tree and the checks by contents, the checkout's names (a header shadowing an included
     one), and Clang, wasm-ld and Node."""
     from .native import controls_defines
-    with object_cache._lock:
-        sdk = _sdk[0] if _sdk else None
-    if sdk is None:
-        files = [p for folder in ('sdk', 'tools') for p in sorted((ROOT / folder).rglob('*'))
-                 if p.is_file() and '__pycache__' not in p.parts]
-        sdk = dict(files={p.relative_to(ROOT).as_posix(): object_cache.file_identity(p) for p in files},
-                   names=object_cache.folder_names(ROOT, ROOT))
-        with object_cache._lock:
-            _sdk[:] = [sdk]
     beside = shutil.which('wasm-ld', path=str(Path(compiler).parent))
     node = shutil.which('node')
     return dict(kind='preview', id=m.id, machine_kind=m.kind, definition=m.definition, sources=list(m.sources),
                 includes=list(m.includes), grayscale=m.grayscale, display=m.display,
                 defines=list(controls_defines(m)) if m.kind == 'player' else [],
-                machine={name.split('/', 2)[2]: object_cache.file_identity(path) for name, path in m.files().items()},
-                machine_names=object_cache.names_digest(m.root), sdk=sdk,
+                machine=object_cache.machine_identity(m), sdk=object_cache.sdk_identity(),
                 compiler=dict(version=version, sha256=compiler_sha),
                 wasm_ld=object_cache.file_identity(beside) if beside else None,
                 node=object_cache.file_identity(node) if node else None)

@@ -500,7 +500,8 @@ class Store:
         if any(check_cache.driver_identity(d, os.environ.get('PATH')) != identity
                for d, identity in entry['drivers'].items()):
             return False
-        if not all(check_cache.file_state(p) == s for p, s in entry['files'].items()):
+        files = sorted(entry['files'])
+        if states(files) != [entry['files'][p] for p in files]:
             return False
         if not all(check_cache.listing_state(p) == s for p, s in entry['folders'].items()):
             return False
@@ -598,15 +599,22 @@ class Store:
         return None
 
 
+def states(paths):
+    """check_cache.file_state of each path, in order, hashed side by side (reading a file waits on the disk, not on
+    Python)."""
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        return list(pool.map(check_cache.file_state, paths))
+
+
 def tree_digest(folder, skipped_top=()):
     """Every file under folder, by relative path and contents (but the named top-level files)."""
     digest = hashlib.sha256()
     folder = Path(folder)
-    for path in sorted(p for p in folder.rglob('*') if p.is_file()):
-        relative = path.relative_to(folder).as_posix()
-        if relative in skipped_top:
-            continue
-        digest.update(f'{relative}\0{check_cache.file_state(path)}\n'.encode('utf-8'))
+    found = [(path.relative_to(folder).as_posix(), path) for path in sorted(p for p in folder.rglob('*') if p.is_file())]
+    found = [(relative, path) for relative, path in found if relative not in skipped_top]
+    for (relative, _path), state in zip(found, states([path for _relative, path in found])):
+        digest.update(f'{relative}\0{state}\n'.encode('utf-8'))
     return digest.hexdigest()
 
 

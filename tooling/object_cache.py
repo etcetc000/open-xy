@@ -372,6 +372,32 @@ def tooling_identity():
     return _tooling[0]
 
 
+_sdk = []
+
+
+def sdk_identity():
+    """The SDK as a kept result reads it, once per process: every file of sdk/ and tools/ by contents, and the
+    checkout's names (a header that would shadow an included one)."""
+    with _lock:
+        if _sdk:
+            return _sdk[0]
+    files = [p for top in ('sdk', 'tools') for p in sorted((ROOT / top).rglob('*'))
+             if p.is_file() and '__pycache__' not in p.parts]
+    value = dict(files={p.relative_to(ROOT).as_posix(): file_identity(p) for p in files},
+                 names=folder_names(ROOT, ROOT))
+    with _lock:
+        _sdk[:] = [value]
+    return value
+
+
+def machine_identity(m):
+    """A machine's folder as a kept result reads it: every file by contents, by its name in the folder (not where
+    the folder is), and every name in it."""
+    return dict(files={p.relative_to(m.root).as_posix(): file_identity(p)
+                       for p in sorted(Path(m.root).rglob('*')) if p.is_file()},
+                names=names_digest(m.root))
+
+
 RESULT = 'result.pickle'
 
 
