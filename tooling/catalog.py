@@ -289,8 +289,11 @@ class Timeout(ValueError):
 def stop_tree(process):
     """Stops `process` and every process it started (git's transport helpers, index-pack, ssh)."""
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
-                       creationflags=NO_WINDOW)
+        try:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
+                           creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     else:
         try:
             os.killpg(process.pid, 9)
@@ -304,10 +307,12 @@ def git(*arguments, cwd=None, timeout=600):
     keep it waiting); within `timeout` seconds and what is left of a fetch's deadline (fetch_deadline), else it and
     its processes are stopped (Timeout)."""
     named = [str(a) for a in arguments if not str(a).startswith('--git-dir=')]
-    left = time_left()
+    left, limit = time_left(), f'no answer within {timeout:.0f} s'
     if left is not None:
-        require(left > 0, f'the catalog fetch ran past its {deadline_seconds()} s deadline (OPXY_CATALOG_FETCH_DEADLINE)')
-        timeout = min(timeout, left)
+        if left <= 0:
+            raise Timeout(f'the catalog fetch ran past its {deadline_seconds()} s deadline (OPXY_CATALOG_FETCH_DEADLINE)')
+        if left < timeout:
+            timeout, limit = left, f'the catalog fetch reached its {deadline_seconds()} s deadline'
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         process = subprocess.Popen(['git', *GIT_SETTINGS, *arguments], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
                                    stderr=err, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW | NEW_GROUP,
@@ -315,9 +320,15 @@ def git(*arguments, cwd=None, timeout=600):
         try:
             process.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
+            try:
+                stop_tree(process)
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
+            raise Timeout('git ' + ' '.join(named[:2]) + f' failed: {limit}') from None
+        except BaseException:  # interrupted: git and its helpers go too
             stop_tree(process)
-            process.wait(timeout=60)
-            raise Timeout('git ' + ' '.join(named[:2]) + f' failed: no answer within {timeout:.0f} s') from None
+            raise
         out.seek(0)
         err.seek(0)
         stdout, stderr = (f.read().decode('utf-8', 'replace').replace('\r\n', '\n') for f in (out, err))
@@ -490,12 +501,13 @@ def kept_folder(repositories, repository):
     return folder
 
 
-def remove_locks(folder, since):
-    """The lock files a stopped git command left in kept repository `folder`: those made since it started (one
-    repository's fetches run one after another, fetch_all), so the next fetch is not refused as locked."""
+def remove_stale_locks(folder, now=None):
+    """Lock files in kept repository `folder` older than any git command of a fetch can live (NETWORK_TIMEOUT, then
+    stopped): left by one that was stopped or died, so they no longer keep every later fetch out."""
+    now = time.time() if now is None else now
     for path in folder.rglob('*.lock'):
         try:
-            if path.is_file() and path.stat().st_mtime >= since - 2:
+            if path.is_file() and path.stat().st_mtime < now - NETWORK_TIMEOUT - 60:
                 path.unlink()
         except OSError:
             pass
@@ -509,17 +521,16 @@ def kept_commit(repositories, repository, commit):
     for attempt in range(LOCK_WAITS + 1):
         if kept(folder, commit):
             break
-        started = time.time()
         try:
             over_network(*kept_git(folder, 'fetch', '--quiet', '--no-write-fetch-head', '--depth', '1', repository,
                                    f'+{commit}:refs/pinned/{commit}'))
             break
         except Timeout:
-            remove_locks(folder, started)
             raise
         except ValueError as error:
             if not LOCKED.search(str(error)):
                 raise
+            remove_stale_locks(folder)
             if attempt == LOCK_WAITS:
                 raise ValueError(f'{error}\n{folder} stayed locked; if no other fetch is running, delete its .lock file')
             time.sleep(0.5 * 2 ** attempt)

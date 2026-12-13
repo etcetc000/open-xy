@@ -368,7 +368,7 @@ class KeptRepositories(Fetching):
             with catalog.fetch_deadline():
                 catalog.git('status')
                 time.sleep(1.1)
-                with self.assertRaisesRegex(ValueError, 'ran past its 1 s deadline'):
+                with self.assertRaisesRegex(catalog.Timeout, 'ran past its 1 s deadline'):
                     catalog.git('status')
             self.assertIsNone(catalog.time_left())
         self.assertEqual(len(calls), 1)
@@ -377,19 +377,16 @@ class KeptRepositories(Fetching):
                     self.assertRaisesRegex(ValueError, 'OPXY_CATALOG_FETCH_DEADLINE'):
                 catalog.deadline_seconds()
 
-    def test_a_stopped_kept_fetch_leaves_no_lock(self):
-        repositories = Path(self.temporary.name) / "kept-stopped"
+    def test_a_stale_lock_is_removed_and_a_live_one_kept(self):
+        repositories = Path(self.temporary.name) / 'kept-stale'
         folder = catalog.kept_folder(repositories, self.entry['repository'])
-        def stopped(*arguments, cwd=None):
-            (folder / 'shallow.lock').write_text('')
-            raise catalog.Timeout('git fetch failed: no answer within 180 s')
-        old = folder / 'refs' / 'old.lock'
-        old.write_text('')
-        os.utime(old, (time.time() - 3600,) * 2)
-        with mock.patch.object(catalog, 'over_network', stopped), self.assertRaises(catalog.Timeout):
-            catalog.kept_commit(repositories, self.entry['repository'], self.entry['commit'])
-        self.assertFalse((folder / 'shallow.lock').exists())
-        self.assertTrue(old.exists())  # not this command's
+        stale, live = folder / 'shallow.lock', folder / 'refs' / 'live.lock'
+        stale.write_text('')
+        live.write_text('')
+        os.utime(stale, (time.time() - 3600,) * 2)
+        catalog.remove_stale_locks(folder)
+        self.assertFalse(stale.exists())
+        self.assertTrue(live.exists())  # another fetch may hold it
 
     def test_addresses_get_their_own_folders(self):
         a = catalog.repository_folder('kept', 'https://github.com/a/opxy-x')
