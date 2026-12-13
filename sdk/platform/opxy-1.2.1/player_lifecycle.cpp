@@ -209,6 +209,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     life->seen = 0;
     life->global_seen = 0;  // globalState: the stored bytes again (player_global.cpp)
     life->turns_seen = 0;   // encoderTurns: the build zeroed the turn counts' events (players.cpp)
+    player_ui_stamp_seen(object) = 0;
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {
         __builtin_memcpy(player_state(object), kept_area(object, type), opxy::player::state_bytes);
         __builtin_memcpy(const_cast<PlayerInput*>(player_input(object)),

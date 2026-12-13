@@ -1631,6 +1631,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `patternLoop` | 0 or 1; note players declaring `lifecycle`, SDK 1.44 | The player hears of each new pass through its track's pattern and each transport start ([pattern loop](#a-players-pattern-loop-sdk-144)) | `loop` |
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
+| `playerUiClock` | 0 or 1; note players declaring `controlUpdates`, experimental SDK 1.45 | Wrapping GUI frame counter and focus generation ([UI clock](#a-players-ui-clock-experimental)) | `update` |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
@@ -2122,7 +2123,7 @@ next tick even when its word did not move.
 
 `turns` follows `shift_presses` where the player declares
 [`shiftButtons`](#a-players-shift-buttons-sdk-139), else `clicks` or
-`instrument`, followed by `turned`, the last member of `Controls`. They exist only for a player
+`instrument`, followed by `turned` (and, for a player declaring `playerUiClock`, the UI fields). They exist only for a player
 declaring `encoderTurns`: the SDK compiles that player's own code (and its
 preview and page check) with it. The SDK's turn entry counts the turns for
 every player (beside `State`, after the input,
@@ -2130,6 +2131,39 @@ every player (beside `State`, after the input,
 other player keeps its `Controls` and its code exactly as without it.
 
 Not verified on a device: none of it has run on an OP-XY.
+
+#### A player's UI clock (experimental)
+
+A player that times a UI gesture rather than a note can declare
+`"resources": {"controlUpdates": 1, "playerUiClock": 1}`. This experimental
+branch uses SDK 1.45 pending assignment of a new SDK version at merge.
+Its `Controls` appends three `u32` words after the other optional fields:
+
+- `ui_frame`: wrapping GUI compositor frame count, independent of BPM and
+  transport. It is a count, **not milliseconds** or a guaranteed refresh rate.
+  Compute elapsed frames with unsigned subtraction.
+- `ui_focused`: 1 when this track's own player page is selected and ready,
+  otherwise 0. A reader overlapping publication conservatively sees 0.
+- `ui_focus_epoch`: wrapping generation; a change indicates the focus identity
+  changed (page, track, player, or rebuild). Cancel a pending gesture on a changed
+  generation or on loss of focus. Compare generations for equality, not order.
+  Do not store these runtime counters in saved projects or global state.
+
+On the native adapter the next sequencer poll of an idle player drains `update`
+when its focused frame changes or it loses focus; the same frame does not cause
+another idle drain unless another control changes. A stepping player still
+updates on its normal musical steps. There is no new callback on the GUI side,
+no additional note step, and no guarantee of a callback for every compositor
+frame. The host tests exercise the poll contract; the device's poll cadence
+with stopped transport and hardware timing remain to be verified.
+
+A drawing preview exports `opxy_player_ui_frame(focused)` for its host. A
+focused preview frame advances the counter and drains updates after publishing
+its current controls. Losing focus drains once without advancing the counter;
+returning establishes a new generation. Hidden browser previews suspend their
+frames. Logical frames continue with reduced motion selected, so the player
+can honor that preference without losing gesture timers. Older modules have no
+new export or fields. Preview timing is not a measurement of hardware timing.
 
 ## Effect pages and shift rows
 

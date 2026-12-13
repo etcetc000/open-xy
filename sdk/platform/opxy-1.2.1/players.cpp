@@ -17,6 +17,7 @@
 #include "player_activity.hpp"
 #include "player_plans.hpp"
 #include "player_controls.hpp"
+#include "player_ui_clock.hpp"
 #include "registration.hpp"
 
 extern "C" {
@@ -107,6 +108,11 @@ const Player* paged(u32 track) {
 // kSettleFrames GUI frames after a menu build there.
 const u32 kSettleFrames = 20;
 volatile u32 gui_frames;  // GUI frames so far (sdk_player_substitute)
+// A generation changes at the factory entry, including same-type rebuilds.
+// The compositor samples it; it alone writes the UI publication below.
+volatile u32 ui_build_generation[kTracks];
+PlayerUiPublication ui_publication;
+PlayerUiMailbox ui_mailbox;
 volatile u32 settle_until[kTracks];
 
 // Counts a click of encoder 0..3 (stock records only clicks released without a
@@ -174,6 +180,19 @@ int register_player_page(const Record* record, const Screen* screen) {
 
 u32 player_row(u32 track) { return track < kTracks ? rows[track] : 0; }
 
+// Same-processor GUI/sequencer readers only. The factory generation rejects
+// the old focus immediately after a same-type rebuild, before the next frame.
+PlayerUiSnapshot player_ui_snapshot(u32 track, u32 type) {
+    return ui_mailbox.read(track, type, track < kTracks ? ui_build_generation[track] : 0);
+}
+void player_ui_controls(void* object, u32 type, u32* frame, u32* epoch, u32* focused) {
+    const u32 track = *reinterpret_cast<const u32*>(bytes(object) + 4);
+    const auto sample = player_ui_snapshot(track, type);
+    *frame = sample.frame;
+    *epoch = sample.focus_epoch;
+    *focused = sample.focused ? 1u : 0u;
+}
+
 opxy::player::Controls player_controls(void* object) {
     const u32 track = *reinterpret_cast<const u32*>(bytes(object) + 4);
     const i32* words = stock<const i32*(u32)>(kParameters)(track);
@@ -236,6 +255,7 @@ using opxy::u32;
 // An owned type becomes a stock Maestro without the selection flag, which
 // would reset the track's recorded Maestro chord, then takes its own methods.
 void* sdk_player_build(u32 track, u32 type, u32 flag) {
+    if (track < kTracks) ui_build_generation[track] = ui_build_generation[track] + 1;
     if (flag && track < kTracks) settle_until[track] = gui_frames + kSettleFrames;  // a menu build
     const Player* p = player_owned(type);
     if (!p) return reinterpret_cast<void*>(kContinue);
@@ -377,12 +397,22 @@ u32 sdk_player_substitute(u32 selected) {
     sdk_project_notice_frame();
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
-    if (selected != kMaestroPage) return 0;
+    if (selected != kMaestroPage) {
+        ui_publication.observe(gui_frames, false, 0, 0, 0);
+        ui_mailbox.publish(ui_publication);
+        return 0;
+    }
     const u32 track = selected_track();
     for (u32 i = 0; i < sdk_player_count; ++i) {
         const Player* p = sdk_players[i].player();
-        if (p && p->page && p->page_ready && player_object(track, p->vtable) && p->page_ready() == 1)
+        if (p && p->page && p->page_ready && player_object(track, p->vtable) && p->page_ready() == 1) {
+            ui_publication.observe(gui_frames, track < kTracks, track, p->type(),
+                                   track < kTracks ? ui_build_generation[track] : 0);
+            ui_mailbox.publish(ui_publication);
             return static_cast<u32>(reinterpret_cast<Address>(p->page));
+        }
     }
+    ui_publication.observe(gui_frames, false, 0, 0, 0);
+    ui_mailbox.publish(ui_publication);
     return 0;
 }

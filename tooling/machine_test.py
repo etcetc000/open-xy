@@ -130,6 +130,11 @@ int main() {{
     input.amp.attack = input.amp.decay = input.amp.sustain = input.amp.release = opxy::draw::envelope_unavailable;
     int invalid = 0;
     for (int n = 0; n < 720; ++n) {{
+#if OPXY_PLAYER_UI_CLOCK
+        controls.ui_frame = static_cast<opxy::u32>(n + 1);
+        controls.ui_focused = 1;
+        controls.ui_focus_epoch = 1;
+#endif
         opxy::player::Plan plan;
         if (n == 30) subject::press(opxy_page_check::state, controls, 60, 100, plan);
         if (n == 600) subject::release(opxy_page_check::state, 60);

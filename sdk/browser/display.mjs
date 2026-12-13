@@ -143,9 +143,18 @@ export class PreviewDisplay {
     }
     // A browser host reports physical gestures (controlInteraction): an available idle baseline until one.
     if (e.opxy_control_source) e.opxy_control_source(1);
+    this.playerUiFocused = true;
     this.reset();
   }
-  reset() { this.api.opxy_display_reset(); }
+  reset() {
+    this.api.opxy_player_ui_frame?.(0);
+    this.api.opxy_display_reset();
+  }
+  // Leaving a preview cancels its UI gestures without advancing its frame clock.
+  setPlayerUiFocus(focused) {
+    this.playerUiFocused = Boolean(focused);
+    if (!this.playerUiFocused) this.api.opxy_player_ui_frame?.(0);
+  }
   // A physical gesture on control position `physical` showing parameter `parameter`
   // (opxy/control_interaction.hpp): only a trusted pointer, range or key event counts.
   controlInteraction(track, physical, parameter, value, event) {
@@ -248,6 +257,8 @@ export class PreviewDisplay {
     if (snapshot) this.input.set(snapshot, this.audioAt);
     if (encoder) this.input.set(encoder, this.encodersAt);
     if (meters) this.input.set(meters, this.levelsAt);
+    // The opted-in player reads this frame's controls before its UI update.
+    if (this.playerUiFocused) this.api.opxy_player_ui_frame?.(1);
     this.api.opxy_display_render();
     if (this.api.opxy_display_valid() !== 1) throw new Error('Display emitted an invalid drawing frame');
     return this.frame;
