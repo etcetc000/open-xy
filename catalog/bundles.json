@@ -32,6 +32,6 @@
     {"machine": "abccf76fd92e892a", "numbers": {"effect": 48, "page": 203}}
   ],
   "bundles": [
-    {"url": "bundles/field.json", "sha256": "a1884392bb919d861a4f379e3637011f527e4e82ff2f7e1022d0e0e0a17df3a4", "release": "0.0.8"}
+    {"url": "bundles/field.json", "sha256": "a6ca99d43129b8a99fe29c079d4a66efcd2e657f308f43212f94fe3781e9be37", "release": "0.0.8"}
   ]
 }
