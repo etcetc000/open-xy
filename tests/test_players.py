@@ -736,6 +736,46 @@ class PlayerInstrument(unittest.TestCase):
         self.assertEqual(sum('CALL sdk_screen_next' in line for line in screen), 1)
         self.assertEqual(sum('CALL sdk_instrument_next' in line for line in instrument), 1)
 
+    def test_a_sample_engine_track_is_not_a_drum_track(self):
+        # Decided: an SDK sample engine, even one built on stock's drum sampler, holds a track
+        # that a note player sees as OtherInstrument, as a synth. The kind is stock's drum
+        # predicate on the track's engine (track_instrument.cpp): engine 3 or 4, or an engine
+        # the drums service aliases to 4, which it does only for a machine in the drum table.
+        # A sample engine has its own engine number and no row there, and nothing else hooks the
+        # predicate. Giving sample engines the drum kind would change what players do on their
+        # tracks: change this test only with that decision.
+        from machine_fixtures import fixture
+        sample = fixture('probesample')
+        self.assertEqual(sample.kind, 'sample')
+        self.assertIsNone(adapters.drum_row(sample))
+        self.assertIsNotNone(adapters.sample_row(sample))
+        unit = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
+        self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
+        self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
+        # The alias, whole: a drum-table machine is 4, any other engine itself.
+        alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
+                         [' return sdk_drum_machine(engine) ? 4 : engine; '])
+        lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
+        lookup = lookup[:lookup.index('\n}\n')]
+        self.assertEqual(re.findall(r'sdk_\w+_machines\b', lookup), ['sdk_drum_machines'])  # the drum table only
+        # The only patch on the predicate (its 36 bytes) or the engine getter (its 18) is the drums
+        # service's, which calls that alias first.
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        def within(start, size):
+            return [(p.get('symbol'), p.get('service')) for p in profile['patches']
+                    if 'address' in p and int(p['address'], 16) < start + size
+                    and start < int(p['address'], 16) + p.get('length', 1)]
+        self.assertEqual(within(0x8d5b79f0, 36), [('extensions_drum_classify', 'drums')])
+        self.assertEqual(within(0x8d58781c, 18), [])
+        hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        entry = hooks[hooks.index('extensions_drum_classify:'):]
+        self.assertIn('DRUM_ALIAS_R0', entry[:entry.index('.size')])
+        macro = hooks[hooks.index('.macro DRUM_ALIAS_R0'):]
+        self.assertEqual(re.findall(r'CALL (\w+);', macro[:macro.index('.endm')]), ['sdk_drum_alias'])
+        # A sample engine's number never is stock's drum sampler or drum synth: those are stock's.
+        self.assertTrue({3, 4} <= set(profile['identities']['stock_engines']))
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_instrument_kind_is_published_per_track(self):
         # The GUI publishes each instrument track's kind at a frame's first slot, from stock's
