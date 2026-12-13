@@ -1,4 +1,4 @@
-import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, requireThat, sha256} from './core.mjs';
+import {decode64, kitChoices, kitHeader, kitKey, kitMix, kitModel, kitWord, previewModule, requireThat, sha256} from './core.mjs';
 import * as Retained from '../sdk/browser/display.mjs';
 import {shownControls} from '../sdk/browser/controls.mjs';
 
@@ -8,11 +8,15 @@ export function createSnapshotService({compile = bytes => WebAssembly.compile(by
   PreviewDisplay = Retained.PreviewDisplay, SvgDisplay = Retained.SvgDisplay, headerSvg = Retained.headerSvg} = {}) {
   const machineSnapshots = new WeakMap();
   function render(machine, artwork) {
-    let cached = machineSnapshots.get(machine);
+    // A grayscale design with its own display code (previewModule) renders its own frame under its artwork.
+    const module = previewModule(machine, machine.grayscaleCode === true && artwork === machine.grayscaleArtwork ? 'grayscale' : 'colorful');
+    const byModule = machineSnapshots.get(machine) ?? new Map();
+    machineSnapshots.set(machine, byModule);
+    let cached = byModule.get(module);
     if (!cached) {
       const frame = (async () => {
-        const wasm = decode64(machine.preview.wasm);
-        requireThat(await sha256(wasm) === machine.preview.sha256, 'Preview module hash mismatch');
+        const wasm = decode64(module.wasm);
+        requireThat(await sha256(wasm) === module.sha256, 'Preview module hash mismatch');
         const display = new PreviewDisplay(await compile(wasm));
         const shown = [0, 1, 2, 3], kit = machine.preview.kit;
         if (kit) {
@@ -35,7 +39,7 @@ export function createSnapshotService({compile = bytes => WebAssembly.compile(by
           values:shown.map(slot => machine.preview.player && machine.controls[slot] === '' ? ''
             : String(Math.round(parameters[slot] / 0x7fffffff * 100)))};
       })();
-      cached = {frame, artwork:new Map()}; machineSnapshots.set(machine, cached);
+      cached = {frame, artwork:new Map()}; byModule.set(module, cached);
     }
     if (!cached.artwork.has(artwork)) {
       cached.artwork.set(artwork, cached.frame.then(({frame, titles, values}) => {

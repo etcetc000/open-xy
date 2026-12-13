@@ -11,7 +11,7 @@ from xml.etree.ElementTree import ParseError
 from . import audio_telemetry, rom_float
 from .formats import require, sha
 from .svg_safety import ARTWORK_LIMIT
-from .definitions import EXTENDED_KEYS, ROOT, extended_display, synth_shift
+from .definitions import EXTENDED_KEYS, ROOT, extended_display, shift_parameters, synth_shift
 from .machines import long_path, machine_at
 from .pipeline import NO_WINDOW, add_overwrite_argument, fresh_output
 
@@ -34,12 +34,22 @@ PLAYER_EXPORTS = tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display
     'opxy_player_press', 'opxy_player_release', 'opxy_player_step')
 # A drum kit's keys and names (adapters.DRUM_KEYS), which the builder reads.
 DRUM_EXPORTS = ('opxy_drum_defaults', 'opxy_drum_model_name', 'opxy_drum_label', 'opxy_drum_count')
+# A send effect's workbench module (adapters.generate_effect_preview): its block, parameters and
+# buffer, processed in place; with a display the synth path's transport (without a sample overview,
+# which the effect's page has none of), with audioWords its snapshots.
+EFFECT_EXPORTS = ('opxy_effect_abi', 'opxy_effect_state_bytes', 'opxy_effect_state_alignment', 'opxy_effect_parameter_count',
+                       'opxy_effect_block_frames', 'opxy_effect_sample_rate', 'opxy_effect_buffer_words', 'opxy_effect_bus_shift',
+                       'opxy_effect_transport', 'opxy_effect_dry_kind', 'opxy_effect_dry_value', 'opxy_effect_left',
+                       'opxy_effect_right', 'opxy_effect_parameters', 'opxy_effect_load', 'opxy_effect_reset',
+                       'opxy_effect_process', '__heap_base')
+EFFECT_AUDIO_EXPORTS = ('opxy_audio_words', 'opxy_audio_capacity', 'opxy_take_audio', 'opxy_audio_sequence')
 MANIFEST_LIMIT = 65536
 # The maths functions of a romFloat machine (SDK 1.34), which run in the chip's boot ROM on the
 # device: the preview computes them itself (docs/api.md#rom-float).
 FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
-SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tooling/machines.py', 'tooling/adapters.py', 'tooling/definitions.py',
+SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
+               'sdk/platform/opxy-1.2.1/send_bus.hpp', 'tooling/machines.py', 'tooling/adapters.py', 'tooling/definitions.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
@@ -57,6 +67,25 @@ def float_maths(definition):
     return (ROOT / FLOAT_MATHS,) if rom_float.declares(definition) else ()
 
 
+def link_wasm(compiler, out, units, paths, exports, defines=()):
+    """Compile and link units into out/engine.wasm: self-contained, in the fixed allowance, with these exports."""
+    command = [compiler, *FLAGS, *defines, *('-I' + str(path) for path in paths), *units, '-o', out / 'engine.wasm',
+               '-Wl,--no-entry', '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}',
+               f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + name for name in exports)]
+    result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,
+                            creationflags=NO_WINDOW)
+    require(result.returncode == 0, 'Preview compilation failed:\n' + result.stderr +
+            f'\nCheck the compiler with: python sdk.py doctor --preview --cxx "{compiler}"')
+
+
+def run_check(script, *arguments):
+    """Run a preview contract check from tools/ under node and print what it reports."""
+    result = subprocess.run(['node', str(ROOT / 'tools' / script), *(str(argument) for argument in arguments)],
+                            capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
+    require(result.returncode == 0, 'Preview contract check failed:\n' + result.stdout + result.stderr)
+    print(result.stdout.strip())
+
+
 def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
@@ -69,23 +98,46 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
               ROOT / ('sdk/host/display_preview_extended.cpp' if extended else 'sdk/host/display_preview.cpp')]
     paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', root,
              *(root / extra for extra in includes), out]
-    memory = MEMORY
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
     exports += DRUM_EXPORTS if kind == 'drum' else ()
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
-    command = [compiler, *FLAGS, *('-I' + str(path) for path in paths), *units, '-o', out / 'engine.wasm',
-               '-Wl,--no-entry', '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={memory}',
-               f'-Wl,--max-memory={memory}', *('-Wl,--export=' + name for name in exports)]
-    result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,
-                            creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'Preview compilation failed:\n' + result.stderr +
-            f'\nCheck the compiler with: python sdk.py doctor --preview --cxx "{compiler}"')
+    link_wasm(compiler, out, units, paths, exports)
     # A drum kit's model count, for the contract to read every key and model the builder shows.
     models = (definition['resources']['modelCount'],) if kind == 'drum' else ()
     check_runtime(out / 'engine.wasm', display.get('paths', 0), display.get('points', 0), *models)
+
+
+def effect_exports(definition):
+    """The exports of an effect's module, which tools/check_effect_preview.mjs requires exactly."""
+    resources = definition['resources']
+    exports = EFFECT_EXPORTS
+    if 'display' in resources:
+        exports += tuple(name for name in DISPLAY_EXPORTS if name != 'opxy_display_sample')
+        exports += ('opxy_display_shift',) if shift_parameters(definition) else ()
+        exports += EXTENDED_EXPORTS if extended_display(resources['display']) else ()
+    return exports + (EFFECT_AUDIO_EXPORTS if audio_telemetry.enabled(definition) else ())
+
+
+def compile_effect_preview(compiler, m, out):
+    """A send effect's workbench module: its wrapper, sources and, with a page, the display
+    transport as compile_preview builds it, in the one fixed allowance; the contract is then checked."""
+    from .adapters import generate_display, generate_effect_preview
+    definition = m.definition
+    units = [generate_effect_preview(out, m), *(m.root / s for s in m.sources),
+             ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
+    display = definition['resources'].get('display')
+    if display:
+        generate_display(out, definition=definition, kind='effect')
+        units += [out / 'display_binding.cpp',
+                  ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
+    paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root,
+             *(m.root / extra for extra in m.includes), out]
+    exports = effect_exports(definition)
+    link_wasm(compiler, out, units, paths, exports)
+    run_check('check_effect_preview.mjs', out / 'engine.wasm', json.dumps(sorted(exports)))
 
 
 def compile_player_preview(compiler, m, out):
@@ -95,20 +147,10 @@ def compile_player_preview(compiler, m, out):
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root]
+    units = [generate_player_preview(out, m), ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition)]
     # Controls.instrument and shift_presses, as the device unit has them (native.controls_defines).
-    defines = controls_defines(m)
-    command = [compiler, *FLAGS, *defines, *('-I' + str(path) for path in paths), generate_player_preview(out, m),
-               ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition), '-o', out / 'engine.wasm', '-Wl,--no-entry',
-               '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}', f'-Wl,--max-memory={MEMORY}',
-               *('-Wl,--export=' + name for name in exports)]
-    result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,
-                            creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'Preview compilation failed:\n' + result.stderr +
-            f'\nCheck the compiler with: python sdk.py doctor --preview --cxx "{compiler}"')
-    result = subprocess.run(['node', str(ROOT / 'tools/check_player_preview.mjs'), str(out / 'engine.wasm')],
-                            capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'Preview contract check failed:\n' + result.stdout + result.stderr)
-    print(result.stdout.strip())
+    link_wasm(compiler, out, units, paths, exports, controls_defines(m))
+    run_check('check_player_preview.mjs', out / 'engine.wasm')
 
 
 def previewed(m):
@@ -117,14 +159,20 @@ def previewed(m):
     return m.kind in ('synth', 'drum') or m.kind == 'player' and m.display == 'drawing'
 
 
+def workbench_previewed(m):
+    """Whether the workbench can audition a machine: whatever has a browser preview, and a send
+    effect. The builder site keeps to previewed."""
+    return previewed(m) or m.kind == 'effect'
+
+
+def has_artwork(m):
+    """Whether a machine's preview carries panel artwork: all but an effect without a page of its own."""
+    return m.kind != 'effect' or 'display' in m.definition['resources']
+
+
 def check_runtime(module, paths=0, points=0, models=0):
     """Smoke-test host contracts without requiring a particular sound."""
-    result = subprocess.run(['node', str(ROOT / 'tools/check_preview_contract.mjs'), str(module), str(paths), str(points),
-                             str(models)],
-                            capture_output=True, text=True, timeout=120,
-                            creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'Preview contract check failed:\n' + result.stdout + result.stderr)
-    print(result.stdout.strip())
+    run_check('check_preview_contract.mjs', module, paths, points, models)
 
 
 def source_hashes(m):
@@ -164,24 +212,29 @@ def drawing_bindings(ids, display):
 
 
 def build(compiler, m, out, overwrite=False):
-    """The browser audition of a collection synth or drum, or the page of a note player that
-    draws its own (a Machine)."""
+    """The browser audition of a collection synth, drum or send effect, or the page of a note
+    player that draws its own (a Machine)."""
     from .native import check_sources, validate_panel
-    require(previewed(m), "Browser previews audition synths and drums and show drawing players' pages")
+    require(workbench_previewed(m), "Browser previews audition synths, drums and effects and show drawing players' pages")
     require(not m.contains(out), 'Keep preview output outside the machine folder')
     executable = shutil.which(str(compiler))
     require(executable is not None, 'Clang++ with wasm32/wasm-ld is required; run python sdk.py doctor --preview')
     compiler = Path(executable).resolve()
     check_sources([m])
-    validate_panel(m)
+    drawn = has_artwork(m)
+    if drawn:
+        validate_panel(m)
     before = source_hashes(m)
     out = fresh_output(out, overwrite, [m.root])
     if m.kind == 'player':
         compile_player_preview(compiler, m, out)
+    elif m.kind == 'effect':
+        compile_effect_preview(compiler, m, out)
     else:
         compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
-    (out / 'panel.svg').write_bytes((m.root / 'panel.svg.fragment').read_bytes())
-    if m.grayscale:
+    if drawn:
+        (out / 'panel.svg').write_bytes((m.root / 'panel.svg.fragment').read_bytes())
+    if drawn and m.grayscale:
         (out / 'panel.grayscale.svg').write_bytes((m.root / m.grayscale).read_bytes())
     require(source_hashes(m) == before, 'Source changed during preview build')
     version = subprocess.check_output([str(compiler), '--version'], text=True, timeout=30).splitlines()[0]
@@ -189,27 +242,41 @@ def build(compiler, m, out, overwrite=False):
                     description=m.description,
                     definition=m.definition, sample_rate=44100,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), sources=before,
-                    graphics=graphics_metadata(m), compiler=dict(version=version, sha256=sha(compiler.read_bytes())))
+                    graphics=graphics_metadata(m) if drawn else {}, compiler=dict(version=version, sha256=sha(compiler.read_bytes())))
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
     preview_bundle(out)
     print(m.name + ' preview built: ' + str(out))
     # The harness auditions sound; a player's page shows in the builder.
     if m.kind != 'player':
-        print('Run: python tools/serve_harness.py --preview "' + str(out) + '"')
+        print(run_hint(m, out))
 
 
-def preview_bundle(directory, *, require_reference=False):
-    """Authenticate preview artifacts, including a declared grayscale variant."""
+def run_hint(m, out):
+    """The command that serves a built preview in the workbench: an effect plays beside a synth."""
+    if m.kind == 'effect':
+        return 'Run: python tools/serve_harness.py --preview <synth preview> --effect "' + str(out) + '"'
+    return 'Run: python tools/serve_harness.py --preview "' + str(out) + '"'
+
+
+def preview_bundle(directory, *, require_reference=False, prefix='/preview/'):
+    """Authenticate preview artifacts, including a declared grayscale variant, as paths under prefix."""
     directory = long_path(directory)
     require(directory.resolve() == directory, 'Redirected preview directory')
     files = {}
-    for name, limit in [('manifest.json', MANIFEST_LIMIT), ('engine.wasm', 1048576), ('panel.svg', ARTWORK_LIMIT)]:
+
+    def read(name, limit):
         path = directory / name
         require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= limit,
                 'Missing, oversized or redirected preview artifact')
         files[name] = path.read_bytes()
+
+    read('manifest.json', MANIFEST_LIMIT)
+    read('engine.wasm', 1048576)
     manifest = json.loads(files['manifest.json'])
     require(isinstance(manifest, dict) and isinstance(manifest.get('graphics'), dict), 'Invalid preview manifest')
+    # An effect without a page of its own has no artwork; every other preview does.
+    if manifest['graphics'] or manifest.get('kind') != 'cpp-browser-preview':
+        read('panel.svg', ARTWORK_LIMIT)
     if 'grayscale_sha256' in manifest.get('graphics', {}):
         path = directory / 'panel.grayscale.svg'
         require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
@@ -222,7 +289,7 @@ def preview_bundle(directory, *, require_reference=False):
         require(not require_reference, 'Custom previews are local auditions, not qualified collection inputs')
         from .custom_preview import authenticate
         authenticate(manifest, files)
-        return artifact_bundle(files)
+        return artifact_bundle(files, prefix)
     require(set(manifest) == {'schema', 'kind', 'engine', 'root', 'description', 'definition', 'sample_rate', 'wasm_sha256',
                               'sources', 'compiler', 'graphics'}, 'Unexpected preview manifest fields')
     require(type(manifest['schema']) is int and manifest['schema'] == 1 and
@@ -231,25 +298,27 @@ def preview_bundle(directory, *, require_reference=False):
     root = manifest['root']
     require(isinstance(root, str) and Path(root).is_absolute(), 'Invalid machine folder in preview')
     m = machine_at(root)
-    require(m.id == manifest['engine'] and previewed(m),
-            "Browser previews audition synths and drums and show drawing players' pages")
+    require(m.id == manifest['engine'] and workbench_previewed(m),
+            "Browser previews audition synths, drums and effects and show drawing players' pages")
     require(manifest['sources'] == source_hashes(m), 'Preview is stale; rebuild from current source')
     require(manifest['definition'] == m.definition and manifest['description'] == m.description,
             'Preview controls or description differ from the machine')
-    require(manifest['graphics'] == graphics_metadata(m), 'Preview graphics identity mismatch')
-    require(sha(files['panel.svg']) == manifest['graphics']['asset_sha256'], 'Preview artwork identity mismatch')
-    if m.grayscale:
+    drawn = has_artwork(m)
+    require(manifest['graphics'] == (graphics_metadata(m) if drawn else {}), 'Preview graphics identity mismatch')
+    if drawn:
+        require(sha(files['panel.svg']) == manifest['graphics']['asset_sha256'], 'Preview artwork identity mismatch')
+    if drawn and m.grayscale:
         require(files.get('panel.grayscale.svg') == (m.root / m.grayscale).read_bytes(),
                 'Grayscale preview differs from source')
     require(files['engine.wasm'][:8] == b'\0asm\x01\0\0\0' and
             sha(files['engine.wasm']) == manifest['wasm_sha256'], 'Preview module identity mismatch')
-    return artifact_bundle(files)
+    return artifact_bundle(files, prefix)
 
 
-def artifact_bundle(files):
+def artifact_bundle(files, prefix):
     mime = {'manifest.json': 'application/json', 'engine.wasm': 'application/wasm',
             'panel.svg': 'image/svg+xml', 'panel.grayscale.svg': 'image/svg+xml'}
-    return {'/preview/' + name: (mime[name], data) for name, data in files.items()}
+    return {prefix + name: (mime[name], data) for name, data in files.items()}
 
 
 def main(argv=None):

@@ -82,7 +82,7 @@ class BrowserKitExport(KitExport, unittest.TestCase):
                     again = self.work() / 'again'
                     result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(again),
                                              '--toolchain', str(toolchain() / 'bin'), '--compiler', str(toolchain()),
-                                             '--sweep', 'off', '--layout', str(package / 'layout.json'),
+                                             '--sweep', 'off', '--mix', 'off', '--layout', str(package / 'layout.json'),
                                              *(a for m in machines for a in ('--machine', str(m)))],
                                             cwd=ROOT, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stdout[-3000:] + result.stderr[-3000:])
