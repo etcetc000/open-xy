@@ -408,9 +408,14 @@ naming its machine by the first 16 hex digits of the SHA-256 of its ID:
 
 Reserved numbers are held like [fixed numbers](api.md#identity): in every build,
 native or in the builder, whether or not it holds the machine. The machine whose
-ID they name takes them; every other machine is numbered around them, and a
-layout that gives one to another machine is refused. Reserve numbers no layout
-has given out yet; `reserve` picks the highest free number of each pool, none of
+ID they name takes them; every other machine is numbered around them. A layout
+comes first, since projects store its numbers: a reservation yields to a layout
+that lists its machine, or that gives one of its numbers to another machine
+that keeps it there (a layout from before the reservation). That machine keeps the number, and the
+reserved machine is numbered in that layout like any other, asking for its
+reserved numbers where they are still free. A bundle's machines take their
+numbers when the builder links them, so a bundle needs no change for this.
+Reserve numbers no layout has given out yet; `reserve` picks the highest free number of each pool, none of
 them held by a fixed number, an earlier reservation or the site's collection:
 
 ```sh
