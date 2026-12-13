@@ -192,8 +192,10 @@ class ReuseTests(unittest.TestCase):
 
     def test_a_failure_is_never_recorded(self):
         self.write(test_fails=FAILS, test_reads=READS)
-        self.assertEqual(self.suite(), (False, ['test_fails.py', 'test_reads.py'], []))
-        self.assertEqual(self.suite(), (False, ['test_fails.py'], ['test_reads.py']))
+        report = Path(self.records.name) / 'report.json'
+        self.assertEqual(self.suite(report), (False, ['test_fails.py', 'test_reads.py'], []))
+        why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']  # why a pass ran again, if it does
+        self.assertEqual(self.suite(), (False, ['test_fails.py'], ['test_reads.py']), f'not recorded: {why}')
 
     def test_a_module_reaching_the_network_is_never_recorded(self):
         self.write(test_network=NETWORK)
