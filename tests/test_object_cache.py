@@ -390,6 +390,11 @@ class Remembered(unittest.TestCase):
                 result.write_bytes(b'damaged')
             object_cache.remembered({'kind': 'x'}, folder, ['in'], compute)
             self.assertEqual(len(calls), 4)
+            # A kept result that no longer stands is computed again and replaces it.
+            stands = lambda kept: kept['calls'] != 4
+            self.assertEqual(object_cache.remembered({'kind': 'x'}, folder, ['in'], compute, stands)['calls'], 5)
+            self.assertEqual(object_cache.remembered({'kind': 'x'}, folder, ['in'], compute, stands)['calls'], 5)
+            self.assertEqual(len(calls), 5)
 
 
 if __name__ == '__main__':

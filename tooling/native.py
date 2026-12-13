@@ -292,7 +292,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
     replaced = {m.id: {os.path.normcase(os.path.realpath(staged['colorful', m.id].root / relative))
                        for relative in grayscale_headers(m.root, m.grayscale_include)} for m in chosen}
-    built, shared, read_files = {}, set(), {}
+    built, shared, read_files, unlisted = {}, set(), {}, set()
 
     def compiled(look, name, m, step):
         mv = staged[look, m.id]
@@ -310,14 +310,18 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
         mv, source, obj = compiled('colorful', name, m, step)
         reads = machine_unit_reads(gcc, mv, source, offered)
         read_files.setdefault(m.id, set()).update(reads)
-        # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles.
-        if not reads & replaced[m.id] and not any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f))
-                                                  for f in reads):
+        # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles,
+        # and its machine's result is not kept (unlisted).
+        assembled = any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f)) for f in reads)
+        if assembled:
+            unlisted.add(m.id)
+        if not reads & replaced[m.id] and not assembled:
             shared.add(name)  # includes none of the design's headers: the native object serves both looks
             return
         for look in looks:
             if look != 'colorful':
                 mv, source, obj = compiled(look, name, m, step)
+                read_files[m.id].update(machine_unit_reads(gcc, mv, source, offered))
             compile_machine_cxx(gcc, tools, mv, source, obj, offered)
             obj.write_bytes(finish_machine_object(read(obj), mv, step))
             no_truncated_relocations(tools, obj, name)
@@ -332,7 +336,8 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     # order whatever the timing. With kept units (object_cache.remembered), a machine's result is kept by its folder,
     # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back, and holds
     # what the build leaves in the GRAYSCALE folder (each object with its assembly, which l2_loader_graphics links) and
-    # every file its units read outside the copies, which must be unchanged for it to stand.
+    # every file its units read outside the copies, in both looks, which must be unchanged for it to stand (else it is
+    # built and kept again). A machine whose unit has the assembler read what -M does not list is never taken as kept.
     lock = threading.Lock()
     kept_dir = Path(directory) / GRAYSCALE / 'objects'
 
@@ -352,25 +357,28 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
             reads = {path: object_cache.file_identity(path) for path in sorted(read_files.get(m.id, ()))
                      if not path.startswith(inside)}
             return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
-                        files=files, reads=reads)
+                        files=files, reads=reads, listed=m.id not in unlisted)
         facts = dict(kind='graphics', machine=object_cache.machine_identity(m), id=m.id, prefix=m.prefix,
                      design=m.grayscale_include, sdk=object_cache.sdk_identity(),
                      compiler=object_cache.compiler_identity(gcc['cxx']),
                      assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
                      environment={name: os.environ.get(name) for name in object_cache.ENVIRONMENT},
+                     root=os.path.normcase(str(ROOT)),  # the reads are this checkout's files
                      services=sorted(services), offered=offered, sweep=sweep, profile=profile,
                      units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
         if object_cache.folder() is None or facts['compiler'] is None:
             compute()
             return
-        kept = object_cache.remembered(facts, directory, (), compute)
-        try:
-            stands = all(object_cache.file_identity(path) == digest for path, digest in kept['reads'].items())
-        except OSError:
-            stands = False
-        if not stands:  # a file outside the copies changed since: built again, not kept
-            compute()
-            return
+        def stands(kept):
+            try:
+                return kept['listed'] and all(object_cache.file_identity(path) == digest
+                                              for path, digest in kept['reads'].items())
+            except OSError:
+                return False
+        computed = []
+        kept = object_cache.remembered(facts, directory, (), lambda: computed.append(1) or compute(), stands)
+        if computed:
+            return  # built here: its units are in built and shared already
         for relative, data in kept['files'].items():
             target = child(kept_dir, relative)
             target.parent.mkdir(parents=True, exist_ok=True)

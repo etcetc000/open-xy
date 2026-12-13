@@ -395,19 +395,19 @@ def machine_identity(m):
     the folder is), and every name in it."""
     return dict(files={p.relative_to(m.root).as_posix(): file_identity(p)
                        for p in sorted(Path(m.root).rglob('*'))
-                       if p.is_file() and not {'.git', '__pycache__', 'node_modules'} & set(p.relative_to(m.root).parts)},
+                       if p.is_file() and not {'.git', '__pycache__'} & set(p.relative_to(m.root).parts)},
                 names=names_digest(m.root))
 
 
 RESULT = 'result.pickle'
 
 
-def remembered(facts, folder_, names, compute):
+def remembered(facts, folder_, names, compute, stands=None):
     """compute()'s result, kept under a key of `facts` (JSON-able: everything but files that decides it), the tooling
     (tooling_identity) and the contents of each of `names`, files in `folder_` that compute reads, by their names in
     it; a later call with the same key returns the kept result instead (pickled: the cache folder is the user's own).
     With the cache off, compute() alone. Kept as a unit entry is (a folder under its key's shard), so trim bounds both
-    alike."""
+    alike. With `stands`, a kept result for which stands(result) is false is computed again and replaces it."""
     cache = folder()
     if cache is None:
         return compute()
@@ -422,10 +422,19 @@ def remembered(facts, folder_, names, compute):
         meta = json.loads((place / 'meta.json').read_text(encoding='utf-8'))
         data = (place / RESULT).read_bytes()
         if meta.get('key') == key and meta.get('files', {}).get(RESULT) == hashlib.sha256(data).hexdigest():
-            os.utime(place / 'meta.json')
-            return pickle.loads(data)
+            kept = pickle.loads(data)
+            if stands is None or stands(kept):
+                os.utime(place / 'meta.json')
+                return kept
     except (OSError, ValueError, KeyError, TypeError, AttributeError, pickle.UnpicklingError, EOFError):
         pass
+    # Damaged, or no longer standing: out of the way of the result computed below.
+    stale = place.with_name(f'{key}.{os.getpid()}.{threading.get_ident()}.stale.tmp')
+    try:
+        os.rename(place, stale)
+    except OSError:
+        pass  # none kept (or another build moved it first)
+    shutil.rmtree(stale, ignore_errors=True)
     result = compute()
     with _lock:
         if not _used:
