@@ -225,7 +225,9 @@ PROJECT_STATE_MOST = 4096
 # note player whose plans move a tone's sound by a number of semitones while the instrument
 # still chooses the sound by the tone's pitch (Plan.offset; the tone_pitch service,
 # docs/api.md#a-players-tone-pitch-sdk-146). A renumber changes these lines, SDK_VERSION and its
-# history (tooling/machines.py) and the "1.46" text in the docs, the headers and tests.
+# history (tooling/machines.py) and the "1.46" text in the docs, the headers and tests. A drum kit
+# may declare tonePitch too (SDK 1.46): it reads each voice's offset (opxy/tone.hpp) for the rates
+# it computes from its key, and its build links the tone_pitch service.
 NOTE_SOURCE_SDK = (1, 46)
 TONE_PITCH_SDK = (1, 46)
 # SDK 1.44 too: stateExtraBytes, 1 to STATE_EXTRA_MOST, for a note player declaring projectState
@@ -251,7 +253,7 @@ PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 
                   'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes',
                   'noteSource', 'tonePitch')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
-                *DRUM_KIT_CONTROLS)
+                *DRUM_KIT_CONTROLS, 'tonePitch')
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
 # (opxy/device_identity.hpp, the device_identity service). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.30" text in the docs,
@@ -452,6 +454,7 @@ def validate_definition(value, kind):
     if kind == 'drum':
         require(2 <= resources['modelCount'] <= 64, 'A drum kit has 2..64 models')
         require(resources.get('chokeSameKey', 0) in (0, 1), 'chokeSameKey must be 0 or 1')
+        require(resources.get('tonePitch', 0) in (0, 1), 'tonePitch must be 0 or 1')
         require(resources.get('padMix', 0) in (0, 1), 'padMix must be 0 or 1')
         if 'padControls' in resources:
             fields = resources['padControls']

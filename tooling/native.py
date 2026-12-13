@@ -24,7 +24,7 @@ import threading
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -838,7 +838,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
-             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks',
+             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -927,9 +927,11 @@ UNIT_SERVICES['player_global'] = 'player_global'
 # A player's note source (SDK 1.46, player_source_hooks.s): note start's call of the track's
 # player, only with a player declaring noteSource.
 UNIT_SERVICES['player_source_hooks'] = 'player_source'
-# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets, their messages and the
-# voices' pitch, only with a player declaring tonePitch.
+# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, only
+# with a player declaring tonePitch; the voices' side (tone_voices.cpp: the messages taken, the
+# voices' pitch moved, a kit's reading) with such a player or a drum kit declaring tonePitch.
 UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
+UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -1007,6 +1009,7 @@ def service_users(machines):
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
     'saveShift', 'shiftButtons', 'noteSource', 'tonePitch': a note player declaring them;
+    'kitTonePitch': a drum kit declaring tonePitch;
     'romFloat': a machine of any kind declaring romFloat),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
@@ -1044,6 +1047,7 @@ def service_users(machines):
             ['globalState' for m in machines if player_global_state(m)] +
             ['noteSource' for m in machines if player_note_source(m)] +
             ['tonePitch' for m in machines if player_tone_pitch(m)] +
+            ['kitTonePitch' for m in machines if kit_tone_pitch(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +

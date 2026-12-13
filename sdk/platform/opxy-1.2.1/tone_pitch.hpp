@@ -42,7 +42,9 @@ inline i32 tone_scaled(i32 increment, i32 semitones) {
     return moved > 0x7fffffffu ? 0x7fffffff : static_cast<i32>(moved);
 }
 
-// The GUI side: which pitches of a root's chord record an Add leaves as they are (any not
+#if OPXY_PLAYER_TONE_PITCH
+// The GUI side (tone_pitch.cpp, compiled with the declaring player's Plan): which pitches of a
+// root's chord record an Add leaves as they are (any not
 // parked by a mute), so their offsets stay; every pitch the store then adds or re-arms takes
 // its plan tone's offset, kept in the tone's spare byte (unused[0], which stock never reads:
 // its step reads a tone's delay, pitch and velocity, its release the delay and pitch, and its
@@ -81,6 +83,8 @@ inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Pl
     }
 }
 
+#endif
+
 // The audio side. pending: each track's offset for its next note-on, as the GUI's last
 // message for it said; that note-on takes it (so a lost end message moves one note at most).
 // offsets: each track's and key's offset, taken from pending at every note-on of that key (0
@@ -118,6 +122,12 @@ inline void tone_remember(ToneAudio& audio, const void* pitch, u32 track, u32 ke
         entry->track = static_cast<u8>(track);
         entry->offset = offset;
     }
+}
+// A drum kit's voice `owner` (its stock voice index plus one, drum_voice.cpp.in owner(): the
+// engine factory's index is the wrapper's number) reads the offset its note took (opxy/tone.hpp).
+inline i32 tone_voice_offset(const ToneAudio& audio, u32 owner) {
+    const u32 number = owner - 1;
+    return number < kToneVoices && audio.voices[number].voice ? audio.voices[number].offset : 0;
 }
 inline const ToneVoice* tone_recall(ToneAudio& audio, const void* pitch, u32 track, u32 key) {
     const ToneVoice* entry = tone_entry(audio, pitch);

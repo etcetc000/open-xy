@@ -879,8 +879,8 @@ def machine_at(root, identity=None):
     # A player's note source and tone pitch (SDK 1.46): the declaration itself, even as 0.
     if kind == 'player' and 'noteSource' in definition['resources']:
         require_sdk(version, NOTE_SOURCE_SDK, "A note player's note source (noteSource)")
-    if kind == 'player' and 'tonePitch' in definition['resources']:
-        require_sdk(version, TONE_PITCH_SDK, "A note player's tone pitch (tonePitch)")
+    if kind in ('player', 'drum') and 'tonePitch' in definition['resources']:
+        require_sdk(version, TONE_PITCH_SDK, "A note player's or drum kit's tone pitch (tonePitch)")
     # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'encoderTurns' in definition['resources']:
         require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")

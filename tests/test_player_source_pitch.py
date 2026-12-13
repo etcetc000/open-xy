@@ -18,17 +18,18 @@ from tooling.pipeline import config
 from test_players import HOST_CXX, LIFE_STOCK, PLATFORM, ROOT, ldr
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-SERVICES = {'player_source': ('player_source_hooks',), 'tone_pitch': ('tone_pitch', 'tone_pitch_hooks')}
+SERVICES = {'player_source': ('player_source_hooks',), 'tone_pitch': ('tone_pitch', 'tone_pitch_hooks'),
+            'tone_voices': ('tone_voices', 'tone_voices_hooks')}
 HOOKS = (  # address, symbol, service, length, stock bytes there
     ('0x8d595b6e', 'sdk_player_source_call', 'player_source', 4, 'ffe33949'),
     ('0x8d57d6c8', 'sdk_tone_start_hook', 'tone_pitch', 4, '00e338c0'),
-    ('0x8d5b1298', 'sdk_tone_receive_hook', 'tone_pitch', 8, '04cc0040b5ad0000'),
-    ('0x8d50e954', 'sdk_tone_note_on', 'tone_pitch', 4, '00e3387a'),
-    ('0x8d51abf6', 'sdk_tone_target', 'tone_pitch', 4, 'ffe36efd'),
-    ('0x8d51ac7e', 'sdk_tone_target', 'tone_pitch', 4, 'ffe32afd'),
-    ('0x8d51acf4', 'sdk_tone_target', 'tone_pitch', 4, 'ffe3effc'),
-    ('0x8d51adf2', 'sdk_tone_pitch', 'tone_pitch', 4, 'ffe33ffe'),
-    ('0x8d51aed6', 'sdk_tone_pitch', 'tone_pitch', 4, 'ffe3cdfd'),
+    ('0x8d5b1298', 'sdk_tone_receive_hook', 'tone_voices', 8, '04cc0040b5ad0000'),
+    ('0x8d50e954', 'sdk_tone_note_on', 'tone_voices', 4, '00e3387a'),
+    ('0x8d51abf6', 'sdk_tone_target', 'tone_voices', 4, 'ffe36efd'),
+    ('0x8d51ac7e', 'sdk_tone_target', 'tone_voices', 4, 'ffe32afd'),
+    ('0x8d51acf4', 'sdk_tone_target', 'tone_voices', 4, 'ffe3effc'),
+    ('0x8d51adf2', 'sdk_tone_pitch', 'tone_voices', 4, 'ffe33ffe'),
+    ('0x8d51aed6', 'sdk_tone_pitch', 'tone_voices', 4, 'ffe3cdfd'),
 )
 
 
@@ -93,8 +94,9 @@ class Declarations(unittest.TestCase):
         self.assertNotIn(native.PLAYER_NOTE_SOURCE_DEFINE, defines)
         self.assertNotIn(native.PLAYER_TONE_PITCH_DEFINE, defines)
         # The services, and so their units and hooks, only with a declaring player.
-        for machines, expected in (([tones], {'player_source', 'tone_pitch'}), ([source_only], {'player_source'}),
-                                   ([pitch_only], {'tone_pitch'}), ([zero], set()), (every[1:], set())):
+        for machines, expected in (([tones], {'player_source', 'tone_pitch', 'tone_voices'}),
+                                   ([source_only], {'player_source'}), ([pitch_only], {'tone_pitch', 'tone_voices'}),
+                                   ([zero], set()), (every[1:], set())):
             active = set(native.active_services(config(), native.service_users(machines))) & set(SERVICES)
             self.assertEqual(active, expected, [m.id for m in machines])
             names = {name for name, _m, _step in native.plan(machines, config())}
@@ -108,6 +110,7 @@ class Declarations(unittest.TestCase):
             self.assertEqual(patch['call'], address != '0x8d5b1298')
         self.assertEqual(config()['services']['player_source'], ['noteSource'])
         self.assertEqual(config()['services']['tone_pitch'], ['tonePitch'])
+        self.assertEqual(config()['services']['tone_voices'], ['tonePitch', 'kitTonePitch'])
         # The header members and the adapter's paths are the only places the defines reach.
         header = (ROOT / 'sdk/include/opxy/player.hpp').read_text(encoding='utf-8')
         self.assertEqual(header.count('#if OPXY_PLAYER_NOTE_SOURCE'), 1)
@@ -134,10 +137,38 @@ class Declarations(unittest.TestCase):
                     self.player({key: value}, sdk='1.45', name='tonesold')
                 shutil.rmtree(self.root / 'tonesold')
             for m in (fixture('probesynth'), fixture('probekit23')):
+                if key == 'tonePitch' and m.kind == 'drum':
+                    continue  # a drum kit may declare it (test_a_kit_declaring_tone_pitch_links_the_service)
                 definition = json.loads(json.dumps(m.definition))
                 definition['resources'][key] = 1
                 with self.assertRaisesRegex(Exception, 'resources'):
                     validate_definition(definition, m.kind)
+
+    def test_a_kit_declaring_tone_pitch_links_the_service(self):
+        from machine_fixtures import fixture, FOLDER
+        kit = fixture('probekittone')
+        self.assertTrue(adapters.kit_tone_pitch(kit))
+        self.assertFalse(adapters.player_tone_pitch(kit))
+        for m in (fixture('probekit23'), fixture('probekit25'), fixture('probesynth'), fixture('probetones')):
+            self.assertFalse(adapters.kit_tone_pitch(m), m.id)
+        self.assertEqual(native.own_unit_defines(kit), native.own_unit_defines(fixture('probekit23')))
+        # The audio side alone: no player sends offsets, so the kit's voices read 0 until one does.
+        self.assertEqual(set(native.active_services(config(), native.service_users([kit]))) & set(SERVICES),
+                         {'tone_voices'})
+        for machines, linked in (([kit], True), ([fixture('probekit23')], False)):
+            names = {name for name, _m, _step in native.plan(machines, config())}
+            self.assertEqual('sdk/tone_voices.o' in names, linked)
+            self.assertEqual('sdk/tone_voices_hooks.o' in names, linked)
+            self.assertNotIn('sdk/tone_pitch.o', names)
+            self.assertNotIn('sdk/player_source_hooks.o', names)
+        # Before 1.46 the declaration is refused.
+        folder = self.root / 'kitold'
+        shutil.copytree(FOLDER / 'probekittone', folder)
+        record = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+        record['sdk'] = '1.45'
+        (folder / 'machine.json').write_text(json.dumps(record), encoding='utf-8')
+        with self.assertRaisesRegex(Exception, r'\(tonePitch\)'):
+            machine_at(folder)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_the_members_exist_only_under_their_defines(self):
@@ -193,9 +224,12 @@ class HostExecution(unittest.TestCase):
         # tests/fixtures/tone_pitch_service.cpp: the GUI's records and messages, the audio side's
         # offsets and every voice-pitch call, and a fixture kit's phase following the moved pitch.
         (self.root / 'tone_pitch_under_test.cpp').write_bytes((PLATFORM / 'tone_pitch.cpp').read_bytes())
+        (self.root / 'tone_voices_under_test.cpp').write_bytes((PLATFORM / 'tone_voices.cpp').read_bytes())
         (self.root / 'stock.hpp').write_text(LIFE_STOCK.replace('extern bool fake_gui;\n', '').replace(
             'inline bool gui_role() { return fake_gui; }\n',
             'template<class F, u32 kAddress> F* stock_whole() { return stock<F>(kAddress); }\n'), encoding='utf-8')
+        (self.root / 'kit_tone_engine.hpp').write_text(
+            '#include "%s"\n' % (ROOT / 'tests/fixtures/machines/probekittone/engine.cpp').as_posix(), encoding='utf-8')
         binary = self.root / 'tones.exe'
         code, text = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', native.PLAYER_TONE_PITCH_DEFINE,
                           '-I' + str(self.root), '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
@@ -224,7 +258,8 @@ class HostExecution(unittest.TestCase):
         self.assertIn('player note source passed', text)
 
     def test_the_tone_stubs_read_and_replay_as_documented(self):
-        stub = (PLATFORM / 'tone_pitch_hooks.s').read_text(encoding='utf-8')
+        stub = (PLATFORM / 'tone_pitch_hooks.s').read_text(encoding='utf-8') + \
+            (PLATFORM / 'tone_voices_hooks.s').read_text(encoding='utf-8')
 
         def body(name):
             text = stub[stub.index(name + ':\n'):stub.index('.size ' + name)]

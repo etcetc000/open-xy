@@ -1633,7 +1633,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `noteSource` | 0 or 1; note players, SDK 1.46 | `Controls.note_source` in `press`: whether the note came from the track's pattern, the OP-XY's own keys, MIDI in or elsewhere ([note source](#a-players-note-source-sdk-146)) | |
-| `tonePitch` | 0 or 1; note players, SDK 1.46 | `Plan.offset`: each tone's sound moved by up to ±48 semitones while the instrument still chooses the sound by the tone's pitch ([tone pitch](#a-players-tone-pitch-sdk-146)) | |
+| `tonePitch` | 0 or 1; note players and drum kits, SDK 1.46 | A player: `Plan.offset`, each tone's sound moved by up to ±48 semitones while the instrument still chooses the sound by the tone's pitch ([tone pitch](#a-players-tone-pitch-sdk-146)). A drum kit: `opxy::tone_offset(owner)`, the offset its voice's note took ([kit's tone offsets](#a-kits-tone-offsets-sdk-146)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -2212,7 +2212,7 @@ key it glides to. By instrument, as read from stock 1.2.1
 | --- | --- | --- |
 | Drum sampler | The pad's sample playback rate (its tuning and the track's transpose kept) | By reading; host test of the scaling |
 | Drumline | The rate stock gives the drum synth's voice; whether every Drumline engine follows that rate was not traced | By reading the rate only |
-| SDK drum kit | `pitch` in the kit's `render`, which stock's drum voice derives from the same rate | By reading; host test of a fixture kit's phase |
+| SDK drum kit | `pitch` in the kit's `render`, which stock's drum voice derives from the same rate; a kit that computes its rates from its key reads the offset itself ([kit's tone offsets](#a-kits-tone-offsets-sdk-146)) | By reading; host tests of two fixture kits' phase |
 | Synth (stock or SDK) | The note's pitch | By reading |
 | Keyboard sampler and SDK sample engines | The pitch increments the engine receives | By reading |
 
@@ -2234,7 +2234,7 @@ Limits:
 
 `offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
 declaring `tonePitch`: the SDK compiles that player's own code with it and links
-the tone pitch service: eight hooks, 1.3 KB of audio-side state and two messages
+the tone pitch services: eight hooks, 1.3 KB of audio-side state and two messages
 around each tone that has an offset. Every other player keeps its `Plan` and its
 code exactly as without it, and a build without a declaring player links nothing
 of it. In a build with the service, on the audio processor each note-on costs
@@ -2248,6 +2248,41 @@ Not verified on a device: none of it has run on an OP-XY. Not established from
 the firmware either: whether a key or MIDI note started on another GUI task
 between a tone's offset message and its note-on could take the offset, and how
 stock's message queue behaves when a dense chord of moved tones fills it.
+
+#### A kit's tone offsets (SDK 1.46)
+
+Stock's drum voice scales `pitch`, `render`'s last argument, by a tone's offset
+([tone pitch](#a-players-tone-pitch-sdk-146)), so a kit that plays at `pitch`
+moves with it. A kit that computes its rates from its key instead (a
+synthesized kit, a kit of fixed-rate samples) declares
+`"resources": {"tonePitch": 1}` (`"sdk": "1.46"` or later) and reads the offset
+its voice's note took:
+
+```cpp
+#include <opxy/tone.hpp>
+// in render(Voice& voice, Shared& shared, u32 owner, Output, Parameters, Pitch):
+const opxy::u32 ratio = opxy::tone_ratio_q16(opxy::tone_offset(owner));  // 65536 is 1.0
+// multiply each oscillator's or sample's rate by ratio / 65536
+```
+
+- `opxy::tone_offset(owner)`: the semitones, -48..48, of the note the voice
+  `owner` is playing, as it started (or took at a legato retune); 0 for a note
+  started without one, in a build without a declaring player, on the host and
+  in the browser preview (a test may supply its own with
+  `opxy::configure_preview_tone_offset`). It is fixed for the note, so a kit may
+  read it once per block, or at the note's first block.
+- `opxy::tone_ratio_q16(semitones)`: 2^(semitones/12) in Q16, 4096 at -48 and
+  1048576 at +48, within 1 part in 100,000.
+
+A kit that uses `pitch` must not apply the offset again. A declaring kit's build
+links the audio side of the tone pitch services (seven hooks and the 1.3 KB; the
+GUI side comes only with a declaring player); on the audio processor `tone_offset` is one call and a table
+read, about 10 instructions. A kit that doesn't declare it keeps its code and
+build exactly as without it. Declare it before calling `tone_offset`: without the
+declaration a device build links the call only when another machine of the
+build declares `tonePitch`.
+
+Not verified on a device.
 
 ## Effect pages and shift rows
 

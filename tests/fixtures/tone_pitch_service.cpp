@@ -24,7 +24,9 @@
 #include <cstring>
 #include <vector>
 #include "tone_pitch_under_test.cpp"
+#include "tone_voices_under_test.cpp"
 #include "engine.cpp"
+#include "kit_tone_engine.hpp"  // tests/fixtures/machines/probekittone/engine.cpp
 #define require(x) do { if (!(x)) { std::fprintf(stderr, "line %d\n", __LINE__); std::abort(); } } while (0)
 using namespace opxy;
 using platform::PlayerChord;
@@ -372,6 +374,42 @@ int main() {
         const double expected = block_frames * static_cast<double>(increment) * std::pow(2.0, k / 12.0);
         require(std::fabs(static_cast<double>(voice.phase) - expected) <= block_frames * 65536.0);
     }
+    // A kit declaring tonePitch (probekittone) runs at its own rate, ignoring `pitch`, and reads
+    // the offset its voice's note took (opxy/tone.hpp): its owner is the stock voice index plus
+    // one, which is the wrapper's number.
+    for (i32 k = -48; k <= 48; ++k) {
+        const double exact = 65536.0 * std::pow(2.0, k / 12.0);
+        require(std::fabs(opxy::tone_ratio_q16(k) - exact) <= 1.0 + exact * 1e-5);  // the table's rounding
+    }
+    require(opxy::tone_ratio_q16(-100) == 4096 && opxy::tone_ratio_q16(100) == 1048576);
+    // On the host the header's offset comes from the source a test supplies: the service's here.
+    require(opxy::tone_offset(4) == 0);
+    opxy::configure_preview_tone_offset([](u32 owner) { return sdk_tone_voice_offset(owner); });
+    struct Hit { u32 number, key; i32 offset; bool message; };
+    const Hit hits[] = {{3, 50, 7, true}, {4, 52, 0, false}, {5, 53, -12, true}};
+    for (const Hit& hit : hits) {
+        if (hit.message) message(4, hit.offset);
+        note_on(4, hit.key);
+        many[hit.number][0x50] = static_cast<unsigned char>(hit.key);
+        platform::audio.voice = many[hit.number] + 0x74;  // the voice's start computing its pitch
+        platform::audio.key = hit.key + 1;
+        sdk_tone_target(many[hit.number] + 0x74, 4, 1, base, 0x1234, 7);
+        platform::audio.key = 0;
+    }
+    for (const Hit& hit : hits) {
+        probekittone::Voice voice{};
+        probekittone::Shared shared;
+        i32 output[block_frames];
+        u32 pitch[block_frames] = {};
+        const i32 parameters[8] = {0, 0, 0x7fffffff, 0, 0, 0, 0, 0};
+        probekittone::render(voice, shared, hit.number + 1, output, parameters, pitch);
+        require(sdk_tone_voice_offset(hit.number + 1) == hit.offset);
+        require(voice.ratio == opxy::tone_ratio_q16(hit.offset));
+        const double expected = block_frames * static_cast<double>(probekittone::kOwnRate) * std::pow(2.0, hit.offset / 12.0);
+        require(std::fabs(static_cast<double>(voice.phase) - expected) <= block_frames * 2.0 + expected / 4096);
+    }
+    // A voice the service never saw start, and owners outside stock's voices, read 0 (ratio 1.0).
+    for (u32 owner : {31u, 0u, 33u, 300u}) require(sdk_tone_voice_offset(owner) == 0);
     std::puts("tone pitch service passed");
     return 0;
 }

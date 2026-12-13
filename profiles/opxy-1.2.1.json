@@ -287,6 +287,10 @@
     "tone_pitch": [
       "tonePitch"
     ],
+    "tone_voices": [
+      "tonePitch",
+      "kitTonePitch"
+    ],
     "step_pass": [
       "padMix",
       "drumline_page",
@@ -5599,7 +5603,7 @@
       "before": "04cc0040b5ad0000",
       "symbol": "sdk_tone_receive_hook",
       "call": false,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5609,7 +5613,7 @@
       "before": "00e3387a",
       "symbol": "sdk_tone_note_on",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5619,7 +5623,7 @@
       "before": "ffe36efd",
       "symbol": "sdk_tone_target",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5629,7 +5633,7 @@
       "before": "ffe32afd",
       "symbol": "sdk_tone_target",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5639,7 +5643,7 @@
       "before": "ffe3effc",
       "symbol": "sdk_tone_target",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5649,7 +5653,7 @@
       "before": "ffe33ffe",
       "symbol": "sdk_tone_pitch",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     },
     {
       "kind": "hook",
@@ -5659,7 +5663,7 @@
       "before": "ffe3cdfd",
       "symbol": "sdk_tone_pitch",
       "call": true,
-      "service": "tone_pitch"
+      "service": "tone_voices"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

@@ -3158,9 +3158,12 @@ engine-specific code, so it is the same on every track's instrument.
 
 ### Players: tone pitch
 
-The tone pitch (SDK 1.46, `tonePitch`) is the `tone_pitch` service
-(`tone_pitch.cpp`, `tone_pitch_hooks.s`, decisions in `tone_pitch.hpp`), linked
-only with a declaring player; its eight hooks are stock in any other build.
+The tone pitch (SDK 1.46, `tonePitch`) is two services, with decisions in
+`tone_pitch.hpp`. The GUI side, `tone_pitch` (`tone_pitch.cpp`,
+`tone_pitch_hooks.s`, the hook at `8d57d6c8`), links only with a declaring
+player. The audio side, `tone_voices` (`tone_voices.cpp`, `tone_voices_hooks.s`,
+the other seven hooks), links with a declaring player or a declaring drum kit.
+All eight hooks are stock in any other build.
 
 GUI. A declaring player's plans are stored as every player's (`players.cpp`), then
 `tone_play` and `tone_update` put each new tone's offset in its chord record's
@@ -3232,6 +3235,13 @@ from applying to the new note.) The renderers read the result: the synth
 renderer and SDK synths and sample engines through the per-voice increments
 (`11902c00`), the drum renderer (`8d51b274`) through the increment's top half
 (`8d51b440`), from which SDK kits get `pitch` (`drum_voice.cpp.in`).
+
+A drum kit declaring `tonePitch` links the same service and reads its voice's
+entry through `sdk_tone_voice_offset(owner)`: `owner` is the SDK drum adapter's
+stock voice index plus one (`drum_voice.cpp.in`), and that index is the
+wrapper's number, which the voice start (`8d51adf8`) passes to the engine
+factory (`8d506e92`) from the wrapper's byte 0 before it computes the pitch. An
+entry the service never wrote, or an owner past the table, reads 0.
 
 Not established: whether a note start on another GUI task (a key or MIDI in)
 can run between a tone's offset message and its note start, which would hand

@@ -443,6 +443,13 @@ def player_note_source(m):
     return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('noteSource', 0))
 
 
+def kit_tone_pitch(m):
+    """Whether a drum kit reads its voices' tone offsets (resources.tonePitch, SDK 1.46,
+    opxy/tone.hpp): its build links the tone_voices service, whose sdk_tone_voice_offset the kit's
+    own code calls (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'drum' and bool(m.definition['resources'].get('tonePitch', 0))
+
+
 def player_tone_pitch(m):
     """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
     own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
