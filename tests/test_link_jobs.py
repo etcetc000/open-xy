@@ -23,10 +23,28 @@ def work(base, folder, index, item):
     return item * item, folder.name, os.getpid()
 
 
+def slow(folder, index, item):
+    (folder.parent / f'pid-{os.getpid()}').write_text('', encoding='utf-8')
+    time.sleep(60)
+    return item
+
+
 def failing(folder, index, item):
     if item in (7, 4):
         raise ValueError(f'item {item} failed')
     return item
+
+
+def alive(pid):
+    import subprocess
+    if os.name == 'nt':
+        out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH'], capture_output=True, text=True).stdout
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
 
 
 class InFolders(unittest.TestCase):
@@ -62,6 +80,22 @@ class InFolders(unittest.TestCase):
             trace.stopped = True
         self.assertEqual(trace.refusals, set())
         self.assertIn(os.path.normcase(str(self.base / 'input.txt')), {os.path.normcase(str(p)) for p in trace.files})
+
+    def test_an_interruption_stops_every_job_at_once(self):
+        import _thread
+        import threading
+        timer = threading.Timer(8, _thread.interrupt_main)
+        timer.start()
+        started = time.monotonic()
+        with self.assertRaises(KeyboardInterrupt):
+            native.in_folders(self.folder, range(4), slow, 2)
+        timer.cancel()
+        self.assertLess(time.monotonic() - started, 40)
+        pids = [int(p.name[4:]) for p in self.base.glob('pid-*')]
+        self.assertTrue(pids)
+        time.sleep(2)
+        for pid in pids:
+            self.assertFalse(alive(pid), pid)
 
     def test_the_job_count_can_be_set(self):
         with mock.patch.dict(os.environ, {'OPXY_LINK_JOBS': '2'}):

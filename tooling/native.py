@@ -7,6 +7,7 @@ so their naming scheme is fixed.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import concurrent.futures
 import copy
 import dataclasses
 import functools
@@ -728,15 +729,20 @@ def in_folders(directory, items, work, jobs=None):
                     process.wait(timeout=1)
                 except subprocess.TimeoutExpired:
                     pass
-        if process.returncode != 0 or not answer.is_file():
-            text = log.read_text(encoding='utf-8', errors='replace')
-            return {worker: RuntimeError(f'link job {worker} failed:\n{text[-4000:]}')}, []
-        with open(answer, 'rb') as f:
-            return pickle.load(f)
+        try:
+            if process.returncode != 0 or not answer.is_file():
+                text = log.read_text(encoding='utf-8', errors='replace')
+                return {worker: RuntimeError(f'link job {worker} failed:\n{text[-4000:]}')}, []
+            with open(answer, 'rb') as f:
+                return pickle.load(f)
+        except Exception as error:  # its answer unreadable: this job's failure, in item order like any other
+            return {worker: error}, []
 
     pool = ThreadPoolExecutor(max_workers=jobs)
     try:
         futures = [pool.submit(run, worker) for worker in range(jobs)]
+        while not all(f.done() for f in futures):
+            concurrent.futures.wait(futures, timeout=1)  # in short waits, so an interruption is heard
         done = [future.result() for future in futures]
     except BaseException:  # interrupted (only this thread hears it): every job and its programs go too
         cancel.set()

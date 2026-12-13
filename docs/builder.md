@@ -474,8 +474,8 @@ runs again every check the kept one ran (preview contracts, the GNU ld subset
 check, the firmware check) on the copied files. A change to the builder alone
 reuses the kit; a change to any SDK source, tool, machine or setting it read
 builds it again. An export is kept only when its inputs are still those it
-read once it ends. Kept exports expire after 30 days and are capped at four
-per set of arguments and 16 GiB in all. A release kit is always built and
+read once it ends. Kept exports expire after 30 days and are capped at two
+per set of arguments and 6 GiB in all. A release kit is always built and
 checked in full.
 
 ### Capabilities

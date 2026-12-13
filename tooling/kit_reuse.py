@@ -43,8 +43,8 @@ from .pipeline import ROOT
 
 FORMAT = 1
 MAX_AGE = 30 * 24 * 3600
-MAX_ENTRIES = 4
-MAX_BYTES = 16 << 30
+MAX_ENTRIES = 2
+MAX_BYTES = 6 << 30
 # Outputs the reused export writes again rather than copying: the page and its draft.
 PAGES = ('builder.pending.html', 'opxy-builder.html')
 OUT = '{out}'
