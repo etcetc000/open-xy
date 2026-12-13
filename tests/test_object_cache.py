@@ -77,23 +77,40 @@ class Keys(unittest.TestCase):
         self.addCleanup(lambda: __import__('shutil').rmtree(work, ignore_errors=True))
         unit = seen.unit()
         unit.keep(written(work / 'fresh', o=b'object', s=b'asm'))
-        # The build took (or compiled and kept) it; its verification compiles it again, then proves the entry.
+        # The build kept it; its verification compiles it again, finds the entry equal, then proves it.
         with object_cache.verifying() as tally:
             again = seen.unit()
             self.assertEqual(again.restore(written(work / 'v1', o=b'x')), (False, None))
             again.keep(written(work / 'v1', o=b'object', s=b'asm'))
         self.assertEqual(tally.passed(), (1, 0))
-        self.assertTrue((unit.place / object_cache.VERIFIED).is_file())
+        self.assertTrue(object_cache.proven(unit.place))
         # A later verification takes the proven entry.
         with object_cache.verifying() as tally:
             self.assertEqual(seen.unit().restore(written(work / 'v2', o=b'x')), (True, None))
         self.assertEqual(tally.passed(), (0, 1))
-        # A verification that failed proves nothing: no passed(), no mark.
-        other = seen.unit(flags=('-O1',))
-        other.keep(written(work / 'other', o=b'object'))
-        with object_cache.verifying():
-            self.assertEqual(seen.unit(flags=('-O1',)).restore(written(work / 'v3', o=b'x')), (False, None))
-        self.assertFalse((other.place / object_cache.VERIFIED).exists())
+        # An entry changed after it was proven is no longer proven.
+        meta = unit.place / 'meta.json'
+        meta.write_text(meta.read_text(encoding='utf-8') + ' ', encoding='utf-8')
+        self.assertFalse(object_cache.proven(unit.place))
+
+    def test_a_stale_entry_fails_verification_and_is_never_proven(self):
+        seen = Seen(self)
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(work, ignore_errors=True))
+        # Kept by a build (a unit the package may not even link), stale: a fresh compile gives other bytes.
+        stale = seen.unit(flags=('-O1',))
+        stale.keep(written(work / 'old', o=b'stale'))
+        with object_cache.verifying() as tally:
+            fresh = seen.unit(flags=('-O1',))
+            self.assertEqual(fresh.restore(written(work / 'v', o=b'x')), (False, None))
+            with self.assertRaisesRegex(ValueError, 'differs from a fresh compile'):
+                fresh.keep(written(work / 'v', o=b'fresh'))
+        self.assertEqual(tally.matched, set())
+        self.assertFalse(object_cache.proven(stale.place))
+        # One verification at a time.
+        with object_cache.verifying(), self.assertRaisesRegex(ValueError, 'one|One'):
+            with object_cache.verifying():
+                pass
         source = Path(native.__file__).read_text(encoding='utf-8')
         self.assertIn("object_cache.verifying() as tally:", source)
 

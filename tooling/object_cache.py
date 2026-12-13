@@ -59,35 +59,35 @@ _lock = threading.Lock()
 # (kit_reuse.Trace.preprocessed), which reads the unit's headers from it instead of asking the driver again.
 observers = []
 _identities = {}
-_bypassed = 0
 _used = set()
 
 
 def folder():
-    """The cache folder, or None when caching is off (or bypassed)."""
+    """The cache folder, or None when caching is off."""
     value = os.environ.get(VARIABLE)
-    if not value or _bypassed:
+    if not value:
         return None
     return Path(value)
 
 
 class Verifying:
-    """A package verification's rebuild (verifying): which units it compiled again and which it took from entries an
-    earlier verification had already proven."""
+    """A package verification's rebuild (verifying): the units it compiled again, those it took from entries an
+    earlier verification proved, and the entries it found equal to its own fresh compile (matched)."""
 
     def __init__(self):
-        self.compiled, self.skipped = set(), set()
+        self.compiled, self.skipped, self.matched = set(), set(), set()
 
     def passed(self):
-        """The rebuild matched the package: every entry of a unit it compiled again is now proven (a 'verified'
-        mark), so later verifications take it instead of compiling it again. Returns (compiled, skipped) counts."""
-        for key in self.compiled:
-            cache = folder_of_key(key)
-            if cache is not None and (cache / 'meta.json').is_file():
-                try:
-                    (cache / VERIFIED).touch()
-                except OSError:
-                    pass
+        """The rebuild matched the package: each entry found equal to this rebuild's fresh compile is marked proven
+        (VERIFIED, holding its meta.json's sha256), so later verifications take it instead of compiling it again.
+        Returns (compiled, skipped) counts."""
+        for key in self.matched:
+            place = folder_of_key(key)
+            try:
+                digest = hashlib.sha256((place / 'meta.json').read_bytes()).hexdigest()
+                (place / VERIFIED).write_text(digest, encoding='utf-8')
+            except (OSError, TypeError):
+                pass
         return len(self.compiled), len(self.skipped)
 
 
@@ -100,33 +100,31 @@ def folder_of_key(key):
     return Path(value) / key[:2] / key if value else None
 
 
+def proven(place):
+    """Whether an earlier verification proved the entry at `place` as it is now (VERIFIED names its meta.json)."""
+    try:
+        return (place / VERIFIED).read_text(encoding='utf-8') == \
+            hashlib.sha256((place / 'meta.json').read_bytes()).hexdigest()
+    except OSError:
+        return False
+
+
 @contextlib.contextmanager
 def verifying():
     """A package verification's rebuild: a unit is taken from the cache only when an earlier verification proved its
-    entry (VERIFIED); every other unit, one this build compiled or took from an unproven entry, is compiled again, so
-    the comparison that follows proves it. Yields the Verifying tally."""
+    entry as it is now (proven); every other unit is compiled again, and its fresh files must equal its entry's (or
+    become a new entry), so the comparison that follows proves them. One at a time. Yields the Verifying tally."""
     global _verifying
     tally = Verifying()
     with _lock:
-        previous, _verifying = _verifying, tally
+        if _verifying is not None:
+            raise ValueError('One package verification at a time uses the kept units')
+        _verifying = tally
     try:
         yield tally
     finally:
         with _lock:
-            _verifying = previous
-
-
-@contextlib.contextmanager
-def bypassed():
-    """Compile every unit inside without the cache (native.verification's fresh rebuild)."""
-    global _bypassed
-    with _lock:
-        _bypassed += 1
-    try:
-        yield
-    finally:
-        with _lock:
-            _bypassed -= 1
+            _verifying = None
 
 
 def file_digest(path):
@@ -216,7 +214,7 @@ class Unit:
         if self.place is None:
             return False, None
         tally = _verifying
-        if tally is not None and not (self.place / VERIFIED).is_file():
+        if tally is not None and not proven(self.place):
             with _lock:
                 tally.compiled.add(self.key)
             return False, None
@@ -246,30 +244,48 @@ class Unit:
         return True, (tuple(set(part) for part in found) if found is not None else None)
 
     def keep(self, obj, found=None):
-        """Keeps the files a fresh compile wrote beside obj under the key; a failure to keep never fails the build."""
-        if self.place is None or self.place.exists():
-            if self.place is not None and _verifying is not None:
+        """Keeps the files a fresh compile wrote beside obj under the key; a failure to keep never fails the build.
+        In a verification (verifying), an entry already under the key must hold exactly these files, else the
+        verification fails: a kept unit differs from a fresh compile."""
+        if self.place is None:
+            return
+        data, files = {}, {}
+        for suffix in KEPT:
+            source = Path(obj).with_suffix(suffix)
+            if source.is_file():
+                data[suffix] = source.read_bytes()
+                if suffix == '.s' and (b'.incbin' in data[suffix] or b'.include' in data[suffix]):
+                    return  # the assembler read a file the preprocessed text does not name: never kept
+                files[suffix] = hashlib.sha256(data[suffix]).hexdigest()
+            else:
+                files[suffix] = None
+        meta = dict(key=self.key, files=files, found=[sorted(part) for part in found] if found is not None else None)
+        tally = _verifying
+        if tally is not None:
+            with _lock:
+                tally.compiled.add(self.key)
+        if self.place.exists():
+            if tally is not None:
+                try:
+                    kept = json.loads((self.place / 'meta.json').read_text(encoding='utf-8'))
+                except (OSError, ValueError):
+                    kept = None
+                if kept != meta:
+                    raise ValueError(f'A kept unit differs from a fresh compile of {Path(obj).name} ({self.place}); '
+                                     'delete the kept units folder and build again')
                 with _lock:
-                    _verifying.compiled.add(self.key)
+                    tally.matched.add(self.key)
             return
         partial = self.place.with_name(f'{self.key}.{os.getpid()}.{threading.get_ident()}.tmp')
         try:
             partial.mkdir(parents=True)
-            files = {}
-            for suffix in KEPT:
-                source = Path(obj).with_suffix(suffix)
-                if source.is_file():
-                    data = source.read_bytes()
-                    if suffix == '.s' and (b'.incbin' in data or b'.include' in data):
-                        return  # the assembler read a file the preprocessed text does not name: never kept
-                    (partial / ('unit' + suffix)).write_bytes(data)
-                    files[suffix] = hashlib.sha256(data).hexdigest()
-                else:
-                    files[suffix] = None
-            meta = dict(key=self.key, files=files,
-                        found=[sorted(part) for part in found] if found is not None else None)
+            for suffix, content in data.items():
+                (partial / ('unit' + suffix)).write_bytes(content)
             (partial / 'meta.json').write_text(json.dumps(meta, sort_keys=True), encoding='utf-8')
             os.rename(partial, self.place)
+            if tally is not None:
+                with _lock:
+                    tally.matched.add(self.key)
         except OSError:
             pass  # another build kept it first, or the disk refused: the next build compiles it again
         finally:

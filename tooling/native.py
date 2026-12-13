@@ -268,9 +268,10 @@ def machine_copy(m, root, grayscale):
 def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
     """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder links in place of
     the native build's `objects` (by name) for a machine set to grayscale whose grayscale design carries its own
-    display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ units
-    compile twice, as compile_collection compiles them, from two copies of its folder: as it is, which must give
-    the native build's objects back, and with the design's headers in place of the machine's. Only the units that
+    display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ unit
+    that includes one of those headers (machine_unit_reads) compiles twice, as compile_collection compiles it, from two
+    copies of its folder: as it is, which must give the native build's object back, and with the design's headers in
+    place of the machine's. A unit that includes none is the same in both looks and does not compile again. Only the units that
     differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
     chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
     if not chosen:
@@ -284,30 +285,48 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
             staged[look, m.id] = machine_copy(m, child(Path(directory) / look / 'machines', m.id), look == GRAYSCALE)
     units = [(name, m, step) for name, m, step in plan(machines, profile)
              if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
-    built = {}
+    from .machines import grayscale_headers
+    # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
+    replaced = {m.id: {os.path.normcase(os.path.realpath(staged['colorful', m.id].root / relative))
+                       for relative in grayscale_headers(m.root, m.grayscale_include)} for m in chosen}
+    built, shared = {}, set()
 
-    def build(unit):
-        look, name, m, step = unit
+    def compiled(look, name, m, step):
         mv = staged[look, m.id]
-        require(name in objects, f'The native build has no {name}')
         obj = child(Path(directory) / look / 'objects', name)
         obj.parent.mkdir(parents=True, exist_ok=True)
         if step.startswith('source:'):
             source = mv.source(step.removeprefix('source:'))
         else:
             source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
-        compile_machine_cxx(gcc, tools, mv, source, obj, offered)
-        obj.write_bytes(finish_machine_object(read(obj), mv, step))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
-        if look == 'colorful':
-            require(read(obj) == objects[name], f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
-        else:
-            built[name] = read(obj)
+        return mv, source, obj
 
-    # Each machine's units for one look in order in one job (they share its generated-source folders), the jobs side
-    # by side (in_parallel); the result in plan order whatever the timing.
-    in_parallel([[(look, name, m, step) for name, m, step in units if m is c] for look in looks for c in chosen], build)
-    return {name: built[name] for name, _m, _step in units if built[name] != objects[name]}
+    def build(unit):
+        name, m, step = unit
+        require(name in objects, f'The native build has no {name}')
+        mv, source, obj = compiled('colorful', name, m, step)
+        if not machine_unit_reads(gcc, mv, source, offered) & replaced[m.id]:
+            shared.add(name)  # includes none of the design's headers: the native object serves both looks
+            return
+        for look in looks:
+            if look != 'colorful':
+                mv, source, obj = compiled(look, name, m, step)
+            compile_machine_cxx(gcc, tools, mv, source, obj, offered)
+            obj.write_bytes(finish_machine_object(read(obj), mv, step))
+            require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+            if look == 'colorful':
+                require(read(obj) == objects[name],
+                        f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
+            else:
+                built[name] = read(obj)
+
+    # Each machine's units in order in one job (they share its generated-source folders), the jobs side by side
+    # (in_parallel); only a unit that includes one of its design's headers compiles, once per look. The result in plan
+    # order whatever the timing.
+    in_parallel([[u for u in units if u[1] is c] for c in chosen], build)
+    print(f'Grayscale designs: {len(built)} units compiled for both looks, {len(shared)} shared (they include none of '
+          'the design headers)', flush=True)
+    return {name: built[name] for name, _m, _step in units if name in built and built[name] != objects[name]}
 
 
 def fixed_after(patch, services, profiling, chosen):
@@ -586,7 +605,8 @@ def link_jobs():
     build_jobs): each holds a whole module's disassembly and plan, far more memory than a compile."""
     value = os.environ.get('OPXY_LINK_JOBS')
     if value is not None:
-        require(value.isdigit() and int(value) >= 1, 'OPXY_LINK_JOBS is a whole number of jobs, 1 or more')
+        require(value.isascii() and value.isdigit() and 1 <= int(value) <= 16,
+                'OPXY_LINK_JOBS is a whole number of jobs, 1 to 16')
         return int(value)
     return min(4, build_jobs())
 
@@ -600,19 +620,28 @@ def in_folders(directory, items, work, jobs=None):
     jobs = max(1, min(link_jobs() if jobs is None else jobs, len(items)))
     if jobs == 1:
         return [work(Path(directory), index, item) for index, item in enumerate(items)]
-    results = {}
+    results, failed, lock = {}, [len(items)], threading.Lock()
 
     def run(worker):
         folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
-        shutil.rmtree(folder, ignore_errors=True)
-        shutil.copytree(directory, folder)
         try:
+            shutil.rmtree(folder, ignore_errors=True)
+            shutil.copytree(directory, folder)
             for index in range(worker, len(items), jobs):
+                if index > failed[0]:
+                    return  # an earlier item failed: it is the one raised, so later ones need not run
                 try:
                     results[index] = work(folder, index, items[index])
                 except Exception as error:
                     results[index] = error
+                    with lock:
+                        failed[0] = min(failed[0], index)
                     return
+        except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
+            if worker not in results:
+                results[worker] = error
+                with lock:
+                    failed[0] = min(failed[0], worker)
         finally:
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -621,7 +650,7 @@ def in_folders(directory, items, work, jobs=None):
     for index in sorted(results):
         if isinstance(results[index], Exception):
             raise results[index]
-    return [results[index] for index in range(len(items))]
+    return [results[index] for index in range(len(items))]  # none failed: every item ran
 
 
 def in_parallel(groups, work, jobs=None):
@@ -680,6 +709,28 @@ def include_folder(path):
     return str((ROOT / path).resolve())
 
 
+def cxx_command(source, includes=(), defines=(), hot=None):
+    """compile_cxx's driver flags, the source as it names it and the folder it runs in: a generated (absolute) source
+    by its name in its own folder, a repository source relative to the root."""
+    flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
+             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
+    generated = Path(source).is_absolute()
+    name, cwd = (Path(source).name, Path(source).parent) if generated else (source, ROOT)
+    return flags, name, cwd
+
+
+def machine_unit_reads(gcc, m, source, offered):
+    """Every file machine `m`'s C++ unit `source` includes, compiled as compile_machine_cxx compiles it (the driver
+    with -M), as resolved paths."""
+    hot = (hot_functions(m) or ()) if offered else None
+    flags, name, cwd = cxx_command(source, includes(m), own_unit_defines(m), hot)
+    result = subprocess.run([str(gcc['cxx']), *flags, '-M', str(name)], cwd=cwd, capture_output=True, text=True,
+                            timeout=300, creationflags=NO_WINDOW)
+    require(result.returncode == 0, f'Listing what {source} includes failed:\n{result.stderr}')
+    from .kit_reuse import dependencies
+    return {os.path.normcase(os.path.realpath(path)) for path in dependencies(result.stdout, str(cwd))}
+
+
 @functools.lru_cache(maxsize=1)
 def compile_recipe():
     """What compile_cxx does with the compiler's output, by source: kept units (object_cache) are keyed on it, so a
@@ -703,10 +754,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """
     obj = Path(obj).resolve()
     assembly = obj.with_suffix('.s')
-    generated = Path(source).is_absolute()
-    flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
-             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
-    name, cwd = (Path(source).name, Path(source).parent) if generated else (source, ROOT)
+    flags, name, cwd = cxx_command(source, includes, defines, hot)
     # With OPXY_BUILD_CACHE: the same unit compiled before, by everything that decides its files (object_cache).
     kept = object_cache.Unit(cxx, assembler, flags, str(name), cwd, hot, compile_recipe())
     restored, found = kept.restore(obj)
@@ -714,7 +762,7 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
         return obj if hot is None else found
     subprocess.run([str(cxx), *flags, '-S', str(name), '-o', str(assembly)],
                    cwd=cwd, check=True, capture_output=True, text=True,
-                   timeout=300, **hidden_process())
+                   timeout=300, creationflags=NO_WINDOW)
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
     kept.keep(obj, found)
@@ -2043,10 +2091,13 @@ def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machine
                              if k.split('|')[0] in mine})
         return verdicts
 
-    # One link per group, side by side (in_folders), merged in group order.
+    # One link per group, side by side (in_folders), merged in group order; the copy goes once they are done.
     verdicts = {}
-    for found in in_folders(expanded, groups, group):
-        verdicts.update(found)
+    try:
+        for found in in_folders(expanded, groups, group):
+            verdicts.update(found)
+    finally:
+        shutil.rmtree(expanded, ignore_errors=True)
     return verdicts
 
 
@@ -2933,10 +2984,6 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
             require(sha(read(child(package, name))) == digest, 'Package hash mismatch: ' + name)
         actual = {p.relative_to(package).as_posix() for p in (package / 'candidate').rglob('*') if p.is_file()}
         require(actual == {p for p in expected if p.startswith('candidate/')}, 'Unexpected deployment file')
-        if tally.compiled or tally.skipped:
-            compiled, skipped = tally.passed()
-            print(f'Verification: {compiled} units compiled again and matched; {skipped} kept units an earlier '
-                  'verification proved were taken, not compiled again', flush=True)
     result = dict(target=TARGET, status='experimental-unqualified', os_sha256=sha(expected_assets['os.ldr']),
                   machines=[m.source() for m in machines],
                   linked=report['linked'],
@@ -2950,6 +2997,12 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         result['memory'] = memory_label(profile)
     if require_record:
         require(document(package / 'verification.json') == result, 'Verification record differs from recomputed result')
+    if object_cache.folder() is None:
+        print('Verification: every unit compiled again (no kept units)', flush=True)
+    else:
+        compiled, skipped = tally.passed()
+        print(f'Verification: {compiled} kept-unit compiles again, each equal to its kept entry or newly kept; {skipped} '
+              'units an earlier verification proved were taken; units without a key always compile again', flush=True)
     return result
 
 
