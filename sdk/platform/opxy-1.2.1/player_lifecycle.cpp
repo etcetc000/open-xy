@@ -37,6 +37,7 @@
 //   the four controls, instead of the input beside State; the player's own unit
 //   reads its shift row from those words (player_object.cpp.in).
 #include "players.hpp"
+#include "player_roots.hpp"
 #include "player_controls.hpp"
 #include "machine_record.hpp"
 #include "stock.hpp"
@@ -207,6 +208,7 @@ void* sdk_life_build(u32 track, u32 type, u32 flag) {
     volatile PlayerLife* life = player_life(object);
     life->quiet = 0;
     life->seen = 0;
+    player_roots(object).clear();  // transient, never restored from a kept copy
     life->global_seen = 0;  // globalState: the stored bytes again (player_global.cpp)
     life->turns_seen = 0;   // encoderTurns: the build zeroed the turn counts' events (players.cpp)
     if (keepable(track, type) && (kept[track] >> (type - kFirstOwned) & 1)) {

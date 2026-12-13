@@ -569,7 +569,8 @@ def own_unit_defines(m):
     # A room above the default (projectStateBytes, SDK 1.44): its adapter holds the service's buffers for it.
     from .definitions import PROJECT_STATE_DEFAULT
     room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
-    return controls_defines(m) + lifecycle + saved + loops + stored + after + room
+    roots = ('-DOPXY_PLAYER_HELD_ROOTS=1',) if getattr(m, 'kind', 'synth') == 'player' and m.definition['resources'].get('heldRootUpdates') else ()
+    return controls_defines(m) + lifecycle + saved + loops + stored + after + room + roots
 
 
 def build_jobs():

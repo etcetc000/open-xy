@@ -174,7 +174,12 @@ inline void state_extra_copy(const void* to, const void* from) {
 }
 #endif
 #endif
-enum UpdateMode { Replace, Add };
+// Opt-in heldRootUpdates: Replace can resume a root that a taken press still owns
+// during a zero-tone rest. EndRoot with an empty plan releases and revokes that root.
+// Release clears ownership unless release() returns true AND optional
+// retain_root(const State&, u32 root) returns true (an intentional latch).
+// Reset, all-notes-off and builds always clear the transient ledger.
+enum UpdateMode { Replace, Add, EndRoot };
 struct Update {
     u32 root;
     UpdateMode mode;
