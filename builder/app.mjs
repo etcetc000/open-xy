@@ -1731,11 +1731,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // Why a kept unlock no longer opens its bundle after a release changed some of its machines' made content.
   function changedNote(bundle, ids) {
-    const names = ids.map(id => bundle.listing.machines.find(m => m.id === id)).map(m => m?.title ?? m?.name ?? '');
+    const names = ids.map(id => bundle.listing.machines.find(m => m.id === id)).map(m => m?.title ?? m?.name ?? id);
     const shown = names.length > 4 ? names.slice(0, 3).join(', ') + ` and ${names.length - 3} more` :
       names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
     return `${bundle.listing.title} was updated in this site release, and ${shown} ${names.length === 1 ? 'is' : 'are'} now ` +
-      `made differently from your folder. Choose ${bundle.listing.unlock.label} again: until then its machines stay locked.`;
+      `made differently from what this browser kept. Choose ${bundle.listing.unlock.label} again: until then its machines stay locked.`;
   }
   // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept. A kept key that no
   // longer opens its bundle (the cipher refuses it) is dropped, and the bundle stays locked; any other failure keeps
@@ -1761,7 +1761,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
             const digests = Bundles.generatedDigests(payload), content = await keptContent().get(digests);
             // Sealed again since it was unlocked, with some machines' content made differently: only the folder makes
             // that again, and until then the whole bundle stays locked.
-            const changed = content.size ? Bundles.lackingMachines(payload, content) : [];
+            const changed = content.size && !Bundles.hasBundleParts(bundleStorage(), bundle) ?
+              Bundles.lackingMachines(payload, content) : [];
             if (changed.length) {
               notes.push(changedNote(bundle, changed));
               continue;

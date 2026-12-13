@@ -353,14 +353,16 @@ pins were made differently (a machine's generated content changed). Then the
 bundle stays locked and the builder names those machines and asks for the
 folder again; if the parts are gone, it asks for the folder again. Once a
 bundle opens, the lists of earlier bundles with its salt that the site no
-longer lists are dropped, and their parts go at the next visit. Which parts each kept unlock uses is stored beside the keys, per
+longer lists are dropped, and their parts go at the next visit. Which parts
+each kept unlock uses is stored beside the keys, per
 bundle, before the parts are kept; if the browser cannot store it, the unlock
 lasts only until the page reloads, and the builder says so. **Forget unlock**
 removes the key at once and again after any unlock already under way, then the
 parts no other bundle's list names, whether or not that bundle opened on this
 visit. Each visit drops lists whose key is gone (after ten minutes, so an
-unlock under way in another tab keeps its own) and the parts no list names. Dropping only the unlock
-file opens such a bundle only while the made parts are kept.
+unlock under way in another tab keeps its own) and the parts no list names.
+Dropping only the unlock file opens such a bundle only while the made parts are
+kept.
 
 ### Site features
 

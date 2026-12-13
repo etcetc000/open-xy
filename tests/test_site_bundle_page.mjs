@@ -850,7 +850,7 @@ test('a kept unlock whose bundle was sealed again with a machine made differentl
   const again = await bundlePage(t, {bundles: [resealed(changed)], store, stored: Object.fromEntries(page.storage)});
   await again.tick(() => again.result());
   assert.equal(again.result(), 'Bundle R was updated in this site release, and GLINT is now made differently from ' +
-    'your folder. Choose Bundle R file again: until then its machines stay locked.');
+    'what this browser kept. Choose Bundle R file again: until then its machines stay locked.');
   assert.deepEqual(again.locked().sort(), ['GLINT', 'WISP']);
   assert.deepEqual(again.kept().length, 1);
   // The folder makes it again, and the unlock is kept for the next visit.
@@ -864,4 +864,38 @@ test('a kept unlock whose bundle was sealed again with a machine made differentl
   assert.equal(Object.keys(partLists(third)).length, 1);
   await third.tick(() => store.map.size === 2);
   assert.equal(store.map.size, 2);
+});
+
+test('a kept unlock whose own parts were partly dropped here asks for the folder without blaming a release', async t => {
+  const arts = {wisp: '<g id="wisp_panel" />', glint: '<g id="glint_panel" />'};
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [resealed(arts)], store});
+  await page.tick(() => page.locked().length);
+  await page.ofClass(page.section('Bundle R'), 'unlock-file')[0].onchange({target: {files: artsFolder(arts), value: ''}});
+  await page.tick(() => !page.locked().length);
+  // The store's oldest-first limit dropped one part of this same bundle.
+  store.map.delete([...store.map.keys()][0]);
+  const again = await bundlePage(t, {bundles: [resealed(arts)], store, stored: Object.fromEntries(page.storage)});
+  await again.tick(() => again.result());
+  assert.match(again.result(), /^This browser no longer has what was made for Bundle R\./);
+  assert.deepEqual(again.locked().sort(), ['GLINT', 'WISP']);
+});
+
+test('the machines a release changed are named in full up to four, then three and how many more', async t => {
+  const ids = ['wisp', 'glint', 'moss', 'fern', 'reed'];
+  for (const [count, named] of [[2, 'WISP and GLINT are'], [4, 'WISP, GLINT, MOSS and FERN are'], [5, 'WISP, GLINT, MOSS and 2 more are']]) {
+    const before = Object.fromEntries(ids.slice(0, count).map(id => [id, `<g id="${id}" />`]));
+    const after = Object.fromEntries(ids.slice(0, count).map(id => [id, `<g id="${id}_2" />`]));
+    // One unchanged machine keeps some of what this browser made.
+    before.lily = after.lily = '<g id="lily" />';
+    const store = memoryStore();
+    const page = await bundlePage(t, {bundles: [{...resealed(before), ids: [...ids.slice(0, count), 'lily']}], store});
+    await page.tick(() => page.locked().length);
+    await page.ofClass(page.section('Bundle R'), 'unlock-file')[0].onchange({target: {files: artsFolder(before), value: ''}});
+    await page.tick(() => !page.locked().length);
+    const again = await bundlePage(t, {bundles: [{...resealed(after), ids: [...ids.slice(0, count), 'lily']}], store,
+      stored: Object.fromEntries(page.storage)});
+    await again.tick(() => again.result());
+    assert.ok(again.result().includes(`, and ${named} now made differently`), again.result());
+  }
 });

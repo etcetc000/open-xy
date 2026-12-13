@@ -421,6 +421,11 @@ export function forgetBundleParts(storage, bundle) {
   const others = new Set(Object.values(parts).flatMap(e => e.parts));
   return mine.filter(d => !others.has(d));
 }
+// Whether this browser keeps a part list for this very bundle (its SHA-256): parts it lacks then were lost here,
+// not made differently by a later release.
+export function hasBundleParts(storage, bundle) {
+  return own(keptParts(storage), bundle.id);
+}
 // Drop the lists of other bundles sealed with this one's salt that the site no longer lists (`listed`, the IDs it
 // lists): a release's bundle replaces the one before it, and the next visit removes the parts no list names then.
 export function forgetUnlistedParts(storage, bundle, listed) {
