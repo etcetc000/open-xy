@@ -181,8 +181,10 @@ def source_hashes(m):
     for folder in SDK_FOLDERS:
         paths |= {p.relative_to(ROOT).as_posix() for p in (ROOT / folder).rglob('*')
                   if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.md'}
-    hashes = {name: sha((ROOT / name).read_bytes()) for name in paths}
-    hashes.update({name: sha(path.read_bytes()) for name, path in m.files().items()})
+    # Each file hashed once per process while its size and time stay the same (object_cache.file_identity): a kit
+    # export asks this of every machine's preview several times.
+    hashes = {name: object_cache.file_identity(ROOT / name) for name in paths}
+    hashes.update({name: object_cache.file_identity(path) for name, path in m.files().items()})
     return dict(sorted(hashes.items()))
 
 
