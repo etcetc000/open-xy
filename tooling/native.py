@@ -1594,7 +1594,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
         return linked()
     # A link that only asks whether the selection fits (linked_machines; its module is removed): its answer, kept by
     # everything ld reads (object_cache.remembered), the objects' owners and the tool, as the link's own.
-    inputs = [str(a) for a in command[5:] if not str(a).startswith('--defsym=')]
+    inputs = [str(a) for a in command[6:] if not str(a).startswith('--defsym=')]  # after -o and its output
     script = Path(command[2])
     return object_cache.remembered(
         dict(link=[str(a) for a in command[1:]], ld=object_cache.file_identity(tools['ld']),

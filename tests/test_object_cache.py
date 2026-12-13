@@ -66,6 +66,19 @@ class Keys(unittest.TestCase):
             record.unlink()
         self.assertNotEqual(seen.unit().key, key)
 
+    def test_verification_preprocesses_despite_recorded_reads(self):
+        seen = Seen(self)
+        key = seen.unit().key
+        calls = []
+        real = seen.run
+        seen.run = lambda command, **options: (calls.append(command), real(command, **options))[1]
+        with mock.patch.object(object_cache.subprocess, 'run', seen.run):
+            self.assertEqual(seen.unit().key, key)
+            self.assertEqual(calls, [])  # its reads gave the key
+            with object_cache.verifying():
+                self.assertEqual(seen.unit().key, key)
+            self.assertEqual(len(calls), 1)
+
     def test_an_unreviewed_compiler_or_a_failed_preprocess_keeps_nothing(self):
         seen = Seen(self)
         with mock.patch.object(object_cache, 'compiler_identity', lambda cxx: None):

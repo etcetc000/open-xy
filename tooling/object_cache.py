@@ -252,16 +252,21 @@ class Reads:
     so its key is the one recorded, and the preprocessor need not run. Kept under the cache's READS folder by the
     unit's facts but its text (Unit)."""
 
-    def __init__(self, cache, facts, cwd, flags):
+    def __init__(self, cache, facts, cwd, flags, toolchain=None):
         self.cwd = os.path.realpath(cwd)
         self.includes = [f[2:] for f in (str(f) for f in flags) if f.startswith('-I') and len(f) > 2]
-        name = hashlib.sha256(json.dumps(dict(facts, own_folder=self.cwd == os.path.realpath(ROOT)),
+        # Where the compiler is, too: its unpinned headers and include folders are read by their recorded paths.
+        name = hashlib.sha256(json.dumps(dict(facts, own_folder=self.cwd == os.path.realpath(ROOT),
+                                              toolchain=toolchain),
                                          sort_keys=True).encode('utf-8')).hexdigest()
         self.path = Path(cache) / READS / name[:2] / (name + '.json')
 
     def place(self, path):
         """A read file as recorded: relative to the unit's folder when in it (a generated source's folder moves)."""
-        relative = os.path.relpath(path, self.cwd)
+        try:
+            relative = os.path.relpath(path, self.cwd)
+        except ValueError:  # another drive
+            return path
         return relative.replace(os.sep, '/') if not relative.startswith('..') and not os.path.isabs(relative) else path
 
     def resolve(self, name):
@@ -310,7 +315,7 @@ class Reads:
             partial = self.path.with_name(f'{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
             partial.write_text(json.dumps(record, sort_keys=True), encoding='utf-8')
             os.replace(partial, self.path)
-        except OSError:
+        except (OSError, ValueError):
             pass
 
 
@@ -435,8 +440,9 @@ class Unit:
                      hot=list(hot) if hot is not None else None,
                      environment={name: os.environ.get(name) for name in ENVIRONMENT})
         # The unit's reads as an earlier compile listed them (Reads): its key without running the preprocessor.
-        reads = Reads(cache, facts, cwd, flags)
-        self.key = reads.key()
+        reads = Reads(cache, facts, cwd, flags, os.path.normcase(str(Path(os.path.realpath(cxx)).parents[1])))
+        # A package's verification preprocesses every unit (verifying): its key never rests on recorded reads.
+        self.key = reads.key() if _verifying is None else None
         if self.key is None:
             # The preprocessor's view of the unit, with the compile's own arguments.
             began = time.time()

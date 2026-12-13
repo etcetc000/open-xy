@@ -240,8 +240,9 @@ def build(compiler, m, out, overwrite=False):
         return {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob('*')) if p.is_file()}
     # With kept units (OPXY_BUILD_CACHE): the same machine's preview built before by everything that decides it, its
     # contract checks passed then (kept_preview).
-    for name, data in object_cache.remembered(preview_facts(m, compiler, version, compiler_sha), out, (),
-                                              compiled).items():
+    kept = compiled() if object_cache.folder() is None else \
+        object_cache.remembered(preview_facts(m, compiler, version, compiler_sha), out, (), compiled)
+    for name, data in kept.items():
         target = out / name
         if not target.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)

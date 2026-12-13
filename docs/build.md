@@ -405,7 +405,8 @@ every folder an include of it could be found in (its `-I` folders, its own
 folder and each read file's folder; the checkout's outside `.git`, `local` and
 `node_modules`). While all of them are unchanged, the recorded key stands, as
 ccache's direct mode works; a changed file, or a new file that could shadow an
-included one, runs the preprocessor again. A unit whose sources changed as the
+included one, runs the preprocessor again; a package's verification always runs
+it. A unit whose sources changed as the
 preprocessor ran records nothing. The same folder keeps per-machine results of
 a kit export, each under a key of everything it read: a machine's browser
 preview (its module and the contract checks it passed), each on-chip loader
