@@ -47,7 +47,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('risk-continue').disabled = true;
   const colors = ['var(--machine-1)', 'var(--machine-2)', 'var(--machine-3)', 'var(--machine-4)'];
   // MiB to one decimal: the experimental 3981312 bytes read as 3.8 MiB, an earlier 4194304 as 4 MiB (tooling.memory.mib_name).
-  const kib = n => (n / 1024).toFixed(1) + ' KiB', mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
+  const kib = n => (n / 1024).toFixed(1) + ' KiB', amount = n => n < 1024 ? n + ' bytes' : kib(n), mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
   const cpuWarning = 'Uses more CPU than usual. This may reduce the total number of voices you can play at once.';
   let cpuTooltip;
   function cpuBadge(badge, high) {
@@ -1342,33 +1342,34 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const overflow = node('div', undefined, 'memory-overflow');
       overflow.style.left = share(limit); overflow.style.width = share(over);
       const marker = node('div', undefined, 'memory-limit'); marker.style.left = share(limit);
-      overflow.title = 'Over by ' + kib(over);
+      overflow.title = 'Over by ' + amount(over);
       $('memory-map').append(overflow, marker);
-      const legend = node('span', 'Over by ' + kib(over), 'memory-over'); legend.style.setProperty('--swatch', OVER_SWATCH);
+      const legend = node('span', 'Over by ' + amount(over), 'memory-over'); legend.style.setProperty('--swatch', OVER_SWATCH);
       $('memory-legend').append(legend);
-      label += '; over by ' + kib(over) + ' past the ' + kib(limit) + ' limit';
+      label += '; over by ' + amount(over) + ' past the ' + kib(limit) + ' limit';
     }
     $('memory-map').setAttribute('aria-label', label);
     return {limit, over};
   }
-  // What would make a selection that does not fit build: removing one selected machine that frees enough on its own
-  // (largest first, at most three; each tried with one more in-browser link, so a machine is offered only when the
-  // selection without it links), or the larger memory when this site offers it, it is off, and the selection fits it.
-  function capacityFixes(segments, over, larger) {
+  // Links tried for the suggestions, at most: one in-browser link each (two with the on-chip loader).
+  const FIX_TRIALS = 8;
+  // What would make a selection that does not fit build: removing one selected machine whose removal alone makes the
+  // selection link, by what it frees (its own memory and any shared code only it needs), largest first, at most three;
+  // or the larger memory when this site offers it, it is off, and the selection fits it. Machines are tried largest
+  // first by their own share of the failed link.
+  function capacityFixes(segments, allocated, larger) {
     const fixes = $('capacity-fixes'), buttons = [];
     const ownSize = id => segments.filter(s => s.owner === id).reduce((n, s) => n + s.size, 0);
-    const candidates = selected.length < 2 ? [] : selected.map(id => ({id, size: ownSize(id)}))
-      .filter(c => c.size >= over).sort((a, b) => b.size - a.size);
-    const fits = selection => {
-      try { return Boolean(core.linkKit(kitFor(expandedMemory(), selection), selection, numbers, selectedExtensions)); }
-      catch { return false; }
-    };
-    for (const {id, size} of candidates) {
-      if (buttons.length === 3) break;
+    const trials = selected.length < 2 ? [] : [...selected].sort((a, b) => ownSize(b) - ownSize(a)).slice(0, FIX_TRIALS);
+    const freed = [];
+    for (const id of trials) {
       const rest = selected.filter(other => other !== id);
-      if (!fits(rest)) continue;
+      try { freed.push({id, size: allocated - core.linkKit(kitFor(expandedMemory(), rest), rest, numbers, selectedExtensions).sizes.allocated}); }
+      catch { /* still does not fit, or cannot be built without it */ }
+    }
+    for (const {id, size} of freed.sort((a, b) => b.size - a.size).slice(0, 3)) {
       const name = core.machineTitle(kit.machines.find(m => m.id === id));
-      const button = node('button', 'Remove ' + name + ' (−' + kib(size) + ')', 'capacity-fix'); button.type = 'button';
+      const button = node('button', 'Remove ' + name + ' (−' + amount(size) + ')', 'capacity-fix'); button.type = 'button';
       button.onclick = () => applyFix(() => setSelected([id], false), 'Removed ' + name + '.');
       buttons.push(button);
     }
@@ -1389,10 +1390,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     fixes.replaceChildren(...parts);
     fixes.hidden = false;
   }
-  // A suggestion's button goes with the list it was in: focus moves to the memory bar, and the result is announced.
+  // A suggestion's button goes with the list it was in: focus moves to the memory heading (not the bar, whose focus
+  // opens its breakdown), and the result is announced.
   function applyFix(act, done) {
     act();
-    document.querySelector('.memory-bar').focus();
+    $('room-value').focus();
     $('selection-announcement').textContent = done + ' ' + (linked ? 'The selection fits now.' : 'It still does not fit.');
   }
   function recalculate() {
@@ -1423,11 +1425,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // The failed link's sizes, when it says them: the bar as it would be, how far over, and what would make room.
       if (error.capacity === true && error.sizes && error.segments) {
         const {limit, over} = drawMemory(chosenKit(), error.segments, error.sizes.allocated);
-        $('room-value').textContent = kib(error.sizes.allocated) + ' of ' + kib(limit) + ' · ' + kib(over) + ' over (' +
-          Math.round(error.sizes.allocated / limit * 100) + '%)';
+        $('room-value').textContent = kib(error.sizes.allocated) + ' of ' + kib(limit) + ' · ' + amount(over) + ' over (' +
+          // A selection only just over reads as over, never 100%.
+          Math.max(101, Math.round(error.sizes.allocated / limit * 100)) + '%)';
         $('selection-capacity').dataset.over = 'true';
-        facts($('capacity-details'), {'Needed': kib(error.sizes.allocated), 'Limit': kib(limit), 'Over by': kib(over)});
-        capacityFixes(error.segments, over, larger);
+        facts($('capacity-details'), {'Needed': kib(error.sizes.allocated), 'Limit': kib(limit), 'Over by': amount(over)});
+        capacityFixes(error.segments, error.sizes.allocated, larger);
       }
       // On the machines page, not fitting is said beside the memory bar alone, not again at the top.
       if (error.capacity === true && !document.querySelector('[data-page="2"]').hidden) status(); else fail(error);
