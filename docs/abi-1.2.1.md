@@ -3239,7 +3239,8 @@ renderer and SDK synths and sample engines through the per-voice increments
 (`11902c00`), the drum renderer (`8d51b274`) through the increment's top half
 (`8d51b440`), from which SDK kits get `pitch` (`drum_voice.cpp.in`).
 
-A drum kit declaring `tonePitch` links the same service and reads its voice's
+A drum kit declaring `tonePitch` reads, beside a declaring player (otherwise its
+call resolves to `kit_absent`, 0), its voice's
 entry through `sdk_tone_voice_offset(owner)`: `owner` is the SDK drum adapter's
 stock voice index plus one (`drum_voice.cpp.in`), and that index is the
 wrapper's number, which the voice start (`8d51adf8`) passes to the engine
