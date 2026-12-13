@@ -7,6 +7,7 @@ import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kit
 import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
+import {makeXymod} from './fixtures/xymod.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1787,25 +1788,16 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
       {name: '_opxy_synth_shift', symbol: '_opxy_synth_shift'},
     ],
   };
-  const pkgBytesA = new Uint8Array([1, 2, 3, 4]), pkgBytesB = new Uint8Array([5, 6, 7, 8, 9]);
-  const pkgShaA = await sha256(pkgBytesA), pkgShaB = await sha256(pkgBytesB);
+  const pkgA = await makeXymod({id:'additive', name:'Additive'});
+  const pkgB = await makeXymod({id:'gem', name:'Gem'});
+  const pkgOld = await makeXymod({id:'oldabi', name:'Old', iface:'0.1', needs:['service.loadable']});
+  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor', needs:['service.aux', 'service.aux_menu', 'service.control']});
+  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
+  const pkgPlayers = await makeXymod({id:'needsplayers', name:'NeedsPlayers', needs:['service.players']});
   kit.packages = {
     schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.2',
     imports: {'open-xy': '0.2'},
-    packages: [
-      {id:'additive', name:'Additive', kind:'synth', file:'additive.xymod', bytes:pkgBytesA.length, sha256:pkgShaA, crc32:'11223344',
-        format:4, interface:'0.2', imports:{'open-xy':'0.2'}, needs:['service.audio_tick', 'service.loadable']},
-      {id:'gem', name:'Gem', kind:'synth', file:'gem.xymod', bytes:pkgBytesB.length, sha256:pkgShaB, crc32:'55667788',
-        format:4, interface:'0.2', imports:{'open-xy':'0.2'}, needs:['service.audio_tick', 'service.loadable']},
-      {id:'oldabi', name:'Old', kind:'synth', file:'oldabi.xymod', bytes:4, sha256:pkgShaA, crc32:'11223344',
-        format:4, interface:'0.1', imports:{'open-xy':'0.1'}, needs:['service.loadable']},
-      {id:'conductor', name:'Conductor', kind:'synth', file:'conductor.xymod', bytes:4, sha256:pkgShaA, crc32:'11223344',
-        format:4, interface:'0.2', imports:{'open-xy':'0.2'}, needs:['service.aux', 'service.aux_menu', 'service.control']},
-      {id:'nexus', name:'Nexus', kind:'synth', file:'nexus.xymod', bytes:4, sha256:pkgShaA, crc32:'11223344',
-        format:4, interface:'0.2', imports:{'open-xy':'0.2'}, needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']},
-      {id:'needsplayers', name:'NeedsPlayers', kind:'synth', file:'needsplayers.xymod', bytes:4, sha256:pkgShaA, crc32:'11223344',
-        format:4, interface:'0.2', imports:{'open-xy':'0.2'}, needs:['service.players']},
-    ],
+    packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgPlayers.pkg],
   };
   // Empty loader base (0 built-ins) links loadable + catalog synth services, emits content/display/xymod.svg, and recovers.
   const empty = linkKit(kit, []);
@@ -1820,7 +1812,7 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
   assert.deepEqual((await recoverFirmware(kit, emptyOs)).selected, []);
 
   // Loadable synth selections (including aux/control and Shift-row synths) contribute zero objects to os.ldr.
-  const artifacts = {'additive.xymod': pkgBytesA, 'gem.xymod': pkgBytesB, 'conductor.xymod': pkgBytesA, 'nexus.xymod': pkgBytesA};
+  const artifacts = {'additive.xymod': pkgA.bytes, 'gem.xymod': pkgB.bytes, 'conductor.xymod': pkgConductor.bytes, 'nexus.xymod': pkgNexus.bytes};
   const plan0 = await planLoadableBuild(kit, {selection:['probefx'], loadable:[], artifacts});
   const planA = await planLoadableBuild(kit, {selection:['probefx'], loadable:['additive', 'conductor', 'nexus'], artifacts});
   const planB = await planLoadableBuild(kit, {selection:['probefx'], loadable:['gem'], artifacts});
@@ -1838,7 +1830,7 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
   // Missing package, missing artifact, mismatched interface (!= 0.2), and unmet service needs are rejected.
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['missing']), /missing from this kit/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
-  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array([0, 0, 0, 0])}),
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
     /SHA-256 mismatch/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.2/);
   await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsplayers']), /requires service\.players/);

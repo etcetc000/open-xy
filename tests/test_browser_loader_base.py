@@ -57,7 +57,7 @@ const plan = await planLoadableBuild(kit, {
   artifacts,
 });
 const firmware = await patchFirmware(kit, plan.linked, stock, {profiling: spec.profiling === true, settings: spec.settings ?? {}});
-const assets = await buildAssets(kit, spec.selection, catalog, plan.linked.numbers, {}, spec.extensions ?? []);
+const assets = await buildAssets(kit, spec.selection, catalog, plan.linked.numbers, {}, spec.extensions ?? [], {loadablePackages: plan.xymods ?? []});
 
 if (spec.outPrefix) {
   writeFileSync(spec.outPrefix + '.bin', plan.linked.module);
@@ -72,6 +72,8 @@ const result = {
   os_sha256: await sha256(firmware),
   has_xymod_svg: Object.hasOwn(assets, 'content/display/xymod.svg'),
   xymod_svg_sha256: assets['content/display/xymod.svg'] ? await sha256(assets['content/display/xymod.svg']) : null,
+  asset_paths: Object.keys(assets).sort(),
+  op1_factory_sha256: await sha256(assets['content/op1_factory.json']),
   loader: plan.linked.loader,
   exports: exportAddrs,
   packages: plan.packages.map(p => p.id),
@@ -110,6 +112,65 @@ class LoaderRecordsParity(unittest.TestCase):
         assets = native.prepare_assets(catalog, profile, machines)
         self.assertIn('content/display/xymod.svg', assets)
         self.assertEqual(assets['content/display/xymod.svg'], loadable.generic_page())
+
+    def test_js_settings_merge_agrees_with_python_contract(self):
+        from tooling import contract
+        cases = [
+            ('missing', None, ['additive', 'gem']),
+            ('existing_preserve',
+             b'{"schema":"open-xy.settings","schema_version":1,"extra":true,"modules":{"additive":{"enabled":true,"tag":"keep"}},"options":{"foo":1}}\n',
+             ['gem']),
+            ('already_enabled',
+             b'{"schema":"open-xy.settings","schema_version":1,"modules":{"additive":{"enabled":true}},"options":{}}\n',
+             ['additive']),
+            ('too_new',
+             b'{"schema":"open-xy.settings","schema_version":2,"modules":{},"options":{}}\n',
+             ['additive']),
+            ('invalid_dup_key',
+             b'{"schema":"open-xy.settings","schema_version":1,"a":1,"a":2}\n',
+             ['additive']),
+            ('invalid_oversize',
+             b'x' * (contract.JSON_BYTES + 1),
+             ['additive']),
+        ]
+        payload = [dict(name=n, raw=None if d is None else d.decode('latin1'), enable=e) for n, d, e in cases]
+        script = r'''
+import {parseSettings, mergeSettings} from './builder/core.mjs';
+const cases = JSON.parse(process.argv[1]);
+const enc = s => Uint8Array.from(s, c => c.charCodeAt(0));
+const dec = b => b === null ? null : Buffer.from(b).toString('base64');
+const out = {};
+for (const c of cases) {
+  const bytes = c.raw === null ? null : enc(c.raw);
+  const parsed = parseSettings(bytes);
+  const mergedAdditive = mergeSettings(bytes, c.enable, {additive: true});
+  const mergedSync = mergeSettings(bytes, c.enable, {additive: false});
+  out[c.name] = {
+    how: parsed.how, enabled: parsed.enabled, options: parsed.options,
+    additive: dec(mergedAdditive), sync: dec(mergedSync),
+  };
+}
+console.log(JSON.stringify(out));
+'''
+        result = subprocess.run(['node', '--input-type=module', '-e', script, json.dumps(payload)],
+                                cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        js = json.loads(result.stdout)
+        import base64
+        for name, raw, enable in cases:
+            py_en, py_opt, py_how = contract.settings(raw)
+            self.assertEqual(js[name]['how'], py_how, name)
+            self.assertEqual(js[name]['enabled'], py_en, name)
+            self.assertEqual(js[name]['options'], py_opt, name)
+            py_merged = contract.merge_settings(raw, enable)
+            js_merged = None if js[name]['additive'] is None else base64.b64decode(js[name]['additive'])
+            self.assertEqual(js_merged, py_merged, name)
+            if name == 'existing_preserve':
+                sync_doc = json.loads(base64.b64decode(js[name]['sync']).decode('utf-8'))
+                self.assertEqual(sync_doc['options'], {'foo': 1})
+                self.assertTrue(sync_doc['extra'])
+                self.assertEqual(sync_doc['modules']['additive'], {'enabled': False, 'tag': 'keep'})
+                self.assertEqual(sync_doc['modules']['gem'], {'enabled': True})
 
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_browser_loader_records_match_assembler_byte_for_byte(self):
@@ -303,12 +364,34 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertEqual(mod0, mod_b)
                 self.assertEqual(info_a['packages'], sel_a)
                 self.assertEqual(info_b['packages'], sel_b)
+                # Real compiled .xymod CONT assets and op1_factory.json entries extracted by JS match native.
+                self.assertIn(f'content/presets/{sel_a[0]}/default.json', info_a['asset_paths'])
+                self.assertIn(f'content/presets/{sel_b[0]}/default.json', info_b['asset_paths'])
+                self.assertNotIn(f'content/presets/{sel_b[0]}/default.json', info_a['asset_paths'])
+                self.assertNotEqual(info0['op1_factory_sha256'], info_a['op1_factory_sha256'])
+                self.assertNotEqual(info_a['op1_factory_sha256'], info_b['op1_factory_sha256'])
                 self.assertEqual(info0['loader']['l2'], with_l2)
                 self.assertEqual(info0['loader']['takenEngines'], report['taken_engines'])
                 self.assertEqual(info0['loader']['takenPages'], report['taken_pages'])
                 self.assertEqual(info0['loader']['capabilities'], report['capabilities'])
                 self.assertEqual(info0['exports'], report['exports'])
                 self.assertTrue(info0['has_xymod_svg'])
+                # Verify the linked Blackfin binary encodes the exact taken bitmask words in module.bin
+                # and leaves fresh numbers available for loadable synths on a fresh device (state=missing).
+                from tooling import contract
+                from tooling.formats import elf32
+                _sections, symbols = elf32((built / 'analysis/module.elf').read_bytes())
+                base_addr = config()['module_base']
+                for sym_name, expected_words in (('sdk_loader_taken_engines', report['taken_engines']),
+                                                 ('sdk_loader_taken_pages', report['taken_pages'])):
+                    offset = symbols[sym_name]['value'] - base_addr
+                    actual_words = [int.from_bytes(mod0[offset + 4 * i:offset + 4 * (i + 1)], 'little') for i in range(8)]
+                    self.assertEqual(actual_words, expected_words, sym_name)
+                engine_pool, page_pool, _e, _p = contract.pools(config()['identities'])
+                taken_e = {w * 32 + b for w, word in enumerate(report['taken_engines']) for b in range(32) if word & (1 << b)}
+                taken_p = {w * 32 + b for w, word in enumerate(report['taken_pages']) for b in range(32) if word & (1 << b)}
+                assigned = contract.assign(['additive', 'gem'], {}, engine_pool, page_pool, taken_e, taken_p)
+                self.assertEqual(set(assigned), {'additive', 'gem'})
                 if not with_l2:
                     self.assertEqual(set(info0['rejected']),
                                      {'missing_pkg', 'missing_artifact', 'bad_sha256', 'bad_interface', 'unmet_need'})

@@ -1,0 +1,544 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import * as Core from '../builder/core.mjs';
+import {Device} from '../builder/mtp.mjs';
+import {createWizard} from '../builder/wizard.mjs';
+import {createBuilder} from '../builder/app.mjs';
+import * as Visuals from '../builder/visuals.mjs';
+import {fakeDevice} from './fixtures/mtp.mjs';
+import {makeXymod} from './fixtures/xymod.mjs';
+
+const utf8 = new TextEncoder();
+const dec = new TextDecoder('utf-8', {fatal: true});
+
+test('readXymod parses format-4 packages, extracts CONT, derives catalog entry, and rejects corruption', async () => {
+  const {bytes, pkg} = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [1, 2, 3, 4, 5, 6, 7, 8]});
+  const parsed = await Core.readXymod(bytes, {
+    expectedId: 'additive', expectedBytes: pkg.bytes, expectedSha256: pkg.sha256,
+    expectedCrc32: pkg.crc32, expectedInterface: '0.2',
+    offeredCapabilities: new Set(['service.audio_tick', 'service.loadable']),
+  });
+  assert.equal(parsed.id, 'additive');
+  assert.equal(parsed.name, 'Additive');
+  assert.equal(parsed.isAux, false);
+  assert.deepEqual(Object.keys(parsed.content).sort(), [
+    'display/additive.svg', 'presets/additive/default.json', 'presets/additive/warm.json',
+  ]);
+  assert.equal(dec.decode(parsed.content['display/additive.svg']), '<svg id="additive"/>\n');
+  assert.deepEqual(JSON.parse(parsed.catalogEntry.trim().replace(/^,/, '')), {
+    type: 'Additive', default_params: [1, 2, 3, 4, 5, 6, 7, 8],
+  });
+
+  // Aux-track synth produces no op1_factory.json entry and allows long aux preset names.
+  const aux = await makeXymod({
+    id: 'conductor', name: 'Conductor', control: {auxMask: 1 << 11},
+    content: {
+      'display/conductor.svg': utf8.encode('<svg id="conductor"/>\n'),
+      'aux_presets/cv/init.json': utf8.encode('{"platform":"OP-XY","type":"cv","version":1}\n'),
+      'aux_presets/conductor/ambient chord progression.json': utf8.encode('{"params":[0,0,0,0,0,0,0,0],"platform":"OP-XY","type":"conductor","version":1}\n'),
+    },
+  });
+  const parsedAux = await Core.readXymod(aux.bytes);
+  assert.equal(parsedAux.isAux, true);
+  assert.equal(parsedAux.catalogEntry, '');
+  assert.ok(parsedAux.content['aux_presets/conductor/ambient chord progression.json']);
+
+  // Corrupt CRC / flipped byte -> rejected.
+  const flipped = bytes.slice();
+  flipped[flipped.length - 1] ^= 0xff;
+  await assert.rejects(Core.readXymod(flipped), /CRC-32 mismatch/);
+
+  // Wrong SHA-256 -> rejected.
+  await assert.rejects(Core.readXymod(bytes, {expectedSha256: '0'.repeat(64)}), /SHA-256 mismatch/);
+
+  // Wrong format != 4 -> rejected.
+  const badFmt = await makeXymod({id: 'additive', format: 3});
+  await assert.rejects(Core.readXymod(badFmt.bytes), /Unsupported \.xymod format 3/);
+
+  // Wrong interface != 0.2 -> rejected.
+  const badIface = await makeXymod({id: 'additive', iface: '0.1'});
+  await assert.rejects(Core.readXymod(badIface.bytes, {expectedInterface: '0.2'}), /does not match 0\.2/);
+
+  // Corrupt section SUMS -> rejected.
+  const badSums = await makeXymod({id: 'additive', corruptSums: true});
+  await assert.rejects(Core.readXymod(badSums.bytes), /section AUDP CRC mismatch/);
+
+  // Unmet base capability -> rejected.
+  const needsShift = await makeXymod({id: 'nexus', needs: ['service.synth_shift', 'service.loadable']});
+  await assert.rejects(Core.readXymod(needsShift.bytes, {offeredCapabilities: new Set(['service.loadable'])}), /requires service\.synth_shift/);
+
+  // Missing DESC artwork asset in CONT -> rejected.
+  const missingArt = await makeXymod({
+    id: 'noart', content: {'presets/noart/default.json': utf8.encode('{"type":"noart","engine":{"params":[0,0,0,0,0,0,0,0]}}\n')},
+  });
+  await assert.rejects(Core.readXymod(missingArt.bytes), /CONT is missing DESC artwork asset/);
+
+  // Unsafe CONT path -> rejected.
+  const badPath = await makeXymod({
+    id: 'badpath', display: null, content: {'presets/other/default.json': utf8.encode('{}\n')},
+  });
+  await assert.rejects(Core.readXymod(badPath.bytes), /unexpected CONT path/);
+});
+
+test('mergeSettings handles fresh, existing, options preservation, deselection, invalid, and too-new contracts', () => {
+  // Fresh device (null).
+  const fresh = Core.mergeSettings(null, ['gem', 'additive']);
+  assert.deepEqual(JSON.parse(dec.decode(fresh)), {
+    schema: 'open-xy.settings', schema_version: 1,
+    modules: {additive: {enabled: true}, gem: {enabled: true}},
+    options: {},
+  });
+
+  // Existing device: preserves options, unknown top-level & per-module keys, toggles deselected off.
+  const existing = utf8.encode(JSON.stringify({
+    schema: 'open-xy.settings', schema_version: 1,
+    extra_top: 'keep-me',
+    modules: {
+      additive: {enabled: true, note: 'fav'},
+      old_synth: {enabled: true, slot_hint: 7},
+    },
+    options: {safe_mode: false, custom: 42},
+  }, null, 1) + '\n');
+  const swapped = Core.mergeSettings(existing, ['gem']);
+  const doc = JSON.parse(dec.decode(swapped));
+  assert.equal(doc.extra_top, 'keep-me');
+  assert.deepEqual(doc.options, {safe_mode: false, custom: 42});
+  assert.deepEqual(doc.modules, {
+    additive: {enabled: false, note: 'fav'},
+    old_synth: {enabled: false, slot_hint: 7},
+    gem: {enabled: true},
+  });
+
+  // Already matching selection keeps exact original bytes untouched.
+  assert.equal(Core.mergeSettings(swapped, ['gem']), swapped);
+
+  // Additive mode matches tooling/contract.py:merge_settings (keeps other enabled entries).
+  const added = Core.mergeSettings(existing, ['gem'], {additive: true});
+  assert.deepEqual(Core.parseSettings(added).enabled, ['additive', 'gem', 'old_synth']);
+
+  // Newer contract version (> 1) returns null (never overwrite!).
+  const tooNew = utf8.encode(JSON.stringify({schema: 'open-xy.settings', schema_version: 2, modules: {}, options: {}}));
+  assert.equal(Core.mergeSettings(tooNew, ['additive']), null);
+  assert.equal(Core.parseSettings(tooNew).how, 'too-new');
+
+  // Corrupt, duplicate-key, or oversized input starts fresh cleanly.
+  assert.equal(Core.parseSettings(utf8.encode('{"schema":"open-xy.settings","schema_version":1,"a":1,"a":2}')).how, 'invalid');
+  assert.equal(Core.parseSettings(new Uint8Array(32769)).how, 'invalid');
+  const recovered = Core.mergeSettings(utf8.encode('not json'), ['additive']);
+  assert.deepEqual(Core.parseSettings(recovered).enabled, ['additive']);
+});
+
+test('transferBuild full install writes content, .xymod, os.ldr, and open-xy/settings.json strictly last', async () => {
+  const additive = await makeXymod({id: 'additive', name: 'Additive'});
+  const gem = await makeXymod({id: 'gem', name: 'Gem'});
+  const stockOs = Uint8Array.from({length: 64}, (_, i) => i + 1);
+  const newOs = Uint8Array.from({length: 64}, (_, i) => 200 - i);
+  const stateJson = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{},"skipped":{}}\n');
+  const audioLog = utf8.encode('boot ok\n');
+  const userKeep = utf8.encode('keep my project');
+
+  const {device, state} = fakeDevice({
+    files: {
+      'os.ldr': stockOs,
+      'user/keep.txt': userKeep,
+      'open-xy/state.json': stateJson,
+      'open-xy/logs/audio.log': audioLog,
+    },
+  });
+  const mtp = new Device(device);
+  await mtp.open();
+  const buildFiles = {
+    'os.ldr': newOs,
+    'content/op1_factory.json': utf8.encode('{"engine_types":[{"type":"Additive"},{"type":"Gem"}]}\n'),
+    'content/display/xymod.svg': utf8.encode('<svg id="xymod"/>\n'),
+    'content/display/additive.svg': additive.bytes.subarray(0, 16),
+    'content/presets/additive/default.json': utf8.encode('{"type":"Additive"}\n'),
+    'open-xy/modules/additive.xymod': additive.bytes,
+    'open-xy/modules/gem.xymod': gem.bytes,
+    'open-xy/settings.json': utf8.encode('{"ignored":true}'), // must be recomputed live & written last
+  };
+  const notes = [];
+  const res = await Core.transferBuild(mtp, {
+    files: buildFiles, loadableIds: ['additive', 'gem'], hasLoader: true,
+  }, {onNote: text => notes.push(text)});
+  await mtp.close();
+
+  assert.equal(res.baseUnchanged, false);
+  assert.equal(res.settingsWritten, true);
+  assert.equal(res.written.at(-1), 'open-xy/settings.json');
+  assert.ok(res.written.indexOf('content/display/xymod.svg') < res.written.indexOf('open-xy/modules/additive.xymod'));
+  assert.ok(res.written.indexOf('open-xy/modules/gem.xymod') < res.written.indexOf('os.ldr'));
+  assert.ok(res.written.indexOf('os.ldr') < res.written.indexOf('open-xy/settings.json'));
+
+  assert.deepEqual(state.read('os.ldr'), newOs);
+  assert.deepEqual(state.read('open-xy/modules/additive.xymod'), additive.bytes);
+  assert.deepEqual(state.read('open-xy/modules/gem.xymod'), gem.bytes);
+  assert.deepEqual(Core.parseSettings(state.read('open-xy/settings.json')).enabled, ['additive', 'gem']);
+  // Device runtime state, logs, and user files are untouched.
+  assert.deepEqual(state.read('open-xy/state.json'), stateJson);
+  assert.deepEqual(state.read('open-xy/logs/audio.log'), audioLog);
+  assert.deepEqual(state.read('user/keep.txt'), userKeep);
+});
+
+test('transferBuild base-unchanged synth swap skips os.ldr and preserves options, state.json, and logs', async () => {
+  const additive = await makeXymod({id: 'additive', name: 'Additive'});
+  const gem = await makeXymod({id: 'gem', name: 'Gem'});
+  const baseOs = Uint8Array.from({length: 128}, (_, i) => (i * 19) & 0xff);
+  const xymodSvg = utf8.encode('<svg id="xymod"/>\n');
+  const existingSettings = utf8.encode(JSON.stringify({
+    schema: 'open-xy.settings', schema_version: 1,
+    modules: {additive: {enabled: true}},
+    options: {user_pref: 'keep'},
+  }, null, 1) + '\n');
+  const stateJson = utf8.encode('{"schema":"open-xy.state","schema_version":1,"numbers":{"additive":{"engine":40,"page":90}},"skipped":{}}\n');
+
+  const {device, state} = fakeDevice({
+    files: {
+      'os.ldr': baseOs,
+      'content/display/xymod.svg': xymodSvg,
+      'content/op1_factory.json': utf8.encode('{"engine_types":[{"type":"Additive"}]}\n'),
+      'open-xy/modules/additive.xymod': additive.bytes,
+      'open-xy/settings.json': existingSettings,
+      'open-xy/state.json': stateJson,
+    },
+  });
+  const mtp = new Device(device);
+  await mtp.open();
+  const res = await Core.transferBuild(mtp, {
+    files: {
+      'os.ldr': baseOs,
+      'content/display/xymod.svg': xymodSvg,
+      'content/op1_factory.json': utf8.encode('{"engine_types":[{"type":"Gem"}]}\n'),
+      'content/display/gem.svg': utf8.encode('<svg id="gem"/>\n'),
+      'content/presets/gem/default.json': utf8.encode('{"type":"Gem"}\n'),
+      'open-xy/modules/gem.xymod': gem.bytes,
+    },
+    loadableIds: ['gem'],
+    hasLoader: true,
+  });
+  await mtp.close();
+
+  assert.equal(res.baseUnchanged, true);
+  assert.ok(!res.written.includes('os.ldr'), 'os.ldr must not be written when base is unchanged');
+  assert.ok(!state.deleted.includes('os.ldr'), 'os.ldr must not be deleted when base is unchanged');
+  assert.ok(res.unchanged.includes('content/display/xymod.svg'));
+  assert.equal(res.written.at(-1), 'open-xy/settings.json');
+  assert.deepEqual(state.read('open-xy/modules/gem.xymod'), gem.bytes);
+  const merged = JSON.parse(dec.decode(state.read('open-xy/settings.json')));
+  assert.deepEqual(merged.options, {user_pref: 'keep'});
+  assert.equal(merged.modules.additive.enabled, false);
+  assert.equal(merged.modules.gem.enabled, true);
+  assert.deepEqual(state.read('open-xy/state.json'), stateJson);
+});
+
+test('transferBuild keeps settings.json untouched on partial write failure and recovers cleanly on retry', async () => {
+  const additive = await makeXymod({id: 'additive', name: 'Additive'});
+  const gem = await makeXymod({id: 'gem', name: 'Gem'});
+  const baseOs = Uint8Array.from({length: 64}, (_, i) => i ^ 0x5a);
+  const initialSettings = utf8.encode(JSON.stringify({
+    schema: 'open-xy.settings', schema_version: 1,
+    modules: {additive: {enabled: true}},
+    options: {keep: 1},
+  }, null, 1) + '\n');
+
+  let failGemOnce = true;
+  const {device, state} = fakeDevice({
+    files: {
+      'os.ldr': baseOs,
+      'open-xy/modules/additive.xymod': additive.bytes,
+      'open-xy/settings.json': initialSettings,
+    },
+    refuse: (code, {pending}) => {
+      if (code === 0x100d && pending?.name === 'gem.xymod' && failGemOnce) {
+        failGemOnce = false;
+        return 0x2002;
+      }
+      return null;
+    },
+  });
+  const build = {
+    files: {
+      'os.ldr': baseOs,
+      'content/display/gem.svg': utf8.encode('<svg id="gem"/>\n'),
+      'open-xy/modules/additive.xymod': additive.bytes,
+      'open-xy/modules/gem.xymod': gem.bytes,
+    },
+    loadableIds: ['additive', 'gem'],
+    hasLoader: true,
+  };
+
+  // First attempt fails mid-transfer on gem.xymod: settings.json MUST NOT be modified!
+  const first = new Device(device);
+  await first.open();
+  await assert.rejects(Core.transferBuild(first, build), /couldn’t save open-xy\/modules\/gem\.xymod/);
+  await first.close();
+  assert.deepEqual(state.read('open-xy/settings.json'), initialSettings);
+  assert.equal(state.read('open-xy/modules/gem.xymod'), undefined);
+
+  // Retry succeeds cleanly, skipping already-verified files and updating settings.json last.
+  const second = new Device(device);
+  await second.open();
+  const res = await Core.transferBuild(second, build);
+  await second.close();
+  assert.equal(res.baseUnchanged, true);
+  assert.ok(res.unchanged.includes('content/display/gem.svg'));
+  assert.ok(res.unchanged.includes('open-xy/modules/additive.xymod'));
+  assert.deepEqual(res.written, ['open-xy/modules/gem.xymod', 'open-xy/settings.json']);
+  assert.deepEqual(state.read('open-xy/modules/gem.xymod'), gem.bytes);
+  assert.deepEqual(Core.parseSettings(state.read('open-xy/settings.json')).enabled, ['additive', 'gem']);
+  assert.deepEqual(Core.parseSettings(state.read('open-xy/settings.json')).options, {keep: 1});
+});
+
+test('wizard skips write-os step when base OS is unchanged in guided and expert modes', async t => {
+  class Element {
+    children = []; dataset = {}; style = {}; hidden = false; textContent = '';
+    classList = {add() {}, remove() {}};
+    append(...c) { this.children.push(...c); }
+    replaceChildren(...c) { this.children = c; }
+    setAttribute(k, v) { this[k] = v; }
+    removeAttribute(k) { delete this[k]; }
+    addEventListener() {}
+    focus() {}
+  }
+  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const elements = new Map([...html.matchAll(/<[^>]*\bid="([^"]+)"[^>]*>/g)].map(([tag, id]) =>
+    [id, Object.assign(new Element(), {hidden: /\bhidden\b/.test(tag)})]));
+  const $ = id => elements.get(id);
+
+  const baseOs = Uint8Array.from({length: 64}, (_, i) => i + 3);
+  const gem = await makeXymod({id: 'gem', name: 'Gem'});
+  const fake = fakeDevice({
+    files: {
+      'os.ldr': baseOs,
+      'open-xy/settings.json': utf8.encode('{"schema":"open-xy.settings","schema_version":1,"modules":{"additive":{"enabled":true}},"options":{}}\n'),
+    },
+  });
+  const globals = {
+    document: {getElementById: $, createElement: () => new Element(), createElementNS: () => new Element(), querySelector: () => new Element()},
+    window: {addEventListener() {}}, matchMedia: () => ({matches: true}), isSecureContext: true,
+    navigator: {requestMIDIAccess() { throw new Error('Unexpected MIDI'); }, usb: {requestDevice: async () => fake.device}},
+  };
+  for (const [k, v] of Object.entries(globals)) {
+    const prev = Object.getOwnPropertyDescriptor(globalThis, k);
+    Object.defineProperty(globalThis, k, {value: v, configurable: true});
+    t.after(() => prev ? Object.defineProperty(globalThis, k, prev) : delete globalThis[k]);
+  }
+
+  const builtFiles = {
+    'os.ldr': baseOs,
+    'content/display/gem.svg': utf8.encode('<svg id="gem"/>\n'),
+    'open-xy/modules/gem.xymod': gem.bytes,
+  };
+  const wizard = createWizard({
+    getKit: () => ({profile: {stock_bytes: 64, stock_sha256: ''}, machines: []}),
+    getSelected: () => ['gem'],
+    hasDownload: () => true,
+    getFiles: () => builtFiles,
+    getBuildMeta: () => ({loadableIds: ['gem'], hasLoader: true}),
+  });
+  const click = label => {
+    const b = $('flow-actions').children.find(x => x.id === label || x.textContent === label);
+    assert.ok(b, `Missing action: ${label}`);
+    return b.onclick();
+  };
+
+  // Guided mode: transfer -> exit-transfer -> restart (skipping write-os!).
+  $('source-mac').onclick();
+  wizard.navigate(4);
+  $('route-mac').onclick({preventDefault() {}});
+  click('Connected and at te-boot');
+  click('menu-yes');
+  click('Dev menu is open');
+  click('I see "mtp mode active"');
+  click('field-kit-closed');
+  await click('mtp-send');
+  assert.equal($('flow-install-reminder').hidden, true);
+  assert.match($('flow-detail').textContent, /No OS reflash is needed/);
+  click('Files sent · Continue');
+  assert.equal($('device-flow').dataset.stage, 'exit-transfer');
+  click('I’m back at the dev menu · Restart');
+  assert.equal($('device-flow').dataset.stage, 'restart');
+  assert.ok(!fake.state.deleted.includes('os.ldr'));
+  assert.deepEqual(Core.parseSettings(fake.state.read('open-xy/settings.json')).enabled, ['gem']);
+
+  // Expert quick mode also reports no reflash needed.
+  await wizard.quickInstall(async () => true);
+  assert.match($('flow-title').textContent, /Files verified/);
+  assert.match($('flow-detail').textContent, /no reflash needed/i);
+});
+
+test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {
+  class Element {
+    hidden = false; disabled = false; textContent = ''; dataset = {}; children = []; value = ''; checked = false; open = false;
+    style = {setProperty() {}};
+    classes = new Set();
+    classList = {add: n => this.classes.add(n), remove: n => this.classes.delete(n),
+      toggle: (n, on = !this.classes.has(n)) => on ? this.classes.add(n) : this.classes.delete(n)};
+    setAttribute(k, v) { this[k] = v; }
+    removeAttribute(k) { delete this[k]; }
+    append(...c) { this.children.push(...c); }
+    replaceChildren(...c) { this.children = c; }
+    addEventListener() {}
+    showModal() {} close() {} focus() {} click() {}
+    get isConnected() { return true; }
+    get parentElement() { return new Element(); }
+    cloneNode() { return new Element(); }
+    querySelector(sel) {
+      if (!this._q) this._q = new Map();
+      if (!this._q.has(sel)) this._q.set(sel, new Element());
+      return this._q.get(sel);
+    }
+    querySelectorAll() { return []; }
+    closest() { return new Element(); }
+    reportValidity() { return true; }
+  }
+  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const elements = new Map([...html.matchAll(/\bid="([^"]+)"[^>]*>/g)].map(([, id]) => [id, new Element()]));
+  elements.set('kit-data', new Element());
+  const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
+  const steps = [1, 2, 3, 4].map(s => Object.assign(new Element(), {dataset: {step: String(s)}}));
+  const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
+
+  const additive = await makeXymod({id: 'additive', name: 'Additive', defaultParams: [11, 22, 33, 44, 55, 66, 77, 88]});
+  const nexus = await makeXymod({id: 'nexus', name: 'Nexus', needs: ['service.synth_shift', 'service.loadable']});
+  const stockCatalog = utf8.encode('{"engine_types":[{"type":"prism"}],"fx_types":[{"type":"delay"}],"seq_types":[{"type":"arpeggio"}]}');
+  const genericSvg = '<svg xmlns="http://www.w3.org/2000/svg"><text id="xymod_name">-</text></svg>\n';
+  const kitData = {
+    format: 'opxy-browser-kit/1', version: '0.0.8',
+    profile: {id: 'opxy-1.2.1', reserved_bytes: 16384, table_bytes: 0, stock_bytes: 16, stock_sha256: '0'.repeat(64),
+      stock_catalog_sha256: await Core.sha256(stockCatalog),
+      stock_catalog_inserts: {engine_types: 33, fx_types: 63, seq_types: 97},
+      stock_content: {display: ['mixer.svg'], presets: ['prism']},
+      services: {loadable: ['loadable'], audio_tick: ['loadable']},
+      identities: {engines: 128, effects: [25], pages: 128, players: 8}},
+    fixed: {}, notices: 'Test',
+    stockCatalog: btoa(dec.decode(stockCatalog)),
+    screenTemplate: '<svg></svg>',
+    machines: [{id: 'probefx', prefix: 'probefx', name: 'FX', kind: 'effect', description: 'Built-in FX',
+      origin: 'personal', controls: ['Mix'], positions: [0], pages: false, identity: {effect: 25, page: 120},
+      catalog: ',{"type":"fx","id":25,"default_params":[0,0,0,0,0,0,0,0]}'}],
+    objects: [],
+    extensions: [],
+    loader: {
+      interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
+      slots: 32, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
+      capabilities: ['memory.voices'], exports: [],
+    },
+    packages: {
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.2',
+      imports: {'open-xy': '0.2'},
+      packages: [additive.pkg, nexus.pkg],
+    },
+  };
+  $('kit-data').textContent = JSON.stringify(kitData);
+
+  const globals = {
+    document: {
+      getElementById: $, addEventListener() {}, createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()}),
+      createElementNS: () => new Element(),
+      querySelectorAll: s => ({'[data-page]': pages, '.steps button': steps, '[data-step]': steps}[s] ?? []),
+      querySelector: s => {
+        const st = /data-step="(\d)"/.exec(s); if (st) return steps[Number(st[1]) - 1];
+        const pg = /data-page="(\d)"/.exec(s); return pg ? pages[Number(pg[1]) - 1] : new Element();
+      },
+    },
+    window: {addEventListener() {}},
+    location: {pathname: '/', search: '', hash: ''},
+    history: {replaceState() {}},
+    matchMedia: () => ({matches: true}),
+    isSecureContext: true,
+    navigator: {requestMIDIAccess() {}, usb: {requestDevice() {}}},
+    URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
+    Blob,
+  };
+  for (const [k, v] of Object.entries(globals)) {
+    const prev = Object.getOwnPropertyDescriptor(globalThis, k);
+    Object.defineProperty(globalThis, k, {value: v, configurable: true});
+    t.after(() => prev ? Object.defineProperty(globalThis, k, prev) : delete globalThis[k]);
+  }
+
+  let fetchedUrls = [], serveCorrupt = false, lastWizardFiles = null, lastWizardMeta = null;
+  const stubCore = {
+    ...Core,
+    openKit: async k => k,
+    linkKit: (_k, sel) => ({
+      module: new Uint8Array(4), segments: [], sizes: {allocated: 1024, initialized: 512, bss: 512, available: 15360},
+      services: new Set(['loadable', 'audio_tick']), extensions: [], numbers: sel.includes('probefx') ? {probefx: {effect: 25, page: 120}} : {},
+    }),
+    recoverFirmware: async () => ({stock: new Uint8Array(16), selected: null, earlier: false}),
+    patchFirmware: async () => new Uint8Array([9, 8, 7, 6]),
+  };
+  const stubWizard = {
+    createWizard: opts => ({
+      clearSourceBackup() {}, setFirmwareState() {}, supportsQuickInstall: () => true,
+      quickInstall() {}, previewLink: () => false, previewPage: () => null, invalidate() {}, navigate() {},
+      capture() { lastWizardFiles = opts.getFiles(); lastWizardMeta = opts.getBuildMeta(); },
+    }),
+  };
+  let wizardInst;
+  const wrapWizard = {createWizard: opts => (wizardInst = stubWizard.createWizard(opts))};
+
+  const builderPromise = createBuilder({
+    core: stubCore, wizardApi: wrapWizard, visuals: Visuals, supportsBrowser: () => true,
+    fetchPackage: async url => {
+      fetchedUrls.push(url);
+      if (url === 'packages/additive.xymod') {
+        const body = serveCorrupt ? new Uint8Array(additive.bytes.length) : additive.bytes;
+        return {ok: true, status: 200, arrayBuffer: async () => body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)};
+      }
+      return {ok: false, status: 404};
+    },
+  });
+  $('risk-acknowledgement').checked = true;
+  $('risk-acknowledgement').onchange();
+  $('risk-form').onsubmit({preventDefault() {}});
+  await builderPromise;
+
+  // All 3 machines (1 built-in + 2 loadable packages) rendered in gallery.
+  const findChecks = el => [
+    ...(el.tagName === 'INPUT' && el.type === 'checkbox' ? [el] : []),
+    ...el.children.flatMap(findChecks),
+  ];
+  const checkboxes = findChecks($('machines'));
+  const byLabel = name => checkboxes.find(c => c['aria-label'] === 'Include ' + name);
+  assert.ok(byLabel('FX') && byLabel('Additive') && byLabel('Nexus'));
+
+  // Load OS file.
+  await $('firmware').onchange({target: {files: [{name: 'os.ldr', size: 16, arrayBuffer: async () => new ArrayBuffer(16)}]}});
+
+  // Nexus requires service.synth_shift -> surfaced cleanly and blocks Build!
+  assert.equal($('build').disabled, true);
+  assert.match($('selection-warning').textContent, /requires service\.synth_shift/);
+
+  // Deselect Nexus -> FX + Additive is buildable!
+  byLabel('Nexus').checked = false;
+  byLabel('Nexus').onchange();
+  assert.equal($('build').disabled, false);
+
+  // Corrupt package download is rejected before producing a build.
+  serveCorrupt = true;
+  await $('build').onclick();
+  assert.match($('status').textContent, /SHA-256 mismatch/);
+  wizardInst.capture();
+  assert.equal(lastWizardFiles, null);
+
+  // Valid download fetches packages/additive.xymod on demand, extracts CONT, extends op1_factory.json, and caches!
+  serveCorrupt = false;
+  fetchedUrls = [];
+  await $('build').onclick();
+  assert.deepEqual(fetchedUrls, ['packages/additive.xymod']);
+  wizardInst.capture();
+  assert.equal($('status').textContent, '');
+  assert.ok(lastWizardFiles['os.ldr']);
+  assert.ok(lastWizardFiles['content/display/xymod.svg']);
+  assert.ok(lastWizardFiles['content/display/additive.svg']);
+  assert.ok(lastWizardFiles['content/presets/additive/default.json']);
+  assert.ok(lastWizardFiles['content/presets/additive/warm.json']);
+  assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
+  assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true});
+  const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
+  assert.deepEqual(factory.engine_types, [{type: 'prism'}, {type: 'Additive', default_params: [11, 22, 33, 44, 55, 66, 77, 88]}]);
+  assert.deepEqual(factory.fx_types, [{type: 'delay'}, {type: 'fx', id: 25, default_params: [0, 0, 0, 0, 0, 0, 0, 0]}]);
+});
