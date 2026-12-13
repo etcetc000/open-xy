@@ -394,7 +394,8 @@ def machine_identity(m):
     """A machine's folder as a kept result reads it: every file by contents, by its name in the folder (not where
     the folder is), and every name in it."""
     return dict(files={p.relative_to(m.root).as_posix(): file_identity(p)
-                       for p in sorted(Path(m.root).rglob('*')) if p.is_file()},
+                       for p in sorted(Path(m.root).rglob('*'))
+                       if p.is_file() and not {'.git', '__pycache__', 'node_modules'} & set(p.relative_to(m.root).parts)},
                 names=names_digest(m.root))
 
 

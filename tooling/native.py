@@ -292,7 +292,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
     replaced = {m.id: {os.path.normcase(os.path.realpath(staged['colorful', m.id].root / relative))
                        for relative in grayscale_headers(m.root, m.grayscale_include)} for m in chosen}
-    built, shared = {}, set()
+    built, shared, read_files = {}, set(), {}
 
     def compiled(look, name, m, step):
         mv = staged[look, m.id]
@@ -309,6 +309,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
         require(name in objects, f'The native build has no {name}')
         mv, source, obj = compiled('colorful', name, m, step)
         reads = machine_unit_reads(gcc, mv, source, offered)
+        read_files.setdefault(m.id, set()).update(reads)
         # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles.
         if not reads & replaced[m.id] and not any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f))
                                                   for f in reads):
@@ -329,30 +330,55 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     # Each machine's units in order in one job (they share its generated-source folders), the jobs side by side
     # (in_parallel); only a unit that includes one of its design's headers compiles, once per look. The result in plan
     # order whatever the timing. With kept units (object_cache.remembered), a machine's result is kept by its folder,
-    # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back.
+    # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back, and holds
+    # what the build leaves in the GRAYSCALE folder (each object with its assembly, which l2_loader_graphics links) and
+    # every file its units read outside the copies, which must be unchanged for it to stand.
     lock = threading.Lock()
+    kept_dir = Path(directory) / GRAYSCALE / 'objects'
 
     def machine(m):
         mine = [u for u in units if u[1] is m]
+        names = [name for name, _m, _step in mine]
 
         def compute():
-            before = set(built), set(shared)
             for unit in mine:
                 build(unit)
-            return ({n: built[n] for n in set(built) - before[0]}, sorted(set(shared) - before[1]))
+            files = {}
+            for name in names:
+                if name in built:
+                    for path in (Path(name), Path(name).with_suffix('.s')):
+                        files[path.as_posix()] = read(child(kept_dir, path.as_posix()))
+            inside = os.path.normcase(os.path.realpath(directory)) + os.sep
+            reads = {path: object_cache.file_identity(path) for path in sorted(read_files.get(m.id, ()))
+                     if not path.startswith(inside)}
+            return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
+                        files=files, reads=reads)
         facts = dict(kind='graphics', machine=object_cache.machine_identity(m), id=m.id, prefix=m.prefix,
                      design=m.grayscale_include, sdk=object_cache.sdk_identity(),
                      compiler=object_cache.compiler_identity(gcc['cxx']),
                      assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
+                     environment={name: os.environ.get(name) for name in object_cache.ENVIRONMENT},
                      services=sorted(services), offered=offered, sweep=sweep, profile=profile,
                      units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
         if object_cache.folder() is None or facts['compiler'] is None:
             compute()
             return
-        own, same = object_cache.remembered(facts, directory, (), compute)
+        kept = object_cache.remembered(facts, directory, (), compute)
+        try:
+            stands = all(object_cache.file_identity(path) == digest for path, digest in kept['reads'].items())
+        except OSError:
+            stands = False
+        if not stands:  # a file outside the copies changed since: built again, not kept
+            compute()
+            return
+        for relative, data in kept['files'].items():
+            target = child(kept_dir, relative)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() or read(target) != data:
+                target.write_bytes(data)
         with lock:
-            built.update(own)
-            shared.update(same)
+            built.update(kept['built'])
+            shared.update(kept['shared'])
     in_parallel([[c] for c in chosen], machine)
     print(f'Grayscale designs: {len(built)} units compiled for both looks, {len(shared)} shared (they include none of '
           'the design headers)', flush=True)

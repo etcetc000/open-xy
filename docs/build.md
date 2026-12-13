@@ -410,7 +410,7 @@ it. A unit whose sources changed as the
 preprocessor ran records nothing. The same folder keeps per-machine results of
 a kit export, each under a key of everything it read: a machine's browser
 preview (its module and the contract checks it passed), a grayscale design's
-units (by the machine's files, the SDK and the native objects they must match), each on-chip loader
+units (by the machine's files, the SDK, every file they read and the native objects they must match), each on-chip loader
 analysis of a link (by every object, assembly file, module and map it reads,
 the profile, the machines and the tooling), and which objects passed the
 truncated-relocation check. So a kit export after a change to one machine
