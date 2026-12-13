@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
-import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
+import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -953,6 +953,23 @@ test('machine numbering cases shared with tooling.machines', () => {
     if (c.error) { assert.throws(run,new RegExp(c.error),c.name); continue; }
     assert.deepEqual(Object.fromEntries(Object.entries(run()).filter(([id])=>!fixed.has(id))),c.numbers,c.name);
   }
+});
+// A layout saved before the site reserved a number keeps it: the person's projects name that machine by it.
+test('a layout from before a reservation keeps its numbers, and the reserved machine is numbered around them', () => {
+  const k=fixture(), effect=id=>({id, prefix:id, kind:'effect', identity:{effect:null,page:null}, origin:'catalog'});
+  k.machines.push(effect('lint'), effect('glint'));
+  k.reserved=[{machine:reservationName('glint'), numbers:{effect:55,page:225}}];
+  const layout=readLayout(k, {format:'opxy-layout/1', profile:k.profile.id, machines:{lint:{effect:55,page:234}}}).machines;
+  assert.deepEqual(assignNumbers(k,['a','lint'],layout).lint,{effect:55,page:234});
+  const both=assignNumbers(k,['a','lint','glint'],layout);
+  assert.deepEqual(both.lint,{effect:55,page:234});
+  assert.notEqual(both.glint.effect,55);
+  assert.equal(both.glint.page,225);
+  // The next build, from the layout after, gives both the same numbers again.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint'],both),both);
+  // Without that layout the reservation holds as before.
+  assert.deepEqual(assignNumbers(k,['a','lint','glint']).glint,{effect:55,page:225});
+  assert.notEqual(assignNumbers(k,['a','lint']).lint.effect,55);
 });
 test('numbers follow the layout, not the selection order, and unselected machines link as 0', () => {
   const k=fixture(); k.machines.push(machine('b',34,82,'personal'),machine('c',34,82,'personal'));
