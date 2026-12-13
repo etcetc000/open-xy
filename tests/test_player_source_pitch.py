@@ -356,6 +356,14 @@ class StockBytes(unittest.TestCase):
         self.assertEqual(self.at(0x8d51c6dc, 2).hex(), 'de60')
         self.assertEqual(self.at(0x8d51c546, 2).hex(), '0832')
         self.assertEqual(self.at(0x8d51c552, 2).hex(), '099a')
+        # A voice's start calls the engine factory with the wrapper's number (R2 = B[P4] in the
+        # bundle at 8d51aea8; P4 is the wrapper) at 8d51aeb6, before the hooked pitch call at
+        # 8d51aed6: an SDK kit's owner is that number plus one, and its entry is written before
+        # its start and first render.
+        from tooling.firmware import decode_branch
+        self.assertEqual(self.at(0x8d51aea8, 8).hex(), '04cc2902f0b02299')
+        self.assertEqual(decode_branch(0x8d51aeb6, self.at(0x8d51aeb6, 4)), (0x8d506e92, True))
+        self.assertLess(0x8d51aeb6, 0x8d51aed6)
 
 if __name__ == '__main__':
     unittest.main()

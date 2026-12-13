@@ -4,7 +4,7 @@
 // last argument) by 2^(offset/12); a kit that computes its rates from its key instead reads the
 // offset its voice started with here and multiplies those rates by tone_ratio_q16(offset) / 65536.
 // A kit that uses `pitch` must not apply it again. Only a kit declaring tonePitch may call these:
-// its build links the tone_pitch service, which defines sdk_tone_voice_offset.
+// its build links the tone_voices service, which defines sdk_tone_voice_offset.
 #pragma once
 #include <opxy/types.hpp>
 
@@ -34,13 +34,14 @@ inline i32 tone_offset(u32 owner) {
 #endif
 }
 
-// 2^(semitones / 12) in Q16 (65536 is 1.0), for -48..48 (held there): 4096 at -48, 1048576 at +48.
+// 2^(semitones / 12) in Q16 (65536 is 1.0), for -48..48 (held there): 4096 at -48, 1048576 at +48,
+// within one Q16 unit plus 1 part in 100,000.
 inline u32 tone_ratio_q16(i32 semitones) {
     static const u32 kOctave[12] = {65536, 69433, 73562, 77936, 82570, 87480, 92682, 98193, 104032, 110218, 116772, 123715};
     if (semitones < -48) semitones = -48;
     if (semitones > 48) semitones = 48;
     const u32 up = static_cast<u32>(semitones + 48);
     const u32 octaves = (up * 683u) >> 13;  // up / 12 for 0..96
-    return (kOctave[up - octaves * 12u] << octaves) >> 4;
+    return ((kOctave[up - octaves * 12u] << octaves) + 8u) >> 4;  // rounded
 }
 }

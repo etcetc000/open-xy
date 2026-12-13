@@ -2272,7 +2272,8 @@ const opxy::u32 ratio = opxy::tone_ratio_q16(opxy::tone_offset(owner));  // 6553
   `opxy::configure_preview_tone_offset`). It is fixed for the note, so a kit may
   read it once per block, or at the note's first block.
 - `opxy::tone_ratio_q16(semitones)`: 2^(semitones/12) in Q16, 4096 at -48 and
-  1048576 at +48, within 1 part in 100,000.
+  1048576 at +48, within one Q16 unit plus 1 part in 100,000 (about 1 part in
+  4,000 at -48).
 
 A kit that uses `pitch` must not apply the offset again. A declaring kit's build
 links the audio side of the tone pitch services (seven hooks and the 1.3 KB; the

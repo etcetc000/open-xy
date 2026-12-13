@@ -227,7 +227,7 @@ PROJECT_STATE_MOST = 4096
 # docs/api.md#a-players-tone-pitch-sdk-146). A renumber changes these lines, SDK_VERSION and its
 # history (tooling/machines.py) and the "1.46" text in the docs, the headers and tests. A drum kit
 # may declare tonePitch too (SDK 1.46): it reads each voice's offset (opxy/tone.hpp) for the rates
-# it computes from its key, and its build links the tone_pitch service.
+# it computes from its key, and its build links the tone_voices service.
 NOTE_SOURCE_SDK = (1, 46)
 TONE_PITCH_SDK = (1, 46)
 # SDK 1.44 too: stateExtraBytes, 1 to STATE_EXTRA_MOST, for a note player declaring projectState
