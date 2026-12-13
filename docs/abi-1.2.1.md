@@ -3200,8 +3200,8 @@ there the key keeps the offset its own note-on recorded.
 
 Messages are sent only when stock's queue sends kind `0x9a` as it sends any
 other kind, in order: the queue object the channel names (its word at
-`+ 0x3f4f8`, the intercore queue `84185824`, vtable `0803f134`) with `0x9a`'s bit
-clear in its per-kind bitmap at `+ 0x38`, which stock's enqueue (`11a00838`)
+`+ 0x3f4f8`, the intercore queue `84185824`, vtable `0803f134`) with the bits of
+`0x9a` and of stock's note-on `0x98` clear in its per-kind bitmap at `+ 0x38`, which stock's enqueue (`11a00838`)
 tests to send a kind by another path. The telemetry service tests the same for
 its own kind. Otherwise the tone starts unmoved. A
 voice's pitch (`8d51aa70`, the voice's key at wrapper `+0x50`) computes the target
@@ -3220,8 +3220,9 @@ argument and the voice for `sdk_tone_target` and calls `8d51aa70`. Its third
 caller, stock's normal voice renderer in L1 (an absolute `CALL` at `11a09f1e`,
 with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
 whose pitch stock asks to recompute, `8d5be958`), is not hooked. A voice's
-offset is fixed where it is computed for a key: the service keeps it per voice
-(64 entries keyed by the pitch state's address, with the key), and the
+offset is fixed where it is computed for a key: the service keeps it per voice,
+by the wrapper's number (its byte 0, 0..26, stored by the wrapper constructor
+`8d51c546`), with the key and the pitch state's address, and the
 renderer's recompute, or any computation for a voice other than the noted one,
 reads that entry while the voice holds the same key (`B[wrapper + 0x50]`, its
 pitch state's address − 0x24), else its key's latest offset.

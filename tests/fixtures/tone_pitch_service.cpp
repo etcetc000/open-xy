@@ -90,7 +90,7 @@ void voice_pitch(void* state, u32 track, u32 flag, i32 increment, i32 glide, u32
     pitch_glide = glide; pitch_shape = shape;
 }
 // A voice wrapper: its key byte at +0x50, its pitch state at +0x74.
-alignas(4) unsigned char wrapper[0x140];
+alignas(4) unsigned char wrapper[0x140];  // voice number 0 (its byte 0)
 // A voice's pitch for a key (8d51aa70): it computes the increment (here `base`, track 5) and
 // hands it to the target setter through one of the three hooked calls.
 u32 voice_key_pitch(void* voice, u32 key, u32 flag) {
@@ -235,13 +235,14 @@ int main() {
             events[1].what == 'n' && events[1].b == 41 && events[2].what == 'm' && events[2].b == 0);
     // A queue that would send the service's kind another way (its bit set), or another queue
     // object: no message, and the tone starts unmoved, as stock starts it.
-    for (int how = 0; how < 3; ++how) {
+    for (int how = 0; how < 4; ++how) {
         held() = 0;
         events.clear();
         plain_queue();
         if (how == 0) queue[0x38 + (0x9a >> 3)] |= 1u << (0x9a & 7);
         if (how == 1) queue[0] ^= 1;
         if (how == 2) channel[0x3f4f8] ^= 4;
+        if (how == 3) queue[0x38 + (0x98 >> 3)] |= 1u << (0x98 & 7);  // stock's note-on sent another way
         platform::tone_play(object, 40, plan_of({{40, 5}}));
         platform::tone_step(object);
         require(events.size() == 1 && events[0].what == 'n' && events[0].b == 40);
@@ -298,6 +299,7 @@ int main() {
     sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);
     require(pitch_increment == platform::tone_scaled(base, 7));
     alignas(4) static unsigned char other_voice[0x140];
+    other_voice[0] = 1;  // another voice number
     other_voice[0x50] = 62;
     platform::audio.voice = wrapper + 0x74;
     platform::audio.key = 60 + 1;
@@ -328,11 +330,14 @@ int main() {
     wrapper[0x50] = 62;
     sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);
     require(pitch_increment == base);
-    // The table holds many voices; one whose slot was taken falls back to its key's offset.
-    static unsigned char many[200][0x140];
+    // Every one of stock's 27 voices (numbered 0..26 in its byte 0) keeps its own: started on one
+    // key at -5, then the key's next note-on records +3, and each recompute still reads -5. A
+    // wrapper numbered past the table reads its key's latest offset.
+    static unsigned char many[28][0x140];
     message(6, -5);
     note_on(6, 30);
-    for (u32 i = 0; i < 200; ++i) {
+    for (u32 i = 0; i < 28; ++i) {
+        many[i][0] = static_cast<unsigned char>(i < 27 ? i : 40);
         many[i][0x50] = 30;
         platform::audio.voice = many[i] + 0x74;
         platform::audio.key = 30 + 1;
@@ -340,9 +345,11 @@ int main() {
         platform::audio.key = 0;
         require(pitch_increment == platform::tone_scaled(base, -5));
     }
-    for (u32 i = 0; i < 200; ++i) {
+    message(6, 3);
+    note_on(6, 30);
+    for (u32 i = 0; i < 28; ++i) {
         sdk_tone_target(many[i] + 0x74, 6, 1, base, 0x1234, 7);
-        require(pitch_increment == platform::tone_scaled(base, -5));
+        require(pitch_increment == platform::tone_scaled(base, i < 27 ? -5 : 3));
     }
 
     // A kit voice: stock's drum renderer publishes the increment's top half (8d51b440), which

@@ -2223,8 +2223,9 @@ Limits:
 - A voice keeps the offset it started with (or took at a legato retune) while it
   sounds; a new note-on of the same key by anything else (a step of the
   pattern, a key, a tone without an offset) plays unmoved.
-- A tone's offset reaches only the note-on that follows its message; if that
-  note-on never comes, the track's next note-on takes it instead.
+- A tone's offset reaches only the note-on that follows its message; if the end
+  message sent after the tone's note start were lost, the track's next note-on
+  would take the offset instead.
 - Tones of an `Update` with `Add` keep the offsets their pitches already had in
   the chord; new pitches take the plan's.
 - Offsets past ±48 are held at ±48. An offset can move a voice above any rate
@@ -2233,7 +2234,7 @@ Limits:
 
 `offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
 declaring `tonePitch`: the SDK compiles that player's own code with it and links
-the tone pitch service: eight hooks, 1.5 KB of audio-side state and two messages
+the tone pitch service: eight hooks, 1.3 KB of audio-side state and two messages
 around each tone that has an offset. Every other player keeps its `Plan` and its
 code exactly as without it, and a build without a declaring player links nothing
 of it. In a build with the service, on the audio processor each note-on costs

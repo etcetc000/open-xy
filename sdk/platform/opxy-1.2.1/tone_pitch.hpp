@@ -91,7 +91,10 @@ inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Pl
 // computed for. voices: the offset each voice took there, with its key, which stock's renderer
 // reads again when it recomputes a sounding voice's pitch, so a later note-on of the same key
 // does not move a voice still sounding.
-const u32 kToneVoices = 64, kToneProbes = 4;
+// voices: indexed by the voice wrapper's number, 0..26, which the wrapper constructor (8d51c546)
+// stores in its byte 0 (the pitch state is the wrapper + 0x74) and nothing rewrites.
+const u32 kToneVoices = 32;
+const i32 kToneWrapperFromPitch = -0x74;
 struct ToneVoice {
     const void* voice;
     u8 key;
@@ -104,34 +107,24 @@ struct ToneAudio {
     const void* voice;
     ToneVoice voices[kToneVoices];
 };
-inline u32 tone_slot(const void* voice) {
-    return (static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(voice)) * 2654435761u) >> 26;  // 0..63
+inline ToneVoice* tone_entry(ToneAudio& audio, const void* pitch) {
+    const u32 number = *(static_cast<const volatile u8*>(pitch) + kToneWrapperFromPitch);
+    return number < kToneVoices ? &audio.voices[number] : nullptr;
 }
-// The voice's entry, or a free one near it, or (all taken) the first near it.
-inline void tone_remember(ToneAudio& audio, const void* voice, u32 key, i8 offset) {
-    const u32 first = tone_slot(voice);
-    ToneVoice* chosen = nullptr;
-    for (u32 i = 0; i < kToneProbes; ++i) {
-        ToneVoice& entry = audio.voices[(first + i) % kToneVoices];
-        if (entry.voice == voice) { chosen = &entry; break; }
-        if (!entry.voice && !chosen) chosen = &entry;
+inline void tone_remember(ToneAudio& audio, const void* pitch, u32 key, i8 offset) {
+    if (ToneVoice* entry = tone_entry(audio, pitch)) {
+        entry->voice = pitch;
+        entry->key = static_cast<u8>(key);
+        entry->offset = offset;
     }
-    if (!chosen) chosen = &audio.voices[first];
-    chosen->voice = voice;
-    chosen->key = static_cast<u8>(key);
-    chosen->offset = offset;
 }
-inline const ToneVoice* tone_recall(const ToneAudio& audio, const void* voice, u32 key) {
-    const u32 first = tone_slot(voice);
-    for (u32 i = 0; i < kToneProbes; ++i) {
-        const ToneVoice& entry = audio.voices[(first + i) % kToneVoices];
-        if (entry.voice == voice) return entry.key == key ? &entry : nullptr;
-    }
-    return nullptr;
+inline const ToneVoice* tone_recall(ToneAudio& audio, const void* pitch, u32 key) {
+    const ToneVoice* entry = tone_entry(audio, pitch);
+    return entry && entry->voice == pitch && entry->key == key ? entry : nullptr;
 }
-// Whether stock's message queue sends the service's kind as it sends any other, in order: the
+// Whether stock's message queue sends the service's kind and its note-on as any other, in order: the
 // queue object the note-message channel names (its word at + 0x3f4f8: the authenticated
-// intercore queue, vtable 0803f134) with the kind's bit clear in its per-kind bitmap at
+// intercore queue, vtable 0803f134) with both kinds' bits clear in its per-kind bitmap at
 // + 0x38, which stock's enqueue (11a00838) tests to send a kind another way. The telemetry
 // service makes the same test for its own kind (telemetry/xy_stock.hpp). Otherwise the
 // service sends nothing and the tone plays unmoved.
@@ -139,8 +132,10 @@ inline bool tone_queue_plain(const volatile u8* channel, const volatile u8* (*at
     const u32 pointer = *reinterpret_cast<const volatile u32*>(channel + 0x3f4f8);
     if (pointer != 0x84185824u) return false;
     const volatile u8* queue = at(pointer);
+    const u32 note_on = 0x98;  // stock's note-on, which must stay in order with the service's kind
     return *reinterpret_cast<const volatile u32*>(queue) == 0x0803f134u &&
-           !(queue[0x38 + (kToneKind >> 3)] & (1u << (kToneKind & 7)));
+           !(queue[0x38 + (kToneKind >> 3)] & (1u << (kToneKind & 7))) &&
+           !(queue[0x38 + (note_on >> 3)] & (1u << (note_on & 7)));
 }
 inline void tone_receive(ToneAudio& audio, const u8* message) {
     if (!message || message[2] != kToneKind || message[3] != kToneBytes) return;
