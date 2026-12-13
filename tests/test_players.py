@@ -2357,7 +2357,13 @@ class PlayerTrackMute(unittest.TestCase):
         body = adapter[adapter.index('static void step_player(void* object) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('apply_updates(object);'), body.index('player_mute_gate(object);'))
-        self.assertLess(body.index('player_mute_gate(object);'), body.index('(opxy::platform::kMaestroStep)(object);'))
+        self.assertLess(body.index('player_mute_gate(object);'), body.index('OPXY_PLAYER_STOCK_STEP(object);'))
+        # Stock's step, directly, or (tonePitch, SDK 1.46) through the tone pitch service's tone_step, which calls it.
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>'
+                      '(opxy::platform::kMaestroStep)(object)\n', adapter)
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)\n', adapter)
+        self.assertIn('    stock<void(void*)>(kMaestroStep)(object);\n',
+                      (PLATFORM / 'tone_pitch.cpp').read_text(encoding='utf-8'))
         # players.cpp hands stock's getter to the decision the host test runs (player_plans.hpp).
         players = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kTrackSceneFlags = 0x8d584474;', players)
