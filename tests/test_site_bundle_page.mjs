@@ -649,8 +649,8 @@ test('a bundle sealed to two builds unlocks from either, and names the version o
   await page.tick(() => page.locked().length);
   await choose(page, folder('a third build', '9.9.9+0@abc\n'));
   await page.tick(() => /support yet/.test(page.result()));
-  const need = 'They need Bundle G file. If the device runs another version, update it, copy the folder again and ' +
-    'try again; if not, please report it.';
+  const need = 'These machines accept Bundle G file. If the device runs another version, update it, copy the folder ' +
+    'over again and choose it here; if not, please report it.';
   assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet (version 9.9.9+0@abc). ' +
     need);
   await choose(page, folder('a third build'));

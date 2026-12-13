@@ -284,8 +284,8 @@ def sealed_to_both(version=VERSION):
 
 
 # What the builder adds when a folder's build is not accepted: the listing's label, and to update the device.
-NEED = ('They need your device folder. If the device runs another version, update it, copy the folder again and '
-        'try again; if not, please report it.')
+NEED = ('These machines accept your device folder. If the device runs another version, update it, copy the folder '
+        'over again and choose it here; if not, please report it.')
 
 
 class BuildTests(unittest.TestCase):

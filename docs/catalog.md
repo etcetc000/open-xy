@@ -282,12 +282,13 @@ generator must make the same parts from each, as every part is pinned by its
 own SHA-256. `--unlock-version <path>` names a small text file in the folder
 whose first line is the unlock file's version: when the chosen folder's file
 opens none of the wrapped keys, the builder says "The `<file name>` in this
-folder is not one these machines support yet (version `<first line>`). They
-need `<label>`. If the device runs another version, update it, copy the folder
-again and try again; if not, please report it." (without the version when that
-file is missing, over 4 KiB or has no printable text; at most 80 characters of
-it are shown). Name the accepted version in `--label`, so that message and the
-unlock target say which version to update to.
+folder is not one these machines support yet (version `<first line>`). These
+machines accept `<label>`. If the device runs another version, update it, copy
+the folder over again and choose it here; if not, please report it." (without
+the version when that file is missing, over 4 KiB or has no printable text; at
+most 80 characters of it are shown). When the accepted builds share one
+version, naming it in `--label` lets that message and the unlock target say
+which version to update to.
 
 `seal` reads the files at `key` and in `files` from the folder (names matched
 without regard to case), refuses a key file that is not the unlock file, and
