@@ -931,7 +931,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (badge) cpuBadge(badge, high);
     // Room at the end of the tags for the card's Source link (cardSource), which sits over it.
     if (source) {
-      const room = node('span', 'Source ↗', 'card-source-room'); room.setAttribute('aria-hidden', 'true');
+      const room = node('span', SOURCE_LINK, 'card-source-room'); room.setAttribute('aria-hidden', 'true');
       tags.append(room);
     }
     return face;
@@ -939,9 +939,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // A released machine's card links to the exact source it was built from, as the side panel does. It sits beside the
   // face, not in it, so following it never opens the panel or selects the card. A site bundle's machines are sealed
   // and link nowhere.
+  // One text for the link and its room, so the room is always the link's width.
+  const SOURCE_LINK = 'Source ↗';
   const linksSource = (m, bundle) => !bundle && (m.origin === 'catalog' || m.origin === 'official') && Boolean(m.source);
   function cardSource(m) {
-    const link = node('a', 'Source ↗', 'card-source');
+    const link = node('a', SOURCE_LINK, 'card-source');
     link.href = core.sourceUrl(m.source); link.target = '_blank'; link.rel = 'noopener noreferrer';
     link.setAttribute('aria-label', 'Source of ' + core.machineTitle(m) + ' (opens in a new tab)');
     return link;

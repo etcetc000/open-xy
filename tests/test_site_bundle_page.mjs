@@ -431,7 +431,8 @@ test('a bundle whose site parts this release changed stays out', async t => {
 const released = {repository: 'https://github.com/someone/machines', tag: 'v1.0.0', commit: '0'.repeat(40), maintainer: 'someone'};
 const OTHERS = [
   {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
-  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
+  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released,
+    cpu: {peak_percent: 9}}];
 
 test("a site's bundles are listed after its own machines and before the community's", async t => {
   const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
@@ -467,7 +468,9 @@ test("a released machine's card links to its exact source, beside its face; seal
     assert.equal(room(id).length, 1);
     assert.equal(room(id)[0]['aria-hidden'], 'true');
     assert.equal(page.ofClass(face, 'card-tags')[0].children.at(-1), room(id)[0]);
-    // Following it neither selects the card nor shows it in the side panel.
+    assert.equal(room(id)[0].textContent, source.textContent);
+    // The page gives it no handler of its own: following it leaves the selection and the side panel as they were.
+    // (This minimal DOM does not bubble clicks; that it is outside the face is what keeps it from the face's.)
     const check = page.ofClass(card, 'card-check')[0], shown = page.$('detail-name').textContent;
     assert.equal(source.onclick, undefined);
     source.click();
@@ -475,6 +478,10 @@ test("a released machine's card links to its exact source, beside its face; seal
     assert.equal(face['aria-pressed'], 'false');
     assert.equal(page.$('detail-name').textContent, shown);
   }
+  // A CPU-high machine's badge is still its badge, with its spoken warning, before the room.
+  const badge = page.ofClass(page.card('shared'), 'card-cpu-high')[0];
+  assert.equal(badge.children[0], 'CPU-high');
+  assert.equal(page.ofClass(badge, 'sr-only').length, 1);
   // An unlocked bundle's machine (wisp), a locked one (moss) and your own (probe).
   for (const id of ['wisp', 'glint', 'moss', 'probe']) assert.deepEqual([link(id), room(id)], [[], []], id);
 });
