@@ -2204,8 +2204,8 @@ it started, and two tones of one chord need different pitches as before.
 
 The offset scales the pitch stock computes for the voice (its phase increment)
 by 2^(offset/12), on every kind of instrument, wherever stock computes it: at the
-voice's start, and again for the same note (a transpose change, a retune that
-keeps the voice). By instrument, as read from stock 1.2.1
+voice's start, and at a legato retune, where the voice takes the offset of the
+key it glides to. By instrument, as read from stock 1.2.1
 ([firmware](abi-1.2.1.md#players-tone-pitch)):
 
 | Track's instrument | What moves | Verified |
@@ -2223,8 +2223,8 @@ Limits:
 - The offset belongs to the track and key of the latest note-on: a key started
   again by anything else on that track (a step of its pattern, another player
   tone without an offset) plays unmoved from then on.
-- A voice that a later retune moves to another key keeps the offset it started
-  with.
+- A tone's offset reaches only the note-on that follows its message; if that
+  note-on never comes, the track's next note-on takes it instead.
 - Tones of an `Update` with `Add` keep the offsets their pitches already had in
   the chord; new pitches take the plan's.
 - Offsets past ±48 are held at ±48, and a pitch moved above the highest stock
@@ -2232,12 +2232,12 @@ Limits:
 
 `offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
 declaring `tonePitch`: the SDK compiles that player's own code with it and links
-the tone pitch service: seven hooks, 1 KB of audio-side state and two messages
+the tone pitch service: eight hooks, 1 KB of audio-side state and two messages
 around each tone that has an offset. Every other player keeps its `Plan` and its
 code exactly as without it, and a build without a declaring player links nothing
 of it. In a build with the service, on the audio processor each note-on costs
-about 10 more instructions and each computation of a voice's pitch (once a note,
-more on a retune or transpose change) about 30, or about 100 for a key with an
+about 10 more instructions and each computation of a voice's pitch (at its start
+and at a legato retune) about 40, or about 100 for a key with an
 offset; on the GUI each tone a declaring player starts costs about 10, and one
 with an offset two more messages to the audio processor.
 

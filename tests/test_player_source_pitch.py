@@ -27,6 +27,8 @@ HOOKS = (  # address, symbol, service, length, stock bytes there
     ('0x8d51abf6', 'sdk_tone_target', 'tone_pitch', 4, 'ffe36efd'),
     ('0x8d51ac7e', 'sdk_tone_target', 'tone_pitch', 4, 'ffe32afd'),
     ('0x8d51acf4', 'sdk_tone_target', 'tone_pitch', 4, 'ffe3effc'),
+    ('0x8d51adf2', 'sdk_tone_pitch', 'tone_pitch', 4, 'ffe33ffe'),
+    ('0x8d51aed6', 'sdk_tone_pitch', 'tone_pitch', 4, 'ffe3cdfd'),
 )
 
 
@@ -153,6 +155,32 @@ class Declarations(unittest.TestCase):
         self.assertEqual(sizes[(native.PLAYER_NOTE_SOURCE_DEFINE,)], (116, 36))
         self.assertEqual(sizes[(native.PLAYER_TONE_PITCH_DEFINE,)], (112, 44))
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_note_source_follows_every_other_declared_member(self):
+        # With trackInstrument, shiftButtons and encoderTurns too, note_source is still last and
+        # the controls players.hpp builds outside press read OtherNote.
+        probe = self.root / 'all.cpp'
+        probe.write_text('''#include <cstddef>
+#include <cstring>
+#include "players.hpp"
+using namespace opxy;
+namespace opxy { namespace platform {
+void sdk_instrument_controls_into(void*, void* into) { std::memset(into, 0x5a, offsetof(player::Controls, shift_presses)); }
+volatile PlayerInput* player_input(void* object) { return reinterpret_cast<volatile PlayerInput*>(object); }
+}}
+static_assert(offsetof(player::Controls, note_source) + 4 == sizeof(player::Controls), "note_source is last");
+static_assert(offsetof(player::Controls, note_source) > offsetof(player::Controls, turned), "after turned");
+alignas(8) static char input[4096];
+int main() { return platform::controls_with_presses(input).note_source == player::OtherNote ? 0 : 1; }
+''', encoding='utf-8')
+        defines = ('-DOPXY_PLAYER_INSTRUMENT=1', native.PLAYER_BUTTONS_DEFINE, native.PLAYER_TURNS_DEFINE,
+                   native.PLAYER_NOTE_SOURCE_DEFINE)
+        binary = self.root / 'all.exe'
+        code, text = run([HOST_CXX, '-std=c++11', '-Wall', '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                          *defines, str(probe), '-o', str(binary)])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(run([str(binary)])[0], 0)
+
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
 class HostExecution(unittest.TestCase):
@@ -195,6 +223,23 @@ class HostExecution(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertIn('player note source passed', text)
 
+    def test_the_tone_stubs_read_and_replay_as_documented(self):
+        stub = (PLATFORM / 'tone_pitch_hooks.s').read_text(encoding='utf-8')
+
+        def body(name):
+            text = stub[stub.index(name + ':\n'):stub.index('.size ' + name)]
+            return [line.split('/*')[0].strip() for line in text.splitlines()[1:] if line.split('/*')[0].strip()]
+        self.assertEqual(body('sdk_tone_start_hook'), [
+            'P0.H = sdk_tone_stepping;', 'P0.L = sdk_tone_stepping;', 'P0 = [P0];', 'CC = P0 == 0;',
+            'IF CC JUMP .Ltone_stock;', 'R3 = B [P5 + 2] (X);', 'CC = R3 == 0;', 'IF CC JUMP .Ltone_stock;',
+            'P0.H = sdk_tone_due;', 'P0.L = sdk_tone_due;', 'B [P0] = R3;', 'JUMP.L sdk_tone_start;',
+            '.Ltone_stock:', 'P0.H = 0x8d59;', 'P0.L = 0x5738;', 'JUMP (P0);'])
+        # The kind at message + 2; the replaced bundle's R0 and P5 and the exit after it.
+        self.assertEqual(body('sdk_tone_receive_hook'), [
+            'R0 = B [P5 + 2] (Z);', 'R1 = 0x9a (Z);', 'CC = R0 == R1;', 'IF !CC JUMP .Lreceive_none;',
+            'R0 = P5;', 'CALL sdk_tone_receive;', 'R0 = 1;', 'JUMP .Lreceive_exit;', '.Lreceive_none:',
+            'R0 = 0;', '.Lreceive_exit:', 'P5 = [SP + 0x18];', 'UNLINK;', 'RTS;'])
+
     def test_the_source_stub_decides_as_documented(self):
         # The stub's decision, as the docs give it: source 0 is the pattern's, source 1 without an
         # event the OP-XY's keyboard, with one MIDI in, anything else other. It reads note start's
@@ -226,7 +271,8 @@ class StockBytes(unittest.TestCase):
         for address, _symbol, _service, length, before in HOOKS:
             self.assertEqual(self.at(int(address, 16), length).hex(), before, address)
         calls = {0x8d595b6e: 0x8d57ede0, 0x8d57d6c8: 0x8d595738, 0x8d50e954: 0x8d51ddc4,
-                 0x8d51abf6: 0x8d51a6d2, 0x8d51ac7e: 0x8d51a6d2, 0x8d51acf4: 0x8d51a6d2}
+                 0x8d51abf6: 0x8d51a6d2, 0x8d51ac7e: 0x8d51a6d2, 0x8d51acf4: 0x8d51a6d2,
+                 0x8d51adf2: 0x8d51aa70, 0x8d51aed6: 0x8d51aa70}
         for site, target in calls.items():
             self.assertEqual(decode_branch(site, self.at(site, 4)), (target, True), hex(site))
 
@@ -260,8 +306,12 @@ class StockBytes(unittest.TestCase):
         # Note start passes its source and event slots to nothing but its reads: the player
         # call's source test, R3 = [FP + 0x24], CC = R3 == 1.
         self.assertEqual(self.at(0x8d595b58, 10).hex(), '03c800187ba238a10b0c')
-        # The voice's pitch setter's three calls of the target setter are its only ones.
-        self.assertEqual(self.at(0x8d51aa70, 4)[:2].hex(), '00e8')  # LINK
+        # A legato retune computes the new key's pitch (R1 = its key, CALL 8d51aa70) before the
+        # voice takes the key (back at 8d51ada4: R3 = the key, then B[P5 + 0x50] = R3); a voice's
+        # start passes the key it holds (R1 = B[P4 + 0x50]).
+        self.assertEqual(self.at(0x8d51adf0, 8).hex(), '71a3ffe33ffed72f')
+        self.assertEqual(self.at(0x8d51ada4, 14).hex(), '04cc0942' '73a30000' '0a60' 'abe65000')
+        self.assertEqual(self.at(0x8d51aec4, 4).hex(), 'a1e45000')
 
 if __name__ == '__main__':
     unittest.main()

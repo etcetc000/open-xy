@@ -51,11 +51,13 @@ struct ToneKept {
     u32 count;
     u8 pitch[player::max_tones];
 };
+// The root's record as player_store finds it: the last one held with that root.
 inline PlayerChord* tone_record(PlayerChord* records, u32 held, u32 root) {
     if (held > kPlayerChords) held = kPlayerChords;
+    PlayerChord* found = nullptr;
     for (u32 i = 0; i < held; ++i)
-        if (records[i].count && records[i].count <= player::max_tones && records[i].root == root) return &records[i];
-    return nullptr;
+        if (records[i].count && records[i].count <= player::max_tones && records[i].root == root) found = &records[i];
+    return found;
 }
 inline void tone_keep(PlayerChord* records, u32 held, u32 root, ToneKept& kept) {
     kept.count = 0;
@@ -80,13 +82,16 @@ inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Pl
 }
 
 // The audio side. pending: each track's offset for its next note-on, as the GUI's last
-// message for it said. offsets: each track's and key's offset, taken from pending at every
-// note-on of that key (0 for a note no message preceded), and read wherever stock computes
-// the pitch of a voice holding that key: at the voice's start and whenever stock computes it
-// again for the same note (a transpose change, or a retune that keeps the voice).
+// message for it said; that note-on takes it (so a lost end message moves one note at most).
+// offsets: each track's and key's offset, taken from pending at every note-on of that key (0
+// for a note no message preceded), and read wherever stock computes the pitch of a voice for
+// a key: at the voice's start and at a legato retune to that key. key: the key stock is
+// computing the pitch for (its argument, + 1; 0 outside those two calls), since a legato
+// retune computes the new key's pitch before the voice holds it.
 struct ToneAudio {
     i8 pending[kPlayerTracks];
     i8 offsets[kPlayerTracks][128];
+    u32 key;
 };
 inline void tone_receive(ToneAudio& audio, const u8* message) {
     if (!message || message[2] != kToneKind || message[3] != kToneBytes) return;
@@ -94,9 +99,13 @@ inline void tone_receive(ToneAudio& audio, const u8* message) {
     if (track < kPlayerTracks) audio.pending[track] = static_cast<i8>(tone_clamped(static_cast<i8>(message[5])));
 }
 inline void tone_note_on(ToneAudio& audio, u32 track, u32 key) {
-    if (track < kPlayerTracks && key < 128) audio.offsets[track][key] = audio.pending[track];
+    if (track >= kPlayerTracks) return;
+    if (key < 128) audio.offsets[track][key] = audio.pending[track];
+    audio.pending[track] = 0;
 }
-inline i32 tone_target(const ToneAudio& audio, u32 track, u32 key, i32 increment) {
+// `held`: the key the voice holds (its byte at +0x50), used when no key is being computed.
+inline i32 tone_target(const ToneAudio& audio, u32 track, u32 held, i32 increment) {
+    const u32 key = audio.key ? audio.key - 1 : held;
     return track < kPlayerTracks && key < 128 ? tone_scaled(increment, audio.offsets[track][key]) : increment;
 }
 }}

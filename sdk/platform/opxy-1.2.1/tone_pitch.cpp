@@ -15,13 +15,15 @@
 // offset (sdk_tone_receive); the voice manager's note-on (its call of 8d51ddc4 at 8d50e954)
 // records it for the note's track and key (sdk_tone_note_on); and stock's pitch of a voice
 // (8d51aa70, which computes the phase increment from the voice's key for every kind of
-// instrument and hands it to 8d51a6d2 at three calls) is moved by the offset of the key the
-// voice holds (sdk_tone_target). The key and its release are stock's own, so a release ends
+// instrument and hands it to 8d51a6d2 at three calls) is moved by the offset of the key it is
+// computed for (sdk_tone_target): the key its two callers pass (sdk_tone_pitch), which at a
+// legato retune is the new key before the voice holds it. The key and its release are stock's own, so a release ends
 // exactly the voice its tone started, and the instrument chooses the sound by that key.
 #define OPXY_PLAYER_TONE_PITCH 1
 #include "tone_pitch.hpp"
 #include "players.hpp"
 #include "stock.hpp"
+#include <stddef.h>
 
 extern "C" {
 void sdk_tone_start(opxy::u32 controller, opxy::u32 track, opxy::u32 pitch, opxy::u32 a3, opxy::u32 a4,
@@ -32,6 +34,7 @@ void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 pa
                       opxy::u32 manual, opxy::u32 fifth, opxy::u32 word) __asm__("sdk_tone_note_on");
 void sdk_tone_target(void* pitch, opxy::u32 track, opxy::u32 flag, opxy::i32 increment, opxy::i32 glide,
                      opxy::u32 shape) __asm__("sdk_tone_target");
+opxy::u32 sdk_tone_pitch(void* voice, opxy::u32 key, opxy::u32 flag) __asm__("sdk_tone_pitch");
 // Written by the start hook (tone_pitch_hooks.s): the declaring player whose step is running,
 // and the offset of the tone it is starting.
 extern void* volatile sdk_tone_stepping __asm__("sdk_tone_stepping");
@@ -41,9 +44,15 @@ void* volatile sdk_tone_stepping;
 volatile opxy::i8 sdk_tone_due;
 
 namespace opxy { namespace platform {
+// This unit sees Plan with offset and every other unit of players.cpp's kind without: the shared
+// members keep their places only while offset ends Plan and plan ends Update.
+static_assert(offsetof(player::Plan, offset) == sizeof(u32) + sizeof(player::Tone) * player::max_tones &&
+              offsetof(player::Update, plan) + sizeof(player::Plan) == sizeof(player::Update),
+              "Plan.offset ends Plan, and plan ends Update");
 namespace {
 const u32 kNoteStart = 0x8d595738;     // (controller, track, pitch, ... flags, event): stock's note start
 const u32 kVoiceNoteOn = 0x8d51ddc4;   // (voices, track, key, packed, kind, manual, fifth, word): audio note-on
+const u32 kVoiceKeyPitch = 0x8d51aa70;  // (voice, key, flag): a voice's pitch for a key
 const u32 kVoicePitch = 0x8d51a6d2;    // (voice + 0x74, track, flag, increment, glide, shape)
 const i32 kVoiceKeyFromPitch = 0x50 - 0x74;  // the voice's key byte (+0x50) from its pitch state (+0x74)
 const u32 kMessages = 0x841460b4;      // stock's note-message channel to the audio processor
@@ -101,6 +110,16 @@ void sdk_tone_note_on(void* voices, opxy::u32 track, opxy::u32 key, opxy::u32 pa
     tone_note_on(audio, track, key);
     stock<void(void*, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32, opxy::u32)>(kVoiceNoteOn)(
         voices, track, key, packed, kind, manual, fifth, word);
+}
+
+// 8d51adf2 (a legato retune, before the voice takes the new key) and 8d51aed6 (a voice's
+// start): stock's calls of a voice's pitch for a key, which the target setter's hook reads.
+opxy::u32 sdk_tone_pitch(void* voice, opxy::u32 key, opxy::u32 flag) {
+    using namespace opxy::platform;
+    audio.key = (key & 0xff) + 1;
+    const opxy::u32 result = stock<opxy::u32(void*, opxy::u32, opxy::u32)>(kVoiceKeyPitch)(voice, key, flag);
+    audio.key = 0;
+    return result;
 }
 
 // 8d51abf6, 8d51ac7e, 8d51acf4: the three calls by which 8d51aa70 sets a voice's pitch (a

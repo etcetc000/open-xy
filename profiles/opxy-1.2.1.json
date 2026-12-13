@@ -5640,6 +5640,26 @@
       "symbol": "sdk_tone_target",
       "call": true,
       "service": "tone_pitch"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51adf2",
+      "file_offset": "0x15204e",
+      "length": 4,
+      "before": "ffe33ffe",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_pitch"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51aed6",
+      "file_offset": "0x152132",
+      "length": 4,
+      "before": "ffe3cdfd",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_pitch"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

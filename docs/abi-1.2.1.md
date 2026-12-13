@@ -3160,7 +3160,7 @@ engine-specific code, so it is the same on every track's instrument.
 
 The tone pitch (SDK 1.46, `tonePitch`) is the `tone_pitch` service
 (`tone_pitch.cpp`, `tone_pitch_hooks.s`, decisions in `tone_pitch.hpp`), linked
-only with a declaring player; its seven hooks are stock in any other build.
+only with a declaring player; its eight hooks are stock in any other build.
 
 GUI. A declaring player's plans are stored as every player's (`players.cpp`), then
 `tone_play` and `tone_update` put each new tone's offset in its chord record's
@@ -3192,7 +3192,8 @@ pending one (`sdk_tone_receive`) and answers 1, and for any other kind answers 0
 as stock does, then repeats the exit. The voice manager's note-on call
 `CALL 8d51ddc4` at `8d50e954` (in `8d50e81c`, kind `0x98`'s handler, tracks 0..7)
 enters `sdk_tone_note_on`, which records the track's pending offset for the
-note's key (8 × 128 signed bytes) and calls `8d51ddc4` with its arguments. A
+note's key (8 × 128 signed bytes), clears the pending one (so a lost end message
+moves one note at most) and calls `8d51ddc4` with its arguments. A
 voice's pitch (`8d51aa70`, the voice's key at wrapper `+0x50`) computes the target
 phase increment for every kind of instrument (from the key and transpose for a
 synth or sampler voice, from the tune table `840ad1b8` for Drumline, from the
@@ -3200,10 +3201,14 @@ sample rate, region tuning and transpose for the drum sampler and SDK kits)
 and hands it to `8d51a6d2(wrapper + 0x74, track, flag, increment, glide, x)` by
 its three calls at `8d51abf6`, `8d51ac7e` and `8d51acf4`, its only callers. Each
 enters `sdk_tone_target`, which scales the increment by 2^(offset/12) for the
-key the voice holds (`B[wrapper + 0x50]`, its pitch state's address − 0x24),
-held at `0x7fffffff`, and calls `8d51a6d2`. `8d51aa70` runs at a voice's start
-(`8d51adf8`), at a legato retune (`8d51ad04`) and on a transpose change, so the
-offset follows the voice wherever stock recomputes its pitch. The renderers read
+key being computed, held at `0x7fffffff`, and calls `8d51a6d2`. `8d51aa70` has
+two callers: a voice's start (`CALL` at `8d51aed6` in `8d51adf8`, with
+`R1 = B[voice + 0x50]`, the key it holds) and a legato retune (`CALL` at
+`8d51adf2` in `8d51ad04`, with `R1` the new key, which the voice takes only
+after, at `8d51adae`). Both calls enter `sdk_tone_pitch`, which notes the key
+argument for `sdk_tone_target` and calls `8d51aa70`; outside them (no other
+caller was found) `sdk_tone_target` reads the key the voice holds
+(`B[wrapper + 0x50]`, its pitch state's address − 0x24). The renderers read
 the result: the synth renderer and SDK synths and sample engines through the
 per-voice increments (`11902c00`), the drum renderer (`8d51b274`) through the
 increment's top half (`8d51b440`), from which SDK kits get `pitch`

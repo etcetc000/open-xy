@@ -91,6 +91,13 @@ void voice_pitch(void* state, u32 track, u32 flag, i32 increment, i32 glide, u32
 }
 // A voice wrapper: its key byte at +0x50, its pitch state at +0x74.
 alignas(4) unsigned char wrapper[0x140];
+// A voice's pitch for a key (8d51aa70): it computes the increment (here `base`, track 5) and
+// hands it to the target setter through one of the three hooked calls.
+u32 voice_key_pitch(void* voice, u32 key, u32 flag) {
+    require(voice == wrapper && key < 128 && flag < 2);
+    sdk_tone_target(wrapper + 0x74, 5, flag, 0x00a3d70a, 0x1234, 7);
+    return 0x77;
+}
 i32 pitched(u32 track, u32 key, i32 increment) {
     wrapper[0x50] = static_cast<unsigned char>(key);
     sdk_tone_target(wrapper + 0x74, track, 1, increment, 0x1234, 7);
@@ -146,6 +153,7 @@ const void* stock_address(u32 address) {
     case 0x8d57d8cc: return reinterpret_cast<const void*>(&maestro_step);
     case 0x8d51ddc4: return reinterpret_cast<const void*>(&voice_note_on);
     case 0x8d51a6d2: return reinterpret_cast<const void*>(&voice_pitch);
+    case 0x8d51aa70: return reinterpret_cast<const void*>(&voice_key_pitch);
     }
     require(false);
     return nullptr;
@@ -226,7 +234,7 @@ int main() {
     const i32 base = 0x00a3d70a;
     require(pitched(5, 60, base) == platform::tone_scaled(base, 7));
     require(pitched(5, 62, base) == base && pitched(4, 60, base) == base);
-    // The same voice's pitch computed again (a transpose change, a retune keeping the voice) keeps it.
+    // The same voice's pitch computed again for the same key keeps it.
     require(pitched(5, 60, base / 2) == platform::tone_scaled(base / 2, 7));
     // The key's next note-on without a message plays it unmoved.
     note_on(5, 60);
@@ -242,8 +250,26 @@ int main() {
     sdk_tone_receive(other);
     const u8 longer[7] = {0, 0, 0x9a, 3, 2, 7, 0};
     sdk_tone_receive(longer);
-    note_on(2, 37);
-    require(pitched(2, 37, base) == platform::tone_scaled(base, -12));
+    note_on(2, 37);  // the last accepted message's offset went with note 36's note-on
+    require(pitched(2, 37, base) == base);
+    // A lost end message moves the next note-on alone.
+    message(3, 5);
+    note_on(3, 40);
+    note_on(3, 41);
+    require(pitched(3, 40, base) == platform::tone_scaled(base, 5) && pitched(3, 41, base) == base);
+
+    // Stock's pitch of a voice for a key (8d51aa70), as a voice's start and a legato retune call
+    // it: the target setter's hook takes the key being computed, not the key the voice holds,
+    // which a retune changes only after (8d51adf2, then 8d51ada4..8d51adae).
+    message(5, 7);
+    note_on(5, 60);
+    wrapper[0x50] = 62;  // the voice still holds 62, unmoved
+    require(sdk_tone_pitch(wrapper, 60, 1) == 0x77 && pitch_increment == platform::tone_scaled(base, 7));
+    wrapper[0x50] = 60;  // and back to 62 from the moved 60
+    require(sdk_tone_pitch(wrapper, 62, 0) == 0x77 && pitch_increment == base);
+    // Outside those calls the voice's own key is read.
+    sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);
+    require(pitch_increment == platform::tone_scaled(base, 7));
 
     // A kit voice: stock's drum renderer publishes the increment's top half (8d51b440), which
     // the drum adapter expands to Pitch (drum_voice.cpp.in); the phase follows the moved pitch.
