@@ -35,9 +35,10 @@ TABLE_LIMIT = 49152
 AUDIO_VTABLES = {'effect': ('_{}_fx_vtable', (0x10,)), 'player': ('_{}_player_vtable', (0x14, 0x18, 0x1c, 0x28, 0x34)),
                  'drum': ('_{}_vtable', (12,))}
 DEFAULT_VTABLE = ('_{}_vtable', (8,))
-# The loaded synths' shared methods (loaded_voices.hpp Methods, loadable.cpp.in sdk_loaded_vtables): 32 rows of 16 words,
-# every row's render word (+8) naming the base's one pool render path, served as one blob (l2_loader.POOL).
-POOL_VTABLES = ('sdk_loaded_vtables', tuple(64 * k + 8 for k in range(32)))
+# The loaded synths' shared methods (loaded_voices.hpp Methods, loadable.cpp.in sdk_loaded_vtables): a row of 16 words
+# per slot (loadable.SLOTS, 144), every row's render word (+8) naming the base's one pool render path, served as one
+# blob (l2_loader.POOL).
+POOL_VTABLES = ('sdk_loaded_vtables', tuple(64 * k + 8 for k in range(144)))
 AUDIO_VTABLES['pool'] = POOL_VTABLES
 CALLS = (9, 10, 13, 14)        # R_BFIN_PCREL24_JUMP_X, PCREL24, PCREL24_JUMP_L, PCREL24_CALL_X
 SHORT = (1, 3, 4, 8, 19)       # PCREL5M2, PCREL10, PCREL12_JUMP, PCREL12_JUMP_S, PCREL11: never across sections

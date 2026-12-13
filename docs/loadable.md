@@ -26,7 +26,7 @@ device root is `/yaffs2`.
 
 `sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.2,
 with its display artwork and presets in `CONT`) for every published catalog synth without
-`--stock-os`, a base firmware link, or the 32-slot runtime cap. Each synth links against
+`--stock-os` or a base firmware link. Each synth links against
 a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
 `loadable.checked`, `loadable.place` and `loadable.place_gui`, and is recorded in
 `<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
@@ -60,12 +60,15 @@ transfer and restart to load the new part.
 
 **Nothing per machine, on either role.** The base links no unit, row, string or symbol
 of a machine built with `--loadable`. Its assigned numbers come from `state.json`.
-The runtime (`loadable.cpp.in`) has 32 slots, the loader, the JSON reader, the export
-table, the generic page and the tables the SDK searches per
-engine (synth controls, LFO destinations, project companions): startup builds them from
-the built-in machines' records (`machine_tables.cpp`), and at each role's first event the
-runtime copies their rows into its own tables, with room for a row per slot, points the
-SDK's there and appends one row per slot as it registers.
+The runtime (`loadable.cpp.in`) has the loader, the JSON reader, the export
+table, the generic page and an entry point of each kind per slot, for 144 slots (`loadable.SLOTS`:
+more than the 143 page numbers an empty base leaves free, so pages and engine numbers are what
+limit a start, not the slots). Everything else a slot holds is in one heap block of stock's, taken
+once the start plan has its count (`slots taken count= rows= bytes=` in the log), so the base does
+not grow with the slots. Among it are the tables the SDK searches per engine (synth controls, LFO
+destinations, project companions): startup builds them from the built-in machines' records
+(`machine_tables.cpp`); the runtime copies their rows into the block, with room for a row per
+slot, points the SDK's there and appends one row per slot as it registers.
 
 **Audio role**, at its synth initializer, after the built-in engines register: reads
 the contract files, then for each enabled ID in bytewise order reads `<id>.xymod`, checks it and
@@ -133,7 +136,7 @@ audio role failed, the reason in the audio role's answer: 1 `not installed`;
 2-4 and 12-16 `damaged file`; 5, 6 `for another Open-XY`; 7, 20, 21 `needs a newer
 Open-XY`; 8 `not for the OP-XY`; 9 `for another OS`; 10 `not a synth`; 11 `wrong file
 name`; 17 `does not fit in memory`; 18 `engine number taken`; 19 `too many machines`;
-22 `turned off`; 23 `processors disagree` (`tooling/loadable.py` `MESSAGES`).
+22 `turned off`; 23 `processors disagree`; 28 `over the memory budget` (`tooling/loadable.py` `MESSAGES`).
 
 **A machine turned off** (an `off` line) is the same: it takes a slot, is registered silent
 with its line's numbers and its companion row, and its file is never read. So a project
@@ -157,10 +160,19 @@ stay until restart so stock can hold their voice objects as it does for built-in
 - **Refuse.** A refused file, the heap refusing a block included (17, `does not fit in
   memory`), gives back every block its slot took.
 
-The heap is stock's, shared with sample analysis and heap voices: the 31 loadable catalog
-synths that build take about 1.9 MB on the audio role and 0.7 MB on the GUI role. A machine's
-audio cost is its image, bss, and its pool, voices and shared state (the compile report's `loadable` entry); the
-largest, `troupe`, takes 0.98 MB.
+The heap is stock's, shared with sample analysis, heap voices and the machines stock creates
+(its aux machines and master FX among them), so the heap refusing a block is not the limit:
+stock fails later, when it allocates. Each role therefore counts every file it places against a
+**heap budget** (`loadable.HEAP_BUDGET`, 3.8 MiB, set at build with `--loadable-heap-budget`):
+the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
+the blocks its `REQS` name for the audio role and its voice pool; `loadable.counted_bytes`).
+Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
+the first file that would cross the budget, and every one after it, is refused with 28 (`over
+the memory budget`, `heap-budget` in the status file), so which machines load depends only on the
+enabled list (`loadable.budget_plan`, which the builder shows). `status-audio.json` gives
+`heap_budget`, `budget_used` and each module's `counted` bytes. The GUI role's blocks (descriptor,
+GUI part, renderer; `memory.gui`) are not counted: the 72 catalog synths take 1.6 MiB there. The
+72 take 5.2 MiB of audio memory together; the largest, `troupe`, takes 0.98 MB.
 
 `--loadable-preload` (a development build, for [profiling](profiling.md#loaded-machines))
 makes the GUI role, where stock's diagnostic runs, place every enabled file's audio part too,
@@ -175,8 +187,10 @@ generic one. Then:
 
 1. The GUI role, at the end of its screen initializer, sends one board message (stock's sender
    `11a00ec0` on the board link `841460b4`, type `0xe0`, which no stock handler takes) with each
-   slot's reason, engine, page and file CRC. 7 bytes a slot keep 32 slots inside the link's
-   249-byte payload.
+   slot's reason, engine, page and file CRC, in chunks within the link's 249-byte payload:
+   `[type, total, first row, rows]` and up to 32 rows of 7 bytes, the last chunk followed by the
+   crash record's tail (`contract::chunk`). The receiver keeps rows only in order and a message
+   only once its last chunk arrives (`contract::take`); a lost chunk leaves the message unheard.
 2. The audio role takes it in the board receiver's default case (`8d5b18c4`, `sdk_loader_board`;
    every other type still reaches stock's handler). Its background tick (`sdk_loader_tick`, on
    the shared audio tick site `8c0ba4f4`) posts a job to stock's `bg_worker` (`8d4dd728`), where
@@ -222,7 +236,7 @@ different bases on the same runtime interface.
 
 See the [runtime contract](loadable-standard.md#device-files) for enablement, one-shot
 requests, held numbers and crash records. The loader places enabled IDs with held numbers
-first, followed by held but disabled IDs, up to 32 slots. Each group is sorted bytewise.
+first, followed by held but disabled IDs, up to 144 slots. Each group is sorted bytewise.
 
 ## The file
 
@@ -341,8 +355,8 @@ version, 6 interface major differs, 7 interface minor differs, 8 other device, 9
 11 ID mismatch, 12 bad sections, 13 bad part, 14 bad fix-up, 15 call out of range,
 16 bad import, 17 no room (the heap refused a block), 18 number refused (by the registrar), 19 no free slot,
 20 unknown required section, 21 missing capability, 22 turned off, 23 processors
-disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number, and
-27 missing import.
+disagree, 24 skipped after a crash, 25 modules off this start, 26 no held number,
+27 missing import, and 28 over the heap budget.
 
 ## Logs
 

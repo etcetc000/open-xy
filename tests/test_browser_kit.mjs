@@ -1774,12 +1774,12 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
     {...readObject(elf(['customsynth_record', 'customsynth_entry'])), name:'customsynth/voice.o', owner:'customsynth'},
     {...readObject(elf(['entry', 'kit_absent', '_memset', '_opxy_synth_shift'], ['sdk_machine_record_count'])), name:'sdk/startup.o', owner:null},
     {...readObject(elf(['_sdk_control_display'])), name:'sdk/track_control.o', owner:null, service:'control'},
-    {...readObject(elf(['sdk_loader_event', 'sdk_muldi3'], ['sdk_loader_l2', 'sdk_loader_exports', 'sdk_loader_capabilities', 'sdk_loader_table_space'])),
+    {...readObject(elf(['sdk_loader_event', 'sdk_muldi3'], ['sdk_loader_l2', 'sdk_loader_exports', 'sdk_loader_capabilities'])),
       name:'sdk/loadable.o', owner:null, service:'loadable'},
   ];
   kit.loader = {
     interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
-    slots: 32, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+    slots: 144, heapBudget: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
     genericPage: genericSvg, genericPageSha256: genericHash,
     capabilities: ['memory.voices', 'memory.shared'],
     exports: [

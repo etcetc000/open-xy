@@ -255,13 +255,14 @@ def merge_settings(settings_data, enable):
     return result
 
 
-def plan(enabled, held, skipped, how, crcs, no_modules, slots=32):
+def plan(enabled, held, skipped, how, crcs, no_modules, slots=144):
     """The start the loader makes, as [(id, engine, page, outcome)] in slot order: the
     enabled mods (bytewise), then the held mods that are not enabled. Outcome: 'load', 'off'
     (not enabled: registered silent with its numbers), 'skipped' (state.json skips this
     package: crcs[id] is the CRC it was skipped at), 'no-modules', or 'no-number'
     (state damaged, too-new or full). `crcs`: each installed package's CRC, None when none
-    is installed. New numbers come from assign (state OK or MISSING)."""
+    is installed. New numbers come from assign (state OK or MISSING). `slots`: the most a
+    start plans (loadable.SLOTS)."""
     out = []
     for id in enabled:
         if id in held:

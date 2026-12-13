@@ -186,7 +186,17 @@ DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-s
                    14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed'}
 EXTENSION = '.xymod'
 GENERIC_ASSET = 'xymod.svg'  # the generic page's artwork, content/display/ (generic_page)
-SLOTS = 32  # the telemetry word names a slot in five bits
+# The most mods one start plans (loadable.cpp.in kSlots): one entry point of each kind per
+# slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
+# empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
+# start, never this.
+SLOTS = 144
+# The audio heap a start's mods may take in all (loadable.cpp.in kHeapBudget), each its
+# audio part's code, data and working memory (counted_bytes, the manifest's memory.audio),
+# in slot order; the first one past it and every one after stay off (28, 'heap budget').
+# Tested safe on the device (stock takes more for aux tracks and master effects on demand).
+HEAP_BUDGET = 3_984_588  # 3.8 MiB
+HEAP_BUDGET_REASON = 28
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (loadable.cpp.in fix)
@@ -203,14 +213,14 @@ REASONS = {1: 'no file', 2: 'bad header', 3: 'bad length', 4: 'CRC mismatch', 5:
            11: 'ID mismatch', 12: 'bad sections', 13: 'bad part', 14: 'bad fix-up', 15: 'call out of range',
            16: 'bad import', 17: 'no room', 18: 'number refused', 19: 'no free slot', 20: 'unknown critical section',
            21: 'missing capability', 22: 'turned off', 23: 'processors disagree', 24: 'skipped after a crash',
-           25: 'no modules this start', 26: 'no number', 27: 'missing import'}
+           25: 'no modules this start', 26: 'no number', 27: 'missing import', 28: 'heap budget'}
 # The status files' name for each reason (logs/status-*.json "why"; 21 and 27 add ":<name>").
 WHY = {1: 'not-installed', 2: 'damaged', 3: 'damaged', 4: 'damaged', 5: 'needs-newer-open-xy',
        6: 'interface-major-differs', 7: 'interface-minor-differs', 8: 'other-device', 9: 'other-os',
        10: 'not-a-synth', 11: 'wrong-file-name', 12: 'damaged', 13: 'damaged', 14: 'damaged', 15: 'damaged',
        16: 'damaged', 17: 'no-room', 18: 'number-taken', 19: 'no-free-slot', 20: 'needs-newer-open-xy',
        21: 'missing-capability', 22: 'not-enabled', 23: 'processors-disagree', 24: 'crashed', 25: 'no-modules',
-       26: 'no-number', 27: 'missing-import'}
+       26: 'no-number', 27: 'missing-import', 28: 'heap-budget'}
 
 
 # What a machine's page says when it did not load (the standard's required behaviour):
@@ -221,7 +231,7 @@ MESSAGES = {1: 'not installed', 2: 'damaged file', 3: 'damaged file', 4: 'damage
             15: 'damaged file', 16: 'damaged file', 17: 'does not fit in memory', 18: 'engine number taken',
             19: 'too many machines', 20: 'needs a newer Open-XY', 21: 'needs a newer Open-XY', 22: 'turned off',
             23: 'processors disagree', 24: 'skipped after a crash', 25: 'modules off this start',
-            26: 'has no number', 27: 'needs a newer Open-XY'}
+            26: 'has no number', 27: 'needs a newer Open-XY', 28: 'over the memory budget'}
 
 
 def failure_message(id, reason):
@@ -397,8 +407,9 @@ COMPANION_ROW_BYTES = 16
 
 
 def records_space_bytes(built):
-    """(rows, bss bytes) the loader records object reserves for `built` built-in machines plus SLOTS."""
-    rows = built + 1 + SLOTS
+    """(rows, bytes) of the searched tables' rows `built` built-in machines hold, with the
+    trailing companion row: the runtime adds a row per slot in its slot block (slots_take)."""
+    rows = built + 1
     return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
 
 
@@ -434,8 +445,8 @@ def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
 
 def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
     """loadable_records.s: the base-specific loader records (L2 flag, occupied engine/page
-    bitmasks, searched-table row budget and BSS space, export bindings, and offered capability
-    strings). builder/core.mjs loaderRecordsObject writes the exact same ELF32 object."""
+    bitmasks, the built-in machines' searched-table rows and their bytes, export bindings, and
+    offered capability strings). builder/core.mjs loaderRecordsObject writes the exact same ELF32 object."""
     require(type(l2) is bool, 'l2 must be a boolean')
     built = sum(1 for m in machines if not loaded(m))
     rows, space = records_space_bytes(built)
@@ -477,33 +488,31 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
     for i, cap in enumerate(offers):
         lines.append(f'.Lcap_{i}:')
         lines.append(f'    .asciz "{cap}"')
-    lines += [
-        '.section .bss',
-        '.p2align 2',
-        '.global sdk_loader_table_space',
-        'sdk_loader_table_space:',
-        f'    .space {space}',
-        '',
-    ]
+    lines.append('')
     return '\n'.join(lines)
 
 
-def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=()):
+def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
+             heap_budget=HEAP_BUDGET):
     """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
     searched-table migration). Base-specific values (L2 flag, occupied engine/page bitmasks,
     export bindings, offered capabilities, and searched-table row budget/space) are linked
     separately via sdk/loadable_records.o (records_assembly), so this object is invariant across
     built-in machine and extension selections. `preload` (--loadable-preload) has the GUI role
     place every enabled machine's audio part as well, for the benchmark. `disagree`
-    (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC."""
+    (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC.
+    `heap_budget` (--loadable-heap-budget, development: a stress test past the tested figure)
+    replaces HEAP_BUDGET."""
     require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
+    require(type(heap_budget) is int and 0 <= heap_budget < 1 << 32, 'The heap budget must be a byte count')
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     folder = folder_of(root)
     engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
     values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
-                  OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS,
+                  OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS, HEAP_BUDGET=f'{heap_budget}u',
+                  SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OXL_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
                   WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
@@ -1145,6 +1154,35 @@ def checked(data, at, end, line_id, crc_checked=True, copy_room=True):
         if sum(1 for b in blocks if b[0] == role) > ROLE_REQUESTS:
             raise Refused(12)
     return dict(sections=found, limit=limit, stock_os=STOCK_OS, name=name, desc=desc, requests=blocks)
+
+
+def counted_bytes(data):
+    """The audio heap a package counts against the start's budget (loadable.cpp.in place_file,
+    on both roles): its audio part's image and bss, its audio requests and its voice pool
+    block, as the audio role takes them; the manifest's memory.audio code + data + working."""
+    _magic, _standard, _head, _size, _crc, count, _flags, _m_at, _m_bytes, _zero = HEADER.unpack_from(data)
+    sections = {}
+    for k in range(count):
+        tag, offset, length, _word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
+        sections[tag] = data[offset:offset + length]
+    image, bss = PART.unpack_from(sections[b'AUDP'])[:2]
+    requests, stride = struct.unpack_from('<2I', sections[b'REQS'])
+    audio = sum(REQUEST.unpack_from(sections[b'REQS'], 8 + k * stride)[3] for k in range(requests)
+                if REQUEST.unpack_from(sections[b'REQS'], 8 + k * stride)[0] == ROLE_AUDIO)
+    return image + bss + audio + pool_bytes(desc_record(sections[b'DESC'], 2, VOICE))
+
+
+def budget_plan(packages, budget=HEAP_BUDGET):
+    """The start's budget over `packages` [(id, counted bytes)] in slot order (bytewise by ID,
+    as contract.plan): (loaded ids, ids left off for the budget, bytes counted)."""
+    used, loaded, over = 0, [], []
+    for id, counted in sorted(packages, key=lambda p: p[0].encode()):
+        if over or counted > budget - used:
+            over.append(id)
+            continue
+        used += counted
+        loaded.append(id)
+    return loaded, over, used
 
 
 def place(data, at, end, exports, line_id):

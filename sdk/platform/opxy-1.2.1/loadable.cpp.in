@@ -65,13 +65,13 @@ u32 sdk_l2_add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add"
 u32 sdk_l2_where(u32 number, u32 cls) __asm__("sdk_l2_where");
 // Link-supplied loader records (sdk/loadable_records.o: tooling/loadable.py records_assembly,
 // builder/core.mjs loaderRecordsObject): the build's L2 flag, occupied engine/page bitmasks,
-// searched-table row budget and BSS space, export bindings, and offered capability strings.
+// searched-table rows the built-in machines hold (with the trailing companion row) and their bytes,
+// export bindings, and offered capability strings.
 extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
 extern const opxy::u32 kTakenEngines[8] __asm__("sdk_loader_taken_engines");
 extern const opxy::u32 kTakenPages[8] __asm__("sdk_loader_taken_pages");
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
 extern const opxy::u32 sdk_loader_table_space_bytes __asm__("sdk_loader_table_space_bytes");
-extern opxy::u8 sdk_loader_table_space[] __asm__("sdk_loader_table_space");
 extern const opxy::u32 sdk_loader_capability_count __asm__("sdk_loader_capability_count");
 extern const char* const sdk_loader_capabilities[] __asm__("sdk_loader_capabilities");
 extern const void* const kExports[@EXPORT_COUNT@] __asm__("sdk_loader_exports");
@@ -249,6 +249,12 @@ unsigned char* at_address(u32 address) { return reinterpret_cast<unsigned char*>
 const u32 kAbiMajor = @ABI_MAJOR@, kAbiMinor = @ABI_MINOR@, kStockOs = @STOCK_OS@;
 const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 const u32 kSlots = @SLOTS@, kLine = 32, kMaxFixups = 16384;
+// The audio heap the start's mods may take in all (tooling/loadable.py HEAP_BUDGET): each
+// mod counts its audio part's code, data and working memory (its manifest's memory.audio) in
+// slot order, and from the first one past the budget on, every mod stays off (28).
+const u32 kHeapBudget = @HEAP_BUDGET@, kOverBudget = 28;
+u32 budget_used;
+bool budget_full;
 
 // A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part { u32 at, end, image, imports, fixups, veneers, entries[8], block_at[4], purposes[4], blocks; };
@@ -271,11 +277,19 @@ struct Slot {
     u32 block_bytes[kTaken];
     u32 l2, l2_why;                // the on-chip loader's blob (an ll::Blob in a block it holds), or why none (l2_prepare)
     u32 l2_added;                  // sdk_l2_add's answer at activation (ll::kAdded: the loader serves it)
+    u32 counted;                   // the audio heap it counts against the budget (place_file), once checked
 };
-Slot slots[kSlots];
+// Every slot's state on this role is in one heap block taken once the start's plan is known
+// (slots_take), slot_count of each: a start with more machines takes more heap, never a
+// bigger base. kSlots bounds only the per-slot entry points below, which stock calls without
+// a slot argument.
+Slot* slots;
 u32 slot_count;
 // A slot's parameter names on the audio role, from its descriptor at boot.
-char labels[kSlots][8][16];
+char (*labels)[8][16];
+// Per slot, diagnostics: the L2 watch's last seen and logged answers (l2_watch), the catalog's last decision
+// (note_catalog).
+u32 *l2_seen, *l2_logged, *catalog_seen;
 
 bool audio_role;
 // --loadable-preload (a development build, for the benchmark): the GUI role, where the
@@ -312,15 +326,15 @@ const void* const silent_vtable[11] = {
     reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)
 };
 void* factory_of(u32 k, u32 index) {
-    if (loaded::Machine* const m = slots[k].active) return loaded::factory(*m, index);
+    if (loaded::Machine* const m = k < slot_count ? slots[k].active : nullptr) return loaded::factory(*m, index);
     Silent& o = silent[index & 255];
     o.vtable = silent_vtable;
     return &o;
 }
 template <u32 K> void* slot_factory(u32 index) { return factory_of(K, index); }
-#define OXL_EIGHT(n) &slot_factory<n>, &slot_factory<n + 1>, &slot_factory<n + 2>, &slot_factory<n + 3>, \
-    &slot_factory<n + 4>, &slot_factory<n + 5>, &slot_factory<n + 6>, &slot_factory<n + 7>
-const Factory kFactories[] = {OXL_EIGHT(0), OXL_EIGHT(8), OXL_EIGHT(16), OXL_EIGHT(24)};
+// A table of kSlots entry points, f<0> .. f<kSlots - 1> (tooling/loadable.py generate).
+#define OXL_EACH(f) {@SLOT_REFS@}
+const Factory kFactories[] = OXL_EACH(slot_factory);
 static_assert(sizeof kFactories / sizeof kFactories[0] == kSlots, "One factory per slot");
 
 // The contract's files (trappar/open-xy#26, section 1). The logs, each kept whole in RAM (at
@@ -348,8 +362,12 @@ Event events[kEvents];
 u32 recorded, written;
 bool log_off;
 char line[320];
-const u32 kText = 16384;
-char text[kText];
+// The log in RAM: kSmallText bytes until a role starts loading (log_room), then a heap
+// block of kText, so a start with many slots keeps every line.
+const u32 kText = 131072, kSmallText = 4096;
+char small_text[kSmallText];
+char* text = small_text;
+u32 text_room = kSmallText;
 u32 used, saved, last_save, last_status;
 bool full;
 // Ticks are 2^17 cycles, about 0.33 ms (voice_clock.s).
@@ -377,11 +395,20 @@ u32 hex(u32 at, const char* label, u32 number) {
     for (int shift = 28; shift >= 0 && at + 1 < sizeof line; shift -= 4) line[at++] = "0123456789abcdef"[number >> shift & 15];
     return at;
 }
+// A bit per slot, slot 0 the lowest of the first word: a word for each 32 slots, the first
+// word first, joined by '.'.
+const u32 kMaskWords = (kSlots + 31) / 32;
+u32 masks(u32 at, const char* label, const u32* words) {
+    at = put(at, label);
+    for (u32 w = 0; w < (slot_count + 31) / 32 || !w; ++w) at = hex(w ? put(at, ".") : at, "", words[w]);
+    return at;
+}
+u32 project_uses[kMaskWords];  // the slots the last project loaded uses (sdk_loader_project)
 // One finished line into the RAM log; past the end, one "full" line and nothing more.
 void emit(u32 at) {
     if (full) return;
     at = put(at, "\n");
-    if (used + at + 6 > kText) {
+    if (used + at + 6 > text_room) {
         full = true;
         const char end[] = "full\n";
         for (u32 i = 0; i < 5; ++i) text[used++] = end[i];
@@ -400,6 +427,16 @@ void save(bool now, const char* path = kLog) {
     saved = used;
     last_save = t;
 }
+void* heap_take(u32 bytes);
+void log_room() {
+    if (text != small_text) return;
+    char* const room = static_cast<char*>(heap_take(kText));
+    if (!room) return;
+    for (u32 i = 0; i < used; ++i) room[i] = small_text[i];
+    text = room;
+    text_room = kText;
+    full = false;  // "full" only when the small log filled: nothing was lost but its last line
+}
 void start_log() {
     if (!used) emit(put(0, audio_role ? "-- audio role @FOLDER@" : "-- gui role @FOLDER@"));
 }
@@ -408,7 +445,8 @@ void format_events() {
     for (; written != recorded; ++written) {
         const Event& e = events[written % kEvents];
         u32 at = put(put(put(put(0, written), " t=", e.ticks), " "), kKinds[e.kind]);
-        if (e.kind == kProject) at = put(put(hex(at, " uses=", e.value), " companion="), kCompanions[e.more % 5]);
+        if (e.kind == kProject) at = put(put(masks(put(at, " slots=", e.value), " uses=", project_uses), " companion="),
+                                         kCompanions[e.more % 5]);
         if (e.kind == kPresets) at = put(put(at, " slots=", e.value & 0xffff), " registered=", e.value >> 16);
         emit(at);
     }
@@ -1148,6 +1186,52 @@ u32 check_manifest(const unsigned char* text, u32 bytes, Token* tokens, const ch
     }
     return 0;
 }
+
+// Board messages between the roles (agreement, below): a message of `total` rows of `per`
+// bytes each goes in chunks of at most kBoardBytes, each [type, total, first, n] and n rows;
+// the last chunk adds the message's tail. A role takes a message's chunks in order (take):
+// a chunk out of order or lost leaves only the rows before it taken, so the slots after it
+// are decided as if their results never came.
+const u32 kBoardBytes = 249, kChunkHead = 4, kTailBytes = 6;
+u32 chunk_rows(u32 per) { return (kBoardBytes - kChunkHead - kTailBytes) / per; }
+// Chunk `index` of the message: its bytes in `out` (kBoardBytes), or 0 past its last chunk.
+u32 chunk(unsigned char* out, u32 type, const unsigned char* rows, u32 total, u32 per, u32 index,
+          const unsigned char* tail, u32 tail_bytes) {
+    const u32 most = chunk_rows(per), first = index * most;
+    if (total > 255 || tail_bytes > kTailBytes || first > total || (first == total && total)) return 0;
+    const u32 n = total - first < most ? total - first : most;
+    out[0] = static_cast<unsigned char>(type);
+    out[1] = static_cast<unsigned char>(total);
+    out[2] = static_cast<unsigned char>(first);
+    out[3] = static_cast<unsigned char>(n);
+    u32 bytes = kChunkHead;
+    for (u32 i = 0; i < n * per; ++i) out[bytes++] = rows[first * per + i];
+    for (u32 i = 0; first + n == total && i < tail_bytes; ++i) out[bytes++] = tail[i];
+    return bytes;
+}
+struct Assembly { u32 total, got, tail_bytes; unsigned char tail[kTailBytes]; };
+// One chunk of `size` bytes (its type the caller's) taken into `rows` (room for `most` rows of
+// `per` bytes) when `keep`: true when it is a message's last chunk, the message then whole
+// up to a.got rows (the tail kept only when every row came).
+bool take(Assembly& a, const unsigned char* m, u32 size, unsigned char* rows, u32 per, u32 most, bool keep) {
+    if (size < kChunkHead || size > kBoardBytes || !per) return false;
+    const u32 total = m[1], first = m[2], n = m[3];
+    if (total > most || first > total || n > total - first || size < kChunkHead + n * per ||
+        size - kChunkHead - n * per > kTailBytes)
+        return false;
+    if (!keep) return first + n == total;
+    if (!first) a.total = total, a.got = 0, a.tail_bytes = 0;
+    if (total == a.total && first == a.got) {
+        for (u32 i = 0; i < n * per; ++i) rows[first * per + i] = m[kChunkHead + i];
+        a.got += n;
+    }
+    if (first + n != total) return false;
+    if (a.got == total) {
+        a.tail_bytes = size - kChunkHead - n * per;
+        for (u32 i = 0; i < a.tail_bytes; ++i) a.tail[i] = m[kChunkHead + n * per + i];
+    }
+    return true;
+}
 }  // namespace contract
 // END contract
 
@@ -1336,8 +1420,9 @@ const u32 kPagePool[] = {@PAGE_POOL@};
 contract::How settings_how = contract::kMissing, next_start_how = contract::kMissing, state_how = contract::kMissing;
 bool no_modules;
 u32 numbers_given;
-char left_out[kSlots][16];
-u32 left_reason[kSlots], left_count;
+char (*left_out)[16];  // in the slot block, room for every enabled mod
+u32* left_reason;
+u32 left_count;
 const u32 kNoNumber = 26, kNoSlot = 19;
 bool contract_read, contract_ok;
 enum StartupState { kStartupIdle, kStartupPending, kStartupHeld, kStartupDamaged, kStartupWriteFailed,
@@ -1372,12 +1457,13 @@ void record_attempt(u32 prior, contract::Start& start, contract::Planned* planne
     emit(put(0, "startup marker write failed: modules off"));
 }
 
+bool slots_take(u32 count, u32 left);
 bool read_contract() {
     if (contract_read) return contract_ok;
     contract_read = true;
     const u32 room = contract::kJsonBytes + 4;
-    unsigned char* const scratch = static_cast<unsigned char*>(
-        heap_take(sizeof(contract::Start) + room + contract::kTokens * sizeof(contract::Token)));
+    unsigned char* const scratch = static_cast<unsigned char*>(heap_take(
+        sizeof(contract::Start) + room + contract::kTokens * sizeof(contract::Token) + kSlots * sizeof(contract::Planned)));
     if (!scratch) {
         emit(put(0, "contract no-room"));
         return false;
@@ -1385,6 +1471,7 @@ bool read_contract() {
     contract::Start& o = *reinterpret_cast<contract::Start*>(scratch);
     unsigned char* const text = scratch + sizeof(contract::Start);
     contract::Token* const tokens = reinterpret_cast<contract::Token*>(text + room);
+    contract::Planned* const planned = reinterpret_cast<contract::Planned*>(tokens + contract::kTokens);
     contract::read_settings(o, text, read_whole(kSettings, text, contract::kJsonBytes), tokens);
     contract::read_next_start(o, text, read_whole(kNextStart, text, contract::kJsonBytes), tokens);
     contract::read_state(o, text, read_whole(kState, text, contract::kJsonBytes), tokens);
@@ -1420,10 +1507,13 @@ bool read_contract() {
             skips_changed = true;
         }
     }
-    contract::Planned planned[kSlots];
-    slot_count = contract::plan(o, planned, kSlots, &package_crc, nullptr);
-    if (audio_role) record_attempt(prior, o, planned, slot_count);
+    const u32 count = contract::plan(o, planned, kSlots, &package_crc, nullptr);
+    if (audio_role) record_attempt(prior, o, planned, count);
     no_modules = o.no_modules;
+    // Every planned slot and every enabled mod left out, else none: each left out with why.
+    const bool taken = slots_take(count, o.enabled_count);
+    if (!taken && !slots_take(0, o.enabled_count)) emit(put(0, "slots no-room"));
+    slot_count = taken ? count : 0;
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
         for (u32 i = 0; i < 16; ++i) s.id[i] = s.name[i] = planned[k].id[i];
@@ -1433,12 +1523,14 @@ bool read_contract() {
         if (crash_blamed_slot == 254 && !contract::compare(s.id, crash_blamed_id)) crash_blamed_slot = k;
     }
     left_count = 0;
-    for (u32 e = 0; e < o.enabled_count && left_count < kSlots; ++e) {
+    for (u32 e = 0; left_out && e < o.enabled_count; ++e) {
         u32 k = 0;
         while (k < slot_count && contract::compare(slots[k].id, o.enabled[e])) ++k;
         if (k < slot_count) continue;
+        u32 why = kNoNumber;
+        if (contract::held_of(o, o.enabled[e])) why = taken ? kNoSlot : 17;  // past kSlots, or no heap for the slots
         contract::copy_id(left_out[left_count], o.enabled[e]);
-        left_reason[left_count++] = contract::held_of(o, o.enabled[e]) ? kNoSlot : kNoNumber;
+        left_reason[left_count++] = why;
     }
     u32 at = put(put(put(put(put(0, "contract settings="), contract::kHows[o.settings]), " next-start="),
                      contract::kHows[o.next_start]), " state=");
@@ -1771,11 +1863,9 @@ static_assert(sizeof(loaded::Machine) == @MACHINE_BYTES@, "tooling/loadable.py M
 // sdk_loaded_engine_id, class shared (tooling/l2_hot.py POOL_VTABLES, l2_loader.hpp kShared),
 // re-pointing each row's render word; placement writes only a row's machine-specific words.
 #define OXL_ROW OPXY_LOADED_ROW(reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod))
-#define OXL_ROWS8 OXL_ROW, OXL_ROW, OXL_ROW, OXL_ROW, OXL_ROW, OXL_ROW, OXL_ROW, OXL_ROW
 extern "C" loaded::Methods sdk_loaded_vtables[kSlots] __asm__("sdk_loaded_vtables");
 // In a section of its own under .rodata, as every built-in vtable is, where the loader's plan reads its words.
-loaded::Methods sdk_loaded_vtables[kSlots] __attribute__((section(".rodata.sdk_loaded_vtables"))) = {
-    OXL_ROWS8, OXL_ROWS8, OXL_ROWS8, OXL_ROWS8};
+loaded::Methods sdk_loaded_vtables[kSlots] __attribute__((section(".rodata.sdk_loaded_vtables"))) = {@SLOT_ROWS@};
 __asm__(".global sdk_loaded_engine_id\n.set sdk_loaded_engine_id, 0xfffffffe");
 u32 build_machine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio) {
     loaded::Shape shape;
@@ -1857,6 +1947,8 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
     }
     if (!section[kDesc] || !section[kReqs] || !section[kAudp]) return 12;
     const u32 stock_os = kStockOs;  // the manifest lists this OS (check_manifest): its parts may name stock addresses
+    PartHead audio_head;
+    if (part_head(section[kAudp], bytes[kAudp], 1, audio_head)) return 13;
     // DESC: the record's flag, then (1.1) per parameter a record and the pool of choices,
     // each label NUL-terminated (tooling/loadable.py encode_desc); (1.2) the display record.
     const unsigned char* d = section[kDesc];
@@ -1894,6 +1986,15 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
         block_align[b][blocks[b]] = a;
         purposes[b][blocks[b]++] = purpose;
     }
+    // The budget, on both roles alike: what the audio part takes on the audio role.
+    u32 counted = audio_head.image + audio_head.bss + loaded::block_bytes(o.shape) + loaded::block_align(o.shape) - 1;
+    for (u32 k = 0; k < blocks[0]; ++k) counted += block_bytes[0][k];
+    if (budget_full || counted > kHeapBudget - budget_used) {
+        budget_full = true;
+        return kOverBudget;
+    }
+    budget_used += counted;
+    s.counted = counted;
     // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role
     // for the benchmark).
     if (audio_role || kPreload) {
@@ -1947,11 +2048,12 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
 
 // ---- The searched tables (machine_tables.cpp) ----
 // Startup builds the tables the SDK searches per engine from the built-in machines'
-// records (sdk_machine_tables). At each role's first event the runtime copies their rows
-// into its own tables, which have room for one more row per slot, and points the SDK's
-// there; a slot then adds its rows as it registers: synth controls (GUI), LFO destinations
-// (both roles: the audio role routes by them), project companions (both). A row is in
-// place before the count (or, for a companion, its ID) that shows it.
+// records (sdk_machine_tables). Once a role's plan is known (slots_take), the runtime copies
+// their rows into its own tables in the slot block, which have room for one more row per
+// slot, and points the SDK's there; a slot then adds its rows as it registers: synth
+// controls (GUI), LFO destinations (both roles: the audio role routes by them), project
+// companions (both). A row is in place before the count (or, for a companion, its ID) that
+// shows it. A start with no slots keeps startup's tables.
 using opxy::platform::SynthControls;
 using opxy::platform::LfoMachine;
 using opxy::platform::CompanionMachine;
@@ -1966,15 +2068,17 @@ LfoMachine* runtime_lfo;
 ControlMachine* runtime_control;  // GUI only: the track control table (track_control.hpp)
 CompanionMachine* runtime_companions;  // ends with an empty row, as companions list machines
 u32 companion_count;
-bool tables_ready;
-void tables_start() {
-    if (tables_ready) return;
-    tables_ready = true;
+const u32 kRowBytes = sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
+// The tables' rows for `slots` slots: the built-in machines' (sdk_loader_table_rows) and one a slot.
+u32 table_rows(u32 count) {
+    const u32 built = sdk_loader_table_rows * kRowBytes + sizeof(CompanionMachine) == sdk_loader_table_space_bytes
+                          ? sdk_loader_table_rows : 0;
+    return built ? built + count : 0;
+}
+// Startup's rows copied into tables of `rows` rows from `at` (the slot block's table_rows(slot_count)).
+void tables_start(u8* at, u32 rows) {
     sdk_machine_tables();  // startup has built them already: this returns at once
-    const u32 rows = sdk_loader_table_rows;
-    const u32 row_bytes = sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
-    if (!rows || rows * row_bytes + sizeof(CompanionMachine) > sdk_loader_table_space_bytes) return;
-    u8* at = sdk_loader_table_space;
+    if (!rows) return;
     runtime_controls = reinterpret_cast<SynthControls*>(at);
     at += rows * sizeof(SynthControls);
     runtime_lfo = reinterpret_cast<LfoMachine*>(at);
@@ -2007,10 +2111,10 @@ const unsigned char* desc_record(const unsigned char* d, u32 bytes, u32 which, u
     return at && n >= size && at % 4 == 0 && at >= head && at <= bytes && n <= bytes - at ? d + at : nullptr;
 }
 // Per slot: its Shift row and titles (SynthShift), and its track control callbacks (the GUI part's entries 2..5).
-SynthShift shift_rows[kSlots];
-char shift_titles[kSlots][8][16];
-const char* shift_title_of[kSlots][8];
-u32 desc_bytes[kSlots];
+SynthShift* shift_rows;
+char (*shift_titles)[8][16];
+const char* (*shift_title_of)[8];
+u32* desc_bytes;
 typedef void (*ControlReset)(u32);
 typedef void (*ControlRun)(u32, const opxy::control::Input*, opxy::control::Overlay*);
 typedef u32 (*ControlSave)(unsigned char*);
@@ -2026,7 +2130,7 @@ struct LoadedControl {
     unsigned char* states;
     u32 stride, saved;
 };
-LoadedControl loaded_controls[kSlots];
+LoadedControl* loaded_controls;
 template <u32 K> void control_reset_at(u32 copy) {
     const LoadedControl& c = loaded_controls[K];
     c.reset(c.states + c.stride * copy);
@@ -2051,16 +2155,16 @@ struct Page {
     opxy::screen::Leaf* texts[10];  // xymod_name, xymod_status, xymod_row_0..7 (loadable.py PAGE_TEXTS)
     char shown[10][40];  // a status line: a 15-character ID, ": " and the longest message
 };
-const unsigned char* descs[kSlots];
-Page pages[kSlots];
-opxy::platform::Screen screens[kSlots];
+const unsigned char** descs;
+Page* pages;
+opxy::platform::Screen* screens;
 const char kAsset[] = "@ASSET@";
 const char* const kMessages[32] = {@MESSAGES@};
 const char* const kWhy[32] = {@WHY@};  // loadable.py WHY: the status files' reason names
 const char* const kDisplayReasons[32] = {@DISPLAY_REASONS@};  // loadable.py DISPLAY_REASONS
 
 const unsigned char* parameter(u32 k, u32 i) {
-    const unsigned char* d = k < kSlots ? descs[k] : nullptr;
+    const unsigned char* d = k < slot_count ? descs[k] : nullptr;
     return d && i < get32(d + 16) ? d + get32(d + 20) + get32(d + 24) * i : nullptr;
 }
 int ready_of(u32 k) {
@@ -2068,7 +2172,7 @@ int ready_of(u32 k) {
 }
 int record_ready_of(u32 k) { return k < slot_count ? sdk_engine_ready(&slots[k].record, nullptr) : 0; }
 const char* name_of(u32 k, u32 i) {
-    if (audio_role) return k < kSlots && i < 8 ? labels[k][i] : "";
+    if (audio_role) return k < slot_count && i < 8 ? labels[k][i] : "";
     const unsigned char* r = parameter(k, i);
     return r ? reinterpret_cast<const char*>(r) : "";
 }
@@ -2090,16 +2194,14 @@ template <u32 K> int slot_ready() { return ready_of(K); }
 template <u32 K> int slot_record_ready() { return record_ready_of(K); }
 template <u32 K> const char* slot_name(u32 i) { return name_of(K, i); }
 template <u32 K> bool slot_format(u32 slot, opxy::i32 value, char* text) { return format_of(K, slot, value, text); }
-#define XYMOD_EIGHT(f, n) &f<n>, &f<n + 1>, &f<n + 2>, &f<n + 3>, &f<n + 4>, &f<n + 5>, &f<n + 6>, &f<n + 7>
-#define XYMOD_ALL(f) {XYMOD_EIGHT(f, 0), XYMOD_EIGHT(f, 8), XYMOD_EIGHT(f, 16), XYMOD_EIGHT(f, 24)}
-int (*const kReady[kSlots])() = XYMOD_ALL(slot_ready);
-const ControlReset kControlResets[kSlots] = XYMOD_ALL(control_reset_at);
-const ControlRun kControls[kSlots] = XYMOD_ALL(control_at);
-const ControlSave kControlSaves[kSlots] = XYMOD_ALL(control_save_at);
-const ControlLoad kControlLoads[kSlots] = XYMOD_ALL(control_load_at);
-int (*const kRecordReady[kSlots])() = XYMOD_ALL(slot_record_ready);
-const char* (*const kNames[kSlots])(u32) = XYMOD_ALL(slot_name);
-bool (*const kFormats[kSlots])(u32, opxy::i32, char*) = XYMOD_ALL(slot_format);
+int (*const kReady[kSlots])() = OXL_EACH(slot_ready);
+const ControlReset kControlResets[kSlots] = OXL_EACH(control_reset_at);
+const ControlRun kControls[kSlots] = OXL_EACH(control_at);
+const ControlSave kControlSaves[kSlots] = OXL_EACH(control_save_at);
+const ControlLoad kControlLoads[kSlots] = OXL_EACH(control_load_at);
+int (*const kRecordReady[kSlots])() = OXL_EACH(slot_record_ready);
+const char* (*const kNames[kSlots])(u32) = OXL_EACH(slot_name);
+bool (*const kFormats[kSlots])(u32, opxy::i32, char*) = OXL_EACH(slot_format);
 
 // A slot with track control, on the GUI role, once its GUI part is placed: its row in the track
 // control table, as adapters.track_control_row writes a built-in one's. Without its part it
@@ -2289,9 +2391,12 @@ u32 heap_used() {
 // role has always decided first), the GUI role does the same. Nothing is freed after
 // activation, so neither side frees a machine the other is running.
 const u32 kBoardMessage = 0xe0, kBoardLink = 0x841460b4;
-const u32 kResults = 1, kAnswer = 2, kResultBytes = 7;  // reason, engine, page, CRC (4)
-// After the slots' results, the GUI role's crash blamed on a mod (crash_policy): 1, its slot, its CRC (4).
+// Each a message of rows in chunks (contract::chunk): the GUI role's results, a row per slot
+// (reason, engine, page, CRC (4)), and the audio role's answer, a row per slot (its reason).
+const u32 kResults = 1, kAnswer = 2, kResultBytes = 7;
+// The results' tail: the GUI role's crash blamed on a mod (crash_policy): 1, its slot, its CRC (4).
 const u32 kCrashBytes = 6;
+static_assert(kCrashBytes <= contract::kTailBytes && kSlots <= 254, "Board message rows and tail");
 void write_status();
 const u32 kDisagree = 23;
 const u32 kAudioWait = 15 * 3049, kGuiWait = 20 * 3049;  // voice ticks (about 3049 a second)
@@ -2301,9 +2406,10 @@ typedef u32 Send(u32, u32, const void*, u32, u32, u32, u32);
 void board_send(const unsigned char* payload, u32 bytes) {
     opxy::platform::stock_whole<Send, 0x11a00ec0>()(kBoardLink, kBoardMessage, payload, bytes, 0, 255, 255);
 }
-// What the other role sent: the receiver copies it, then counts it (heard).
-unsigned char received[2 + kSlots * kResultBytes + kCrashBytes];
-u32 received_bytes;
+// What the other role sent: the receiver takes the first message's chunks, then counts each
+// whole message (heard).
+unsigned char received[kSlots * kResultBytes];
+contract::Assembly assembly;
 volatile u32 heard;
 u32 handled;
 bool prepared, decided;
@@ -2315,14 +2421,14 @@ u32 verdict(u32 k, u32 count) {
     const Slot& s = slots[k];
     if (s.reason) return s.reason;
     if (k >= count) return kDisagree;
-    const unsigned char* g = received + 2 + k * kResultBytes;
+    const unsigned char* g = received + k * kResultBytes;
     const bool same = !g[0] && g[1] == (s.engine & 255) && g[2] == (s.page & 255) && get32(g + 3) == s.crc;
     if (g[0] == 24 || g[0] == 25) return g[0];  // the GUI role skipped it, or has no modules (its crash)
     return same ? 0 : kDisagree;
 }
 void decide(bool timed_out) {
     decided = true;
-    const u32 count = timed_out ? 0 : most(received[1], (received_bytes - 2) / kResultBytes);
+    const u32 count = timed_out ? 0 : assembly.got;
     const u32 at = put(put(0, "agree t=", sdk_voice_ticks()), timed_out ? " no gui results" : " gui slots=");
     emit(timed_out ? at : put(at, count));
     for (u32 k = 0; k < slot_count; ++k) {
@@ -2342,7 +2448,7 @@ void decide(bool timed_out) {
         line = v ? put(line, " off reason=", v) : put(line, " active");
         if (s.l2 && !v) line = put(line, " l2-added=", added);
         if (k < count && !timed_out) {
-            const unsigned char* g = received + 2 + k * kResultBytes;
+            const unsigned char* g = received + k * kResultBytes;
             line = hex(put(line, " gui reason=", g[0]), " gui crc=", get32(g + 3));
         }
         emit(line);
@@ -2354,19 +2460,25 @@ void decide(bool timed_out) {
         startup_agreed_at = sdk_voice_ticks();
         startup_agreed = true;
     }
-    const unsigned char* c = received + 2 + count * kResultBytes;
-    if (received_bytes >= 2 + count * kResultBytes + kCrashBytes && c[0] == 1 && c[1] < slot_count)
-        persist_skip(slots[c[1]].id, get32(c + 2));
+    const unsigned char* c = assembly.tail;
+    if (assembly.tail_bytes == kCrashBytes && c[0] == 1 && c[1] < slot_count) persist_skip(slots[c[1]].id, get32(c + 2));
     // The GUI role read the files before it sent its results: a one-shot request is consumed.
     if (next_start_how == contract::kOk || next_start_how == contract::kInvalid)
         emit(put(0, file_unlink(kNextStart) ? "next-start.json consumed" : "next-start.json not deleted"));
 }
+// A message's chunks, sent in order.
+void send_chunks(u32 type, const unsigned char* rows, u32 total, u32 per, const unsigned char* tail, u32 tail_bytes) {
+    unsigned char m[contract::kBoardBytes];
+    for (u32 index = 0;; ++index) {
+        const u32 bytes = contract::chunk(m, type, rows, total, per, index, tail, tail_bytes);
+        if (!bytes) return;
+        board_send(m, bytes);
+    }
+}
+unsigned char outgoing[kSlots * kResultBytes];
 void answer() {
-    unsigned char a[2 + kSlots];
-    a[0] = kAnswer;
-    a[1] = static_cast<unsigned char>(slot_count);
-    for (u32 k = 0; k < slot_count; ++k) a[2 + k] = static_cast<unsigned char>(slots[k].reason);
-    board_send(a, 2 + slot_count);
+    for (u32 k = 0; k < slot_count; ++k) outgoing[k] = static_cast<unsigned char>(slots[k].reason);
+    send_chunks(kAnswer, outgoing, slot_count, 1, nullptr, 0);
 }
 // bg_worker: decide once, then answer every results message heard so far.
 void agree_job(void*) {
@@ -2386,12 +2498,9 @@ void agree_job(void*) {
 u32 sent_at;
 bool sent, answered;
 void send_results() {
-    unsigned char m[2 + kSlots * kResultBytes + kCrashBytes];
-    m[0] = kResults;
-    m[1] = static_cast<unsigned char>(slot_count);
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
-        unsigned char* g = m + 2 + k * kResultBytes;
+        unsigned char* g = outgoing + k * kResultBytes;
         bool forced = kForceDisagree[0] != 0;
         for (u32 i = 0; forced && i < 16; ++i) {
             forced = s.id[i] == kForceDisagree[i];
@@ -2404,19 +2513,19 @@ void send_results() {
         for (u32 i = 0; i < 4; ++i) g[3 + i] = static_cast<unsigned char>(crc >> (8 * i));
         if (forced) emit(put(put(put(put(0, "slot ", k), " "), s.id), " results forced to disagree"));
     }
-    unsigned char* c = m + 2 + kResultBytes * slot_count;
+    unsigned char c[kCrashBytes];
     const u32 blamed = crash_blamed_slot < slot_count ? crash_blamed_slot : 255;
     c[0] = blamed != 255;
     c[1] = static_cast<unsigned char>(blamed);
     for (u32 i = 0; i < 4; ++i) c[2 + i] = static_cast<unsigned char>(crash_blamed_crc >> (8 * i));
-    board_send(m, 2 + kResultBytes * slot_count + kCrashBytes);
+    send_chunks(kResults, outgoing, slot_count, kResultBytes, c, kCrashBytes);
     sent = true;
     sent_at = sdk_voice_ticks();
     emit(put(put(0, "results sent t=", sent_at), " slots=", slot_count));
 }
 
 // Every few seconds on the GUI, a line for each slot whose tracks changed.
-u32 shown_tracks[kSlots];
+u32* shown_tracks;
 void status() {
     const u32 t = sdk_voice_ticks();
     if (t - last_status < kStatusTicks) return;
@@ -2434,7 +2543,7 @@ void status() {
 
 // The audio role at start: every leftover <name>.part (an interrupted write) in the folder and
 // modules/ deleted (#26 section 8), and the installed packages listed for its status.
-const u32 kListed = 64;
+const u32 kListed = contract::kMaxIds;
 char installed[kListed][16];
 u32 installed_count;
 bool ends_with(const char* name, u32 n, const char* end, u32 e) {
@@ -2467,6 +2576,7 @@ void tidy(const char* folder, bool modules) {
     emit(put(put(put(put(0, "listed "), folder), " entries=", entries), " leftover-parts-deleted=", parts));
 }
 void load_all() {
+    log_room();
     start_log();
     make_folder(kLogs);
     tidy(kFolder, false);
@@ -2476,7 +2586,6 @@ void load_all() {
         for (u32 k = 0; k < slot_count; ++k) register_slot(k);
         emit(put(0, "heap prepared=", heap_used()));
     }
-    for (u32 k = slot_count; k < kSlots; ++k) slots[k].reason = 0;
     prepared_at = sdk_voice_ticks();
     opxy::platform::barrier();
     prepared = true;
@@ -2581,9 +2690,60 @@ struct Display {
     unsigned char* frame;
     u32 activation;
 };
-Display displays[kSlots];
-const DisplayRecord* kept[kSlots];  // each placed GUI part's record (follow_audio)
+Display* displays;
+const DisplayRecord** kept;  // each placed GUI part's record (follow_audio)
 opxy::draw::Input display_input;
+
+// This role's slot block (heap, zeroed, kept for good): `count` slots' state, the searched
+// tables with a row for each, and room to list `left` enabled mods left out. Taken once,
+// when the plan is known; false when the heap refuses it (then the start loads no mod).
+template <class T> T* carve(u32& at, u32 count) {
+    at = align_up(at, 8);
+    T* const first = reinterpret_cast<T*>(static_cast<Address>(at));
+    at += sizeof(T) * count;
+    return first;
+}
+u32 slot_block_bytes;
+bool slots_take(u32 count, u32 left) {
+    const u32 rows = count ? table_rows(count) : 0;
+    u32 at = 0;
+    for (u32 pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            const u32 bytes = at;
+            void* const block = heap_take(bytes + 8);
+            if (!block) return false;
+            at = align_up(static_cast<u32>(reinterpret_cast<Address>(block)), 8);
+            clear(at, at + bytes);
+            slot_block_bytes = bytes + 8;
+        }
+        const u32 first = at;
+        slots = carve<Slot>(at, count);
+        labels = carve<char[8][16]>(at, count);
+        left_out = carve<char[16]>(at, left);
+        left_reason = carve<u32>(at, left);
+        shown_tracks = carve<u32>(at, count);
+        l2_seen = carve<u32>(at, count);
+        l2_logged = carve<u32>(at, count);
+        catalog_seen = carve<u32>(at, count);
+        loaded_controls = carve<LoadedControl>(at, count);
+        u8* const tables = carve<u8>(at, rows * kRowBytes + sizeof(CompanionMachine));
+        if (!audio_role) {
+            shift_rows = carve<SynthShift>(at, count);
+            shift_titles = carve<char[8][16]>(at, count);
+            shift_title_of = carve<const char*[8]>(at, count);
+            desc_bytes = carve<u32>(at, count);
+            descs = carve<const unsigned char*>(at, count);
+            pages = carve<Page>(at, count);
+            screens = carve<opxy::platform::Screen>(at, count);
+            displays = carve<Display>(at, count);
+            kept = carve<const DisplayRecord*>(at, count);
+        }
+        if (!pass) at -= first;
+        else if (rows) tables_start(tables, rows);
+    }
+    emit(put(put(put(0, "slots taken count=", count), " rows=", rows), " bytes=", slot_block_bytes));
+    return true;
+}
 
 void display_layout(Display& v, const DisplayRecord& r, u32 renderer) {
     u32 at = renderer;
@@ -2790,7 +2950,7 @@ struct PartPage {
     static void init(Page* o) {
         opxy::screen::clear(o);
         const u32 k = static_cast<u32>(o - pages);
-        if (k >= kSlots || !displays[k].record) return;
+        if (k >= slot_count || !displays[k].record) return;
         Display& v = displays[k];
         v.activation = 0;
         display_reset(v);
@@ -2857,9 +3017,10 @@ const opxy::screen::VTable<PartPage> kPartVtable = {
     &PartPage::frame, &PartPage::init, reinterpret_cast<const void*>(0x8c0867f0)};
 // A slot's page: its own artwork and the part page when its GUI part was placed, else the
 // generic page.
-const char* asset_of(u32 k) { return k < kSlots && displays[k].record ? displays[k].record->asset : kAsset; }
+const char* asset_of(u32 k) { return k < slot_count && displays[k].record ? displays[k].record->asset : kAsset; }
 const void* vtable_of(u32 k) {
-    return k < kSlots && displays[k].record ? static_cast<const void*>(&kPartVtable) : static_cast<const void*>(&kPageVtable);
+    return k < slot_count && displays[k].record ? static_cast<const void*>(&kPartVtable)
+                                                : static_cast<const void*>(&kPageVtable);
 }
 char* construct_page(char* state, u32 page) {
     Page* o = reinterpret_cast<Page*>(state);
@@ -2947,6 +3108,7 @@ void gui_load_all() {
         return;
     }
     gui_loaded = true;
+    log_room();
     start_log();
     make_folder(kLogs);
     crash_register();
@@ -2986,11 +3148,11 @@ void follow_audio() {
     const bool answer_heard = heard != 0;
     if (!answer_heard && sdk_voice_ticks() - sent_at < kGuiWait) return;
     answered = true;
-    const u32 count = answer_heard ? most(received[1], received_bytes - 2) : 0;
+    const u32 count = answer_heard ? assembly.got : 0;
     emit(put(put(0, "answer t=", sdk_voice_ticks()), answer_heard ? " slots=" : " none slots=", count));
     for (u32 k = 0; k < slot_count; ++k) {
         Slot& s = slots[k];
-        const u32 audio = k < count ? received[2 + k] : kDisagree;
+        const u32 audio = k < count ? received[k] : kDisagree;
         const bool active = !s.reason && !audio;
         u32 added = 0;
         if (active) {
@@ -3039,7 +3201,7 @@ void put_why(contract::Out& w, u32 reason, const char* need) {
     }
 }
 void write_status() {
-    const u32 room = 16384;
+    const u32 room = 4096 + 256 * (slot_count + left_count) + 24 * installed_count;
     char* const json = static_cast<char*>(heap_take(room));
     if (!json) return;
     contract::Out w{json, 0, room, true};
@@ -3083,6 +3245,12 @@ void write_status() {
     contract::put_text(w, (audio_role ? decided : answered) ? "true" : "false");
     contract::put_text(w, ", \"heap\": ");
     contract::put_number(w, heap_used());
+    contract::put_text(w, ", \"heap_budget\": ");
+    contract::put_number(w, kHeapBudget);
+    contract::put_text(w, ", \"budget_used\": ");
+    contract::put_number(w, budget_used);
+    contract::put_text(w, ", \"slot_block\": ");
+    contract::put_number(w, slot_block_bytes);
     contract::put_text(w, ",\n\"modules\": {\n");
     for (u32 k = 0; k < slot_count; ++k) {
         const Slot& s = slots[k];
@@ -3103,6 +3271,8 @@ void write_status() {
         contract::put_crc(w, s.crc);
         contract::put_text(w, "\", \"heap\": ");
         contract::put_number(w, s.heap);
+        contract::put_text(w, ", \"counted\": ");
+        contract::put_number(w, s.counted);
         if (!audio_role)
             contract::put_text(w, s.reason ? ", \"display\": \"none\""
                                   : displays[k].record ? ", \"display\": \"part\"" : ", \"display\": \"generic\"");
@@ -3142,16 +3312,15 @@ bool frame_noted;
 void note_first_frame() {
     if (frame_noted || audio_role) return;
     frame_noted = true;
-    u32 record = 0, page = 0, svg = 0;
+    u32 record[kMaskWords] = {}, page[kMaskWords] = {}, svg[kMaskWords] = {};
     for (u32 k = 0; k < slot_count; ++k) {
-        record |= static_cast<u32>(record_ready_of(k) == 1) << k;
-        page |= static_cast<u32>(ready_of(k) == 1) << k;
-        svg |= static_cast<u32>(pages[k].base.svg != nullptr) << k;
+        record[k / 32] |= static_cast<u32>(record_ready_of(k) == 1) << k % 32;
+        page[k / 32] |= static_cast<u32>(ready_of(k) == 1) << k % 32;
+        svg[k / 32] |= static_cast<u32>(pages[k].base.svg != nullptr) << k % 32;
     }
-    u32 at = hex(put(0, "first frame t=", sdk_voice_ticks()), " record=", record);
-    emit(hex(hex(at, " page=", page), " svg=", svg));
+    const u32 at = masks(put(0, "first frame t=", sdk_voice_ticks()), " record=", record);
+    emit(masks(masks(at, " page=", page), " svg=", svg));
 }
-u32 catalog_seen[kSlots];
 void note_catalog(u32 k, u32 id, bool admitted) {
     const u32 record = record_ready_of(k) == 1, page = ready_of(k) == 1, svg = pages[k].base.svg != nullptr;
     const u32 code = 1 + admitted + 2 * record + 4 * page + 8 * svg + 16 * (id == slots[k].engine);
@@ -3183,7 +3352,6 @@ int benchmark_slot(u32 k, const char** id, u32* engine, void* (**factory)(u32)) 
 // file once and writes its log; the GUI role's screen initializer does the same for its own.
 void sdk_loader_event(u32 kind) {
     if (kind == kSynthAudio) audio_role = true;
-    tables_start();
     record(kind);
     if (kind == kScreens && !audio_role) {
         gui_load_all();
@@ -3247,10 +3415,11 @@ int sdk_loader_installed(const void* name) {
 // stock's numbers: Prism for every engine above 32).
 // No track scan here: stock's track_engine asserts while a project is being deserialized.
 void sdk_loader_project(void* project) {
-    u32 mask = 0;
+    u32 count = 0;
+    for (u32 w = 0; w < kMaskWords; ++w) project_uses[w] = 0;
     for (u32 k = 0; k < slot_count; ++k)
-        if (uses(static_cast<const unsigned char*>(project), slots[k].engine)) mask |= 1u << k;
-    record(kProject, mask, sdk_companion_outcome);
+        if (uses(static_cast<const unsigned char*>(project), slots[k].engine)) project_uses[k / 32] |= 1u << k % 32, ++count;
+    record(kProject, count, sdk_companion_outcome);
     format_events();
     save(true);
 }
@@ -3265,19 +3434,19 @@ void sdk_loader_frame() {
 }
 
 // Stock's board receiver, default case (8d5b18c4): the loader's message (kBoardMessage),
-// copied the first time and counted every time; every other type goes to stock's handler
-// (8d5aeb58) unchanged. The audio role takes the GUI role's results; the GUI role, the
-// audio role's answer.
+// its chunks taken the first time (contract::take) and each whole message counted; every
+// other type goes to stock's handler (8d5aeb58) unchanged. The audio role takes the GUI
+// role's results; the GUI role, the audio role's answer.
 u32 sdk_loader_board(void* board, const unsigned char* message) {
     if (!message || message[2] != kBoardMessage) return stock<u32(void*, const unsigned char*)>(0x8d5aeb58)(board, message);
     const u32 size = message[3];
-    if (size >= 2 && size <= sizeof received && (message[4] == kResults || message[4] == kAnswer)) {
-        if (!heard) {
-            for (u32 i = 0; i < size; ++i) received[i] = message[4 + i];
-            received_bytes = size;
+    const unsigned char* m = message + 4;
+    if (size && (m[0] == kResults || m[0] == kAnswer)) {
+        const u32 per = m[0] == kResults ? kResultBytes : 1;
+        if (contract::take(assembly, m, size, received, per, kSlots, !heard)) {
             opxy::platform::barrier();
+            heard = heard + 1;
         }
-        heard = heard + 1;
     }
     return 0;
 }
@@ -3288,7 +3457,7 @@ u32 sdk_loader_board(void* board, const unsigned char* message) {
 // when a loaded synth runs from L2 and when from RAM, and why.
 const char* const kWhere[] = {"ram-no-l2-loader", "ram-no-blob", "l2", "ram", "ram-l2-full"};
 const u32 kWatchTicks = 512;
-u32 l2_seen[kSlots], l2_logged[kSlots], l2_checked;
+u32 l2_checked;
 void l2_job(void*) {
     for (u32 k = 0; k < slot_count; ++k) {
         if (l2_seen[k] == l2_logged[k]) continue;

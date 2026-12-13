@@ -422,7 +422,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     extensions: [],
     loader: {
       interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 32, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      slots: 144, heapBudget: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },

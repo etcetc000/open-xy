@@ -551,7 +551,7 @@ class Glue(unittest.TestCase):
         asm = L.records_assembly(machines, services={'audio_tick', 'loadable'}, l2=False)
         self.assertIn('.long _memset', asm)
         self.assertIn('.long kit_absent', asm)  # _sdk_control_display without control service
-        self.assertIn(f'sdk_loader_table_rows:\n    .long {2 + L.SLOTS}', asm)
+        self.assertIn('sdk_loader_table_rows:\n    .long 2', asm)  # the built-in rows: slots' rows are on the heap
         self.assertIn('sdk_loader_l2:\n    .long 0', asm)
         asm_l2_ctrl = L.records_assembly(machines, services={'audio_tick', 'control', 'l2_loader', 'loadable'}, l2=True)
         self.assertIn('.long _sdk_control_display', asm_l2_ctrl)
@@ -854,8 +854,43 @@ int startup_policy() {
     return 0;
 }
 
+// The board messages (contract::chunk, take) for `total` rows of `per` bytes: per message
+// "<total> <per> <chunks> <largest>", then what take made of every chunk in order, and of
+// every chunk but the second.
+int chunks() {
+    static unsigned char rows[255 * 7], got[255 * 7], m[kBoardBytes];
+    const unsigned char tail[kTailBytes] = {1, 2, 3, 4, 5, 6};
+    const u32 totals[] = {0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254};
+    const u32 pers[] = {7, 1}, drops[] = {~0u, 1};
+    for (u32 per : pers)
+        for (u32 total : totals) {
+            for (u32 i = 0; i < total * per; ++i) rows[i] = static_cast<unsigned char>(i * 31 + 7);
+            for (u32 drop : drops) {
+                Assembly a = {};
+                std::memset(got, 0, sizeof got);
+                u32 count = 0, largest = 0, whole = 0;
+                for (u32 index = 0;; ++index) {
+                    const u32 bytes = chunk(m, 1, rows, total, per, index, per == 7 ? tail : nullptr, per == 7 ? 6 : 0);
+                    if (!bytes) break;
+                    ++count;
+                    largest = bytes > largest ? bytes : largest;
+                    if (index != drop) whole += take(a, m, bytes, got, per, 254, true);
+                }
+                const bool same = !std::memcmp(rows, got, a.got * per);
+                const bool tailed = a.tail_bytes == (per == 7 ? 6u : 0u) && (per != 7 || !std::memcmp(a.tail, tail, 6));
+                std::printf("%u %u %u %u %s whole=%u got=%u same=%d tail=%d\n", total, per, count, largest,
+                            drop == ~0u ? "all" : "lost", whole, a.got, same, tailed);
+            }
+        }
+    unsigned char bad[kBoardBytes] = {1, 3, 2, 2};  // two rows from row 2 of 3: past the end
+    Assembly a = {};
+    std::printf("bad %d %d\n", take(a, bad, 4 + 14, got, 7, 254, true), take(a, bad, 3, got, 7, 254, true));
+    return 0;
+}
+
 int main(int argc, char** argv) {
     if (argc == 2 && !std::strcmp(argv[1], "startup")) return startup_policy();
+    if (argc == 2 && !std::strcmp(argv[1], "chunks")) return chunks();
     if (argc != 4) return 1;
     static Start start;
     static unsigned char text[kJsonBytes + 1];
@@ -875,8 +910,8 @@ int main(int argc, char** argv) {
     assign(start, engines, 193, pages, 173, taken_engines, taken_pages);
     std::printf("given %u\n", start.given);
 
-    Planned slots[32];
-    const u32 count = plan(start, slots, 32, package_crc, nullptr);
+    static Planned slots[144];
+    const u32 count = plan(start, slots, 144, package_crc, nullptr);
     for (u32 i = 0; i < count; ++i) {
         const Planned& slot = slots[i];
         std::printf("slot %s %u %u %u\n", slot.id, slot.engine, slot.page, slot.outcome);
@@ -919,6 +954,8 @@ class RuntimeContractTests(unittest.TestCase):
         bad_types = document('settings', modules={'a': {'enabled': 1}}, options=[])
         clash = C.write_state({'a': (100, 100), 'b': (100, 101)}, {})
         overflow = document('settings', modules={'a': {'enabled': True}}, options={'huge': 'z' * 32768})
+        many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(100)})
+        too_many = document('settings', modules={f'm{i:03d}': {'enabled': True} for i in range(150)})
         cases = {
             'missing': (None, None, None),
             'normal': (enabled, None, held),
@@ -933,6 +970,8 @@ class RuntimeContractTests(unittest.TestCase):
             'wrong types': (bad_types, document('next-start', no_modules='yes'), held),
             'colliding held engine IDs': (enabled, None, clash),
             'oversized settings': (overflow, None, held),
+            'more than 64 slots': (many, None, None),
+            'more than the slots': (too_many, None, None),
         }
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1051,6 +1090,33 @@ int main(int argc, char** argv) {{
                 f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
             ])
 
+    def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):
+        # The roles' results and answers for more than 32 slots (one message held 34 at most):
+        # each chunk fits the board link, a whole message comes back row for row with its tail,
+        # and a lost chunk leaves only the rows before it, without the tail.
+        with tempfile.TemporaryDirectory() as temp:
+            program = self.build_contract(Path(temp))
+            lines = subprocess.run([str(program), 'chunks'], check=True, capture_output=True, text=True,
+                                   timeout=10).stdout.splitlines()
+        expected = []
+        for per in (7, 1):
+            rows = (249 - 4 - 6) // per
+            for total in (0, 1, 31, 32, 33, 34, 35, 64, 65, 72, 144, 254):
+                count = max(1, -(-total // rows))
+                largest = 4 + min(total, rows) * per + (6 if per == 7 and count == 1 else 0)
+                if per == 7 and count > 1:
+                    largest = max(largest, 4 + (total - (count - 1) * rows) * per + 6)
+                tail = 1
+                expected.append(f'{total} {per} {count} {largest} all whole=1 got={total} same=1 tail={tail}')
+                if count > 1:  # the second chunk lost: the first chunk's rows, no tail
+                    expected.append(f'{total} {per} {count} {largest} lost whole={int(count > 2) or 0} '
+                                    f'got={rows} same=1 tail={int(per != 7)}')
+                else:
+                    expected.append(f'{total} {per} {count} {largest} lost whole=1 got={total} same=1 tail=1')
+        expected.append('bad 0 0')
+        self.assertEqual(lines, expected)
+        self.assertTrue(all(int(line.split()[3]) <= 249 for line in lines[:-1]))
+
     def test_two_unfinished_starts_fall_back_and_only_a_completed_started_run_clears(self):
         with tempfile.TemporaryDirectory() as temp:
             program = self.build_contract(Path(temp))
@@ -1090,6 +1156,35 @@ class RuntimeMultiplyTests(unittest.TestCase):
 
 class StandalonePackaging(unittest.TestCase):
     """Standalone per-synth `.xymod` packaging, CONT naming, metadata, index and >32-synth support."""
+
+    def test_the_heap_budget_loads_in_slot_order_and_leaves_the_rest_off(self):
+        packages = [('zeta', 100), ('alpha', 600), ('beta', 300), ('gamma', 50), ('delta', 10)]
+        # alpha 600 + beta 300 = 900; delta (10) would fit, but gamma, the next in slot order, would not:
+        # from there on every mod stays off, whatever its size.
+        self.assertEqual(L.budget_plan(packages, 950), (['alpha', 'beta', 'delta'], ['gamma', 'zeta'], 910))
+        self.assertEqual(L.budget_plan(packages, 2000), (['alpha', 'beta', 'delta', 'gamma', 'zeta'], [], 1060))
+        self.assertEqual(L.budget_plan(packages, 0), ([], ['alpha', 'beta', 'delta', 'gamma', 'zeta'], 0))
+        self.assertEqual((L.REASONS[L.HEAP_BUDGET_REASON], L.WHY[L.HEAP_BUDGET_REASON]), ('heap budget', 'heap-budget'))
+        self.assertLessEqual(len(L.failure_message('a' * 15, L.HEAP_BUDGET_REASON)), 39)  # a page's status line
+
+    def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
+        from tooling import l2_hot
+        with tempfile.TemporaryDirectory() as folder:
+            text = L.generate(folder).read_text()
+            tested = L.generate(folder, heap_budget=5 << 20).read_text()
+        self.assertIn(f'const u32 kSlots = {L.SLOTS},', text)
+        self.assertIn(f'#define OXL_EACH(f) {{&f<0>, &f<1>, ', text)
+        self.assertIn(f'&f<{L.SLOTS - 1}>}}', text)
+        self.assertEqual(text.count('OXL_ROW, ') + 1, L.SLOTS)
+        self.assertIn(f'kHeapBudget = {L.HEAP_BUDGET}u', text)
+        self.assertIn(f'kHeapBudget = {5 << 20}u', tested)
+        self.assertEqual(len(l2_hot.POOL_VTABLES[1]), L.SLOTS)  # every row's render word served from L2
+        # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
+        self.assertNotIn('slots[kSlots]', text)
+        self.assertNotIn('pages[kSlots]', text)
+        # The page numbers an empty base leaves free are what limit a start, not the slots.
+        engine_pool, page_pool, engines, pages = L.base_numbers(())
+        self.assertGreaterEqual(L.SLOTS, len(set(page_pool) - set(pages)))
 
     def test_synthetic_exports_are_unique_and_reachable(self):
         exports = L.synthetic_exports()
@@ -1212,6 +1307,10 @@ class StandalonePackaging(unittest.TestCase):
             self.assertEqual(head['source'], entry['repository'])
             self.assertEqual(head['description'], m.description)
             self.assertEqual(head['memory'], pkg['memory'])
+            # What the device counts against the heap budget is the manifest's audio memory, exactly.
+            audio = head['memory']['audio']
+            self.assertEqual(L.counted_bytes((out1 / f'{m.id}.xymod').read_bytes()),
+                             audio['code'] + audio['data'] + audio['working'])
             self.assertEqual(L.main(['verify', str(out1)]), 0)
             # If the fixture produced L2PL, it must resolve cleanly against two distinct base export tables.
             sections = {tag: body for tag, body, _word in L.unpack((out1 / f'{m.id}.xymod').read_bytes())['sections']}

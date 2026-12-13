@@ -74,7 +74,7 @@ device, the loader assigns numbers from the pools and writes the initial
 `state.json`. A damaged state file hands out no numbers and is moved aside as
 `state.damaged.json`, which continues to hold off new number assignment until a
 manager repairs or removes it. A newer state file can contribute readable holds,
-and the loader leaves it as-is. The start plans up to 32 slots, with enabled IDs first.
+and the loader leaves it as-is. The start plans up to 144 slots, with enabled IDs first.
 
 A skip applies only to the package with the recorded CRC. A replacement
 package can load at the next start. The loader uses a temporary `.part` file
@@ -92,6 +92,10 @@ reset only. Device qualification of the crash capture and restart path is pendin
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
 off for this start, the result of agreement, and each module's state and reason.
+It also gives the heap budget (`heap_budget`), the bytes counted against it
+(`budget_used`) and each module's `counted` bytes: the audio memory its manifest
+declares. Modules load in slot order until the next would cross the budget; it and
+every later module are refused with reason 28 (`heap-budget`).
 A module can load in RAM when L2 placement is unavailable. See the
 [loader reasons](loadable.md#display-and-track-control).
 

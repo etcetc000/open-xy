@@ -1057,7 +1057,9 @@ export async function openKit(kit) {
       loader.abi.join('.') === loader.interface &&
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
-      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 64 &&
+      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
+      Number.isInteger(loader.heapBudget) && loader.heapBudget >= 0 && loader.heapBudget < 2 ** 32 &&
+      Number.isInteger(loader.heapBudgetReason) && loader.heapBudgetReason > 0 &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
       loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
@@ -1306,14 +1308,14 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
 }
 
 // Base-specific startup loader records object, byte for byte as the pinned assembler writes
-// tooling/loadable.py records_assembly (L2 flag, occupied engine/page bitmasks, searched-table row
-// budget & BSS space, export bindings, and offered capability strings).
+// tooling/loadable.py records_assembly (L2 flag, occupied engine/page bitmasks, the built-in machines'
+// searched-table rows and their bytes, export bindings, and offered capability strings).
 export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   const loader = kit.loader;
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
   const {takenEngines, takenPages} = loaderTakenBitmasks(kit, builtInMachines, numbers);
-  const rows = builtInMachines.length + 1 + loader.slots;
+  const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
   const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
   const uniqueExports = [];
@@ -1329,7 +1331,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   const names = [
     'sdk_loader_l2', 'sdk_loader_taken_engines', 'sdk_loader_taken_pages',
     'sdk_loader_table_rows', 'sdk_loader_table_space_bytes', 'sdk_loader_capability_count',
-    'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities', 'sdk_loader_table_space',
+    'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities',
   ];
   const {strings, at} = stringTable(names);
   const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
@@ -1360,7 +1362,6 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   uniqueExports.forEach((_sym, i) => symbol(12 + i, at[7 + i], 0, 0x10, 0));
   const capsSym = 12 + uniqueExports.length;
   symbol(capsSym, at[7 + uniqueExports.length], capsAt, 0x10, 4);
-  symbol(capsSym + 1, at[8 + uniqueExports.length], 0, 0x10, 3);
   // .rela.rodata
   let r = 0;
   for (let i = 0; i < exportSymbols.length; i++, r++) {
@@ -1378,7 +1379,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
   section(1, [0x1b, 1, 6, 0, 52, 0, 0, 0, 4, 0]);
   section(2, [0x21, 1, 3, 0, 52, 0, 0, 0, 4, 0]);
-  section(3, [0x27, 8, 3, 0, 52, space, 0, 0, 4, 0]);
+  section(3, [0x27, 8, 3, 0, 52, 0, 0, 0, 4, 0]);
   section(4, [0x31, 1, 2, 0, 52, rodata, 0, 0, 4, 0]);
   section(5, [0x2c, 4, 0x40, 0, rela, 12 * relaCount, 6, 4, 4, 12]);
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
