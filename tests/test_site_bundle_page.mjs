@@ -23,7 +23,7 @@ let focused = null;
 // A bundle sealed to `file` (bytes), and to each of `others` (other builds of it): its JSON bytes, a random content key
 // wrapped once for each. `plain`, when given, is sealed in place of its payload.
 async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain,
-  generated}) {
+  generated, sealedMachine = {}}) {
   // Fixed bytes in place of random ones, so the same bundle seals to the same file (its SHA-256 is its ID).
   const contentKey = new Uint8Array(32).fill(5), wraps = [];
   for (const [n, each] of [file, ...others].entries()) {
@@ -35,7 +35,7 @@ async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fi
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), wraps: wraps.sort(), ...(help === undefined ? {} : {help}),
       ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
-  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
+  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id, ...sealedMachine})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
   // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file.
   if (generated !== undefined) payload.generated = {generator: GENERATOR, data: [], previews: [],
@@ -442,6 +442,41 @@ test("a site's bundles are listed after its own machines and before the communit
   // Unlocked, in the same place.
   await page.unlock('Bundle B', B().file);
   assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+});
+
+test("a released machine's card links to its exact source, beside its face; sealed, locked and own ones do not", async t => {
+  // A bundle's machines link nowhere, even one that names a release.
+  const page = await bundlePage(t, {bundles: [{...A(), sealedMachine: {origin: 'official', source: released}}, B()], others: OTHERS});
+  await page.tick(() => page.locked().length === 3);
+  await page.unlock('Bundle A', A().file);
+  await page.tick(() => page.locked().length === 1);
+  const link = id => page.ofClass(page.card(id), 'card-source');
+  const room = id => page.ofClass(page.card(id), 'card-source-room');
+  for (const id of ['own', 'shared']) {
+    const [source] = link(id);
+    assert.equal(source.tagName, 'A', id);
+    assert.equal(source.href, 'https://github.com/someone/machines/tree/' + '0'.repeat(40));
+    assert.equal(source.target, '_blank');
+    assert.equal(source.rel, 'noopener noreferrer');
+    assert.equal(source['aria-label'], 'Source of ' + id[0].toUpperCase() + id.slice(1) + ' (opens in a new tab)');
+    // A sibling of the face's button, never inside it, right after it in the card; the face keeps room for it at the
+    // end of its tags, hidden from assistive technology.
+    const card = page.card(id), face = page.ofClass(card, 'card-open')[0];
+    assert.deepEqual(page.ofClass(face, 'card-source'), []);
+    assert.equal(card.children.indexOf(source), card.children.indexOf(face) + 1);
+    assert.equal(room(id).length, 1);
+    assert.equal(room(id)[0]['aria-hidden'], 'true');
+    assert.equal(page.ofClass(face, 'card-tags')[0].children.at(-1), room(id)[0]);
+    // Following it neither selects the card nor shows it in the side panel.
+    const check = page.ofClass(card, 'card-check')[0], shown = page.$('detail-name').textContent;
+    assert.equal(source.onclick, undefined);
+    source.click();
+    assert.equal(check.checked, false);
+    assert.equal(face['aria-pressed'], 'false');
+    assert.equal(page.$('detail-name').textContent, shown);
+  }
+  // An unlocked bundle's machine (wisp), a locked one (moss) and your own (probe).
+  for (const id of ['wisp', 'glint', 'moss', 'probe']) assert.deepEqual([link(id), room(id)], [[], []], id);
 });
 
 test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {

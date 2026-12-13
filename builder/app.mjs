@@ -909,7 +909,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   }
   // A card's face, the button that shows the machine in the side panel: its screen, name, author, kind and size,
   // and its tags.
-  function cardFace(m, {bundle = null, size = '', locked = false} = {}) {
+  function cardFace(m, {bundle = null, size = '', locked = false, source = false} = {}) {
     const face = node('button', undefined, 'card-open'); face.type = 'button'; face.dataset.id = m.id;
     face.setAttribute('aria-pressed', 'false');
     const screen = node('span', undefined, 'card-screen'); screen.setAttribute('aria-hidden', 'true');
@@ -929,7 +929,22 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     face.append(screen, node('span', m.title ?? m.name, 'card-name'), meta, tags);
     const badge = high && tags.children.at?.(-1);
     if (badge) cpuBadge(badge, high);
+    // Room at the end of the tags for the card's Source link (cardSource), which sits over it.
+    if (source) {
+      const room = node('span', 'Source ↗', 'card-source-room'); room.setAttribute('aria-hidden', 'true');
+      tags.append(room);
+    }
     return face;
+  }
+  // A released machine's card links to the exact source it was built from, as the side panel does. It sits beside the
+  // face, not in it, so following it never opens the panel or selects the card. A site bundle's machines are sealed
+  // and link nowhere.
+  const linksSource = (m, bundle) => !bundle && (m.origin === 'catalog' || m.origin === 'official') && Boolean(m.source);
+  function cardSource(m) {
+    const link = node('a', 'Source ↗', 'card-source');
+    link.href = core.sourceUrl(m.source); link.target = '_blank'; link.rel = 'noopener noreferrer';
+    link.setAttribute('aria-label', 'Source of ' + core.machineTitle(m) + ' (opens in a new tab)');
+    return link;
   }
   // On narrow screens the side panel is a drawer, which a card's info button opens.
   function infoButton(m, show) {
@@ -942,7 +957,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const card = node('article', undefined, 'machine-card'), bundle = bundleOf(m.id);
     card.dataset.card = m.id; card.dataset.origin = m.origin;
     card.style.setProperty('--machine', colors[index % colors.length]);
-    const face = cardFace(m, {bundle, size: kib(ownSizes.get(m.id) ?? 0)});
+    const source = linksSource(m, bundle);
+    const face = cardFace(m, {bundle, size: kib(ownSizes.get(m.id) ?? 0), source});
     face.onclick = () => { inspect(m.id); if (narrow()) openDrawer(face); };
     const check = node('input', undefined, 'card-check'); check.type = 'checkbox';
     check.setAttribute('aria-label', 'Include ' + (m.title ?? m.name));
@@ -957,7 +973,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     };
     showFavorite();
     star.onclick = () => { toggleFavorite(m.id); showFavorite(); };
-    card.append(face, star, infoButton(m, () => inspect(m.id)), check);
+    card.append(face, ...(source ? [cardSource(m)] : []), star, infoButton(m, () => inspect(m.id)), check);
     cards.set(m.id, {card, check, face});
     return card;
   }
