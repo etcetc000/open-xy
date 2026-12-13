@@ -103,7 +103,9 @@ def dependencies(text, cwd):
         for match in re.finditer(r'((?:\\ |[^ ])+)', rest):
             name = match.group(1).replace('\\ ', ' ').replace('$$', '$')
             if name:
-                found.append(name if os.path.isabs(name) else os.path.join(cwd, name))
+                # A drive path (C:/...) is absolute on every host: a Windows compiler's rule read anywhere.
+                absolute = os.path.isabs(name) or re.match(r'[A-Za-z]:[/\\]', name)
+                found.append(name if absolute else os.path.join(cwd, name))
     return found
 
 

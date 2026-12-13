@@ -796,8 +796,12 @@ def compile_machine_cxx(gcc, tools, m, source, obj, offered):
     one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
     and layout_objects both compile machine units with it, so the larger layout's rebuild for standard memory
     gives back the native build's object. Returns compile_cxx's result."""
-    return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
-                       (hot_functions(m) or ()) if offered else None)
+    return compile_cxx(gcc['cxx'], tools['as'], source, obj, *machine_unit_form(m, offered))
+
+
+def machine_unit_form(m, offered):
+    """compile_cxx's includes, defines and hot list for machine `m`'s own units (compile_machine_cxx, machine_unit_reads)."""
+    return (includes(m), own_unit_defines(m), (hot_functions(m) or ()) if offered else None)
 
 
 def finish_machine_object(data, m, step):
@@ -838,8 +842,7 @@ def cxx_command(source, includes=(), defines=(), hot=None):
 def machine_unit_reads(gcc, m, source, offered):
     """Every file machine `m`'s C++ unit `source` includes, compiled as compile_machine_cxx compiles it (the driver
     with -M), as resolved paths."""
-    hot = (hot_functions(m) or ()) if offered else None
-    flags, name, cwd = cxx_command(source, includes(m), own_unit_defines(m), hot)
+    flags, name, cwd = cxx_command(source, *machine_unit_form(m, offered))
     result = subprocess.run([str(gcc['cxx']), *flags, '-M', str(name)], cwd=cwd, capture_output=True, text=True,
                             timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'Listing what {source} includes failed:\n{result.stderr}')
@@ -876,7 +879,8 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     assembly = obj.with_suffix('.s')
     flags, name, cwd = cxx_command(source, includes, defines, hot)
     # With OPXY_BUILD_CACHE: the same unit compiled before, by everything that decides its files (object_cache).
-    kept = object_cache.Unit(cxx, assembler, flags, str(name), cwd, hot, compile_recipe())
+    kept = object_cache.Unit(cxx, assembler, flags, str(name), cwd, hot,
+                             compile_recipe() if object_cache.folder() is not None else None)
     restored, found = kept.restore(obj)
     if restored:
         return obj if hot is None else found
