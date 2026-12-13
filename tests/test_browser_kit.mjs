@@ -492,6 +492,14 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
+  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
+  assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
+    over:big.sizes.allocated - moduleBytes(kit.profile)});
+  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
+  assert.equal(owned(refused.segments), owned(big.segments));
+  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
