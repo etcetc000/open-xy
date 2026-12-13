@@ -1386,6 +1386,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       parts.push(node('p', buttons.length === 1 ? 'This makes room:' : 'Any one of these makes room:', 'capacity-fixes-title'), row);
     }
     if (!machineFixes) parts.push(node('p', selected.length < 2 ? 'This machine does not fit on its own.'
+      : trials.length < selected.length ? 'None of the ' + trials.length + ' largest machines frees enough alone: remove two or more.'
       : 'No single machine frees enough: remove two or more.', 'capacity-fixes-note'));
     fixes.replaceChildren(...parts);
     fixes.hidden = false;
