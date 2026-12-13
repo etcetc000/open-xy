@@ -315,6 +315,12 @@ class StockBytes(unittest.TestCase):
         # The renderer's own recompute (not hooked): R2 = 1; R1 = B[P1 + 0x50], the key the
         # voice holds; an absolute CALL 8d51aa70, which the target setter's fallback covers.
         self.assertEqual(self.at(0x11a09f18, 14).hex(), '0a6089e45000' '00de518d70aa0000')
+        # The per-voice offsets are indexed by the wrapper's number: the voice manager builds 27
+        # wrappers (R6 = 0x1b at 8d51c6dc) and the constructor stores its number argument in the
+        # wrapper's byte 0 (P1 = R0 ... B[P1] = R1 at 8d51c552).
+        self.assertEqual(self.at(0x8d51c6dc, 2).hex(), 'de60')
+        self.assertEqual(self.at(0x8d51c546, 2).hex(), '0832')
+        self.assertEqual(self.at(0x8d51c552, 2).hex(), '099a')
 
 if __name__ == '__main__':
     unittest.main()

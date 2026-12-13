@@ -97,7 +97,7 @@ const u32 kToneVoices = 32;
 const i32 kToneWrapperFromPitch = -0x74;
 struct ToneVoice {
     const void* voice;
-    u8 key;
+    u8 key, track;
     i8 offset;
 };
 struct ToneAudio {
@@ -111,16 +111,17 @@ inline ToneVoice* tone_entry(ToneAudio& audio, const void* pitch) {
     const u32 number = *(static_cast<const volatile u8*>(pitch) + kToneWrapperFromPitch);
     return number < kToneVoices ? &audio.voices[number] : nullptr;
 }
-inline void tone_remember(ToneAudio& audio, const void* pitch, u32 key, i8 offset) {
+inline void tone_remember(ToneAudio& audio, const void* pitch, u32 track, u32 key, i8 offset) {
     if (ToneVoice* entry = tone_entry(audio, pitch)) {
         entry->voice = pitch;
         entry->key = static_cast<u8>(key);
+        entry->track = static_cast<u8>(track);
         entry->offset = offset;
     }
 }
-inline const ToneVoice* tone_recall(ToneAudio& audio, const void* pitch, u32 key) {
+inline const ToneVoice* tone_recall(ToneAudio& audio, const void* pitch, u32 track, u32 key) {
     const ToneVoice* entry = tone_entry(audio, pitch);
-    return entry && entry->voice == pitch && entry->key == key ? entry : nullptr;
+    return entry && entry->voice == pitch && entry->key == key && entry->track == track ? entry : nullptr;
 }
 // Whether stock's message queue sends the service's kind and its note-on as any other, in order: the
 // queue object the note-message channel names (its word at + 0x3f4f8: the authenticated
@@ -156,10 +157,10 @@ inline i32 tone_target(ToneAudio& audio, const void* pitch, u32 track, u32 held,
     if (audio.key && audio.voice == pitch) {
         const u32 key = audio.key - 1;
         const i8 offset = key < 128 ? audio.offsets[track][key] : 0;
-        tone_remember(audio, pitch, key, offset);
+        tone_remember(audio, pitch, track, key, offset);
         return tone_scaled(increment, offset);
     }
-    if (const ToneVoice* voice = tone_recall(audio, pitch, held)) return tone_scaled(increment, voice->offset);
+    if (const ToneVoice* voice = tone_recall(audio, pitch, track, held)) return tone_scaled(increment, voice->offset);
     return held < 128 ? tone_scaled(increment, audio.offsets[track][held]) : increment;
 }
 }}

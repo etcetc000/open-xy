@@ -351,6 +351,11 @@ int main() {
         sdk_tone_target(many[i] + 0x74, 6, 1, base, 0x1234, 7);
         require(pitch_increment == platform::tone_scaled(base, i < 27 ? -5 : 3));
     }
+    // A wrapper reused on another track without a pitch computed at its start (stock's start
+    // returns early when the engine factory gives no object) does not take its old entry.
+    many[0][0x50] = 30;
+    sdk_tone_target(many[0] + 0x74, 7, 1, base, 0x1234, 7);  // track 7: key 30 never moved there
+    require(pitch_increment == base);
 
     // A kit voice: stock's drum renderer publishes the increment's top half (8d51b440), which
     // the drum adapter expands to Pitch (drum_voice.cpp.in); the phase follows the moved pitch.

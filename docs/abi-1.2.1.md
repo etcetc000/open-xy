@@ -3222,19 +3222,21 @@ with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
 whose pitch stock asks to recompute, `8d5be958`), is not hooked. A voice's
 offset is fixed where it is computed for a key: the service keeps it per voice,
 by the wrapper's number (its byte 0, 0..26, stored by the wrapper constructor
-`8d51c546`), with the key and the pitch state's address, and the
+`8d51c546`), with the key, the track and the pitch state's address, and the
 renderer's recompute, or any computation for a voice other than the noted one,
-reads that entry while the voice holds the same key (`B[wrapper + 0x50]`, its
-pitch state's address − 0x24), else its key's latest offset.
+reads that entry while the voice holds the same key on the same track
+(`B[wrapper + 0x50]`, its pitch state's address − 0x24), else its key's latest
+offset. (A voice start whose engine factory returns 0 returns before computing
+the pitch, leaving the voice's entry as it was; the key and track checks keep it
+from applying to the new note.) The renderers read the result: the synth
+renderer and SDK synths and sample engines through the per-voice increments
+(`11902c00`), the drum renderer (`8d51b274`) through the increment's top half
+(`8d51b440`), from which SDK kits get `pitch` (`drum_voice.cpp.in`).
 
 Not established: whether a note start on another GUI task (a key or MIDI in)
 can run between a tone's offset message and its note start, which would hand
 that note the offset; and what stock's queue does when full, now that a tone
-with an offset adds two messages to its note-on. The renderers read
-the result: the synth renderer and SDK synths and sample engines through the
-per-voice increments (`11902c00`), the drum renderer (`8d51b274`) through the
-increment's top half (`8d51b440`), from which SDK kits get `pitch`
-(`drum_voice.cpp.in`).
+with an offset adds two messages to its note-on.
 
 Kind `0x9a` and the exit's bytes, the receiver's table entries, the tone
 start's `P5` and its pitch read, note start's frame and its player call, and the
