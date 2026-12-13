@@ -16,7 +16,7 @@ keyed on the whole checkout:
   traced with an audit hook (sys.addaudithook) from before it imports the tests.
 - A module that starts any program (a compiler, Node, git, another Python) cannot be traced into that program: it is
   also keyed on the contents of every file of the checkout (as for the paths, but with ignored files such as
-  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings but
+  local/toolchain too) and on git's view of it (HEAD's and the index's files, the base tree, git's settings except
   other branches': every worktree shares those, and making a branch anywhere would change them). Only the contents
   of docs/ and of the Markdown files at the root are left out: no program the tests start reads them
   (test_check_cache guards it), and a module whose Python reads one is keyed on it.

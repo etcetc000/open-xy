@@ -362,8 +362,9 @@ A module is reused only when all of these match:
 - for a module that starts any program, which no trace can follow: the
   contents of every file in the checkout, ignored ones such as
   `local/toolchain` too, and git's view (HEAD's and the index's files, the base
-  tree, git's settings but other branches': every worktree of the repository
-  shares those, so a branch made anywhere would otherwise discard the run). Only the contents of `docs/` and of the Markdown files
+  tree, git's settings except other branches': every worktree of the
+  repository shares those, so a branch made anywhere would otherwise discard
+  the run). Only the contents of `docs/` and of the Markdown files
   at the root are left out: no program the tests start reads them
   (`tests/test_check_cache.py` guards this), and a module whose Python reads
   one is keyed on it.
