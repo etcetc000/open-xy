@@ -282,6 +282,9 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     offered = hot_code_offered(machines, profile)
     looks = ('colorful', GRAYSCALE)
+    # Each machine's folder as it is before it is copied (a kept result's key): an edit after this is in no key.
+    identities = ({m.id: object_cache.machine_identity(m) for m in chosen} if object_cache.folder() is not None
+                  else {})
     staged = {}
     for look in looks:
         for m in chosen:
@@ -370,7 +373,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
                 steady = False
             return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
                         files=files, reads=reads, listed=m.id not in unlisted and steady)
-        facts = dict(kind='graphics', machine=object_cache.machine_identity(m), id=m.id, prefix=m.prefix,
+        facts = dict(kind='graphics', machine=identities.get(m.id), id=m.id, prefix=m.prefix,
                      design=m.grayscale_include, sdk=object_cache.sdk_identity(),
                      compiler=object_cache.compiler_identity(gcc['cxx']),
                      assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
@@ -378,7 +381,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
                      root=os.path.normcase(str(ROOT)),  # the reads are this checkout's files
                      services=sorted(services), offered=offered, sweep=sweep, profile=profile,
                      units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
-        if object_cache.folder() is None or facts['compiler'] is None:
+        if object_cache.folder() is None or facts['compiler'] is None or facts['machine'] is None:
             compute()
             return
         def stands(kept):
