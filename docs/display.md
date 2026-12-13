@@ -39,7 +39,7 @@ void display(DisplayState& state, const opxy::draw::Input& input, Frame& output)
 | `paths` | 0..4 mutable outlines; they are nodes `0..paths-1` |
 | `points` | 2..64 points per outline; 0 when there are no paths |
 | `nodes` | `paths`..512 transformable elements; more than 256 need `"sdk": "1.8"` |
-| `texts` | 0..32 text slots; more than 4 need `"sdk": "1.3"`, more than 16 `"sdk": "1.7"` |
+| `texts` | 0..32 text slots; more than 4 need `"sdk": "1.3"`, more than 16 `"sdk": "1.7"`. A note player declaring `"largeTexts": 1` may use up to 256 (provisional SDK 1.45). |
 | `palette` | 1..16 paint entries |
 | `stateBytes`, `stateAlignment` | `DisplayState` size (whole words) and alignment, checked against the compiled type |
 
@@ -732,3 +732,7 @@ replaced with this one. To bring one up to date:
   `place`, `shade` and `turn` do this for you.
 
 Then run `python sdk.py test --machine <folder>`.
+
+### Large retained text budgets (provisional SDK 1.45)
+
+A note player with its own drawing may declare `resources.display.largeTexts: 1` and up to 256 `texts`. The other limits and the ordinary/extended frame layouts are unchanged. Each additional slot costs 36 bytes in the frame and 28 bytes in the native renderer object, plus artwork. Existing machines without the declaration retain their 32-slot maximum and original allocation. Validate artwork, preview and native memory use; a larger budget is not a guarantee of device frame rate.

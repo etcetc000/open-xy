@@ -200,6 +200,8 @@ def drawing_bindings(ids, display):
     count = display['nodes'] + display['texts']
     bindings = dict(nodes=ids[:display['nodes']], texts=ids[display['nodes']:count], palette=ids[count:],
                     paths=display['paths'], points=display['points'])
+    if display.get('largeTexts'):
+        bindings['largeTexts'] = 1
     if extended_display(display):
         # An extended display's options, and its glyph outlines' IDs (docs/display.md#extended-drawing).
         from .native import glyph_ids
