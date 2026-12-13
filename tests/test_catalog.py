@@ -302,7 +302,7 @@ class KeptRepositories(Fetching):
                 if len(calls) < 3:
                     raise ValueError("git fetch failed: fatal: Unable to create 'x/shallow.lock': File exists.")
             return real(*arguments, cwd=cwd)
-        with mock.patch.object(catalog, 'git', git), mock.patch.object(catalog.time, 'sleep') as sleep:
+        with mock.patch.object(catalog, 'git', git), mock.patch.object(catalog, 'pause') as sleep:
             self.assertEqual(catalog.kept_commit(kept, self.entry['repository'], self.entry['commit']), folder)
         self.assertEqual(len(calls), 3)  # a lock is not also retried as a network failure
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
@@ -313,7 +313,7 @@ class KeptRepositories(Fetching):
                 catalog.kept_commit(kept, self.entry['repository'], self.entry['commit'])
         # A lock that never clears names itself.
         locked = mock.Mock(side_effect=ValueError("git fetch failed: Unable to create 'x/shallow.lock'"))
-        with mock.patch.object(catalog, 'over_network', locked), mock.patch.object(catalog.time, 'sleep'), \
+        with mock.patch.object(catalog, 'over_network', locked), mock.patch.object(catalog, 'pause'), \
                 mock.patch.object(catalog, 'kept', lambda folder, commit: False):
             with self.assertRaisesRegex(ValueError, 'stayed locked'):
                 catalog.kept_commit(kept, self.entry['repository'], '1' * 40)
@@ -352,7 +352,7 @@ class KeptRepositories(Fetching):
         silent = lambda argv, **options: real([sys.executable, '-c', script] if argv[0] == 'git' else argv, **options)
         started = time.monotonic()
         with mock.patch.object(catalog.subprocess, 'Popen', silent), mock.patch.object(catalog, 'NETWORK_TIMEOUT', 2), \
-                mock.patch.object(catalog.time, 'sleep') as slept, \
+                mock.patch.object(catalog, 'pause') as slept, \
                 self.assertRaisesRegex(catalog.Timeout, r'git ls-remote .*no answer within 2 s'):
             catalog.tag_commits('https://github.com/a/b', ['v1'])
         self.assertLess(time.monotonic() - started, 60)

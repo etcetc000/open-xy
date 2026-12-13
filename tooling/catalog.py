@@ -341,6 +341,11 @@ def git(*arguments, cwd=None, timeout=600):
 # A failure that is another process's git lock is not retried here: kept_commit waits it out.
 NETWORK_RETRIES = 2
 NETWORK_WAIT = 2.0
+
+
+def pause(seconds):
+    """The waits between tries; tests replace this, not time.sleep, which subprocess's own waits use."""
+    time.sleep(seconds)
 # What git says when another process is writing the same repository.
 LOCKED = re.compile(r"Unable to create '[^']*\.lock'|cannot lock ref|shallow file has changed")
 
@@ -398,7 +403,7 @@ def over_network(*arguments, cwd=None):
         except ValueError as error:
             if attempt == NETWORK_RETRIES or LOCKED.search(str(error)):
                 raise
-            time.sleep(NETWORK_WAIT * 2 ** attempt)
+            pause(NETWORK_WAIT * 2 ** attempt)
 
 
 def tag_commits(repository, tags):
@@ -533,7 +538,7 @@ def kept_commit(repositories, repository, commit):
             remove_stale_locks(folder)
             if attempt == LOCK_WAITS:
                 raise ValueError(f'{error}\n{folder} stayed locked; if no other fetch is running, delete its .lock file')
-            time.sleep(0.5 * 2 ** attempt)
+            pause(0.5 * 2 ** attempt)
     require(kept(folder, commit), f'{repository}: the fetched commit is not {commit}')
     return folder
 
