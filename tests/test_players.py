@@ -1053,7 +1053,9 @@ class PlayerLifecycle(unittest.TestCase):
             adapters.generate_player_object(folder, replace(machine, display='stock'))
             (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
             (folder / 'player.cpp').write_text(source, encoding='utf-8')
-            binary = folder / ('timed.exe' if os.name == 'nt' else 'timed')
+            # Not plain 'timed': that is macOS's clock daemon, and endpoint security flags a
+            # binary of that name running from a temporary folder as one disguised as Apple's.
+            binary = folder / ('timed_tap_test.exe' if os.name == 'nt' else 'timed_tap_test')
             command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
                        *defines, '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
