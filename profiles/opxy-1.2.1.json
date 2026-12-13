@@ -218,11 +218,13 @@
       "auxTrack"
     ],
     "extensions": [
-      "extension"
+      "extension",
+      "controlNotes"
     ],
     "control_keys": [
       "extension",
-      "shiftButtons"
+      "shiftButtons",
+      "controlNotes"
     ],
     "live_input": [
       "live_input"
@@ -246,7 +248,11 @@
       "kitControls"
     ],
     "amp_envelope": [
-      "ampEnvelope"
+      "ampEnvelope",
+      "trackEnvelope"
+    ],
+    "track_envelope": [
+      "trackEnvelope"
     ],
     "players": [
       "player",
@@ -268,6 +274,18 @@
     ],
     "player_project": [
       "projectState"
+    ],
+    "player_loops": [
+      "patternLoop"
+    ],
+    "player_global": [
+      "globalState"
+    ],
+    "step_pass": [
+      "padMix",
+      "drumline_page",
+      "synthShift",
+      "patternLoop"
     ],
     "octaves": [
       "sample",
@@ -1418,7 +1436,7 @@
       "file_offset": "0x5ca04",
       "length": 28,
       "before": "5e2f70726f6a656374732f776f726b73706163655c2e787924000000",
-      "after": "5e2f70726f6a656374732f776f726b73706163655c2e6f3f78792400"
+      "after": "5e2f70726f6a656374732f776f726b73706163652e2a787924000000"
     },
     {
       "kind": "text",
@@ -1916,13 +1934,35 @@
     },
     {
       "kind": "hook",
-      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope or trackEnvelope kit's adapter reads the voice's note-off",
       "address": "0x8d51b38a",
       "file_offset": "0x1525e6",
       "length": 4,
       "before": "ffe3e797",
       "symbol": "sdk_drum_envelope_setup",
       "service": "amp_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Instrument controller's M2 page choice, its drum test: a trackEnvelope kit gets the synth ADSR page (0x18)",
+      "address": "0x8c0b127c",
+      "file_offset": "0xe84b8",
+      "length": 8,
+      "before": "00de5b8df0790000",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Envelope page frame's drum test: a trackEnvelope kit's page draws a synth's tabs",
+      "address": "0x8d529384",
+      "file_offset": "0x1605e0",
+      "length": 4,
+      "before": "04e33673",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
       "call": true
     },
     {
@@ -2962,14 +3002,18 @@
     },
     {
       "kind": "hook",
-      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied",
+      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied and each new pass through the pattern",
       "address": "0x8d5939aa",
       "file_offset": "0x1cac06",
       "length": 4,
       "before": "ffe38bfe",
       "symbol": "sdk_lock_step",
       "call": true,
-      "service": "drum_locks"
+      "service": "step_pass",
+      "symbols": {
+        "drum_locks": "sdk_lock_step",
+        "player_loops": "sdk_loop_step"
+      }
     },
     {
       "kind": "hook",

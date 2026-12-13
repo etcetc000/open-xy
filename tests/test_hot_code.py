@@ -607,8 +607,8 @@ def move_plan(stock):
 class Build(unittest.TestCase):
     """sdk.py build of a fixture collection that links every SDK unit naming stock's L1 code a build of it can
     (a synth, an effect, a kit with a Drumline page extension, a master processor; profiling on): without the
-    capability the image is the one the tree this branch starts from builds (test_stock_l1_loads.base_tree), byte
-    for byte; with it, the step places the plan, points the Drumline page's whole
+    capability the image matches the current SDK with ordinary stock loads instead of optional whole loads
+    (test_stock_l1_loads.without_whole_loads), byte for byte; with it, the step places the plan, points the Drumline page's whole
     load of stock's render at its new place, sdk.py build's own verification rebuilds it, and the record says so;
     sdk.py verify rebuilds it from the package's copy of the plan, whatever became of the collection's."""
 
@@ -660,9 +660,7 @@ class Build(unittest.TestCase):
     def test_off_is_the_image_without_it_and_on_places_the_plan(self):
         work = Path(tempfile.mkdtemp(prefix='hot-code-base-'))
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
-        base = test_stock_l1_loads.base_tree(work / 'base')
-        if base is None:
-            self.skipTest('git cannot name the base tree (set OPXY_TEST_BASE_REF)')
+        base = test_stock_l1_loads.without_whole_loads(work / 'base')
         with ThreadPoolExecutor(max_workers=2) as pool:
             jobs = [pool.submit(self.build, ['load_governor'], root=base), pool.submit(self.build, ['load_governor'])]
             before, without = (job.result() for job in jobs)
@@ -670,7 +668,7 @@ class Build(unittest.TestCase):
         self.assertTrue({'drumline', 'samples', 'master_filter'} <= set(report['services']), report['services'])
         self.assertTrue(report['profiling'])
         for name in ('candidate/os.ldr', 'analysis/module.bin'):
-            self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'base tree: ' + name)
+            self.assertEqual((without / name).read_bytes(), (before / name).read_bytes(), 'ordinary loads: ' + name)
         self.assertFalse((without / 'analysis/hot-code.json').exists())
         self.assertNotIn('code_placement', json.loads((without / 'analysis/compile-report.json').read_text()))
 

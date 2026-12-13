@@ -35,7 +35,8 @@ version is rejected. The output differs from stock in exactly these places:
 | Per-key sends | 6, one the track call | Lets a drum kit's keys follow the track's FX I and FX II sends or send their own amounts; linked only with a `padMix` kit or a `drumline_page` extension |
 | Track stages | the track call | Runs a synth's [track stage](api.md#track-stage) on its tracks' voice sums ([track stage](#track-stage)); linked only with a synth declaring `trackStage` |
 | Step locks of a kit's Shift fields | 3 | Notes the [step-lock handle](#step-lock-handles) the sequencer's lock pass applied, and adds that step's locks for the played key to its pan, level, pad controls and sends when its note starts, or a synth's [Shift row](#a-synths-shift-row) locks to its live words; linked only with a `padMix` kit, a Shift-row synth or a `drumline_page` extension |
-| A kit's amp envelope | 1 | Wraps the drum renderer's filter-envelope step for each voice to publish the voice's note-off to its adapter; linked only with a kit declaring [`ampEnvelope`](#the-drum-kit-controls) |
+| A kit's amp envelope | 1 | Wraps the drum renderer's filter-envelope step for each voice to publish the voice's note-off to its adapter; linked only with a kit declaring [`ampEnvelope`](#the-drum-kit-controls) or `trackEnvelope` |
+| A kit's track envelope page | 2 | Answers stock's drum test as a synth's at M2's page choice and the envelope page's tabs, so a `trackEnvelope` kit's M2 is the synth ADSR page; linked only with such a kit |
 | Drumline's second page | 2 | Shows stock Drumline's second page and wraps its voices' render for an extension's per-hit processor and settings; linked only with a [`drumline_page` extension](drumline-page.md) |
 | Keyboard octaves | 1 | Publishes the track keyboard octave for sample engines, drum kits and note players |
 | Note players | 8 | Routes owned player construction, project loading, controllers, enum editing, a paged player's encoder 4 click and names |
@@ -61,7 +62,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Preset scan | 1 | Hides factory presets whose engine the build does not install ([presets](#presets)) |
 | Startup label | 1 | Shows `OPEN <version>-1.2.1` at boot, `<version>` from [`VERSION`](../VERSION), through the stock startup text renderer |
 | Device identity | 1, and the global parameter receiver call | Reads the [device identity](api.md#device-identity) on the GUI processor and sends it to the audio processor ([device identity](#device-identity)); linked only with a machine declaring `"deviceIdentity": 1` |
-| Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked only when an extension is selected |
+| Extension events | 8 | Observes live input, stock transport and queued controls for extensions, lets a Record double-tap owner edit notes through stock editing and undo, and lets an extension add [USB host drivers](#usb-host-drivers) while the host stack starts; linked when an extension is selected or a track-control machine subscribes to input notes |
 | Audio transport | 2 | Runs the SDK's snapshot service after stock's background service on the audio processor (`8c0ba4f4`, stock `8d4d6a10` first) and takes SDK packets before stock's receive between the processors (`8d5b1af4`): only a packet starting with the SDK header (4, then `OXAD`) is taken, every other packet, empty ones included, goes to stock `8d4d669e` with its registers; a taken packet returns 0, which the caller does not read (it reloads R0 at `8d5b17a8`); linked only with a synth or effect declaring [`audioTransport`](display.md#audio-snapshots) |
 | Live input | 2 | Transforms the monitored Aux 5 analog input scratch and tracks interruptions |
 | Module | 1 record | One loader block holding the linked module |
@@ -110,9 +111,10 @@ The `played_pad` service has no edit: it links the [drum trigger](#screens)
 snapshot (`drum_trigger.cpp`) only with a kit declaring SDK 1.21 or later,
 whose screen reads it. The [drum-kit controls](#the-drum-kit-controls) are the
 `kit_controls` service, which has no edit and links their GUI unit only with a
-kit declaring `padVolume`, `padRandom` or `ampEnvelope`, and the
+kit declaring `padVolume`, `padRandom`, `ampEnvelope` or `trackEnvelope`; the
 `amp_envelope` service, the amp envelope's one hook, only with a kit
-declaring `ampEnvelope`. The [track filter](#the-track-filter-on-kit-voices) on
+declaring `ampEnvelope` or `trackEnvelope`; and the `track_envelope` service,
+M2's two page hooks, only with a kit declaring `trackEnvelope`. The [track filter](#the-track-filter-on-kit-voices) on
 kit voices needs no hook: it is in every kit's adapter.
 A [`drumline_page` extension](drumline-page.md) uses the `drumline` service and
 also those of samples, octaves, drum transport, sends and the note-start hooks,
@@ -2114,6 +2116,30 @@ track words 32..35: the wrapper publishes the voice's amp release request (voice
 has already closed, `8d51afc4`) for the render that follows (whose adapter takes and clears it), then calls the
 stepper unchanged, so the filter envelope is stock's for every kit.
 
+For `trackEnvelope` (`drum_track_envelope.cpp`, the `track_envelope` service)
+M2's page comes from the instrument controller's page choice `8c0b1198`: its M2
+case gives Drumline (engine 4) its own page 9, then asks the drum predicate
+`8d5b79f0` at `8c0b127c` (an 8-byte absolute call, engine in R0): a drum engine
+gets the drum sampler's amp page `0x19`, any other the synth ADSR page `0x18`.
+The envelope page's frame `8d5292bc` asks it once more at `8d529384` (a 4-byte
+call) to leave out the amp tab on a drum track's filter envelope (sub-page 2,
+Shift + M2). Both calls go to `sdk_track_envelope_drum`, which answers 0 for a
+`trackEnvelope` kit and stock's answer for any other engine. The page's knobs
+write words 8..11 through the encoder handler `8c0b12e4` (`8d5ad5bc`), which
+tests the drum predicate only on the engine page, and stock's set `8d5acf28`
+publishes words 8 and up for every engine. The adapter takes the words from
+the render's track words (the drum renderer's track record, `[SP + 0xc]` at
+`8d51b55a`; words 32..35 there are the filter envelope at `+0x80`) and steps
+them as stock's synth stepper `8d50e358` does, with the attack table at
+`8404650c` and the decay table at `8404670c` (decay by `word >> 24`, at least
+table entry 1's factor as stock's stepper takes it, release by
+`127 - (word >> 24)`, each factor raised to the 64th per block), and takes a
+note-off from the `amp_envelope` hook above in any stage, as stock's
+`8d50e110` does. Not yet checked on the device: other screens that ask the
+drum predicate about M2 (the envelope copy and paste at `8c0b1afc` and
+`8c0b1b94` still treat the kit's envelope as a drum's), and the LFO pages'
+names for the amp words (`8d4d7f88`, still the drum sampler's row).
+
 The shared GUI units reach the controls' unit (`drum_kit_controls.cpp`) only in a
 build with such a kit, which compiles every SDK unit with `OPXY_KIT_CONTROLS`.
 In a browser selection of such a build that leaves those kits out, the calls
@@ -2439,8 +2465,11 @@ rest of the pool. The companion then gets `open-xy.locks`
 ([format](projects.md#open-xylocks)). Its size comes first: the writer gives it
 up to 64 KiB less 2 KiB and 128 bytes for each machine listed, and
 `open-xy.control`, written before it, takes what is left
-(`sdk_companion_reserved`), so the locks take room before track control's state.
-Blocks that do not fit, in handle order, are left out; a save of a buffer other
+(`sdk_companion_reserved`), so the locks take room before track control's state
+and the players (which go to their part when they do not fit beside the locks).
+A build with the step-lock service refuses more machines than leave the whole
+pool room (`native.check_companion_room`); blocks that do not fit, in handle
+order, would be left out; a save of a buffer other
 than the active one writes no section. A build without a `padMix` kit, a
 Shift-row synth or a `drumline_page` extension writes no section: a project saved there keeps its steps' handles but loses their values.
 
@@ -2620,6 +2649,24 @@ continuous-motion acceleration, clamp to the choice range, and publish the
 bucket centre through stock's player-parameter setter. Other mappings retain
 stock's bucket counts or continuous editor. Both preserve pattern storage and
 dirty state. Stock players replay the displaced step-count query and continue stock.
+From SDK 1.44 the hook also adds each turn's signed detents without Shift (or
+on a player without a shift row) to the encoder's wrapping count in the
+player's slot (`PlayerTurns::turns[row + k]`, `+0x1048`, right after the
+input, and one more `events`, `+0x1068`), before the edit and whatever the
+control does: an enum's word stops at its ends, the count never does, and an
+absent slot's encoder counts too. They are not part of the input: the
+lifecycle's kept copies leave them out, so their room is unchanged, and
+`sdk_player_build` zeroes them at every build, a restoring one too, with the
+mark beside them (`read`, eight 16-bit words at `+0x106c`) of the counts the
+player's adapter last handed to a press or an update. A player declaring
+`encoderTurns` reads them as `Controls.turns` and, from the mark,
+`Controls.turned` ([api](api.md#a-players-encoder-turns-sdk-144)). Its `Player`
+record's last member (`turns_only`, called with the object) calls its optional
+`turns_only(const State&, const Controls&)` or `turns_only(const State&)`, the
+Controls built from the object as the next tick will read them: an encoder whose
+bit it sets is counted and the hook returns handled
+without editing its control. Every other player's record leaves it null and its
+code is unchanged, and the hook site and its stock addresses are as before.
 
 A paged player's press arrives through the synth press handler
 (`sdk_synth_press`) while the player controller (vtable `8400d320`) is on top,
@@ -2653,6 +2700,45 @@ instrument tracks once per GUI frame, including while another page is selected.
 This covers project loads and instrument changes without an octave key press.
 Note callbacks only read the published word; sample-engine GUI lookups
 publish into the same storage. No audio callback uses GUI pattern getters.
+
+### Players: track mute
+
+Stock keeps a track's mute as its flag byte in the current scene's record, which
+`8d584474(track)` returns (the scene record at the project word `840a0524`
+`+ 0x98 + scene * 0x21`, past its sixteen pattern bytes, plus the track); 2 is muted.
+Stock's note start (`8d595738`) asks it for each of the eight tracks a note reaches
+(`8d5957e2`) and drops the note there when the track is muted and the note's source
+argument is 0, a sequenced note; a note with a source (1 from the key path `8d594278`)
+still plays on a muted track. Notes whose flags carry bit 5 or bit 3 skip that loop
+(`8d5957be`, `8d5957c4`): a player's tones (the arpeggiator's and Maestro's start with
+`0x60` or `0x64`) and notes handed to a track's player. The arpeggiator asks itself before
+each note-on (`8d57d020`, in the note-on `8d57cef8` that its step `8d57d034`, method table
+`8409f54c`, calls) and starts none while it is 2, with the same exception: each held key's
+entry keeps whether its note-on came live (the source test `8d57ede0` passes to a player's
+`+0x14`, stored by `8d580458`, read back by `8d580ef6`), and a live key's notes skip the
+test (`8d57cfc4`). The sequencer's lock pass also skips a muted track (`8d593972`). None
+stops on a mute: the arpeggiator keeps stepping and sounding notes end at their own
+note-off. The byte `860beb60`, which three other callers of the getter test first, is set
+only while `8d58a644` re-sends a track's parameter values to MIDI out; those callers
+(`8d58a584`, `8d58a730`) send parameters, which a muted track skips unless forced, and
+play no note. Maestro's step, which plays an SDK player's chord records (`8d57d5e8`: a
+tone whose delay is 0 starts through note start with `0x60` or `0x64`, then every delay
+counts down), asks nothing, so a player's own notes (a free-running engine's, or a held
+key's) sounded on a muted track.
+
+The step wrapper of every player (`player_object.cpp.in`) calls `player_mute_gate`
+(`players.cpp`) after the updates and right before stock's step. On a muted track it
+parks every tone of the object's records whose delay is 0 at `0x7fffffff`: the step
+starts none of them, and Maestro's release (`8d57d6d0`) ends only tones at or below 0, so
+a parked tone is never started or ended. Records, roots and queued or sounding tones are
+left, so the player's records and timing carry through the mute and its next tone due
+after the unmute sounds. An `Add` re-arms a parked pitch (any delay above 2^30: stock keeps
+counting it down, and a plan's delays are at most `0xffff`). The GUI's output keyboard shows
+only negative delays, so a parked tone is not shown as sounding. Unlike the arpeggiator, the gate parks the tones
+of keys played live too: a player's tones are not tied to the key that started them
+(a free-running player's have none), and the player's note-on flag is not kept.
+`tests/test_players.py` checks the getter, note start's and the arpeggiator's tests (with
+the live exception) and Maestro's start and release tests against the authenticated image.
 
 ### Players: track instrument
 
@@ -2701,11 +2787,13 @@ everything they add to `player_object.cpp.in` is inside those conditions, so a
 player declaring none preprocesses to its unit without them. `players.cpp` and
 every other unit compile as in a build without the service.
 
-The service keeps 116 bytes of words at `+0x1080` of the track's 64 KiB slot
-(112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
+The service keeps 124 bytes of words at `+0x1080` of the track's 64 KiB slot
+(120 before SDK 1.44's encoder turns appended the turn events a drain read; 116
+before the global state's generation, also SDK 1.44; 112 before SDK 1.41 appended the writing count, 108 before SDK 1.39 appended the
 Shift button counts a drain read), after the
 input (which ends at `+0x1048`; `+0x1044` before SDK 1.39 appended
-`shift_presses`), and from `+0x1100` one copy of `State`, the input and the
+`shift_presses`) and the turn counts and their mark (`+0x1048` to `+0x107c`, SDK 1.44), and
+from `+0x1100` one copy of `State`, the input and the
 eight parameter words the menu overwrote (2152 bytes, at a 2160-byte stride) per
 owned type 6..31, the last of which ends at `+0xec58` (`+0xec60` by stride). Stock objects end below `+0x480`, and the factory
 constructs only that object in the slot.
@@ -2795,9 +2883,17 @@ constructs only that object in the slot.
   (`ffe3b35b`; `8d598a3c` is the master filter's). That call enters
   `sdk_life_project`: for each track holding an SDK player (its method table is a
   linked player's) it calls `8d57ed9a`, as stock removes a player, then forgets
-  every kept copy and word, and returns the active project. The track update's
-  next call builds each removed track's player through the factory without the
-  flag, from a zeroed `State`.
+  every kept copy and word, installs the project's own player copies, then calls
+  the track update `8d57f004` again on each track it removed a player from, which
+  builds the pattern's player through the factory without the flag, from a zeroed
+  `State`, and returns the active project. Stock would run that update again only
+  when the pattern's player changes or the player button builds one, so without
+  the second call every SDK player stayed off after boot or a project load.
+- **Running after a reset.** A player declaring `runAfterReset` (SDK 1.44,
+  `OPXY_PLAYER_RUN_AFTER_RESET`) answers `+0x2c` with `running` even while the
+  quiet word is set, as long as the track's player is on in its current pattern
+  (`8d586150(track)`, the test stock's note routing makes at `8d57f29c`); off
+  there, it answers false as any other player.
 - **Shift row in words 4..7.** A `saveShift` player's routing-mode method
   (`+0x0c`) is the service's `sdk_life_routing`, which returns 0 as every
   player's does; the turn entry knows such a player by it. While Shift is held
@@ -2809,6 +2905,39 @@ constructs only that object in the slot.
   for a paged player's second page; the catalog entry's `default_params` 4..7
   are the row's defaults. The player's adapter reads `shift_value[k]` from
   `value[4 + k]`; every other turn continues to `sdk_player_turn`.
+
+### Players: pattern loop
+
+Players' pattern loops (SDK 1.44, `patternLoop`) share the sequencer's lock-pass
+call at `8d5939aa` with the step-lock handles: the profile's `step_pass` service,
+whose users are both's, enters `lock_handles.cpp` `sdk_lock_step` in a build with
+the handles, else `player_loops.cpp` `sdk_loop_step`. Either calls the stock pass
+(`8d5936c0(project, track, position)`), then `sdk_player_loop_note(track,
+position)`, which a build without a declaring player resolves to `kit_absent`.
+Step notes reach note start (`8d595738`) only through `8d593980`, which makes this
+call first, with the note's place in the track's current pattern (480 a step);
+every note start whose flags carry bit 1 (the track's player takes notes:
+`8d57f29c`, for keys at `8d594326` and for step notes at `8d5abcc8`) reaches the
+player's `+0x14` through `8d57ede0` (`8d595b6e`), so a recorded key plays back
+into the player as the key did. For each instrument track the service keeps the
+last such note's position and the song position (`86bd0080`); a note at an earlier
+position, or at the same position and another song position, begins a new pass, and an earlier
+song position or the first note since boot a transport start. On either it calls
+the track's declaring player's `loop` (its `Player`'s last member but one), with 1 for a transport start.
+
+### Players: global state
+
+Players' global state (SDK 1.44, `globalState`) adds no hook site. `players.cpp`'s
+compositor substitute (once a GUI frame) calls `sdk_player_global_frame`, which a
+build without a declaring player resolves to `kit_absent`. The service
+(`player_global.cpp`) reads `user/<id>.g0` and `.g1` through stock's newlib calls
+(`8fed0348` open, `8fed05bc` read, `8fed0780` write, `8fed00ae` close) at the first
+frame: a 20-byte header (magic `OXYG`, format 1, sequence, count of at most 2048,
+FNV-1a checksum), then exactly that many bytes. It keeps two buffers per player:
+the sequencer's adapter reads the current one (its generation against the
+lifecycle words' `global_seen`, `+0x10f4`, zeroed by every build), the GUI fills
+the other and publishes it. On one core the sequencer's take runs whole between
+GUI instructions, so it never reads a buffer being filled.
 
 ### Players: project state
 
@@ -2871,11 +3000,51 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 - **Memory.** Eight entries of 1024 bytes and their headers, a `State` copy and
   the 1024-byte output buffer, and the kept copy being read (1056 bytes): about
   12.3 KiB of the service's own data.
-- **Kept copies of other players.** After the locks are sized, the writer passes the
-  room left (`sdk_project_players_room`) and the service measures the `kept`
-  object within it, then writes exactly that or less; `sdk_companion_reserved`
-  includes it, so `open-xy.control` leaves room too and the companion never
-  exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
+- **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
+  a room other than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_SIZES`
+  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native.py`
+  `project_state_sizes`); its own buffers stay at 1024. A player declaring more compiles
+  its own units with `OPXY_PLAYER_PROJECT_ROOM` and its adapter holds the service's
+  buffers for it (`project_room_bytes(n)`: eight entries, the output, the kept copy
+  being read and eight staged kept copies, each 44 bytes more), which its `PlayerSavedMore`
+  (`players.hpp`) gives the service. That player's `save` gets its room, its tracks are
+  sized at it (87 bytes plus its room in base64), an entry or kept copy is staged only
+  within its room, and its kept copies wait in its buffers, not the slot's pool. Every
+  other player is given 1024 and read back to 1024. Without such a player the service's
+  object is the one built before the option.
+- **Extra state** (SDK 1.44, `stateExtraBytes`). The declaring player's adapter
+  keeps nine banks of its bytes (one per instrument track, then the save's copy),
+  which its `PlayerSavedMore` gives the service, and defines `opxy::player::state_extra`,
+  which maps a `State` inside track t's 64 KiB slot (from `0x84efc7a8 + (t << 16)`) to
+  bank t and any other address to the copy's bank. The service, compiled with
+  `OPXY_PLAYER_PROJECT_EXTRAS` (each such player's ID and bytes), copies the track's
+  bank into the copy's beside each copy of `State` it saves (`copy_state` and
+  `kept_copy`, inside the same writing count check). A project load's `load` runs on
+  the track's slot, so it fills the track's bank.
+- **Sizing and the players' part.** `sdk_project_players_size` runs each track's
+  save and answers the section with those bytes; the next write writes them (a
+  track whose entry is being loaded saves then, reserved at its room). After the
+  locks are sized, whole, the service measures every kept copy
+  (`sdk_project_players_room`). When the section and the copies fit in the room
+  the locks leave, they go in the companion; else `write_part` writes them all to
+  `song@players.oxy` (the same envelope and binding, up to 256 KiB, `kPartLimit`) before
+  the companion, which then holds `open-xy.parts` with the part's size and CRC-32
+  (`kPartsBytes`, 134, and 64 more: `kPartsRoom`, taken off the locks' budget). The part counts as
+  written only when its measured size is what the writers wrote and no kept copy
+  was left out; else (or when `song@players.xy` exists) the companion keeps what
+  fits whole and says `"players": "unwritten"` if anything was left out.
+  `sdk_project_players_write` answers its bytes, or `0xffffffff` when a kept copy
+  changed since measuring no longer fits: `sdk_project_save` then writes the
+  companion again (`write_companion`'s answer), with the players in the part, or,
+  the part unwritten, saying `"unwritten"`; three writes at most. A save that
+  leaves players unsaved, or whose project (`song@players.xy`, with players) replaced
+  another project's part that still binds it, sets a notice (cleared as each save starts) that `sdk_project_notice_frame` (players.cpp's
+  GUI frame) shows with stock's popup (`0x8d549168`, two seconds) once stock's
+  own (`0x8d5492b0`) has gone, or after 300 frames. The reader measures the part and
+  reads it only when both match and its binding does; else its players stage nothing.
+- **Kept copies of other players.** The service measures the `kept` object and
+  writes exactly that; `sdk_companion_reserved` includes it, so `open-xy.control`
+  leaves room too and the companion never exceeds 64 KiB. Each copy is a non-current declaring type's kept area (its
   `save` on a copy taken with the slot's writing count even and unchanged, as
   above) and its kept words; at most 1505 bytes each (a 15-character ID, 1024
   bytes and the words), plus 23 to 25 per track and 26 for the close. While a
@@ -2894,7 +3063,8 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
 The Shift buttons (SDK 1.39, `shiftButtons`) add no hook site. Stock's queued
 key dispatch (the call to `8c0b5d58` at `8c0b6184`, the extensions' key site
 above) becomes a site the extensions and the `player_buttons` service share:
-its record's service is `control_keys`, whose users are an extension and a
+its record's service is `control_keys`, whose users are an extension, a
+track-control machine declaring `inputNotes` (which links the extensions) and a
 player declaring `shiftButtons`, and its `symbols` enter
 `sdk_buttons_key_queue` (`player_buttons.cpp`) whenever the build links that
 service, else `sdk_extensions_key_queue` as before. Without either, the site is

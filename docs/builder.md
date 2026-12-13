@@ -4,6 +4,15 @@ Open-XY builds OP-XY firmware in the browser. It runs as a website or from a
 single `opxy-builder.html` file, including offline from `file://`. Firmware never
 leaves the browser.
 
+## Just browsing
+
+To look through the machines without an OS file, choose **Just browsing**, either
+on the risk notice or next to **Expert mode**. It opens the machine collection
+in audition preview at `#preview/machines`: you can search, filter and play the
+machines, but not build or install. **Go to OS setup** or the **OS** button
+returns to the normal builder. Until an OS is loaded, **Machines** and
+**Extensions** in the sidebar open this preview again.
+
 ## Expert mode
 
 After acknowledging the notice, choose **Expert mode** for a compact build panel.
@@ -152,18 +161,22 @@ directing you to format.
    to make individual exceptions. **Done** or Escape closes the dialog while
    keeping the choices.
    Checking **Grayscale machine graphics** sets every selected custom screen to
-   grayscale; unchecking it restores all their original designs. Both actions clear
-   the selected machines' overrides and preserve unselected machines' overrides. Grayscale
-   converts the selected machines' custom SVG screens, including text, strokes,
+   grayscale; unchecking it restores all their original designs. Both actions
+   clear the selected machines' overrides and preserve unselected machines'
+   overrides. Grayscale converts the selected machines' custom SVG screens,
+   including text, strokes,
    fills and the palette entries used by animations. It preserves geometry,
    opacity and motion; sample engines and effects retain their stock screens.
    Custom screens that are already grayscale, including all animation palette
    entries, retain their original SVG bytes and hashes unchanged.
    For colorful originals, a machine's validated developer-authored
    [grayscale variant](display.md#grayscale-artwork) takes priority over automatic
-   conversion. Without one, the builder separates distinct hue families into
-   gray ranges, using brightness as a secondary cue and one consistent palette
-   throughout animations. The tonal spacing adapts to the number of distinct
+   conversion, which never applies to such a machine. A variant with
+   [its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
+   also links its own display units while the machine is set to grayscale.
+   Without one, the builder separates distinct hue families into gray ranges,
+   using brightness as a secondary cue and one consistent palette throughout
+   animations. The tonal spacing adapts to the number of distinct
    colors and shades, giving sparse palettes wider separation. Neutral grays
    remain unchanged. Both routes check the packaged SVG paints before
    installation; see the [conversion behavior](display.md#grayscale-artwork).

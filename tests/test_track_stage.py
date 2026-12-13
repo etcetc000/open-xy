@@ -30,6 +30,7 @@ from machine_fixtures import FOLDER, fixture
 from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+import test_floor_hooks
 import test_service_links
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -153,7 +154,8 @@ class TrackCall(unittest.TestCase):
         everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
         lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4'):
+            # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
                 if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
                     self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
@@ -216,8 +218,9 @@ class TrackCall(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
         # The track call, the compositor's loop advance, the global parameter receiver's call, the background
         # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
-        # dispatch (extensions and players' Shift buttons).
-        self.assertEqual(len(edits), 9)
+        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
+        # handles and players' pattern loops).
+        self.assertEqual(len(edits), 10)
 
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
@@ -445,6 +448,7 @@ int main() {
                              ['1500', '100', '100', '150000', '1', '1'])
 
 
+@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
 @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
                      'Needs the Blackfin compiler and CCES')
 class Simulator(unittest.TestCase):

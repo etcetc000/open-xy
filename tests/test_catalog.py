@@ -399,6 +399,15 @@ class FetchedCollection(unittest.TestCase):
             self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(path))
             without = catalog.write_collection(cache, [folder], [], plan=None)
             self.assertNotIn('hot_code', json.loads(without.read_text(encoding='utf-8')))
+            # A plan on another drive than the cache (Windows: no relative path between them) is named absolutely.
+            def other_drive(path, start):
+                raise ValueError("path is on mount 'D:', start on mount 'C:'")
+            with mock.patch('tooling.catalog.os.path.relpath', other_drive):
+                apart = catalog.write_collection(cache, [folder], [])
+            self.assertEqual(json.loads(apart.read_text(encoding='utf-8'))['hot_code'],
+                             catalog.HOT_CODE_PLAN.resolve().as_posix())
+            self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(apart))
+            self.assertIn({'path': str(folder.resolve())}, read_collection(apart))
         # The plan is the SDK's firmware's, in the shape the step reads.
         profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
         self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])

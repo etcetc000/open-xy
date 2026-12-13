@@ -58,7 +58,7 @@ struct Plan {
 //
 // SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
 // - controlUpdates: update() also drains at the sequencer tick after a control
-//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses), and once after
+//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses, turns), and once after
 //   the player is built, while stock does not step it (no chord record, not
 //   running): no step is added and no tone moves. A stepped player drains
 //   before its steps, as without the option.
@@ -94,8 +94,86 @@ struct Plan {
 // track gets them through load, on a zeroed State; false leaves State zeroed. save
 // runs on a copy of State that no change of it overlapped; a track whose player
 // stays inside a change throughout the save keeps the bytes it last saved or loaded
-// (or none), never half-changed ones.
+// (or none), never half-changed ones. SDK 1.44: a player declaring
+// resources.projectStateBytes (1 to 4096) gets that as `capacity` instead, and up to
+// that many bytes back; every other player keeps 1024.
 const unsigned project_state_bytes = 1024;
+
+// SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):
+// the player defines
+//   void loop(State&, bool start);   or   void loop(State&);
+// which the SDK calls on the sequencer before the first sequenced note of each new pass
+// through the track's pattern and of each transport start (the first sequenced note since
+// the song position went back), as it calls press: a pass or start without notes on the
+// track is not seen. start is true for a transport start, false for a new pass. Notes played
+// by hand never call it.
+//
+// SDK 1.44, runAfterReset: 1 in resources, with lifecycle and running(): stock's reset and
+// all-notes-off (stopping, muting, switching the player off and on) do not stop it stepping;
+// running() alone decides, while the player stays on in the track's pattern. Without it a
+// player is stepped again only from its next press.
+//
+// SDK 1.44, globalState: 1 in resources, with projectState (docs/api.md#a-players-global-state-sdk-144):
+// the player keeps device-wide bytes, one set for every track and project, in user storage.
+// It defines
+//   u32 save_global(const State&, u8* out, u32 capacity);
+//   void load_global(State&, const u8* in, u32 size);
+// save_global writes the device-wide part of State, at most `capacity` (global_state_bytes)
+// bytes, and returns how many (a larger answer: it does not fit, and nothing is kept).
+// load_global replaces the device-wide part of State with them, leaving the rest; size 0
+// means none are stored yet (a first boot, or an unreadable file): the player's own
+// defaults. The SDK calls load_global on the sequencer, as it calls press, whenever the
+// stored bytes changed since the player last took them (after its build, at boot, after
+// another track's edit), and save_global on the GUI on a copy of State, every few frames:
+// bytes that differ from the stored ones, from a player that took the latest, become the
+// stored ones and are written to user storage a second after the last change.
+const unsigned global_state_bytes = 2048;
+
+// SDK 1.44, projectStateBytes above 1024 (a big room): the player's own object holds the
+// project service's buffers for it, in project_room_bytes(n) bytes: eight entries, the output
+// and the kept copy being read, n rounded to 4 each, and eight staged kept copies of 44 bytes
+// more each (player_project.cpp). Its units compile with OPXY_PLAYER_PROJECT_ROOM (n).
+constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u)); }
+
+// SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/api.md#extra-state): the SDK
+// keeps n more bytes for the player on each instrument track, beside State, for what State cannot
+// hold. state_extra(&state) gives them for that State: the live one's, a kept copy's (the same
+// track's) or, for the SDK's copy save runs on, the copy's. They are not zeroed with State: keep in
+// State whether they hold anything (a zeroed State then means they do not). The player's units
+// compile with OPXY_PLAYER_STATE_EXTRA (n); on the device its adapter defines the function. On a
+// host (its tests, its page preview) each State address has its own bytes, zeroed at first use
+// (the last 64 addresses asked), and state_extra_copy gives a copy of a State the original's.
+#if OPXY_PLAYER_STATE_EXTRA
+const unsigned state_extra_bytes = OPXY_PLAYER_STATE_EXTRA;
+#if defined(__bfin__)
+// Declared in each of the player's units; only the adapter defines it (and a player may not use
+// it), so neither may warn: unused, or never defined in the other units.
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+__attribute__((unused)) static u8* state_extra(const void* state);
+#pragma GCC diagnostic pop
+#else
+inline u8* state_extra(const void* state) {
+    struct Entry {
+        const void* at;
+        alignas(4) u8 bytes[OPXY_PLAYER_STATE_EXTRA];
+    };
+    static Entry table[64];
+    static unsigned next;
+    for (Entry& e : table)
+        if (e.at == state) return e.bytes;
+    Entry& e = table[next++ % 64];
+    e.at = state;
+    __builtin_memset(e.bytes, 0, sizeof e.bytes);
+    return e.bytes;
+}
+inline void state_extra_copy(const void* to, const void* from) {
+    u8 bytes[OPXY_PLAYER_STATE_EXTRA];  // through a copy: asking for `to` may reuse `from`'s entry
+    __builtin_memcpy(bytes, state_extra(from), sizeof bytes);
+    __builtin_memcpy(state_extra(to), bytes, sizeof bytes);
+}
+#endif
+#endif
 enum UpdateMode { Replace, Add };
 struct Update {
     u32 root;
@@ -107,7 +185,8 @@ struct Update {
 // move one choice per detent. Other mappings retain stock editing: encoder 1
 // in 64 steps, encoder 2 in 4, encoder 3 continuously and encoder 4 off/on.
 // A player whose press switches the page has four more, value[4..7], which
-// edit continuously unless they are enums.
+// edit continuously unless they are enums. Every mapping stops at its ends:
+// for relative turns that never stop, read turns (SDK 1.44, below).
 // lowest_key is the note the keyboard's lowest key (F) plays at the track's
 // current octave, so note - lowest_key is a key's position: 0..11 the lower
 // octave, 12..23 the upper. Sequenced notes keep the pitch they were recorded
@@ -163,6 +242,31 @@ struct Update {
 // zero when the player is built, not saved. The member exists only for a
 // player declaring shiftButtons: the SDK compiles that player's own units with
 // OPXY_PLAYER_BUTTONS. Every other player keeps its Controls and its code.
+//
+// SDK 1.44, appended last (after shift_presses, or instrument, where a player
+// has them): turns[row + k] sums the signed detents of every turn of encoder k
+// without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where row is 0 on the first
+// page and 4 on the second, whatever the encoder's control does: an enum's word
+// stops at its first and last choice, the count never does. turned[row + k] is
+// the detents of those turns since the counts the player was last handed in a
+// press or an update (update only where the player defines one, the first of a
+// drain: the rest of that drain see 0; display never takes them), as the
+// 16-bit difference of the counts (right up to 32767 detents either way between
+// two takes; more wraps): act on it in each of them (an endless jog, a
+// crank, a relative edit) and keep nothing in State. The SDK keeps that mark
+// beside State, outside it: a Stop, all-notes-off, reset() (its own or the
+// SDK's zeroing) and a project's saved bytes never touch it, and every build
+// (a lifecycle build that restores State and a project load too) starts the
+// counts and the mark from zero, so a build is never a turn. An
+// optional
+//   u32 turns_only(const State&, const Controls&);  // or turns_only(const State&)
+// returns the encoders (bit row + k) whose turns without Shift are only
+// counted now: their controls are not edited (e.g. a jog sharing a setting's
+// encoder). The GUI asks it on each such turn, before the next tick, with the
+// Controls that tick will read (a Shift-row turn not yet applied to State is
+// in shift_value), so a mode entered from the Shift row answers at once. The members exist only for a player declaring
+// resources.encoderTurns: the SDK compiles that player's own units with
+// OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
 const u32 minus_button = 0, plus_button = 1;
 struct Controls {
@@ -178,6 +282,10 @@ struct Controls {
 #endif
 #if OPXY_PLAYER_BUTTONS
     u8 shift_presses[4];
+#endif
+#if OPXY_PLAYER_TURNS
+    i32 turns[8];
+    i32 turned[8];
 #endif
 };
 

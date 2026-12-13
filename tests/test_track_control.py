@@ -30,10 +30,15 @@ class TrackControl(unittest.TestCase):
         for shared in (True, False):
             validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                      'sharedLfo': shared}), 'synth')
+            validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                     'inputNotes': shared}), 'synth')
         for shared in (1, 'true', None, []):
             with self.subTest(shared=shared), self.assertRaises(ValueError):
                 validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                          'sharedLfo': shared}), 'synth')
+            with self.subTest(inputNotes=shared), self.assertRaises(ValueError):
+                validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
+                                                         'inputNotes': shared}), 'synth')
         validate_definition(with_control(synth, {'stateBytes': 8, 'stateAlignment': 4, **aux,
                                                  'savedBytes': 8192}), 'synth')
         for control in ({'stateBytes': 6, 'stateAlignment': 4, **aux}, {'stateBytes': 0, 'stateAlignment': 4, **aux},
@@ -65,6 +70,18 @@ class TrackControl(unittest.TestCase):
         self.assertIn('opxy::u32 sdk_control_machine_count = 0;', table)
         self.assertNotIn('probesynth', table)
         self.assertFalse(any('control_row' in records.render(m) for m in machines))
+
+    def test_live_input_is_opt_in_and_links_the_existing_extension_hooks(self):
+        synth = copy.deepcopy(fixture('probesynth'))
+        synth.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4,
+                                                         'unique': True, 'aux': [12]}
+        self.assertNotIn('extensions', native.active_services(config(), native.service_users([synth])))
+        synth.definition['resources']['trackControl']['inputNotes'] = True
+        self.assertIn('extensions', native.active_services(config(), native.service_users([synth])))
+        self.assertIn('extension_stock', {step for _name, _m, step in native.plan([synth])})
+        with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
+            self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
+        self.assertIn(', false, true}', records.render(synth))
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))

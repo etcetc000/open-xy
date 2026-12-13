@@ -1,3 +1,29 @@
+// A control's markup: its label, knob, value readout and the range input the knob edits.
+// Ids: the range `id`, the knob `knob-<id>`, its pointer `dial-<id>`, the readout `value-<id>`.
+export function knobControl(id, label) {
+  const item = document.createElement('div');
+  item.className = 'control';
+  item.innerHTML = `<label for="${id}">${label}</label><svg id="knob-${id}" class="dial" viewBox="0 0 60 60" role="slider" tabindex="0" aria-label="${label} knob" aria-valuemin="0" aria-valuemax="1" aria-orientation="vertical"><title>Drag up or down to adjust. Hold Shift for fine control.</title><circle class="dial-ring" cx="30" cy="30" r="27"/><circle class="dial-cap" cx="30" cy="30" r="18"/><line id="dial-${id}" x1="30" y1="16" x2="30" y2="23"/></svg><output id="value-${id}" for="${id}"></output><input id="${id}" type="range" min="0" max="1" step="0.001" aria-label="${label}">`;
+  return item;
+}
+// Whether a focused element takes typed letters. A slider or button doesn't, so the computer keyboard keeps playing notes.
+const UNTYPED = new Set(['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file', 'image']);
+export function takesTyping(element) {
+  if (!element) return false;
+  if (element.isContentEditable || /^(SELECT|TEXTAREA)$/.test(element.tagName)) return true;
+  return element.tagName === 'INPUT' && !UNTYPED.has(element.type);
+}
+// Pointer editing must not leave a keyboard focus ring on a slider: one pressed with the pointer gives up focus when
+// the press ends, wherever it ends. A slider reached with Tab keeps its focus ring.
+export function releaseSlidersAfterPointer(doc) {
+  let pressed = null;
+  doc.addEventListener('pointerdown', event => {
+    const { target } = event;
+    pressed = target?.tagName === 'INPUT' && target.type === 'range' ? target : null;
+  }, true);
+  doc.addEventListener('pointerup', () => { pressed?.blur(); pressed = null; }, true);
+  doc.addEventListener('pointercancel', () => { pressed?.blur(); pressed = null; }, true);
+}
 // Knobs edit their existing range input, sharing its parameter and audio update path.
 export function bindKnob(knob, range, onGesture = () => {}) {
   const min = Number(range.min), max = Number(range.max), step = Number(range.step);

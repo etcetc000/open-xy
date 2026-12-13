@@ -105,13 +105,22 @@ export function shiftWord(parameter, value) {
 // Screen views of the browser preview.
 export const VIEWS = Object.freeze(['routing', 'waveform']);
 
-export function createControls(input) {
+// An effect's Shift row word: the midpoint of the chosen label's bucket
+// (sdk/platform/opxy-1.2.1/shift_row.hpp midpoint).
+function effectShiftWord(parameter, value) {
+  const bucket = Math.floor(0x7fffffff / parameter.mapping.labels.length);
+  return physicalValue(parameter.mapping, value) * bucket + Math.floor(bucket / 2);
+}
+
+export function createControls(input, { kind } = {}) {
   const descriptor = freeze(input);
   const parameters = descriptor.parameters;
   const definition = freeze({ id: descriptor.id, name: descriptor.name });
   // A synth's Shift row (SDK 1.13): render's parameters 8..15. Its present entries are
   // controls too, which a value may leave out (they keep their defaults).
-  const shift = descriptor.resources?.voiceBytes !== undefined ? descriptor.shift ?? [] : [];
+  // An effect's Shift row (`kind: 'effect'`) is one to four enum controls: words 8..11.
+  const effect = kind === 'effect';
+  const shift = effect || descriptor.resources?.voiceBytes !== undefined ? descriptor.shift ?? [] : [];
   const shifted = shift.filter(p => !p.absent);
   const defaults = () => Object.fromEntries([...parameters, ...shifted].map(p => [p.id, p.default]));
   function validateParameters(value) {
@@ -144,12 +153,14 @@ export function createControls(input) {
     const all = validateParameters(value);
     const words = [...parameters.map(p => Math.round(value[p.id] * 0x7fffffff)), ...Array(8 - parameters.length).fill(0)];
     if (!shift.length) return words;
+    if (effect) return [...words, ...shift.map(p => effectShiftWord(p, all[p.id])), ...Array(4 - shift.length).fill(0)];
     return [...words, ...shift.map(p => p.absent ? 0 : shiftWord(p, all[p.id])), ...Array(8 - shift.length).fill(0)];
   }
+  // An effect's patch holds no screen view: the view is the synth's.
   function makePatch(value, view = VIEWS[0]) {
     if (!VIEWS.includes(view)) throw new Error('Unknown screen view.');
     return { kind: 'opxy-machine-preview', machine: definition.id,
-      parameters: validateParameters(value), view, parametersQ31: q31(value) };
+      parameters: validateParameters(value), ...(!effect && { view }), parametersQ31: q31(value) };
   }
   function readPatch(patch) {
     if (!patch || patch.kind !== 'opxy-machine-preview' || patch.machine !== definition.id) {

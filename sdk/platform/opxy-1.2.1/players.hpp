@@ -22,12 +22,52 @@ struct PlayerInput {
     u8 clicks[4];
     u8 shift_presses[4];
 };
+// SDK 1.44: the detent sums of every encoder's turns without Shift (players.cpp's
+// turn entry), with a count of the turns that moved them: Controls.turns, for a
+// player declaring encoderTurns. turns and events are written only by the GUI (and
+// zeroed by a build); read is written by the player's adapter on the sequencer; all
+// are read on any role.
+// They follow the input but are not part of it: the lifecycle's kept copies
+// (player_lifecycle.cpp) hold State and the input only, so their room is as it
+// was without the counts, and every build, a restoring one too, zeroes them. read
+// is where the player last took them (its adapter, after each press and update it
+// handed them to): Controls.turned is the detents since, so the player keeps no
+// baseline in State, which resets, the default reset's zeroing and saved project
+// bytes could otherwise change under it.
+struct PlayerTurns {
+    i32 turns[8];
+    u32 events;              // wrapping, one per turn with detents counted in turns
+    u16 read[8];             // the counts' low 16 bits a press or an update last took
+};
+const u32 kPlayerTurnsOffset = 0x1048;
+static_assert(0x800 + opxy::player::state_bytes + sizeof(PlayerInput) <= kPlayerTurnsOffset,
+              "The turn counts overlap the player's input");
+inline volatile PlayerTurns* player_turns(void* object) {
+    return reinterpret_cast<volatile PlayerTurns*>(static_cast<char*>(object) + kPlayerTurnsOffset);
+}
 // SDK 1.41: a player declaring projectState (player_project.cpp): its machine ID and its
 // adapter's calls of its own save and load on a State (opxy/player.hpp).
 struct PlayerSaved {
     const char* id;
     u32 (*save)(const void* state, u8* out, u32 capacity);
     bool (*load)(void* state, const u8* in, u32 size);
+};
+// SDK 1.44: a player declaring a room above the default (projectStateBytes) or extra state
+// (stateExtraBytes): its PlayerSaved leads this, which its adapter defines (adapters.py
+// player_saved_values). The project service reads the rest only for a player its build lists
+// (player_project.cpp kSized, kExtras): the project service's buffers for it (null for none) and
+// its extra bytes' banks (one per instrument track, then the save's copy; null for none).
+struct PlayerSavedMore {
+    PlayerSaved saved;
+    u8* room;
+    u8* (*extra_bank)(u32 index);
+};
+// SDK 1.44: a player declaring globalState (player_global.cpp): its machine ID and its
+// adapter's calls of its own save_global and load_global on a State (opxy/player.hpp).
+struct PlayerGlobal {
+    const char* id;
+    u32 (*save)(const void* state, u8* out, u32 capacity);
+    void (*load)(void* state, const u8* in, u32 size);
 };
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
@@ -43,6 +83,13 @@ struct Player {
     u8 shift_buttons;        // SDK 1.39: bit b, button b (opxy::player::minus_button..) it takes with Shift
     const PlayerShift* shift;  // its shift row, or null
     const PlayerSaved* saved;  // SDK 1.41: its project state's calls, or null
+    void (*loop)(void* object, u32 start);  // SDK 1.44: its loop() on the object (start: a transport start), or null
+    const PlayerGlobal* global;  // SDK 1.44: its device-wide state's calls, or null
+    // SDK 1.44, encoderTurns: the encoders (bit row + k) whose turns, without Shift, the turn
+    // entry only counts and does not edit their controls with, now; or null (edits them all).
+    // Asked of the object, so the player answers from its State and the Controls its next
+    // tick will read (a Shift-row turn not yet applied included).
+    u32 (*turns_only)(void* object);
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;
@@ -84,26 +131,38 @@ const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), wh
 // the first bytes of *into, as player_base_controls.
 void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
 static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
-#if !OPXY_PLAYER_BUTTONS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
 #endif
 #else
 static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
-#if !OPXY_PLAYER_BUTTONS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
 opxy::player::Controls player_controls(void* object);
 #endif
 #endif
-#if OPXY_PLAYER_BUTTONS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
-// OPXY_PLAYER_BUTTONS (tooling/native.py): its controls are those above, filled in
-// place, with the Shift + button presses counted in the input beside State appended
-// (player_buttons.cpp counts them).
+// OPXY_PLAYER_BUTTONS (tooling/native.py), and SDK 1.44: one declaring
+// resources.encoderTurns with OPXY_PLAYER_TURNS. Its controls are those above, filled
+// in place, with the members it declares appended from the input beside State: the
+// Shift + button presses (player_buttons.cpp counts them), then the turn counts
+// after the input (players.cpp's turn entry counts them).
 static inline opxy::player::Controls controls_with_presses(void* object) {
     opxy::player::Controls controls;
     own_base_controls(object, &controls);
+#if OPXY_PLAYER_BUTTONS
     const volatile PlayerInput* input = player_input(object);
     for (u32 i = 0; i < 4; ++i) controls.shift_presses[i] = input->shift_presses[i];
+#endif
+#if OPXY_PLAYER_TURNS
+    const volatile PlayerTurns* turns = player_turns(object);
+    for (u32 i = 0; i < 8; ++i) {
+        const i32 now = turns->turns[i];
+        controls.turns[i] = now;
+        controls.turned[i] = static_cast<short>(static_cast<u16>(static_cast<u16>(now) - turns->read[i]));
+    }
+#endif
     return controls;
 }
 #endif
@@ -114,6 +173,13 @@ void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
 void update_plan(void* object, const opxy::player::Update& update);
 // GUI snapshot of notes stock has emitted and still holds.
 void player_output(void* object, opxy::player::Display& display);
+// Track mute, on the sequencer right before stock's step: while the object's track is muted in
+// the current scene, the tones that step would start are dropped (player_plans.hpp
+// player_park_due). Stock's sequencer and its arpeggiator ask the same scene flags of the
+// track (8d584474, muted when they are 2) before each note-on, and neither stops on a mute:
+// the player keeps running, its sounding notes end at their own release, and it sounds again
+// from the first tone due after the unmute.
+void player_mute_gate(void* object);
 // Stock Maestro methods a player keeps.
 const u32 kMaestroVtable = 0x8409f6d0;
 const u32 kMaestroRelease = 0x8d57d744;  // +0x18 (object, note)
@@ -142,8 +208,16 @@ struct PlayerLife {
     // all-notes-off; a build (player_lifecycle.cpp) holds it odd from before stock's factory
     // until both restores are done, and leaves it 2 past where it found it.
     u32 writing;
+    // SDK 1.44, globalState: the stored bytes' generation State took last (player_global.cpp),
+    // 0 after a build (player_lifecycle.cpp), so the player takes them again.
+    u32 global_seen;
+    // SDK 1.44, encoderTurns with controlUpdates: the turn counts' events the last drain
+    // read, 0 after a build (player_lifecycle.cpp), as the events are.
+    u32 turns_seen;
 };
 const u32 kPlayerLifeOffset = 0x1080;
+static_assert(kPlayerTurnsOffset + sizeof(PlayerTurns) <= kPlayerLifeOffset,
+              "The turn counts overlap the lifecycle words");
 inline volatile PlayerLife* player_life(void* object) {
     return reinterpret_cast<volatile PlayerLife*>(static_cast<char*>(object) + kPlayerLifeOffset);
 }
@@ -171,6 +245,9 @@ inline void player_rebuild_end(void* slot, u32 base, void* object) {
 // for the track and the player's type. Building that type on the track again this boot,
 // from the player menu or for a pattern, restores it (player_lifecycle.cpp).
 void player_keep_state(void* object, u32 type);
+// SDK 1.44, globalState (player_global.cpp): the stored bytes of the player of `type`, their
+// count and generation (0 before the GUI read user storage), for its adapter's load_global.
+const u8* player_global_bytes(u32 type, u32& count, u32& generation);
 // With projectState (player_project.cpp): the copies the menu keeps of the players a
 // track had this project (player_lifecycle.cpp) go with the project too.
 // The kept copy of `type` on `track`: its State, if a reset kept one, and its eight parameter

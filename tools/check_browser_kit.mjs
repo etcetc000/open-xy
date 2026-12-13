@@ -3,7 +3,7 @@ import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import assert from 'node:assert/strict';
 import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
-import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
+import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
 const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));
@@ -133,6 +133,49 @@ if (layouts.length > 1) {
     const mask = kit.machines.reduce((m, _, i) => m | selectionBit(i), 0n);
     record(await parity(layouts[1], mask, all, beyond.c, null, 'collection-expanded'));
   }
+}
+// Grayscale designs with their own display units (graphicsKit): the package's selection with every machine set to
+// grayscale, and each such machine alone, link as GNU ld links the same objects: in both memory layouts, and with
+// each step and switch a selected extension offers (hot_code, the on-chip loader l2_loader) on, alone and together.
+// The builder applies the hot-code plan and the loader's machine plans to the objects it links, here the designs'
+// own units (whose loader verdicts the export derived from them, native.l2_loader_graphics).
+if (kit.graphicsObjects) {
+  const looks = [{suffix: '-grayscale', kit: graphicsKit(kit, {graphics: 'grayscale'}), script: layout, results: [],
+    file: 'selections-grayscale.json'}];
+  if (layouts[1]) looks.push({suffix: '-grayscale-expanded', kit: graphicsKit(layouts[1].kit, {graphics: 'grayscale'}),
+    script: layouts[1].script, results: [], file: 'selections-grayscale-expanded.json'});
+  // [extensions, settings]: none; then for each capability, the largest extension choice offering it with it on.
+  const offered = c => (c === 'hot_code' ? Boolean(kit.hotCode) : (kit.switches ?? []).includes(c) && Boolean(kit.l2));
+  const largest = id => extensionChoices(kit).filter(choice => choice.includes(id)).sort((x, y) => y.length - x.length)[0];
+  const variants = [[[], {}]];
+  for (const e of kit.extensions ?? []) {
+    const caps = ['hot_code', 'l2_loader'].filter(c => (e.capabilities ?? []).includes(c) && offered(c));
+    for (const chosen of [...caps.map(c => [c]), ...(caps.length > 1 ? [caps] : [])])
+      variants.push([largest(e.id), Object.fromEntries(chosen.map(c => [c, 1]))]);
+  }
+  const owners = [...new Set(kit.graphicsObjects.grayscale.map(o => o.owner))];
+  for (const selected of [kit.linked, ...owners.map(id => [id])]) {
+    const mask = kit.machines.reduce((m, x, i) => selected.includes(x.id) ? m | selectionBit(i) : m, 0n);
+    const digest = (await sha256(new TextEncoder().encode(mask.toString()))).slice(0, 16);
+    for (const look of looks) for (const [n, [extensions, settings]] of variants.entries()) {
+      // A choice that does not fit is refused alike in the design's own colours: the design changes no capacity verdict.
+      let refused = null;
+      try { linkKit(look.kit, selected, null, extensions, settings); }
+      catch (error) {
+        if (error.capacity !== true && error.heapVoices !== true) throw error;
+        refused = error;
+      }
+      if (refused) {
+        const own = look.suffix.endsWith('-expanded') ? layouts[1].kit : kit;
+        assert.throws(() => linkKit(own, selected, null, extensions, settings), e => e.capacity === refused.capacity && e.heapVoices === refused.heapVoices,
+          'A grayscale design changed whether a selection links: ' + selected.join(' + '));
+        console.log('Refused alike in both looks:', selected.join(' + '), JSON.stringify(settings));
+        continue;
+      }
+      record(await parity(look, mask, selected, extensions, null, `${digest}-grayscale${n}${look.suffix.slice('-grayscale'.length)}`, settings));
+    }
+  }
+  layouts.push(...looks);
 }
 for (const memory of layouts) writeFileSync(resolve(destination, memory.file), JSON.stringify(memory.results, null, 2));
 writeFileSync(resolve(destination, 'capacity-rejections.json'), JSON.stringify(rejections, null, 2));

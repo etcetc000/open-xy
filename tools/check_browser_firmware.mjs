@@ -4,7 +4,7 @@ import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
 import {releaseJobs} from './browser_link_reference.mjs';
-import {openKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, stepSettings, RECOVERABLE_MACHINES} from '../builder/core.mjs';
+import {openKit, graphicsKit, linkKit, patchFirmware, recoverFirmware, readLdr, buildAssets, zipFiles, checkedSelections, imageSettings, memoryKit, moduleBytes, offersExpandedMemory, sha256, stepSettings, RECOVERABLE_MACHINES} from '../builder/core.mjs';
 // The settings recovery reports for a build: the image's own, and each unit capability's value
 // (fast_helpers) when a selected extension carries it, which no image site shows.
 // A step capability's (hot_code, with the kit's plan) too: recovery undoes the step and reports its value.
@@ -69,6 +69,12 @@ const hotRefused = async (name, run) => {
     return null;
   }
 };
+// A selection with grayscale designs' own units comes back with the look each of those machines was built in
+// (recoverFirmware's graphics): these are built in the machines' own designs, and each such selection again with
+// those machines set to grayscale.
+const designOwners = selected => [...new Set((kit.graphicsObjects?.grayscale ?? []).map(o => o.owner))].filter(id => selected.includes(id));
+const lookOf = (selected, look = 'colorful') => designOwners(selected).length
+  ? {graphics: Object.fromEntries(designOwners(selected).map(id => [id, look]))} : {};
 for (const {name, selected, extensions, layout, settings: chosen = {}} of share(selections)) {
   const linked = linkKit(kit, selected, layout, extensions, chosen), target = resolve(directory, 'reference', name);
   const firmware = await hotRefused(name, () => patchFirmware(kit, linked, stock, {settings: chosen}));
@@ -76,14 +82,24 @@ for (const {name, selected, extensions, layout, settings: chosen = {}} of share(
   const recovered = await recoverFirmware(kit, firmware, layout);
   // Capability settings an image holds come back with its selection.
   const settings = recoveredSettings(linked, firmware, chosen);
-  assert.deepEqual(recovered, {stock, selected, extensions, memory: 'standard', ...settings});
+  assert.deepEqual(recovered, {stock, selected, extensions, memory: 'standard', ...settings, ...lookOf(selected)});
   assert.deepEqual(await patchFirmware(kit, linkKit(kit, recovered.selected, layout, recovered.extensions, recovered.settings),
     recovered.stock, {settings: recovered.settings}), firmware);
   const profilingOff = await patchFirmware(kit, linked, stock, {profiling: false, settings: chosen});
   assert.notDeepEqual(profilingOff, firmware);
-  assert.deepEqual(await recoverFirmware(kit, profilingOff, layout), {stock, selected, extensions, memory: 'standard', ...settings});
+  assert.deepEqual(await recoverFirmware(kit, profilingOff, layout), {stock, selected, extensions, memory: 'standard', ...settings, ...lookOf(selected)});
   assert.deepEqual(await patchFirmware(kit, linkKit(kit, selected, layout, extensions, chosen), stock, {profiling: false, settings: chosen}), profilingOff);
   writeFileSync(target + '.profiling-off.ldr', profilingOff);
+  if (designOwners(selected).length) {
+    const grey = graphicsKit(kit, {graphics: 'grayscale'});
+    const greyFirmware = await hotRefused(name + '-grayscale', () => patchFirmware(grey, linkKit(grey, selected, layout, extensions, chosen), stock, {settings: chosen}));
+    if (greyFirmware !== null) {
+      assert.notDeepEqual(greyFirmware, firmware, 'A grayscale design\'s units changed no byte: ' + name);
+      const again = await recoverFirmware(kit, greyFirmware, layout);
+      assert.deepEqual(again, {stock, selected, extensions, memory: 'standard', ...recoveredSettings(linked, greyFirmware, chosen), ...lookOf(selected, 'grayscale')});
+      writeFileSync(target + '-grayscale.ldr', greyFirmware);
+    }
+  }
   const timingHooks = kit.profile.patches.filter(edit => edit.profiling === false);
   assert.ok(timingHooks.length > 1);
   const mixed = profilingOff.slice(), firstHook = timingHooks[0];
@@ -135,7 +151,7 @@ if (offersExpandedMemory(kit.profile)) {
       const recovered = await recoverFirmware(kit, firmware, layout);
       const settings = recoveredSettings(linked, firmware, chosen);
       assert.deepEqual(recovered, name === 'collection-expanded' && kit.machines.length > RECOVERABLE_MACHINES && recovered.earlier
-        ? {stock, selected: null, earlier: true, memory: 'expanded'} : {stock, selected, extensions, memory: 'expanded', ...settings});
+        ? {stock, selected: null, earlier: true, memory: 'expanded'} : {stock, selected, extensions, memory: 'expanded', ...settings, ...lookOf(selected)});
       await assert.rejects(patchFirmware(kit, linked, stock, {profiling, settings: chosen}), /outside module|exceeds its profile/);
       writeFileSync(resolve(directory, 'reference', name) + (profiling ? '.ldr' : '.profiling-off.ldr'), firmware);
     }

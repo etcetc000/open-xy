@@ -1,6 +1,7 @@
 """Stock work every block pays, done exactly with less: the LFO evaluator's pass check
 without its two DDR calls (sdk_lfo_pass) and the tape track while the tape is silent
 (sdk_tape_play, sdk_tape_tail), all in floor_hooks.s."""
+import functools
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,23 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 SIM = ROOT / 'tests/fixtures/floor_hooks_sim'
 CCES = Path(os.environ.get('OPXY_TEST_CCES') or r'C:/Analog Devices/CrossCore Embedded Studio 2.12.1')
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+# The reason every BF707 simulator test skips with when CCES is installed but its licence refuses to compile (an
+# expired evaluation licence). A release check accepts this skip only when asked (tooling/checks.py
+# OPXY_ALLOW_UNLICENSED_SIMULATOR); every other skip still fails it.
+SIMULATOR_UNLICENSED = 'CCES licence expired: the BF707 simulator cannot compile'
+
+
+@functools.lru_cache(maxsize=None)
+def cces_unlicensed():
+    """CCES is installed and its compiler refuses for want of a licence."""
+    compiler = CCES / 'ccblkfn.exe'
+    if not compiler.is_file():
+        return False
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / 'probe.c').write_text('int probe;\n', encoding='utf-8')
+        r = subprocess.run([str(compiler), '-proc', 'ADSP-BF707', '-c', 'probe.c', '-o', 'probe.doj'], cwd=folder,
+                           capture_output=True, timeout=300, **HIDDEN)
+    return b'valid license is required' in r.stdout + r.stderr
 MODULE = 0x8d0d0380
 # symbol: (address, length, preimage, where it jumps back to, as the source writes it)
 HOOKS = {
@@ -72,6 +90,7 @@ class FloorHooks(unittest.TestCase):
             self.assertEqual(data[offset:offset + length].hex(), before, symbol)
             self.assertEqual(stock_bytes(regions, address, length).hex(), before, symbol)
 
+    @unittest.skipIf(cces_unlicensed(), SIMULATOR_UNLICENSED)
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS') and blackfin_compiler() and
                          (CCES / 'System/chipfactory.exe').is_file(), 'Needs the stock OS, the Blackfin compiler and CCES')
     def test_stock_and_the_hooks_agree_on_the_bf707_simulator(self):

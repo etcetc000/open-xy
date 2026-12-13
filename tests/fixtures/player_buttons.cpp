@@ -32,6 +32,7 @@ volatile PlayerInput* player_input(void* object) {
 }
 void play_plan(void*,u32,const player::Plan&) {}
 void update_plan(void*,const player::Update&) {}
+void player_mute_gate(void*) {}
 void player_keep_state(void*,u32) {}
 // players.cpp's controls (or the track instrument's), which carry no presses: written
 // in place up to shift_presses, a marker in the first word; past them the adapter's own.

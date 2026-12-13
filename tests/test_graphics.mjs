@@ -851,3 +851,25 @@ test('machine graphics settings preserve selected master artwork and reject asse
   kit.machines[0].asset = 'processor.svg';
   await assert.rejects(buildAssets(kit, ['probe'], catalog, {}, {graphics:'grayscale'}, ['processor']), /asset collision/i);
 });
+
+test('a mutable outline keeps its form in a grayscale variant: closed, open, segmented or of no fixed count', () => {
+  const svg = (d, fill = 'none') => `<g id="o_panel"><path id="o_node_0" fill="${fill}" stroke="#cdcdcd" stroke-width="1" d="${d}"/></g>`;
+  const bindings = points => ({nodes:['o_node_0'], texts:[], palette:[], paths:1, points});
+  const check = (original, variant, points, ownCode) => validateGrayscaleArtwork(svg(...original), svg(...variant), bindings(points), ownCode);
+  for (const ownCode of [false, true]) {
+    // A closed outline of the display's point count: any distinct points, still closed and unfilled.
+    const closed = ['M0,0 L4,0 L4,4 Z'];
+    assert.doesNotThrow(() => check(closed, ['M1,0 L5,0 L5,5 Z'], 3, ownCode));
+    for (const bad of [['M0,0 L4,0 Z'], ['M0,0 L0,0 L4,4 Z'], ['M0,0 L4,0 L4,4 Z', '#cdcdcd'], ['M0,0 L4,0 L4,4']])
+      assert.throws(() => check(closed, bad, 3, ownCode), /mutable outline|fill behavior/, JSON.stringify(bad));
+    // Open, segmented and uncounted (points 0) outlines of an extended display: the original's commands, fill and
+    // number of coordinates, the coordinates themselves free.
+    for (const [original, points] of [[['M0,0 L1,0 L2,0'], 0], [['M0,0 L1,0 M1,0 L2,0'], 10], [['M0,0 L1,0 L2,0'], 3]]) {
+      const moved = [original[0].replace(/\d/g, n => String(Number(n) + 1))];
+      assert.doesNotThrow(() => check(original, moved, points, ownCode), JSON.stringify(original));
+      for (const bad of [[original[0] + ' L3,0'], [original[0].replace(/L/, 'M')], [original[0], '#cdcdcd'],
+                         [original[0].replace(/(\d),(\d)$/, '$1')]])
+        assert.throws(() => check(original, bad, points, ownCode), /mutable outline|fill behavior/, JSON.stringify(bad));
+    }
+  }
+});
