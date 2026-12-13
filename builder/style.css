@@ -811,6 +811,12 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-tray .capacity-fixes { margin-top:6px; }
 .machine-tray .capacity-fixes-title { margin-bottom:4px; font-size:11px; }
 .machine-tray .capacity-fix { min-height:32px; padding:4px 10px; font-size:11px; }
+/* On a phone the sticky tray stays short: the suggestions are one row that scrolls sideways. */
+@media(max-width:560px) {
+  .machine-tray .capacity-fixes-title { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
+  .machine-tray .capacity-fix-buttons { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; padding-bottom:2px; }
+  .machine-tray .capacity-fix { flex:none; white-space:nowrap; }
+}
 .selection-warning { margin:4px 0 0; font-size:12px; line-height:1.4; color:#ffe083; }
 .selection-warning:empty { display:none; }
 .tray-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
