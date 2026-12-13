@@ -205,8 +205,12 @@ class GraphicsObjectTests(unittest.TestCase):
             # Only the display unit includes the header; every other unit compiles as the native build's.
             self.assertEqual(sorted(built), ['grayprobe/display.o'])
             self.assertNotEqual(built['grayprobe/display.o'], objects['grayprobe/display.o'])
-            # The copy as it is must give the native build's objects back.
-            changed = dict(objects, **{'grayprobe/voice.o': objects['grayprobe/voice.o'] + b'x'})
+            # A unit including none of the design's headers is not compiled again (the native object serves both
+            # looks); one that does must, from the copy as it is, give the native build's object back.
+            shared = dict(objects, **{'grayprobe/voice.o': objects['grayprobe/voice.o'] + b'x'})
+            self.assertEqual(sorted(native.graphics_objects(folder / 'shared', tools, TOOLS.parent, profile, machines_,
+                                                            shared, sweep)), ['grayprobe/display.o'])
+            changed = dict(objects, **{'grayprobe/display.o': objects['grayprobe/display.o'] + b'x'})
             with self.assertRaisesRegex(ValueError, 'differs from the native build'):
                 native.graphics_objects(folder / 'again', tools, TOOLS.parent, profile, machines_, changed, sweep)
             # A design without its own headers, or none, builds no units: the kit is as before.
