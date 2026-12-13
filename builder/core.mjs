@@ -285,12 +285,12 @@ export function heldReservations(rules, fixed, reserved, layout) {
   const listed = new Set(), kept = new Set();
   for (const [name, identity] of Object.entries(layout ?? {})) {
     listed.add(reservationName(name));
-    // Numbers numberLayout lets go are not kept: an unusable effect number, or an engine number among the
-    // effect numbers that no fixed machine holds.
-    if (fixedNames.has(name) || Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect) ||
-      Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
-      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) continue;
-    for (const key of occupied(rules, identity)) kept.add(key);
+    // Numbers numberLayout lets go are not kept: an unusable effect number (with its page), or an engine number
+    // among the effect numbers that no fixed machine holds (its machine keeps its page).
+    if (fixedNames.has(name) || Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect)) continue;
+    const moved = Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
+      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine);
+    for (const key of occupied(rules, identity)) if (!moved || key.startsWith('page ')) kept.add(key);
   }
   return reserved.filter(r => !listed.has(r.machine) && !occupied(rules, r.numbers).some(key => kept.has(key)));
 }

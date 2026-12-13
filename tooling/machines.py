@@ -1106,7 +1106,7 @@ FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26,
 # (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): catalog/bundles.json "reserved", each naming
 # its machine by reserved_name(id) only. Like fixed numbers they are held in every firmware, whether or not it
 # holds the machine, except that a layout comes first (held_reservations): a reservation yields to a layout that
-# lists its machine or that gives one of its numbers to another machine, since projects store those numbers.
+# lists its machine or that gives one of its numbers to another machine that keeps it, since projects store them.
 # The machine is then numbered like any other, asking for its reserved numbers. builder/core.mjs numberLayout
 # applies the same rule (tests/fixtures/numbers.json).
 BUNDLE_CATALOG = ROOT / 'catalog/bundles.json'
@@ -1188,13 +1188,15 @@ def held_reservations(rules, fixed, reserved, layout):
     listed, kept = set(), set()
     for name, identity in (layout or {}).items():
         listed.add(reserved_name(name))
-        # Numbers number_layout lets go are not kept: an unusable effect number, or an engine number among the
-        # effect numbers that no fixed machine holds.
-        if name in fixed_names or 'effect' in identity and identity['effect'] not in pools['effect'] or (
-                'engine' in identity and identity['engine'] in pools['engine'] and identity['engine'] in rules['effects']
-                and identity['engine'] not in fixed_engines):
+        # Numbers number_layout lets go are not kept: an unusable effect number (with its page), or an engine number
+        # among the effect numbers that no fixed machine holds (its machine keeps its page).
+        if name in fixed_names or 'effect' in identity and identity['effect'] not in pools['effect']:
             continue
-        kept.update(occupied(rules, identity))
+        if ('engine' in identity and identity['engine'] in pools['engine'] and identity['engine'] in rules['effects']
+                and identity['engine'] not in fixed_engines):
+            kept.update(key for key in occupied(rules, identity) if key[0] == 'page')
+        else:
+            kept.update(occupied(rules, identity))
     return [r for r in reserved if r['machine'] not in listed and not kept.intersection(occupied(rules, r['numbers']))]
 
 
