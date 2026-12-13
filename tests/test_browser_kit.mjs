@@ -932,6 +932,17 @@ test('track control and hidden pages use the control service, whose entry points
   k.serviceFallbacks={control:{sdk_control_kept_write:'undefined_fallback'}}; delete k.machines[0].features;
   assert.throws(()=>linkKit(k,['a']),/Invalid service fallback/);
 });
+test("a machine's own import of a service entry point falls back while the selection does not use the service", () => {
+  // A drum kit reading its voice's tone offset with no tone-pitch player selected (tone_voices -> kit_absent),
+  // as the native link's --defsym aliases resolve it.
+  const k=fixture(), o=k.objects[0];
+  k.definitions.kit_absent=k.profile.module_base;
+  o.symbols.push({name:'sdk_tone_voice_offset',section:0,value:0,size:0,binding:1,type:0});
+  o.relocations.push({section:1,offset:0,type:18,symbol:o.symbols.length-1,addend:0});
+  assert.throws(()=>linkKit(k,['a']),/Unresolved import: sdk_tone_voice_offset/);
+  k.serviceFallbacks={tone_voices:{sdk_tone_voice_offset:'kit_absent'}};
+  assert.doesNotThrow(()=>linkKit(k,['a']));
+});
 test('empty, unknown, repeated selections, duplicate globals and memory exhaustion are rejected', () => {
   const k=fixture(); for(const s of [[],['missing'],['a','a']]) assert.throws(()=>linkKit(k,s),/Choose each machine once/);
   k.definitions.entry=42; assert.throws(()=>linkKit(k,['a']),/Duplicate global/); delete k.definitions.entry;
