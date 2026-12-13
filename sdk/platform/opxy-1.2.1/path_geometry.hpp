@@ -54,26 +54,28 @@ inline bool counted_types(const PathCommand* commands, u32 records, u32 capacity
     return count <= capacity && (!initial || count == capacity) && command_count(count, kind) == records &&
            command_types(commands, count, kind);
 }
-template <u32 Points>
-inline u32 path_coordinates(PathCommand* commands, const draw::CountedPath<Points>& path, PathKind kind) {
-    const u32 records = command_count(path.count, kind);
+inline u32 counted_coordinates(PathCommand* commands, const draw::Point* points, u32 count, PathKind kind) {
+    const u32 records = command_count(count, kind);
     for (u32 i = 0; i < records; ++i) {
         commands[i].type = static_cast<unsigned char>(kind == separate_segments ? (i % 2 ? 2 : 1) :
-                              i == path.count ? 5 : i ? 2 : 1);
+                              i == count ? 5 : i ? 2 : 1);
         commands[i].control_x = commands[i].control_y = commands[i].end_x = commands[i].end_y = 0;
     }
-    command_coordinates(commands, path.points, path.count, kind);
+    command_coordinates(commands, points, count, kind);
     return records;
+}
+template <u32 Points>
+inline u32 path_coordinates(PathCommand* commands, const draw::CountedPath<Points>& path, PathKind kind) {
+    return counted_coordinates(commands, path.points, path.count, kind);
 }
 template <u32 Points>
 inline u32 path_coordinates(PathCommand* commands, const draw::Path<Points>& path, PathKind kind) {
     command_coordinates(commands, path.points, Points, kind);
     return command_count(Points, kind);
 }
-template <u32 Commands>
-inline u32 path_coordinates(PathCommand* commands, const draw::QuadraticPath<Commands>& path, PathKind) {
-    for (u32 i = 0; i < path.count; ++i) {
-        const draw::QuadraticCommand& source = path.commands[i];
+inline u32 quadratic_coordinates(PathCommand* commands, const draw::QuadraticCommand* source_commands, u32 count) {
+    for (u32 i = 0; i < count; ++i) {
+        const draw::QuadraticCommand& source = source_commands[i];
         PathCommand& destination = commands[i];
         const bool quadratic = source.kind == draw::quadratic_to;
         destination.x = quadratic ? source.control.x : source.end.x;
@@ -83,6 +85,10 @@ inline u32 path_coordinates(PathCommand* commands, const draw::QuadraticPath<Com
         destination.end_x = destination.end_y = 0;
         destination.type = static_cast<unsigned char>(source.kind);
     }
-    return path.count;
+    return count;
+}
+template <u32 Commands>
+inline u32 path_coordinates(PathCommand* commands, const draw::QuadraticPath<Commands>& path, PathKind) {
+    return quadratic_coordinates(commands, path.commands, path.count);
 }
 }}} // namespace opxy::screen::<unnamed>

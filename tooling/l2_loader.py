@@ -53,8 +53,17 @@ ALIGN = 32                             # a segment keeps its DDR address modulo 
 MERGE_GAP = 64                         # DDR segments closer than this are one segment (the gap is copied too)
 VENEER = (0xe14a, None, 0xe10a, None, 0x0052)   # P2.H = hi; P2.L = lo; JUMP (P2)
 VENEER_BYTES = 10
-INSTRUMENT, SEND = 0, 1
-SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND}
+INSTRUMENT, SEND, SHARED = 0, 1, 2
+SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND, 'pool': SHARED}
+# The loaded synths' shared voice pool (loadable.cpp.in sdk_loaded_vtables): one blob of class SHARED, number
+# sdk_loaded_engine_id, which the loader wants while a slot selects a machine whose blob was added at run time
+# (l2_loader.hpp kShared), so one copy serves every loaded synth.
+POOL = type('Pool', (), dict(id='loaded-pool', kind='pool', prefix='sdk_loaded', loadable=False))()
+
+
+def served(machines):
+    """The machines the loader plans for: these, and the shared pool when a machine is loaded from a file."""
+    return list(machines) + ([POOL] if any(getattr(m, 'loadable', False) for m in machines) else [])
 
 # Stock's debug-log ring (OS 1.2.1): one object in on-chip L2, a FILE* (+0), a 64 KiB text ring indexed & 0xffff (+4)
 # and three words (+0x10004..+0x1000c). Its initialiser (8c0cd794), writer (8c0cd7fa) and "close log file"
@@ -483,7 +492,7 @@ def machine_plan(program, machine, nodes, where):
         groups.append(mine)
     obj, slots = where
     o = program.objects[obj]
-    vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
+    vtable = l2_hot.audio_vtable(machine.kind, bool(getattr(machine, 'loadable', False)))[0].format(machine.prefix)
     found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
     if len(found) != 1:
         return None, f'{vtable}: not one definition'
