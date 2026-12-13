@@ -1115,7 +1115,9 @@ FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26,
 # Numbers a site reserves for machines it does not publish, such as an encrypted site bundle's
 # (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): catalog/bundles.json "reserved", each naming
 # its machine by reserved_name(id) only. Like fixed numbers they are held in every firmware, whether or not it
-# holds the machine, and a layout that gives one to another machine is refused. builder/core.mjs numberLayout
+# holds the machine, except that a layout comes first (held_reservations): a reservation yields to a layout that
+# lists its machine or that gives one of its numbers to another machine, since projects store those numbers.
+# The machine is then numbered like any other, asking for its reserved numbers. builder/core.mjs numberLayout
 # applies the same rule (tests/fixtures/numbers.json).
 BUNDLE_CATALOG = ROOT / 'catalog/bundles.json'
 RESERVED_NAME = re.compile(r'^[0-9a-f]{16}$')
@@ -1183,6 +1185,27 @@ def with_reserved(fixed, reserved, names):
     digest) that number_layout leaves out of the layout."""
     owners = {reserved_name(n): n for n in names}
     return list(fixed) + [(owners.get(r['machine'], '#' + r['machine']), None, dict(r['numbers'])) for r in reserved]
+
+
+def held_reservations(rules, fixed, reserved, layout):
+    """The reservations held with this layout (number_layout): each, unless the layout lists its machine (whose
+    numbers the layout then gives) or gives one of its numbers to a machine that keeps it there. A layout from before
+    a reservation may hold its numbers, and projects store them, so the reservation yields: its machine is numbered
+    like any other, asking for the reserved numbers that are still free."""
+    pools = number_pools(rules)
+    fixed_names = {name for name, _kind, _identity in fixed}
+    fixed_engines = {identity['engine'] for _name, _kind, identity in fixed if 'engine' in identity}
+    listed, kept = set(), set()
+    for name, identity in (layout or {}).items():
+        listed.add(reserved_name(name))
+        # Numbers number_layout lets go are not kept: an unusable effect number, or an engine number among the
+        # effect numbers that no fixed machine holds.
+        if name in fixed_names or 'effect' in identity and identity['effect'] not in pools['effect'] or (
+                'engine' in identity and identity['engine'] in pools['engine'] and identity['engine'] in rules['effects']
+                and identity['engine'] not in fixed_engines):
+            continue
+        kept.update(occupied(rules, identity))
+    return [r for r in reserved if r['machine'] not in listed and not kept.intersection(occupied(rules, r['numbers']))]
 
 
 def number_pools(rules):
@@ -1291,8 +1314,13 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     machines' and any given out now. Machines are (id, kind, requested identity), None
     where they ask for no number; fixed ones (id, kind, identity). A sample engine's
     stock page is its base's, part of what it is. `site_numbers`: numbers the site reserves
-    (site_reserved), held as fixed numbers are (with_reserved)."""
-    fixed = with_reserved(fixed, site_numbers, [*(layout or {}), *(m[0] for m in machines)])
+    (site_reserved), held as fixed numbers are (with_reserved) unless the layout comes first (held_reservations)."""
+    held = held_reservations(rules, fixed, site_numbers, layout)
+    # A machine whose reservation yields asks for its reserved numbers, given where still free.
+    asks = {r['machine']: r['numbers'] for r in site_numbers if r not in held}
+    machines = [(name, kind, {**requested, **{k: v for k, v in asks.get(reserved_name(name), {}).items()
+                                               if requested.get(k) is None}}) for name, kind, requested in machines]
+    fixed = with_reserved(fixed, held, [*(layout or {}), *(m[0] for m in machines)])
     pools = number_pools(rules)
     numbers, holders = {}, {}
 

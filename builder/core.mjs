@@ -275,12 +275,37 @@ function withReserved(fixed, reserved, names) {
   const owners = new Map(names.map(name => [reservationName(name), name]));
   return [...fixed, ...reserved.map(r => [owners.get(r.machine) ?? '#' + r.machine, null, {...r.numbers}])];
 }
+// The reservations held with this layout (tooling.machines.held_reservations): each, unless the layout lists its
+// machine (whose numbers the layout then gives) or gives one of its numbers to a machine that keeps it there. A
+// layout from before a reservation may hold its numbers, and projects store them, so the reservation yields: its
+// machine is numbered like any other, asking for the reserved numbers that are still free.
+export function heldReservations(rules, fixed, reserved, layout) {
+  const pools = numberPools(rules), fixedNames = new Set(fixed.map(([name]) => name));
+  const fixedEngines = new Set(fixed.filter(([, , identity]) => Object.hasOwn(identity, 'engine')).map(([, , identity]) => identity.engine));
+  const listed = new Set(), kept = new Set();
+  for (const [name, identity] of Object.entries(layout ?? {})) {
+    listed.add(reservationName(name));
+    // Numbers numberLayout lets go are not kept: an unusable effect number, or an engine number among the
+    // effect numbers that no fixed machine holds.
+    if (fixedNames.has(name) || Object.hasOwn(identity, 'effect') && !pools.effect.includes(identity.effect) ||
+      Object.hasOwn(identity, 'engine') && pools.engine.includes(identity.engine) &&
+      rules.effects.includes(identity.engine) && !fixedEngines.has(identity.engine)) continue;
+    for (const key of occupied(rules, identity)) kept.add(key);
+  }
+  return reserved.filter(r => !listed.has(r.machine) && !occupied(rules, r.numbers).some(key => kept.has(key)));
+}
 // fixed and machines are [id, kind, identity] (requested, null where a machine asks for
-// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are;
+// none, for machines); siteNumbers the site's reserved numbers, held as fixed numbers are
+// unless the layout comes first (heldReservations);
 // labels names machines to people in its errors (by ID where it has none); returns the layout after.
 export function numberLayout(rules, fixed, layout, machines, siteNumbers = [], labels = {}) {
   const named = name => Object.hasOwn(labels, name) ? labels[name] : name;
-  fixed = withReserved(fixed, siteNumbers, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
+  const held = heldReservations(rules, fixed, siteNumbers, layout);
+  // A machine whose reservation yields asks for its reserved numbers, given where still free.
+  const asks = new Map(siteNumbers.filter(r => !held.includes(r)).map(r => [r.machine, r.numbers]));
+  machines = machines.map(([name, kind, requested]) => [name, kind, {...requested, ...Object.fromEntries(
+    Object.entries(asks.get(reservationName(name)) ?? {}).filter(([k]) => requested[k] === null || requested[k] === undefined))}]);
+  fixed = withReserved(fixed, held, [...Object.keys(layout ?? {}), ...machines.map(([name]) => name)]);
   const pools = numberPools(rules), numbers = {}, holders = new Map();
   const hold = (name, identity) => {
     for (const key of occupied(rules, identity)) {
