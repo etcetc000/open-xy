@@ -174,6 +174,20 @@ enabled list (`loadable.budget_plan`, which the builder shows). `status-audio.js
 GUI part, renderer; `memory.gui`) are not counted: the 72 catalog synths take 1.6 MiB there. The
 72 take 5.2 MiB of audio memory together; the largest, `troupe`, takes 0.98 MB.
 
+`tools/loadable_stress.py` checks a budget on the device: with the OS running a start, it puts every loaded
+engine on a track, seven at a time on tracks 2-8, plays each alone as it arrives and then the seven at full
+polyphony, sets every master effect on FX I and II, visits each aux track, steps tracks through patterns, loads
+a project (`--project`) and plays every engine again, recording the USB audio. It fails when the OS stops answering, a
+played step is silent (its loudest 0.1 s is under the floor; alone, that names the synth) or the recording does
+not cover a step; the start's `status-audio.json` and `crash.json`, read from the menu afterwards, say the rest.
+A build with `--loadable-heap-budget` past the default tests a larger budget.
+
+What a track plays there depends on the start's project too. A track left on a synth that is now off stays
+silent, as designed. And track 1 is left alone: stock's `SET_SYNTH_ENGINE` message changes the engine the GUI
+processor shows for it, but for track index 0 the audio processor's engine-change function is never called
+(seen on an unmodified stock OS as well: the track goes on playing its old engine), so nothing set there is
+what plays.
+
 `--loadable-preload` (a development build, for [profiling](profiling.md#loaded-machines))
 makes the GUI role, where stock's diagnostic runs, place every enabled file's audio part too,
 and hand the benchmark its slots in bytewise ID order (`sdk_benchmark_loaded`: a slot's ID,
