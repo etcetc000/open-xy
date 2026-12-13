@@ -1610,29 +1610,39 @@ u32 place_part(const unsigned char* part, u32 part_bytes, Slot& s, const u32* bl
     return 0;
 }
 
-// L2PL (tooling/loadable.py encode_l2pl, decode_l2pl): the part's on-chip-loader blob, resolved at the placed part's
-// address into a block the slot holds (s.l2), its number the slot's engine; added when the slot is activated (decide).
-// 0, else why it has none: 1 a malformed record, 2 none in the file, 17 no room. The loader checks the blob itself
-// (l2_loader.hpp add); here only that every part offset is inside the part's image.
+// L2PL 1.1 (tooling/loadable.py encode_l2pl, decode_l2pl): the part's on-chip-loader blob, resolved at the placed
+// part's address and against kExports (for base-export veneers) into a block the slot holds (s.l2), its number the
+// slot's engine; added when the slot is activated (decide). 0, else why it has none: 1 a malformed record, 2 none in
+// the file, 17 no room. The loader checks the blob itself (l2_loader.hpp add); here that every part offset is inside
+// the part's image and every export ordinal is within kExportCount.
 namespace ll = opxy::platform::l2_loader;
+// BEGIN l2_prepare
 u32 l2_prepare(const unsigned char* d, u32 n, Slot& s, const Part& p) {
     if (n < 24) return 1;
     const u32 segments = get32(d + 4), entries = get32(d + 8), patches = get32(d + 12), addresses = get32(d + 16),
               halves = get32(d + 20);
     if (segments > ll::kMaxSegments || entries > ll::kMaxEntries || addresses > ll::kMaxAddresses ||
-        patches > ll::kMaxPatches || halves > ll::kMaxPatches - patches ||
-        n != 24 + 12 * (segments + entries + addresses + halves) + 8 * patches)
+        patches > ll::kMaxPatches || halves > ll::kMaxPatches - patches)
         return 1;
+    const u32 base = 24 + 12 * (segments + entries + addresses + halves) + 8 * patches;
+    if (n < base) return 1;
+    u32 export_halves = 0;
+    if (n > base) {
+        if (n - base < 4) return 1;
+        export_halves = get32(d + base);
+        if (export_halves > ll::kMaxPatches - patches - halves || n - base - 4 != 12 * export_halves) return 1;
+    }
+    const u32 total_patches = patches + halves + export_halves;
     const unsigned char* row = d + 24;
     const u32 bytes = sizeof(ll::Blob) + sizeof(ll::Segment) * segments + sizeof(ll::Entry) * entries +
-                      sizeof(ll::Patch) * (patches + halves) + sizeof(ll::Address) * addresses;
+                      sizeof(ll::Patch) * total_patches + sizeof(ll::Address) * addresses;
     const u32 at = take(s, bytes, 4);
     if (!at) return 17;
     ll::Blob* b = reinterpret_cast<ll::Blob*>(at_address(at));
     ll::Segment* segment = reinterpret_cast<ll::Segment*>(b + 1);
     ll::Entry* entry = reinterpret_cast<ll::Entry*>(segment + segments);
     ll::Patch* patch = reinterpret_cast<ll::Patch*>(entry + entries);
-    ll::Address* address = reinterpret_cast<ll::Address*>(patch + patches + halves);
+    ll::Address* address = reinterpret_cast<ll::Address*>(patch + total_patches);
     bool ok = true;
     for (u32 k = 0; k < segments; ++k, row += 12) {
         const u32 off = get32(row), size = get32(row + 4);
@@ -1647,11 +1657,23 @@ u32 l2_prepare(const unsigned char* d, u32 n, Slot& s, const Part& p) {
     for (u32 k = 0; k < patches; ++k, row += 8) patch[k] = {get32(row), get32(row + 4)};
     for (u32 k = 0; k < addresses; ++k, row += 12) address[k] = {get32(row), get32(row + 4), get32(row + 8)};
     for (u32 k = 0; k < halves; ++k, row += 12) {
-        const u32 off = get32(row + 8), there = p.at + off;
-        ok = ok && off < p.image;
-        patch[patches + k] = {get32(row), get32(row + 4) ? there >> 16 : there & 0xffff};
+        const u32 high = get32(row + 4), off = get32(row + 8), there = p.at + off;
+        ok = ok && high <= 1 && off < p.image;
+        patch[patches + k] = {get32(row), high ? there >> 16 : there & 0xffff};
     }
-    *b = {s.engine, 0, get32(d), segments, segment, entries, entry, patches + halves, patch, addresses, address};
+    if (n > base) {
+        row += 4;
+        for (u32 k = 0; k < export_halves; ++k, row += 12) {
+            const u32 high = get32(row + 4), ordinal = get32(row + 8);
+            if (high > 1 || ordinal >= kExportCount) {
+                ok = false;
+                break;
+            }
+            const u32 there = value(static_cast<const char*>(kExports[ordinal]));
+            patch[patches + halves + k] = {get32(row), high ? there >> 16 : there & 0xffff};
+        }
+    }
+    *b = {s.engine, 0, get32(d), segments, segment, entries, entry, total_patches, patch, addresses, address};
     if (!ok) {
         give_last(s);
         return 1;
@@ -1659,6 +1681,7 @@ u32 l2_prepare(const unsigned char* d, u32 n, Slot& s, const Part& p) {
     s.l2 = at;
     return 0;
 }
+// END l2_prepare
 
 // The display record's flags and runtime frame layout (tooling/loadable.py display_budget,
 // tooling/adapters.py drawing_layout). The points word holds command capacity for quadratics.

@@ -215,13 +215,43 @@ class L2Part(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.encode_l2pl(blob, self.LINKED, self.IMAGE)
 
+    def test_export_veneers_relocate_to_any_base_export_table(self):
+        udiv = L.EXPORT_NAMES.index('___udivsi3')
+        memset = L.EXPORT_NAMES.index('_memset')
+        inside = self.LINKED + 0x800
+        blob = self.blob([EXPORTS[udiv], inside, EXPORTS[memset]])
+        data = L.encode_l2pl(blob, self.LINKED, self.IMAGE, exports=EXPORTS)
+        base_a = [0x8d100200 + 0x20 * k for k in range(len(L.EXPORT_NAMES))]
+        base_b = [0x8d520400 + 0x40 * k for k in range(len(L.EXPORT_NAMES))]
+        for placed, base in ((0x8c0e1ca0, base_a), (0x8c240080, base_b)):
+            got = L.decode_l2pl(data, placed, exports=base)
+            want = dict(self.blob([base[udiv], placed + 0x800, base[memset]])['patches'])
+            self.assertEqual(dict(got['patches']), want)
+        # Unknown external veneer target (neither inside part nor in exports) is refused.
+        with self.assertRaisesRegex(ValueError, 'outside the part and export table'):
+            L.encode_l2pl(self.blob([0x8d999998]), self.LINKED, self.IMAGE, exports=EXPORTS)
+        # Export veneer halves require an export table and valid ordinals/lengths.
+        with self.assertRaisesRegex(ValueError, 'require an export table'):
+            L.decode_l2pl(data, 0x8c0e1ca0)
+        with self.assertRaisesRegex(ValueError, 'out of range'):
+            L.decode_l2pl(data, 0x8c0e1ca0, exports=base_a[:memset])
+        with self.assertRaisesRegex(ValueError, 'truncated export veneer count'):
+            L.decode_l2pl(L.encode_l2pl(self.blob([inside]), self.LINKED, self.IMAGE, exports=EXPORTS) + b'\x01\x00',
+                          0x8c0e1ca0, exports=base_a)
+        with self.assertRaisesRegex(ValueError, 'bad export veneer table length'):
+            L.decode_l2pl(data[:-4], 0x8c0e1ca0, exports=base_a)
+        with self.assertRaisesRegex(ValueError, 'bad export veneer table length'):
+            L.decode_l2pl(data + bytes(4), 0x8c0e1ca0, exports=base_a)
+
     def test_runtime_reads_it(self):
         text = (Path(L.__file__).parents[1] / 'sdk/platform/opxy-1.2.1' / L.TEMPLATE).read_text(encoding='utf-8')
         prepare = text[text.index('u32 l2_prepare('):text.index('// The display record\'s flags')]
-        # The record's own length, every part offset inside the image, the blob numbered by the slot.
-        self.assertIn('n != 24 + 12 * (segments + entries + addresses + halves) + 8 * patches', prepare)
+        # The record's own length, export veneer relocation, every part offset inside the image, blob numbered by slot.
+        self.assertIn('const u32 base = 24 + 12 * (segments + entries + addresses + halves) + 8 * patches;', prepare)
+        self.assertIn('if (high > 1 || ordinal >= kExportCount)', prepare)
+        self.assertIn('value(static_cast<const char*>(kExports[ordinal]))', prepare)
         self.assertIn('*b = {s.engine, 0, get32(d)', prepare)
-        self.assertEqual(L.KNOWN[b'L2PL'], (1, 0, False, L.FOR_AUDIO))
+        self.assertEqual(L.KNOWN[b'L2PL'], (1, 1, False, L.FOR_AUDIO))
         self.assertIn('"L2PL"', text)
 
 
@@ -954,3 +984,293 @@ class RuntimeMultiplyTests(unittest.TestCase):
         self.assertEqual(loadable.EXPORT_SYMBOLS[loadable.EXPORT_NAMES.index('___muldi3')], 'sdk_muldi3')
         self.assertTrue(all(symbol == name for name, symbol in zip(loadable.EXPORT_NAMES, loadable.EXPORT_SYMBOLS)
                             if name != '___muldi3'))
+
+
+class StandalonePackaging(unittest.TestCase):
+    """Standalone per-synth `.xymod` packaging, CONT naming, metadata, index and >32-synth support."""
+
+    def test_synthetic_exports_are_unique_and_reachable(self):
+        exports = L.synthetic_exports()
+        self.assertEqual(len(exports), len(L.EXPORT_NAMES))
+        self.assertEqual(len(set(exports)), len(exports))
+        for addr in exports:
+            self.assertLess(abs(addr - L.SYNTHETIC_LINK_ADDRESS), 1 << 24)
+            self.assertLess(abs(addr - (L.SYNTHETIC_LINK_ADDRESS + L.DELTA)), 1 << 24)
+
+    def test_check_machines_allows_more_than_slots_when_unbounded(self):
+        many = [machine(f'm{i}', is_loadable=i + 1) for i in range(L.SLOTS + 8)]
+        with self.assertRaisesRegex(ValueError, f'At most {L.SLOTS}'):
+            L.check_machines(many)
+        L.check_machines(many, limit=None)
+
+    def test_loadable_files_includes_svg_by_native_name(self):
+        from tooling import contract, native
+        m = SimpleNamespace(id='alpha', prefix='alpha', native_name='alpha_screen', kind='synth', loadable=1,
+                            definition={'parameters': [], 'resources': {'outputPeakQ31': 1}})
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'alpha.xymod').write_bytes(synthetic_file(id='alpha', name='alpha_screen'))
+            (root / contract.SETTINGS).write_bytes(b'{}')
+            (root / contract.STATE).write_bytes(b'{}')
+            prepared = {
+                'content/display/alpha_screen.svg': b'<svg id="screen"/>',
+                'content/display/alpha.svg': b'<svg id="wrong"/>',
+                'content/presets/alpha/default.json': b'{}\n',
+            }
+            report = {'loadable': {'folder': '/yaffs2/open-xy', 'machines': {'alpha': {}}}}
+            files = native.loadable_files(root, [m], report, prepared)
+            pkg = files['open-xy/modules/alpha.xymod']
+            sections = {tag: body for tag, body, _word in L.unpack(pkg)['sections']}
+            self.assertEqual(L.decode_cont(sections[b'CONT']), {
+                'display/alpha_screen.svg': b'<svg id="screen"/>',
+                'presets/alpha/default.json': b'{}\n',
+            })
+
+    def test_manifest_authoring_fields_and_licence_detection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            sub = root / 'machines' / 'sift'
+            sub.mkdir(parents=True)
+            (root / '.git').mkdir()
+            (root / 'LICENSE').write_text('MIT License\n\nCopyright (c) 2026 Example\n', encoding='utf-8')
+            m = SimpleNamespace(**{**vars(machine(resources={'outputPeakQ31': 5, 'display': DISPLAY})),
+                                   'root': sub, 'sdk': (1, 13), 'description': 'A crisp synth.'})
+            self.assertEqual(L.machine_licence(m), 'MIT')
+            data = L.pack_machine(m, synthetic_part(), gui_part(), voice=VOICE,
+                                  metadata=dict(version='v1.2.0', source='https://github.com/someone/sift'))
+            head = L.unpack(data)['manifest']
+            self.assertEqual((head['version'], head['source'], head['licence'], head['description'], head['sdk']),
+                             ('v1.2.0', 'https://github.com/someone/sift', 'MIT', 'A crisp synth.', '1.13'))
+            self.assertTrue(head['own_page'])
+            # Non-SPDX permission record preserves its first line rather than mislabelling as MIT.
+            (sub / 'LICENSE').write_text('Distribution permission record\n\nCustom text.\n', encoding='utf-8')
+            self.assertEqual(L.machine_licence(m), 'Distribution permission record')
+
+    def test_verify_package_requires_desc_artwork_in_cont(self):
+        data = gui_file()
+        with self.assertRaisesRegex(ValueError, 'CONT is missing DESC artwork asset display/sift.svg'):
+            L.verify_package(data, 'sift', exports=EXPORTS, address=0x8d110000)
+        with_art = L.with_content(data, {'display/sift.svg': b'<svg/>'})
+        info = L.verify_package(with_art, 'sift', exports=EXPORTS, address=0x8d110000)
+        self.assertEqual((info['format'], info['interface'], info['content']),
+                         (L.STANDARD, f'{L.ABI_MAJOR}.{L.ABI_MINOR}', ['display/sift.svg']))
+        # Missing or mismatched index metadata fails verify_package_index.
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'sift.xymod').write_bytes(with_art)
+            index = dict(schema=L.INDEX_SCHEMA, schema_version=1, device=L.DEVICE, os=L.OS, format=L.STANDARD,
+                         interface=info['interface'], imports={L.IMPORT: info['interface']},
+                         packages=[dict(id='sift', file='sift.xymod', bytes=info['bytes'], sha256=info['sha256'],
+                                        crc32=info['crc32'], format=L.STANDARD, interface=info['interface'],
+                                        imports={L.IMPORT: info['interface']})])
+            (folder / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+            loaded_index, results = L.verify_package_index(folder, exports=EXPORTS, address=0x8d110000)
+            self.assertEqual(len(results), 1)
+            self.assertEqual(loaded_index['packages'][0]['crc32'], info['crc32'])
+            index['packages'][0]['sha256'] = '0' * 64
+            (folder / 'index.json').write_text(json.dumps(index), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'index metadata does not match'):
+                L.verify_package_index(folder, exports=EXPORTS, address=0x8d110000)
+
+    @unittest.skipUnless(blackfin_tools(), 'No Blackfin toolchain in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_standalone_package_synths_builds_with_cont_and_is_deterministic(self):
+        from tooling import native
+        from tooling.pipeline import resolve_toolchain
+        from machine_fixtures import fixture
+        m = fixture('probesynth')
+        tools = resolve_toolchain()
+        entry = {
+            'id': m.id,
+            'kind': 'synth',
+            'maintainer': 'someone',
+            'status': 'published',
+            'repository': 'https://github.com/someone/opxy-probesynth',
+            'tag': 'v1.0.0',
+            'commit': 'a' * 40,
+            'path': '.',
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            out1, out2 = root / 'run1', root / 'run2'
+            idx1 = native.package_synths(out1, *tools, [m], catalog_entries={m.id: entry})
+            idx2 = native.package_synths(out2, *tools, [m], catalog_entries={m.id: entry})
+            self.assertEqual(idx1, idx2)
+            self.assertEqual((out1 / f'{m.id}.xymod').read_bytes(), (out2 / f'{m.id}.xymod').read_bytes())
+            self.assertEqual((out1 / 'index.json').read_bytes(), (out2 / 'index.json').read_bytes())
+            pkg = idx1['packages'][0]
+            self.assertEqual((pkg['id'], pkg['format'], pkg['interface'], pkg['version']),
+                             (m.id, 4, f'{L.ABI_MAJOR}.{L.ABI_MINOR}', 'v1.0.0'))
+            self.assertEqual(pkg['source'], {k: entry[k] for k in ('repository', 'tag', 'commit', 'path', 'maintainer')})
+            self.assertTrue(pkg['has_gui_part'])
+            self.assertIn(f'display/{m.native_name}.svg', [c['path'] for c in pkg['content']])
+            self.assertIn(f'presets/{m.id}/default.json', [c['path'] for c in pkg['content']])
+            # Manifest inside the file carries the authoring metadata and final memory figures.
+            head = L.unpack((out1 / f'{m.id}.xymod').read_bytes())['manifest']
+            self.assertEqual(head['version'], 'v1.0.0')
+            self.assertEqual(head['source'], entry['repository'])
+            self.assertEqual(head['description'], m.description)
+            self.assertEqual(head['memory'], pkg['memory'])
+            self.assertEqual(L.main(['verify', str(out1)]), 0)
+            # If the fixture produced L2PL, it must resolve cleanly against two distinct base export tables.
+            sections = {tag: body for tag, body, _word in L.unpack((out1 / f'{m.id}.xymod').read_bytes())['sections']}
+            if b'L2PL' in sections:
+                base_a = [0x8d100200 + 0x20 * k for k in range(len(L.EXPORT_NAMES))]
+                base_b = [0x8d420800 + 0x40 * k for k in range(len(L.EXPORT_NAMES))]
+                L.decode_l2pl(sections[b'L2PL'], 0x8c100000, exports=base_a)
+                L.decode_l2pl(sections[b'L2PL'], 0x8c200000, exports=base_b)
+
+
+L2_PREPARE_HARNESS = r'''
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include "l2_loader.hpp"
+
+namespace ll = opxy::platform::l2_loader;
+typedef uint32_t u32;
+typedef uintptr_t Address;
+
+static u32 get32(const unsigned char* p) {
+    return u32(p[0]) | (u32(p[1]) << 8) | (u32(p[2]) << 16) | (u32(p[3]) << 24);
+}
+static u32 value(const char* symbol) { return static_cast<u32>(reinterpret_cast<Address>(symbol)); }
+
+static unsigned char heap_arena[1 << 18];
+static u32 heap_used = 0, heap_last = 0, allocations = 0, frees = 0;
+struct Slot { u32 engine, l2; };
+struct Part { u32 at, image; };
+
+static u32 take(Slot&, u32 bytes, u32 align) {
+    const u32 at = (heap_used + align - 1) & ~(align - 1);
+    if (at + bytes > sizeof heap_arena) return 0;
+    heap_last = heap_used;
+    heap_used = at + bytes;
+    ++allocations;
+    return at + 1;  // non-zero handle; at_address converts back to host pointer
+}
+static void give_last(Slot&) {
+    heap_used = heap_last;
+    ++frees;
+}
+static unsigned char* at_address(u32 handle) { return heap_arena + (handle - 1); }
+
+static const void* kExports[16];
+static u32 kExportCount = 0;
+
+#include "l2_prepare.cpp"
+
+int main(int argc, char** argv) {
+    if (argc < 5) return 2;
+    const u32 part_at = static_cast<u32>(std::strtoul(argv[2], nullptr, 0));
+    const u32 part_image = static_cast<u32>(std::strtoul(argv[3], nullptr, 0));
+    kExportCount = static_cast<u32>(argc - 4);
+    for (u32 i = 0; i < kExportCount; ++i)
+        kExports[i] = reinterpret_cast<const void*>(static_cast<Address>(std::strtoul(argv[4 + i], nullptr, 0)));
+    FILE* f = std::fopen(argv[1], "rb");
+    if (!f) return 3;
+    static unsigned char buf[1 << 17];
+    const u32 n = static_cast<u32>(std::fread(buf, 1, sizeof buf, f));
+    std::fclose(f);
+    Slot s = {191, 0};
+    Part p = {part_at, part_image};
+    const u32 rc = l2_prepare(buf, n, s, p);
+    std::printf("rc=%u l2=%u alloc=%u free=%u\n", rc, s.l2 ? 1u : 0u, allocations, frees);
+    if (rc == 0 && s.l2) {
+        const ll::Blob* b = reinterpret_cast<const ll::Blob*>(at_address(s.l2));
+        ll::Table table = {0, {{0x08000000, 0x10000}}};
+        const u32 valid = ll::check(*b, table);
+        std::printf("check=%u patches=%u\n", valid, b->patches);
+        for (u32 i = 0; i < b->patches; ++i)
+            std::printf("p %x %x\n", b->patch[i].offset, b->patch[i].value);
+    }
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimeL2PrepareTests(unittest.TestCase):
+    """Run the device C++ `l2_prepare` on the host against L2PL 1.0/1.1 records and two base export tables."""
+
+    @staticmethod
+    def build_l2_prepare(root):
+        platform = L.ROOT / 'sdk/platform/opxy-1.2.1'
+        template = (platform / L.TEMPLATE).read_text(encoding='utf-8')
+        body = template.split('// BEGIN l2_prepare\n')[1].split('// END l2_prepare')[0]
+        (root / 'l2_prepare.cpp').write_text(body, encoding='utf-8')
+        harness = root / 'l2_prepare_test.cpp'
+        program = root / ('l2_prepare_test.exe' if os.name == 'nt' else 'l2_prepare_test')
+        harness.write_text(L2_PREPARE_HARNESS, encoding='utf-8')
+        subprocess.run([HOST_CXX, '-std=c++11', '-O1', '-Wall', '-Werror',
+                        '-I' + str(platform), '-I' + str(root), '-o', str(program), str(harness)],
+                       check=True, capture_output=True)
+        return program
+
+    def run_prepare(self, program, root, data, part_at, part_image, exports):
+        path = root / 'blob.l2pl'
+        path.write_bytes(data)
+        out = subprocess.run([str(program), str(path), hex(part_at), hex(part_image), *(hex(e) for e in exports)],
+                             check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+        head = dict(item.split('=') for item in out[0].split())
+        meta = dict(item.split('=') for item in out[1].split()) if len(out) > 1 else {}
+        patches = sorted((int(a, 16), int(b, 16)) for line in out[2:] for _, a, b in [line.split()])
+        return {k: int(v) for k, v in head.items()}, {k: int(v) for k, v in meta.items()}, patches
+
+    def test_l2_prepare_patches_export_veneers_for_two_different_bases(self):
+        helper = L2Part()
+        udiv = L.EXPORT_NAMES.index('___udivsi3')
+        memset = L.EXPORT_NAMES.index('_memset')
+        inside = L2Part.LINKED + 0x800
+        # Build one L2PL 1.1 section against synthetic exports (base-independent).
+        synth = L.synthetic_exports()
+        data_v11 = L.encode_l2pl(helper.blob([synth[udiv], inside, synth[memset]]),
+                                 L2Part.LINKED, L2Part.IMAGE, exports=synth)
+        # Legacy L2PL 1.0 section (no export veneers).
+        data_v10 = L.encode_l2pl(helper.blob([inside]), L2Part.LINKED, L2Part.IMAGE, exports=synth)
+        base_a = [0x8d110040 + 0x20 * k for k in range(len(L.EXPORT_NAMES))]
+        base_b = [0x8d540180 + 0x30 * k for k in range(len(L.EXPORT_NAMES))]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            program = self.build_l2_prepare(root)
+            for placed, base in ((0x8c0e1ca0, base_a), (0x8c240080, base_b)):
+                head, meta, patches = self.run_prepare(program, root, data_v11, placed, L2Part.IMAGE, base)
+                self.assertEqual((head['rc'], head['l2'], meta['check']), (0, 1, 0))
+                self.assertEqual(patches, L.decode_l2pl(data_v11, placed, exports=base)['patches'])
+                # Confirm the two bases produce distinct veneer addresses from the exact same L2PL bytes.
+                patch_map = dict(patches)
+                self.assertEqual((patch_map[0x102] << 16) | patch_map[0x106], base[udiv])
+                self.assertEqual((patch_map[0x10c] << 16) | patch_map[0x110], placed + 0x800)
+                self.assertEqual((patch_map[0x116] << 16) | patch_map[0x11a], base[memset])
+            # L2PL 1.0 (no export table) still loads cleanly.
+            head, meta, patches = self.run_prepare(program, root, data_v10, 0x8c0e1ca0, L2Part.IMAGE, base_a)
+            self.assertEqual((head['rc'], head['l2'], meta['check']), (0, 1, 0))
+            self.assertEqual(patches, L.decode_l2pl(data_v10, 0x8c0e1ca0, exports=base_a)['patches'])
+
+    def test_l2_prepare_rejects_invalid_ordinals_and_truncated_export_tables(self):
+        helper = L2Part()
+        synth = L.synthetic_exports()
+        memset = L.EXPORT_NAMES.index('_memset')
+        data = L.encode_l2pl(helper.blob([synth[memset]]), L2Part.LINKED, L2Part.IMAGE, exports=synth)
+        base = [0x8d110040 + 0x20 * k for k in range(len(L.EXPORT_NAMES))]
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            program = self.build_l2_prepare(root)
+            # Out-of-range ordinal (fewer exports than the veneer's ordinal): returns 1 and gives back the block.
+            head, _meta, _patches = self.run_prepare(program, root, data, 0x8c0e1ca0, L2Part.IMAGE, base[:memset])
+            self.assertEqual((head['rc'], head['l2'], head['alloc'], head['free']), (1, 0, 1, 1))
+            # Bad high selector (2 instead of 0/1) in export half: returns 1 and gives back the block.
+            bad_high = bytearray(data)
+            struct.pack_into('<I', bad_high, len(bad_high) - 8, 2)
+            head, _meta, _patches = self.run_prepare(program, root, bytes(bad_high), 0x8c0e1ca0, L2Part.IMAGE, base)
+            self.assertEqual((head['rc'], head['l2'], head['alloc'], head['free']), (1, 0, 1, 1))
+            # Truncated export-halves count (2 bytes after base) or truncated rows or trailing bytes: rejected before take().
+            for malformed in (data[:-4], data + bytes(4),
+                              L.encode_l2pl(helper.blob([]), L2Part.LINKED, L2Part.IMAGE, exports=synth) + b'\x01\x00'):
+                head, _meta, _patches = self.run_prepare(program, root, malformed, 0x8c0e1ca0, L2Part.IMAGE, base)
+                self.assertEqual((head['rc'], head['l2'], head['alloc']), (1, 0, 0))
+            # Overflowing export_halves count (> kMaxPatches - patches - halves): rejected before take().
+            overflow = L.encode_l2pl(helper.blob([]), L2Part.LINKED, L2Part.IMAGE, exports=synth) + \
+                struct.pack('<I', L.L2PL_LIMITS['patches'] + 1)
+            head, _meta, _patches = self.run_prepare(program, root, overflow, 0x8c0e1ca0, L2Part.IMAGE, base)
+            self.assertEqual((head['rc'], head['l2'], head['alloc']), (1, 0, 0))

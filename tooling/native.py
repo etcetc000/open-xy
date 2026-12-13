@@ -2294,7 +2294,7 @@ def l2_part(directory, tools, m, objects):
         sections, symbols = elf32(read(directory / f'{name}.elf'))
         symbols = dict(symbols, **{found[m.id]['number']: dict(value=0)})
         # The part's map names each object by its path: the plan names them as the module's map does.
-        prefix = str(directory) + '/'
+        prefix = directory.as_posix().rstrip('/') + '/'
         sections_at = {(o[len(prefix):] if o.startswith(prefix) else o, s): at for (o, s), at in
                        l2_loader.input_sections((directory / f'{name}.elf.map').read_text(encoding='utf-8')).items()}
         view = l2_loader.Link(program.objects, sections_at, l2_loader.Image(sections), symbols)
@@ -3376,6 +3376,23 @@ def with_loadable(machines, ids):
     return machines
 
 
+def synth_content(m, profile=None):
+    """A synth's content files below content/ (composed display SVG and presets), without
+    reading any stock files, checked against stock_content."""
+    outputs = {}
+    if m.display != 'stock':
+        outputs[f'display/{m.native_name}.svg'] = screen.compose(
+            page_artwork(m), full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
+            kit=m.kind == 'drum')
+    for path, preset in preset_files(m).items():
+        outputs[path.removeprefix('content/')] = (json.dumps(preset, indent=2) + '\n').encode('utf-8')
+    for path, data in aux_preset_files(m).items():
+        outputs[path.removeprefix('content/')] = data
+    for path in outputs:
+        stock_content.check_output('content/' + path, 'Machine ' + m.id, profile)
+    return outputs
+
+
 def loadable_files(directory, machines, report, prepared):
     """Each loadable machine's package (its content from `prepared` carried in CONT) at
     modules/<id>.xymod, and the build's settings.json and state.json, at their device paths
@@ -3385,14 +3402,135 @@ def loadable_files(directory, machines, report, prepared):
     files = {}
     for m in machines:
         if m.id in chosen.get('machines', {}):
+            aux = set(aux_preset_files(m)) if getattr(m, 'definition', None) else set()
             content = {name.removeprefix('content/'): data for name, data in prepared.items()
-                       if name == f'content/display/{m.id}.svg' or name.startswith(f'content/presets/{m.id}/')}
+                       if name == f'content/display/{m.native_name}.svg' or
+                       name.startswith(f'content/presets/{m.id}/') or name in aux}
             data = loadable.with_content(read(Path(directory) / f'{m.id}{loadable.EXTENSION}'), content)
             files[f"{chosen['folder']}/{contract.MODULES}/{m.id}{loadable.EXTENSION}".split('/', 2)[2]] = data
     if files:
         for name in (contract.SETTINGS, contract.STATE):
             files[f"{chosen['folder']}/{name}".split('/', 2)[2]] = read(Path(directory) / name)
     return files
+
+
+def package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False, profile=None):
+    """Build standalone format-4 `.xymod` packages for `machines` (any number of synths,
+    without `--stock-os`, a base `module.elf`, or the 32-slot limit) into `out`, verify
+    each on the current runtime interface, and write `out/index.json`."""
+    machines = [dataclasses.replace(m, loadable=1) for m in machines]
+    require(machines, 'At least one synth is required to package')
+    require(len({m.id for m in machines}) == len(machines), 'Duplicate machine ID in package list')
+    for m in machines:
+        require(m.kind == 'synth', f'{m.id}: only synths can be packaged as .xymod')
+        loadable.check_machine(m)
+        require(loadable.draws_part(m) or not track_control(m),
+                f'{m.id}: a loadable machine with track control needs a display the runtime draws')
+        if m.display != 'stock':
+            validate_panel(m)
+    check_sources(machines)
+    require(not any(m.contains(out) for m in machines), 'Keep build output outside every machine folder')
+    profile = config() if profile is None else profile
+    tools = tool_paths(toolchain)
+    gcc = compiler_paths(compiler)
+    output = fresh_output(out, overwrite, [toolchain, compiler, *(m.root for m in machines)])
+    catalog_by_id = dict(catalog_entries or {})
+    interface = f'{loadable.ABI_MAJOR}.{loadable.ABI_MINOR}'
+    results = {}
+    lock = threading.Lock()
+
+    with tempfile.TemporaryDirectory(prefix='opxy-xymod-') as temporary:
+        scratch = Path(temporary)
+        exports_elf, exports = loadable.write_exports_object(scratch, tools, execute)
+        address = loadable.SYNTHETIC_LINK_ADDRESS
+
+        def build_one(m):
+            work = scratch / m.id
+            work.mkdir(parents=True, exist_ok=True)
+            units = [(name, owner, step) for name, owner, step in plan([m], profile) if owner is m]
+            for name, owner, step in units:
+                obj = work / name
+                obj.parent.mkdir(parents=True, exist_ok=True)
+                if step.startswith('source:'):
+                    compile_machine_cxx(gcc, tools, owner, owner.source(step.removeprefix('source:')), obj, False)
+                elif step.startswith('native:'):
+                    unit = next(u for u in owner.native if u.name == step.removeprefix('native:'))
+                    execute([tools['as'], '-mcpu=bf707', '-I', ROOT, '-o', obj, unit.path])
+                    check_native_object(execute([tools['objdump'], '-h', '-t', obj]), unit,
+                                        f'{owner.id}/native/{unit.name}.s')
+                else:
+                    source = adapter_source(obj.parent, owner, step, False, set())
+                    compile_machine_cxx(gcc, tools, owner, str(source), obj, False)
+                obj.write_bytes(finish_machine_object(read(obj), owner, step))
+                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]),
+                        'Truncated address relocation in ' + name)
+            audio_objects = [name for name, owner, step in units if loadable.is_body(owner, step)]
+            gui_objs = loadable.gui_objects(work, units, m)
+            loadable.check_imports(m, [read(work / name) for name in audio_objects], 'audio')
+            loadable.check_imports(m, [read(work / name) for name in gui_objs], 'GUI')
+            room = loadable.rooms(work, units, object_memory).get(m.id, 0)
+            gui_set = set(gui_objs)
+            gui_room = loadable.rooms(work, units, object_memory,
+                                      lambda owner, step, name: loadable.loaded(owner) and name in gui_set).get(m.id, 0)
+            entry = catalog_by_id.get(m.id)
+            metadata = dict(
+                version=entry['tag'] if entry and 'tag' in entry else (getattr(m, 'version', '') or '0.0.0'),
+                source=entry['repository'] if entry and 'repository' in entry else '',
+                licence=loadable.machine_licence(m),
+                description=m.description,
+            )
+            data, _image, _summary = loadable.link_body(
+                work, tools, execute, m, audio_objects, address, room, exports, gui_objs, gui_room,
+                l2_part(work, tools, m, audio_objects), symbols_elf=exports_elf, metadata=metadata)
+            content = synth_content(m, profile)
+            data = loadable.with_content(data, content)
+            verified = loadable.verify_package(data, m.id, exports=exports, address=address)
+            filename = f'{m.id}{loadable.EXTENSION}'
+            (output / filename).write_bytes(data)
+            unpacked = loadable.unpack(data)
+            head = unpacked['manifest']
+            record = dict(
+                id=m.id,
+                name=head['name'],
+                kind=head['kind'],
+                file=filename,
+                bytes=verified['bytes'],
+                sha256=verified['sha256'],
+                crc32=verified['crc32'],
+                format=verified['format'],
+                interface=verified['interface'],
+                imports=head['imports'],
+                version=head['version'],
+                sdk=head['sdk'],
+                own_page=head['own_page'],
+                has_gui_part=verified['has_gui_part'],
+                has_l2=verified['has_l2'],
+                needs=head['needs'],
+                memory=head['memory'],
+                content=head['content'],
+                licence=head['licence'],
+                description=head['description'],
+            )
+            if entry and all(k in entry for k in ('repository', 'tag', 'commit', 'path', 'maintainer')):
+                record['source'] = {k: entry[k] for k in ('repository', 'tag', 'commit', 'path', 'maintainer')}
+            with lock:
+                results[m.id] = record
+
+        in_parallel([[m] for m in machines], build_one)
+
+    index = dict(
+        schema=loadable.INDEX_SCHEMA,
+        schema_version=1,
+        device=loadable.DEVICE,
+        os=loadable.OS,
+        format=loadable.STANDARD,
+        interface=interface,
+        imports={loadable.IMPORT: interface},
+        packages=[results[pid] for pid in sorted(results, key=lambda name: name.encode('ascii'))],
+    )
+    save_json(output / 'index.json', index)
+    loadable.verify_package_index(output, exports=exports, address=address)
+    return index
 
 
 # What a capability keeps in the module reservation's free tail at run time, which no loader record shows: service ->

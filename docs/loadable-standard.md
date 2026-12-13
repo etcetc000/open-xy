@@ -130,8 +130,11 @@ the minor version and bits 8–15 the major. Bit 16 marks a required section,
 bit 17 an audio section and bit 18 a GUI section. A reader refuses an unknown
 required tag or required major version and skips unknown optional sections.
 `DESC`, `REQS` and `AUDP` are mandatory. `GUIP`, `L2PL`, `SUMS`, `CONT` and
-`SRCD` are optional. The GUI can verify the sections it reads using the CRCs
-in `SUMS` instead of reading every section for the whole-file CRC.
+`SRCD` are optional. `L2PL` 1.1 encodes veneers targeting base exports by export
+ordinal so the runtime patches them to the running base's export table (falling
+back to RAM if an ordinal is out of range or the record is malformed). The GUI
+can verify the sections it reads using the CRCs in `SUMS` instead of reading
+every section for the whole-file CRC.
 
 The file is at most 4 MiB with up to 32 sections. The manifest is at most
 16 KiB. Sections and the manifest start on 16-byte boundaries, lie within the

@@ -22,6 +22,23 @@ The package's `candidate/` holds `open-xy/modules/<id>.xymod`,
 The module also carries its display artwork and presets in `CONT`. The default
 device root is `/yaffs2`.
 
+### Standalone catalog packages
+
+`sdk.py catalog package --out <folder>` builds a format-4 `<id>.xymod` (interface 0.2,
+with its display artwork and presets in `CONT`) for every published catalog synth without
+`--stock-os`, a base firmware link, or the 32-slot runtime cap. Each synth links against
+a deterministic table covering every symbol in `sdk/abi/exports.json`, is checked with
+`loadable.checked`, `loadable.place` and `loadable.place_gui`, and is recorded in
+`<folder>/index.json` (`open-xy.catalog-packages`, schema version 1) with its catalog
+source pin, format, interface version, file size, SHA-256, CRC-32, `needs` and memory
+figures. `python -m tooling.loadable verify <folder>` re-checks every package in a folder
+against its `index.json`.
+
+```sh
+python sdk.py catalog package --cache local/catalog --out <folder>
+python -m tooling.loadable verify <folder>
+```
+
 ### Changing a loaded synth
 
 The base holds nothing of a loaded synth, so rebuilding after a change to its source
@@ -196,7 +213,10 @@ The loader loads it first, and keeps it, while a track selects a machine whose b
 at run time; otherwise it is evicted like any blob, and the pool runs from DDR.
 
 The loader copies halfwords, so a table at an odd address or of an odd size stays in the heap
-(the record's `tables_kept` says why), for a built-in blob as for a loaded one.
+(the record's `tables_kept` says why), for a built-in blob as for a loaded one. Veneers in
+`L2PL` that target a base export are encoded by export ordinal (`L2PL` 1.1) and patched to
+the running base's export table in `l2_prepare`, so a package keeps L2 acceleration across
+different bases on the same runtime interface.
 
 ## The records
 
@@ -209,7 +229,7 @@ first, followed by held but disabled IDs, up to 32 slots. Each group is sorted b
 The [format-4 package](loadable-standard.md#package-format) uses magic `XYMD`, interface
 0.2, and a JSON manifest with the base service names. Its sections include `DESC` 1.4
 (below), `REQS` (GUI blocks for display and track control, at most 4 per role), `AUDP`
-(one `audio` entry, the callback table), optional `L2PL` 1.0, and optional `GUIP` 1.0
+(one `audio` entry, the callback table), optional `L2PL` 1.1, and optional `GUIP` 1.0
 (the display unit `display_binding.cpp` with entries
 `display_reset(state)`, `display_render(state, input, frame)`; with track control its `control_binding.cpp` and entries
 `control_reset(state)`, `control(state, input, overlay)`, then `control_save(state, data, most)`,
@@ -258,14 +278,17 @@ alignment (the packer reads the zeroed prefix and shared alignment from the comp
 and shared state, all zeroed (`loaded::block_bytes`: about 3.5 KB plus the voices, at most 28,
 and the shared state); a record it cannot hold refuses the file (12).
 
-`L2PL` 1.0: the audio part's L2 blob (`tooling/loadable.py` `encode_l2pl`, `decode_l2pl`), six
-words (blob bytes, then the counts of segments, entries, patches, table addresses and veneer
-halves) and rows of words: per segment its part offset, bytes and blob offset; per entry the
-part offsets of the vtable word and of the function it names, and its blob offset; per patch an
-offset and a value; per table address its blob offset, high or low half, and target part offset;
-per veneer half its blob offset, high or low half, and target part offset (a veneer into the
-part's code left in the heap; one to stock or an export keeps its target). Every offset is
-inside the part, the blob or the record. The loader's limits apply (`L2PL_LIMITS`).
+`L2PL` 1.1: the audio part's L2 blob (`tooling/loadable.py` `encode_l2pl`, `decode_l2pl`), six
+words (blob bytes, then the counts of segments, entries, patches, table addresses and part
+veneer halves) and rows of words: per segment its part offset, bytes and blob offset; per
+entry the part offsets of the vtable word and of the function it names, and its blob offset;
+per patch an offset and a value; per table address its blob offset, high or low half, and
+target blob offset; per part veneer half its blob offset, high or low half, and target part
+offset (a veneer into the part's code left in the heap); optionally followed by an export
+veneer half count and rows of (blob offset, high or low half, export ordinal) for veneers
+calling base exports, which `l2_prepare` resolves through `kExports[ordinal]`. Every offset
+is inside the part, the blob or the record, and every ordinal is within the export table; an
+invalid or unrecognized record falls back to RAM. The loader's limits apply (`L2PL_LIMITS`).
 
 `DESC` 1.1: a head of eight words (record flag, output peak, flags: 1 stereo, 2 release
 callback, 4 press, 8 paged; hidden pages; parameter count; head bytes; parameter record
