@@ -15,8 +15,9 @@
 // index, whose factory call frees the voice. A note the adapter took renders
 // silence; any other note stock renders without a voice (its voice was freed as
 // ended, but stock still renders it) takes a free one again. This adapter
-// maps those calls onto the machine's initialize/start/destroy/render callbacks. Only the SDK knows the stock pitch buffer, method
-// offsets and symbol names.
+// maps those calls onto the machine's initialize/start/destroy/render
+// callbacks. Only the SDK knows the stock pitch buffer, method offsets and
+// symbol names.
 #include "core.h"
 #include "engine.cpp"
 #include "stock.hpp"
@@ -106,6 +107,9 @@ static void begin(Slot& slot, Handle* handle, opxy::u32 now) {
 // Ends a voice's note; a note waiting for the voice starts in it.
 static void release(Slot& slot, opxy::u32 now) {
     @NAMESPACE@::destroy(@VOICE_OF_SLOT@, shared, slot.owner);
+    // A note whose voice goes to a waiting note was taken: it forgets the voice, so it
+    // stays silent and never asks for one again, wherever the hand-over happens.
+    if (slot.next && handles[slot.owner - 1].slot == &slot - voices + 1) handles[slot.owner - 1].slot = 0;
     slot.owner = 0;
     if (slot.next) begin(slot, &handles[slot.next - 1], now);
 }
@@ -249,7 +253,6 @@ int @PREFIX@_render(void* self, opxy::i32* output, const opxy::i32* parameters) 
         if (slot->next) {
             const opxy::i32 frames = static_cast<opxy::i32>(opxy::block_frames), step = 0x7fffffff / (frames - 1);
             @FADE_OUTPUT@
-            handle->slot = 0;  // taken: it stays silent, and never asks for a voice again
             release(*slot, now);
         }
     } else {

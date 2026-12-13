@@ -153,9 +153,11 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
                   RELEASE_FUNCTION=f'''int {m.prefix}_release(void* self) {{
     Handle* handle = static_cast<Handle*>(self);
+    // Remembered either way: a note that waits, or whose voice is freed while stock still
+    // renders it, gets its release when it takes a voice (begin).
     if (Slot* slot = held(handle))
         {m.definition['id']}::release({values['VOICE_OF_HELD']}, shared, slot->owner);
-    else if (pending(handle) || handle->wants || handle->slot) handle->released = 1;
+    handle->released = 1;
     return 0;
 }}
 ''' if release else '')
