@@ -617,7 +617,8 @@ export async function readFolder(folder, paths) {
 
 // What the builder says when a folder's unlock file opens none of a bundle's wrapped keys: a build of that file the
 // bundle does not accept (yet), with the version the folder's unlock.version file names, when the listing has one and
-// it can be read (its first line, printable characters only, at most 80). Never throws.
+// it can be read (its first line, printable characters only, at most 80), then what the machines need (the listing's
+// unlock label, which names the version they were sealed to) and to update the device to it. Never throws.
 const VERSION_BYTES = 4096, VERSION_TEXT = 80;
 export async function unsupportedBuild(bundle, folder) {
   const unlock = bundle.listing.unlock, name = (unlock.folder ?? '').split('/').at(-1) || 'unlock file';
@@ -631,7 +632,8 @@ export async function unsupportedBuild(bundle, folder) {
     }
   } catch { version = ''; }
   return `The ${name} in this folder is not one these machines support yet` +
-    (version ? ` (version ${version})` : '') + '. Please report it.';
+    (version ? ` (version ${version})` : '') + `. They need ${unlock.label}. If the device runs another version, ` +
+    'update it, copy the folder again and try again; if not, please report it.';
 }
 
 // The generator runs in a module Worker, from a blob: URL where the page's policy allows one (the site), else a

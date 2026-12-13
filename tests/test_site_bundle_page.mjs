@@ -649,11 +649,13 @@ test('a bundle sealed to two builds unlocks from either, and names the version o
   await page.tick(() => page.locked().length);
   await choose(page, folder('a third build', '9.9.9+0@abc\n'));
   await page.tick(() => /support yet/.test(page.result()));
+  const need = 'They need Bundle G file. If the device runs another version, update it, copy the folder again and ' +
+    'try again; if not, please report it.';
   assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet (version 9.9.9+0@abc). ' +
-    'Please report it.');
+    need);
   await choose(page, folder('a third build'));
   await page.tick(() => /support yet\. /.test(page.result()));
-  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet. Please report it.');
+  assert.equal(page.result(), 'The key.bin in this folder is not one these machines support yet. ' + need);
   assert.deepEqual(page.locked(), ['WISP']);
   // A single file that unlocks nothing is still only the wrong file.
   await page.drop(page.ofClass(page.section('Bundle G'), 'unlock-banner')[0], utf8.encode('a third build'));
