@@ -2275,10 +2275,11 @@ const opxy::u32 ratio = opxy::tone_ratio_q16(opxy::tone_offset(owner));  // 6553
   1048576 at +48, within one Q16 unit plus 1 part in 100,000 (about 1 part in
   4,000 at -48).
 
-A kit that uses `pitch` must not apply the offset again. A declaring kit's build
-links the audio side of the tone pitch services (seven hooks and the 1.3 KB; the
-GUI side comes only with a declaring player); on the audio processor `tone_offset` is one call and a table
-read, about 10 instructions. A kit that doesn't declare it keeps its code and
+A kit that uses `pitch` must not apply the offset again. The tone pitch services
+(eight hooks and the 1.3 KB) link only with a player declaring `tonePitch`; in a
+build without one, a declaring kit's `tone_offset` resolves at link time to a stub
+that answers 0, and the kit costs no hooks or memory. On the audio processor
+`tone_offset` is one call and a table read, about 10 instructions. A kit that doesn't declare it keeps its code and
 build exactly as without it. Declare it before calling `tone_offset`: without the
 declaration a device build links the call only when another machine of the
 build declares `tonePitch`.

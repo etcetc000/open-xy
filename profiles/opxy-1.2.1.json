@@ -288,7 +288,9 @@
       "tonePitch"
     ],
     "tone_voices": [
-      "tonePitch",
+      "tonePitch"
+    ],
+    "kit_tone": [
       "kitTonePitch"
     ],
     "step_pass": [

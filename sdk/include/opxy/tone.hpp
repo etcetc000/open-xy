@@ -4,7 +4,8 @@
 // last argument) by 2^(offset/12); a kit that computes its rates from its key instead reads the
 // offset its voice started with here and multiplies those rates by tone_ratio_q16(offset) / 65536.
 // A kit that uses `pitch` must not apply it again. Only a kit declaring tonePitch may call these:
-// its build links the tone_voices service, which defines sdk_tone_voice_offset.
+// with a player declaring tonePitch its build links the tone_voices service, which defines
+// sdk_tone_voice_offset; without one the call resolves to a stub that answers 0 (no hooks, no memory).
 #pragma once
 #include <opxy/types.hpp>
 

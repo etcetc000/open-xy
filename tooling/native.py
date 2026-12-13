@@ -927,9 +927,10 @@ UNIT_SERVICES['player_global'] = 'player_global'
 # A player's note source (SDK 1.46, player_source_hooks.s): note start's call of the track's
 # player, only with a player declaring noteSource.
 UNIT_SERVICES['player_source_hooks'] = 'player_source'
-# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, only
-# with a player declaring tonePitch; the voices' side (tone_voices.cpp: the messages taken, the
-# voices' pitch moved, a kit's reading) with such a player or a drum kit declaring tonePitch.
+# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, and the
+# voices' side (tone_voices.cpp: the messages taken, the voices' pitch moved, a kit's reading),
+# only with a player declaring tonePitch. A drum kit declaring tonePitch (the kit_tone service,
+# which links nothing) reads 0 through kit_absent without one (service_fallbacks).
 UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
 UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
@@ -1248,6 +1249,11 @@ def service_fallbacks(services, shared=False):
         # the extensions' router when the build links it; kit_absent tells it to call stock's
         # own dispatcher instead.
         fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
+    if 'kit_tone' in services:
+        # A drum kit's reading of its voice's tone offset (opxy/tone.hpp): the tone_voices service's
+        # when the selection has a player declaring tonePitch; kit_absent, which answers 0 (no
+        # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
+        fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).

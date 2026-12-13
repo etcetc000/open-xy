@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tooling import adapters, native
+from tooling.firmware import patch_active
 from tooling.formats import mapped_offset
 from tooling.machines import machine_at
 from tooling.pipeline import config
@@ -110,7 +111,8 @@ class Declarations(unittest.TestCase):
             self.assertEqual(patch['call'], address != '0x8d5b1298')
         self.assertEqual(config()['services']['player_source'], ['noteSource'])
         self.assertEqual(config()['services']['tone_pitch'], ['tonePitch'])
-        self.assertEqual(config()['services']['tone_voices'], ['tonePitch', 'kitTonePitch'])
+        self.assertEqual(config()['services']['tone_voices'], ['tonePitch'])
+        self.assertEqual(config()['services']['kit_tone'], ['kitTonePitch'])
         # The header members and the adapter's paths are the only places the defines reach.
         header = (ROOT / 'sdk/include/opxy/player.hpp').read_text(encoding='utf-8')
         self.assertEqual(header.count('#if OPXY_PLAYER_NOTE_SOURCE'), 1)
@@ -144,7 +146,7 @@ class Declarations(unittest.TestCase):
                 with self.assertRaisesRegex(Exception, 'resources'):
                     validate_definition(definition, m.kind)
 
-    def test_a_kit_declaring_tone_pitch_links_the_service(self):
+    def test_a_kit_declaring_tone_pitch_links_the_service_only_with_a_player(self):
         from machine_fixtures import fixture, FOLDER
         kit = fixture('probekittone')
         self.assertTrue(adapters.kit_tone_pitch(kit))
@@ -152,15 +154,25 @@ class Declarations(unittest.TestCase):
         for m in (fixture('probekit23'), fixture('probekit25'), fixture('probesynth'), fixture('probetones')):
             self.assertFalse(adapters.kit_tone_pitch(m), m.id)
         self.assertEqual(native.own_unit_defines(kit), native.own_unit_defines(fixture('probekit23')))
-        # The audio side alone: no player sends offsets, so the kit's voices read 0 until one does.
-        self.assertEqual(set(native.active_services(config(), native.service_users([kit]))) & set(SERVICES),
-                         {'tone_voices'})
-        for machines, linked in (([kit], True), ([fixture('probekit23')], False)):
+        # Alone, no player sends offsets: the kit links no tone service (kit_tone links nothing)
+        # and its reading resolves to kit_absent, which answers 0. Beside a declaring player it
+        # links the audio side, whose reading it calls.
+        tones = fixture('probetones')
+        for machines, expected in (([kit], {'kit_tone'}), ([fixture('probekit23')], set()),
+                                   ([kit, tones], {'kit_tone', 'tone_pitch', 'tone_voices', 'player_source'})):
+            active = set(native.active_services(config(), native.service_users(machines))) & (set(SERVICES) | {'kit_tone'})
+            self.assertEqual(active, expected, [m.id for m in machines])
             names = {name for name, _m, _step in native.plan(machines, config())}
+            linked = 'tone_voices' in expected
             self.assertEqual('sdk/tone_voices.o' in names, linked)
             self.assertEqual('sdk/tone_voices_hooks.o' in names, linked)
-            self.assertNotIn('sdk/tone_pitch.o', names)
-            self.assertNotIn('sdk/player_source_hooks.o', names)
+            self.assertEqual('sdk/tone_pitch.o' in names, linked)
+            for patch in config()['patches']:
+                if patch.get('service') in ('tone_voices', 'tone_pitch'):
+                    self.assertEqual(patch_active(patch, active), linked, patch['address'])
+        self.assertNotIn('kit_tone', {p.get('service') for p in config()['patches']})
+        self.assertEqual(native.service_fallbacks({'kit_tone'})['tone_voices'], {'sdk_tone_voice_offset': 'kit_absent'})
+        self.assertNotIn('tone_voices', native.service_fallbacks({'tone_pitch', 'tone_voices'}))
         # Before 1.46 the declaration is refused.
         folder = self.root / 'kitold'
         shutil.copytree(FOLDER / 'probekittone', folder)

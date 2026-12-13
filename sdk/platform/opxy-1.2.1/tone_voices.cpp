@@ -1,7 +1,7 @@
 // Notes moved by semitones (SDK 1.46), audio side: the tone_voices service, linked with a note
-// player declaring resources.tonePitch (whose GUI side, tone_pitch.cpp, sends the offsets) or a
-// drum kit declaring it (which reads them, opxy/tone.hpp); every other build links neither this
-// unit nor its hooks (tone_voices_hooks.s and the profile's tone_voices hooks). Its decisions are
+// player declaring resources.tonePitch (whose GUI side, tone_pitch.cpp, sends the offsets); a
+// drum kit declaring it reads them here (opxy/tone.hpp), or 0 from kit_absent in a build without
+// such a player. Every other build links neither this unit nor its hooks (tone_voices_hooks.s and the profile's tone_voices hooks). Its decisions are
 // tone_pitch.hpp's.
 //
 // The receiver's exit for a message kind it has no handler for (8d5b1298) takes the offset

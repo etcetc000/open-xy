@@ -3162,8 +3162,11 @@ The tone pitch (SDK 1.46, `tonePitch`) is two services, with decisions in
 `tone_pitch.hpp`. The GUI side, `tone_pitch` (`tone_pitch.cpp`,
 `tone_pitch_hooks.s`, the hook at `8d57d6c8`), links only with a declaring
 player. The audio side, `tone_voices` (`tone_voices.cpp`, `tone_voices_hooks.s`,
-the other seven hooks), links with a declaring player or a declaring drum kit.
-All eight hooks are stock in any other build.
+the other seven hooks), links only with a declaring player too. All eight hooks
+are stock in any other build. A drum kit declaring `tonePitch` uses the `kit_tone`
+service, which links nothing: its `sdk_tone_voice_offset` resolves to
+`tone_voices.cpp`'s with a declaring player in the selection, and to `kit_absent`
+(answers 0) otherwise (`native.service_fallbacks`).
 
 GUI. A declaring player's plans are stored as every player's (`players.cpp`), then
 `tone_play` and `tone_update` put each new tone's offset in its chord record's
