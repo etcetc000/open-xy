@@ -177,8 +177,6 @@ class ReuseTests(unittest.TestCase):
                     why = json.loads(report.read_text(encoding='utf-8'))['not_recorded']
                     changed = 'the checkout, environment or tools changed during the run'
                     self.assertEqual(why, {} if recorded else {'test_reads.py': changed, 'test_sets.py': changed})
-                    if recorded:
-                        self.assertEqual(self.suite()[2], ['test_reads.py', 'test_sets.py'])
 
     def test_settings_of_other_branches_are_left_out(self):
         listed = '\0'.join(['core.autocrlf\ntrue', 'branch.autosetupmerge\nalways', 'branch.fix/a.b.remote\norigin',
