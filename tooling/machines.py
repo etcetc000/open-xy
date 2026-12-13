@@ -16,7 +16,7 @@ from pathlib import Path
 import re
 import sys
 
-from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PLAYERS_PART_LIMIT, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PLAYERS_PART_LIMIT, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, NOTE_SOURCE_SDK, TONE_PITCH_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
@@ -148,7 +148,12 @@ MACHINE_TITLE_SDK = (1, 32)
 # {"artwork", "include"}) and grayscale artwork on any machine with its own drawn page (resources.display).
 # Declaring either needs no newer `sdk`: an SDK before 1.45 refuses the declaration outright, and the
 # machine keeps the rules of the SDK it targets. Machines without one build as before.
-SDK_VERSION = (1, 45)
+# 1.46 lets a note player's press read where its note came from (resources.noteSource,
+# Controls.note_source; the player_source service; NOTE_SOURCE_SDK in definitions.py) and a
+# player move a tone's sound by semitones while the instrument chooses the sound by its pitch
+# (resources.tonePitch, Plan.offset; the tone_pitch service; TONE_PITCH_SDK in definitions.py).
+# Players that declare neither build as before.
+SDK_VERSION = (1, 46)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -871,6 +876,11 @@ def machine_at(root, identity=None):
         require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
         require(not definition['resources'].get('runAfterReset') or defines_running(root),
                 'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # A player's note source and tone pitch (SDK 1.46): the declaration itself, even as 0.
+    if kind == 'player' and 'noteSource' in definition['resources']:
+        require_sdk(version, NOTE_SOURCE_SDK, "A note player's note source (noteSource)")
+    if kind == 'player' and 'tonePitch' in definition['resources']:
+        require_sdk(version, TONE_PITCH_SDK, "A note player's tone pitch (tonePitch)")
     # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'encoderTurns' in definition['resources']:
         require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")

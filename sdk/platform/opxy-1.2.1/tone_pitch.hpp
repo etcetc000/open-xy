@@ -1,0 +1,102 @@
+// A note player's tone pitch (SDK 1.46, resources.tonePitch): the tone_pitch service's
+// decisions, apart from the stock calls and hooks that reach them (tone_pitch.cpp), so
+// host tests run them as the device does. docs/abi-1.2.1.md#players-tone-pitch.
+#pragma once
+#include <opxy/player.hpp>
+#include "player_activity.hpp"
+#include "player_plans.hpp"
+
+namespace opxy { namespace platform {
+// The message the GUI sends the audio processor before a tone with an offset starts, and
+// again (offset 0) after: stock's note-message channel, a kind stock's receiver has no
+// handler for (its table's entry for 0x9a is its "no handler" exit, 8d5b1298), with two
+// bytes, the track and the offset.
+const u32 kToneKind = 0x9a, kToneBytes = 2;
+static_assert(player::tone_offset_most == 48, "tone_scaled's octave arithmetic covers -48..48");
+
+inline i32 tone_clamped(i32 offset) {
+    return offset < -player::tone_offset_most ? -player::tone_offset_most
+         : offset > player::tone_offset_most ? player::tone_offset_most : offset;
+}
+
+// A stock phase increment moved by `semitones`: increment * 2^(semitones / 12), from the
+// twelve ratios of an octave in Q30 and the whole octaves folded into the shift, saturating
+// at stock's most (0x7fffffff, as stock's own pitch arithmetic does). Increments stock computes are
+// positive; any other is left as it is.
+inline i32 tone_scaled(i32 increment, i32 semitones) {
+    static const u32 kRatio[12] = {0x40000000, 0x43ce3e4b, 0x47d66b0f, 0x4c1bf829, 0x50a28be6, 0x556e0424,
+                                   0x5a82799a, 0x5fe4435e, 0x6597fa95, 0x6ba27e65, 0x7208f81d, 0x78d0df9c};
+    if (increment <= 0 || !semitones) return increment;
+    // The octave and the semitone in it without a division: 0..96 up from -48, whose twelfths
+    // (u * 683) >> 13 gives exactly.
+    const u32 up = static_cast<u32>(tone_clamped(semitones) + player::tone_offset_most);
+    const u32 octaves = (up * 683u) >> 13;
+    const u32 step = up - octaves * 12u;
+    const i32 octave = static_cast<i32>(octaves) - player::tone_offset_most / 12;
+    // One rounding, after the octave: the product is below 2^62, and a shift of 30 - octave
+    // (more than 0 for every octave of a clamped offset) leaves it below 2^36.
+    const __UINT64_TYPE__ product = static_cast<__UINT64_TYPE__>(static_cast<u32>(increment)) * kRatio[step];
+    const i32 shift = 30 - octave;
+    if (shift <= 0) return 0x7fffffff;
+    const __UINT64_TYPE__ moved = shift < 64 ? product >> shift : 0;
+    return moved > 0x7fffffffu ? 0x7fffffff : static_cast<i32>(moved);
+}
+
+// The GUI side: which pitches of a root's chord record an Add leaves as they are (any not
+// parked by a mute), so their offsets stay; every pitch the store then adds or re-arms takes
+// its plan tone's offset, kept in the tone's spare byte (unused[0], which stock never reads:
+// its step reads a tone's delay, pitch and velocity, its release the delay and pitch, and its
+// compaction moves whole 72-byte records, the byte with them).
+struct ToneKept {
+    u32 count;
+    u8 pitch[player::max_tones];
+};
+inline PlayerChord* tone_record(PlayerChord* records, u32 held, u32 root) {
+    if (held > kPlayerChords) held = kPlayerChords;
+    for (u32 i = 0; i < held; ++i)
+        if (records[i].count && records[i].count <= player::max_tones && records[i].root == root) return &records[i];
+    return nullptr;
+}
+inline void tone_keep(PlayerChord* records, u32 held, u32 root, ToneKept& kept) {
+    kept.count = 0;
+    if (const PlayerChord* record = tone_record(records, held, root))
+        for (u32 j = 0; j < record->count; ++j)
+            if (!player_parked(record->tones[j].delay)) kept.pitch[kept.count++] = record->tones[j].pitch;
+}
+inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Plan& plan, const ToneKept& kept) {
+    PlayerChord* record = tone_record(records, held, root);
+    if (!record || !valid_player_plan(plan)) return;
+    for (u32 j = 0; j < record->count; ++j) {
+        PlayerTone& tone = record->tones[j];
+        bool keep = false;
+        for (u32 k = 0; k < kept.count; ++k) keep = keep || kept.pitch[k] == tone.pitch;
+        if (keep) continue;
+        for (u32 i = 0; i < plan.count; ++i)
+            if (plan.tones[i].pitch == tone.pitch) {
+                tone.unused[0] = static_cast<u8>(static_cast<i8>(tone_clamped(plan.offset[i])));
+                break;
+            }
+    }
+}
+
+// The audio side. pending: each track's offset for its next note-on, as the GUI's last
+// message for it said. offsets: each track's and key's offset, taken from pending at every
+// note-on of that key (0 for a note no message preceded), and read wherever stock computes
+// the pitch of a voice holding that key: at the voice's start and whenever stock computes it
+// again for the same note (a transpose change, or a retune that keeps the voice).
+struct ToneAudio {
+    i8 pending[kPlayerTracks];
+    i8 offsets[kPlayerTracks][128];
+};
+inline void tone_receive(ToneAudio& audio, const u8* message) {
+    if (!message || message[2] != kToneKind || message[3] != kToneBytes) return;
+    const u32 track = message[4];
+    if (track < kPlayerTracks) audio.pending[track] = static_cast<i8>(tone_clamped(static_cast<i8>(message[5])));
+}
+inline void tone_note_on(ToneAudio& audio, u32 track, u32 key) {
+    if (track < kPlayerTracks && key < 128) audio.offsets[track][key] = audio.pending[track];
+}
+inline i32 tone_target(const ToneAudio& audio, u32 track, u32 key, i32 increment) {
+    return track < kPlayerTracks && key < 128 ? tone_scaled(increment, audio.offsets[track][key]) : increment;
+}
+}}

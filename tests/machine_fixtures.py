@@ -17,6 +17,9 @@ no machines of its own; these are small, valid folders, not copies of published 
   control runs through every model (edit_model_parameter).
 - probepads: a note player declaring SDK 1.31 and trackInstrument that reads Controls.instrument: one fixed pad
   on a drum track, its notes snapped to a scale elsewhere.
+- probetones: a note player declaring SDK 1.46, noteSource and tonePitch: while latched it takes the
+  OP-XY's own keys without sounding (Controls.note_source) and plays every other note moved by its
+  Offset control's semitones (Plan.offset); not in NAMES.
 - probekitcanvas: probekit23 declaring SDK 1.28 with an extended whole-screen display, whose
   header shows only while Shift is held; not in NAMES.
 - probeplayer: a note player whose own page uses extended drawing (SDK 1.28) and reads

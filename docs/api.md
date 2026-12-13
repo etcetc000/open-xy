@@ -1632,6 +1632,8 @@ means 0. Callbacks are functions in the machine's namespace.
 | `runAfterReset` | 0 or 1; note players declaring `lifecycle` and defining `running`, SDK 1.44 | Stock's reset and all-notes-off do not stop the player stepping: `running` alone decides while the player stays on in the track's pattern ([lifecycle](#a-players-lifecycle-sdk-138)) | `running` |
 | `encoderTurns` | 0 or 1; note players, SDK 1.44 | `Controls.turns` and `Controls.turned`: wrapping detent counts of the page's turns without Shift (with Shift too on a player without a shift row), which never stop at a control's ends; `turns_only` keeps chosen encoders from editing their controls ([encoder turns](#a-players-encoder-turns-sdk-144)) | `turns_only` |
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
+| `noteSource` | 0 or 1; note players, SDK 1.46 | `Controls.note_source` in `press`: whether the note came from the track's pattern, the OP-XY's own keys, MIDI in or elsewhere ([note source](#a-players-note-source-sdk-146)) | |
+| `tonePitch` | 0 or 1; note players, SDK 1.46 | `Plan.offset`: each tone's sound moved by up to ±48 semitones while the instrument still chooses the sound by the tone's pitch ([tone pitch](#a-players-tone-pitch-sdk-146)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
@@ -2128,6 +2130,116 @@ preview and page check) with it. The SDK's turn entry counts the turns for
 every player (beside `State`, after the input,
 [firmware](abi-1.2.1.md#note-players)), so the declaration links nothing; every
 other player keeps its `Controls` and its code exactly as without it.
+
+Not verified on a device: none of it has run on an OP-XY.
+
+#### A player's note source (SDK 1.46)
+
+A player porting a hardware sequencer may treat a note differently by where it
+came from: take a key of the OP-XY's own keyboard as a command while it plays
+the notes MIDI in sends, for example. A player declaring
+`"resources": {"noteSource": 1}` (`"sdk": "1.46"` or later) reads, in
+`press` only, `Controls.note_source`:
+
+```cpp
+enum NoteSource : u32 { SequencedNote = 0, KeyboardNote = 1, MidiNote = 2, OtherNote = 3 };
+struct Controls {
+    // ... every member before, as the player's other declarations give them
+#if OPXY_PLAYER_NOTE_SOURCE
+    u32 note_source;
+#endif
+};
+```
+
+- `SequencedNote`: a step of the track's pattern, played back.
+- `KeyboardNote`: a key of the OP-XY's own keyboard (a held key replayed when the
+  octave or the selected track changes reads the same).
+- `MidiNote`: a note-on from MIDI in, on the selected track or on the track its
+  channel names.
+- `OtherNote`: anything else that reaches the player. Stock hands a player no
+  other kind of note on OS 1.2.1, so a player sees it only outside `press`.
+
+Stock tells the player only whether a note is played live (`flag`): a key and a
+MIDI note look the same to it. The SDK reads where the note came from out of
+stock's own note start, right before stock calls the player
+([firmware](abi-1.2.1.md#players-note-source)), so the kinds above are stock's
+own and do not depend on the track's instrument: a drum track's pads, a synth's
+keys and a sample engine's read alike. In `update`, `display` and every other
+callback `note_source` is `OtherNote`.
+
+`note_source` is the last member of `Controls`, after any other member the
+player declares (at offset 112 when it declares nothing else: `Controls` is
+then 116 bytes). It exists only for a player declaring `noteSource`: the SDK
+compiles that player's own code with it and links the note source's service,
+one hook and one byte. Every other player keeps its `Controls` and its code
+exactly as without it, and a build without a declaring player links nothing of
+it. The cost is about a dozen instructions on each note stock hands any player,
+in a build with the service.
+
+Not verified on a device: none of it has run on an OP-XY.
+
+#### A player's tone pitch (SDK 1.46)
+
+A player declaring `"resources": {"tonePitch": 1}` (`"sdk": "1.46"` or later)
+can move the sound of each tone of a `Plan` (from `press`, or an `Update`'s
+plan) by a number of semitones while the instrument still takes the tone's
+`pitch` to choose what plays:
+
+```cpp
+const i32 tone_offset_most = 48;
+struct Plan {
+    u32 count;
+    Tone tones[max_tones];
+#if OPXY_PLAYER_TONE_PITCH
+    i8 offset[max_tones];   // offset[i] moves tones[i]; -48..48, 0 leaves it as it is
+#endif
+};
+```
+
+The SDK sets every `offset` to 0 before calling `press` or `update`. A drum
+track's pad keeps its sample (or its kit key its model and controls) and plays
+it higher or lower; a synth plays the transposed note. The tone's `pitch` stays
+the key stock starts, holds and releases, so its release ends exactly the voice
+it started, and two tones of one chord need different pitches as before.
+
+The offset scales the pitch stock computes for the voice (its phase increment)
+by 2^(offset/12), on every kind of instrument, wherever stock computes it: at the
+voice's start, and again for the same note (a transpose change, a retune that
+keeps the voice). By instrument, as read from stock 1.2.1
+([firmware](abi-1.2.1.md#players-tone-pitch)):
+
+| Track's instrument | What moves | Verified |
+| --- | --- | --- |
+| Drum sampler | The pad's sample playback rate (its tuning and the track's transpose kept) | By reading; host test of the scaling |
+| Drumline | The rate stock gives the drum synth's voice; whether every Drumline engine follows that rate was not traced | By reading the rate only |
+| SDK drum kit | `pitch` in the kit's `render`, which stock's drum voice derives from the same rate | By reading; host test of a fixture kit's phase |
+| Synth (stock or SDK) | The note's pitch | By reading |
+| Keyboard sampler and SDK sample engines | The pitch increments the engine receives | By reading |
+
+A kit or sample engine that ignores `pitch` does not move. Nothing else changes:
+the key, its velocity, timing and release are the tone's.
+
+Limits:
+- The offset belongs to the track and key of the latest note-on: a key started
+  again by anything else on that track (a step of its pattern, another player
+  tone without an offset) plays unmoved from then on.
+- A voice that a later retune moves to another key keeps the offset it started
+  with.
+- Tones of an `Update` with `Add` keep the offsets their pitches already had in
+  the chord; new pitches take the plan's.
+- Offsets past ±48 are held at ±48, and a pitch moved above the highest stock
+  rate stays at it.
+
+`offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
+declaring `tonePitch`: the SDK compiles that player's own code with it and links
+the tone pitch service: seven hooks, 1 KB of audio-side state and two messages
+around each tone that has an offset. Every other player keeps its `Plan` and its
+code exactly as without it, and a build without a declaring player links nothing
+of it. In a build with the service, on the audio processor each note-on costs
+about 10 more instructions and each computation of a voice's pitch (once a note,
+more on a retune or transpose change) about 30, or about 100 for a key with an
+offset; on the GUI each tone a declaring player starts costs about 10, and one
+with an offset two more messages to the audio processor.
 
 Not verified on a device: none of it has run on an OP-XY.
 

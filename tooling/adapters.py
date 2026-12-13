@@ -436,6 +436,20 @@ def player_buttons(m):
     return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
 
 
+def player_note_source(m):
+    """Whether a note player's press reads where its note came from (resources.noteSource, SDK 1.46):
+    its own units compile with OPXY_PLAYER_NOTE_SOURCE and its build links the player_source
+    service (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('noteSource', 0))
+
+
+def player_tone_pitch(m):
+    """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
+    own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
+    (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('tonePitch', 0))
+
+
 def player_turns(m):
     """Whether a note player reads Controls.turns (resources.encoderTurns, SDK 1.44): its own units
     compile with OPXY_PLAYER_TURNS (native.py). players.cpp counts the turns for every player, so
