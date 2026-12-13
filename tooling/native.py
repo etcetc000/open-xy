@@ -707,6 +707,12 @@ def in_folders(directory, items, work, jobs=None):
     cancel, running = threading.Event(), []
 
     def run(worker):
+        try:
+            return job(worker)
+        except Exception as error:  # its task unwritable (a full disk): this job's failure, in item order
+            return {worker: error}, []
+
+    def job(worker):
         # A Python of its own (python -m tooling.link_job), not multiprocessing: that would import the caller's main
         # script again in each job. Not traced (each thread's own): what it read and ran comes back as events.
         task, answer, log = (shared / f'{worker}.{name}' for name in ('task', 'answer', 'log'))

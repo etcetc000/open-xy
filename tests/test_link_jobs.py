@@ -84,13 +84,17 @@ class InFolders(unittest.TestCase):
     def test_an_interruption_stops_every_job_at_once(self):
         import _thread
         import threading
-        timer = threading.Timer(8, _thread.interrupt_main)
+        def interrupt():  # once both jobs are running their first item, or after a minute
+            deadline = time.monotonic() + 60
+            while len(list(self.base.glob('pid-*'))) < 2 and time.monotonic() < deadline:
+                time.sleep(0.2)
+            _thread.interrupt_main()
+        timer = threading.Thread(target=interrupt, daemon=True)
         timer.start()
         started = time.monotonic()
         with self.assertRaises(KeyboardInterrupt):
             native.in_folders(self.folder, range(4), slow, 2)
-        timer.cancel()
-        self.assertLess(time.monotonic() - started, 40)
+        self.assertLess(time.monotonic() - started, 75)
         pids = [int(p.name[4:]) for p in self.base.glob('pid-*')]
         self.assertTrue(pids)
         time.sleep(2)
