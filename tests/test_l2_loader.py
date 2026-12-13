@@ -689,6 +689,8 @@ class Loader(unittest.TestCase):
                 # refused, the same pressure stays in the first range.
                 wide = '-DOPXY_L2_WIDE=1' in defines
                 self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if not wide:
+                    self.assertIn('shared pool ok:', result.stdout)
                 if wide:
                     self.assertIn('wide ok:', result.stdout)
                 if '-DOPXY_L2_PLACEMENT=1' in defines:
