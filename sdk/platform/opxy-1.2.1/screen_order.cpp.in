@@ -2,11 +2,13 @@
 // screen slots (tooling/stock_tables.py). sdk_screen_owned is in the
 // collection's startup glue.
 #include "screen_order.hpp"
+#include "instrument_screen.hpp"
 #include "stock.hpp"
 
 extern "C" {
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
 opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
+void (*sdk_instrument_screen)(opxy::u32, opxy::platform::InstrumentScreenOffer&) = nullptr;
 int sdk_screen_owned(opxy::u32) __asm__("sdk_screen_owned");
 opxy::u32 sdk_sample_screen(opxy::u32) __asm__("sdk_sample_screen");
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
@@ -21,12 +23,19 @@ opxy::platform::ScreenActivation activation;
 
 // selected is the page stock selected for this frame.
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 selected) {
-@INPUT_FRAME_CALL@    const bool first = cursor->page == 0;
+@INPUT_FRAME_CALL@    if (cursor->page != 0) return order.next_slot(*cursor);
     // Once a frame, at its first slot: the sends' effect controls 5..8.
-    if (first) sdk_send_refresh();
-    const opxy::u32 substitute = first && sdk_screen_substitute ? sdk_screen_substitute(selected) : 0;
-    const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen);
-    if (first) activation.select(order.to ? order.to : order.promoted);
+    sdk_send_refresh();
+    // The player publishes keyboard and Shift state even on another page.
+    opxy::u32 substitute = sdk_screen_substitute ? sdk_screen_substitute(selected) : 0;
+    opxy::platform::InstrumentScreenOffer offer = {};
+    if (sdk_instrument_screen) sdk_instrument_screen(selected < @PAGE_LIMIT@ ? selected : 0, offer);
+    const bool instrument = !substitute && offer.page > 1 && offer.page < @PAGE_LIMIT@ &&
+                            offer.page != selected && sdk_screen_owned(offer.page) == 1;
+    if (instrument) substitute = offer.page;
+    const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen, instrument);
+    activation.select(order.to ? order.to : order.promoted);
+    if (offer.selected) offer.selected(offer.track, instrument && order.to == offer.page);
     return more;
 }
 

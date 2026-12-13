@@ -19,8 +19,6 @@ using opxy::u32;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
-// The instrument track controller's page word: 0 on the engine page, 1..3 on the others.
-const u32 kInstrumentPage = 0x080238bc;
 const u32 kAllTracks = 16;
 
 const SynthControls* owned(u32 engine) {

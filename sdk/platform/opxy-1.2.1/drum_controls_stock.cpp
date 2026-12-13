@@ -444,7 +444,6 @@ u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) 
 // length and stops at the sample's ends. An encoder the map leaves out keeps
 // Shift's fine turn of the machine's own control; unshifted turns are always
 // the machine's.
-const u32 kInstrumentPage = 0x080238bc;  // 0 on the engine page, 1..3 on the others
 namespace {
 bool replaying, replay_shifted;
 // One turn through stock's handler as its own encoder `stock_encoder`, with

@@ -148,7 +148,8 @@ MACHINE_TITLE_SDK = (1, 32)
 # {"artwork", "include"}) and grayscale artwork on any machine with its own drawn page (resources.display).
 # Declaring either needs no newer `sdk`: an SDK before 1.45 refuses the declaration outright, and the
 # machine keeps the rules of the SDK it targets. Machines without one build as before.
-SDK_VERSION = (1, 45)
+# 1.46 lets an active AUX controller offer its registered screen on instrument frames.
+SDK_VERSION = (1, 46)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}

@@ -51,30 +51,41 @@ template <u32 Slots> struct ScreenOrder {
     template <class Owned> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute, Owned owned) {
         return advance(cursor, selected, substitute, owned, no_sample);
     }
-    template <class Owned, class Sample> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute, Owned owned, Sample sample) {
+    template <class Owned, class Sample> bool advance(ScreenCursor& cursor, u32 selected, u32 substitute,
+                                                      Owned owned, Sample sample, bool instrument = false) {
         const u32 painted = cursor.page;
         if (painted == 0) {
             base = cursor.slot - 4;
             const bool valid = selected > 1 && selected < Slots;
-            from = valid && substitute > 1 && substitute < Slots && substitute != selected ? selected : 0;
+            const bool replaceable = valid || (instrument && selected == 1);
+            from = replaceable && substitute > 1 && substitute < Slots && substitute != selected ? selected : 0;
             to = from ? substitute : 0;
             promoted = after = 0;
-            if (valid && !from) {
+            if (valid && (!from || instrument)) {
                 if (owned(selected) == 1) {
                     promoted = selected;
-                } else {
+                } else if (!from) {
                     const u32 own = sample(selected);
                     if (own > selected && own < Slots) { promoted = own; after = selected; }
                 }
             }
         }
+        return next_slot(cursor);
+    }
+
+    bool next_slot(ScreenCursor& cursor) const {
+        const u32 painted = cursor.page;
         u32 next = painted + 1;
         if (promoted) {
             if (painted == after) next = promoted;
             else if (painted == promoted) next = after + 1;
             else if (next == promoted) next = promoted + 1;
         }
-        if (to && next == to) ++next;
+        if (to && next == to) {
+            ++next;
+            // Adjacent replacement and promoted source: both already painted.
+            if (promoted && next == promoted) ++next;
+        }
         cursor.page = next;
         cursor.slot = base + 4 * (from && next == from ? to : next);
         return next < Slots;
