@@ -105,7 +105,7 @@ class Keys(unittest.TestCase):
             self.assertEqual(fresh.restore(written(work / 'v', o=b'x')), (False, None))
             with self.assertRaisesRegex(ValueError, 'differs from a fresh compile'):
                 fresh.keep(written(work / 'v', o=b'fresh'))
-        self.assertEqual(tally.matched, set())
+        self.assertEqual(tally.matched, {})
         self.assertFalse(object_cache.proven(stale.place))
         # One verification at a time.
         with object_cache.verifying(), self.assertRaisesRegex(ValueError, 'one|One'):

@@ -271,8 +271,8 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ unit
     that includes one of those headers (machine_unit_reads) compiles twice, as compile_collection compiles it, from two
     copies of its folder: as it is, which must give the native build's object back, and with the design's headers in
-    place of the machine's. A unit that includes none is the same in both looks and does not compile again. Only the units that
-    differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
+    place of the machine's. A unit that includes none is the same in both looks and does not compile again. Only
+    the units that differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
     chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
     if not chosen:
         return {}
@@ -305,7 +305,10 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
         name, m, step = unit
         require(name in objects, f'The native build has no {name}')
         mv, source, obj = compiled('colorful', name, m, step)
-        if not machine_unit_reads(gcc, mv, source, offered) & replaced[m.id]:
+        reads = machine_unit_reads(gcc, mv, source, offered)
+        # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles.
+        if not reads & replaced[m.id] and not any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f))
+                                                  for f in reads):
             shared.add(name)  # includes none of the design's headers: the native object serves both looks
             return
         for look in looks:
@@ -728,7 +731,11 @@ def machine_unit_reads(gcc, m, source, offered):
                             timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'Listing what {source} includes failed:\n{result.stderr}')
     from .kit_reuse import dependencies
-    return {os.path.normcase(os.path.realpath(path)) for path in dependencies(result.stdout, str(cwd))}
+    found = {os.path.normcase(os.path.realpath(path)) for path in dependencies(result.stdout, str(cwd))}
+    own = os.path.normcase(os.path.realpath(Path(cwd) / name))
+    require(own in found and all(os.path.isfile(path) for path in found),
+            f'Listing what {source} includes gave files that are not there: {sorted(found)[:4]}')
+    return found
 
 
 @functools.lru_cache(maxsize=1)

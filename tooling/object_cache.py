@@ -75,17 +75,17 @@ class Verifying:
     earlier verification proved, and the entries it found equal to its own fresh compile (matched)."""
 
     def __init__(self):
-        self.compiled, self.skipped, self.matched = set(), set(), set()
+        self.compiled, self.skipped, self.matched = set(), set(), {}
 
     def passed(self):
         """The rebuild matched the package: each entry found equal to this rebuild's fresh compile is marked proven
         (VERIFIED, holding its meta.json's sha256), so later verifications take it instead of compiling it again.
         Returns (compiled, skipped) counts."""
-        for key in self.matched:
+        for key, digest in self.matched.items():
             place = folder_of_key(key)
             try:
-                digest = hashlib.sha256((place / 'meta.json').read_bytes()).hexdigest()
-                (place / VERIFIED).write_text(digest, encoding='utf-8')
+                if hashlib.sha256((place / 'meta.json').read_bytes()).hexdigest() == digest:
+                    (place / VERIFIED).write_text(digest, encoding='utf-8')  # still the entry keep() compared
             except (OSError, TypeError):
                 pass
         return len(self.compiled), len(self.skipped)
@@ -247,7 +247,7 @@ class Unit:
         """Keeps the files a fresh compile wrote beside obj under the key; a failure to keep never fails the build.
         In a verification (verifying), an entry already under the key must hold exactly these files, else the
         verification fails: a kept unit differs from a fresh compile."""
-        if self.place is None:
+        if self.place is None or (_verifying is None and self.place.exists()):
             return
         data, files = {}, {}
         for suffix in KEPT:
@@ -267,25 +267,27 @@ class Unit:
         if self.place.exists():
             if tally is not None:
                 try:
-                    kept = json.loads((self.place / 'meta.json').read_text(encoding='utf-8'))
+                    text = (self.place / 'meta.json').read_bytes()
+                    kept = json.loads(text)
                 except (OSError, ValueError):
-                    kept = None
+                    return  # being removed (trim, a damaged entry): nothing to compare, nothing proven
                 if kept != meta:
                     raise ValueError(f'A kept unit differs from a fresh compile of {Path(obj).name} ({self.place}); '
                                      'delete the kept units folder and build again')
                 with _lock:
-                    tally.matched.add(self.key)
+                    tally.matched[self.key] = hashlib.sha256(text).hexdigest()
             return
         partial = self.place.with_name(f'{self.key}.{os.getpid()}.{threading.get_ident()}.tmp')
         try:
             partial.mkdir(parents=True)
             for suffix, content in data.items():
                 (partial / ('unit' + suffix)).write_bytes(content)
-            (partial / 'meta.json').write_text(json.dumps(meta, sort_keys=True), encoding='utf-8')
+            text = json.dumps(meta, sort_keys=True).encode('utf-8')
+            (partial / 'meta.json').write_bytes(text)
             os.rename(partial, self.place)
             if tally is not None:
                 with _lock:
-                    tally.matched.add(self.key)
+                    tally.matched[self.key] = hashlib.sha256(text).hexdigest()
         except OSError:
             pass  # another build kept it first, or the disk refused: the next build compiles it again
         finally:

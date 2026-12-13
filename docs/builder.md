@@ -441,7 +441,7 @@ build folder, merged in collection order: at most four at once, or
 `OPXY_LINK_JOBS`, up to 16 (each job holds a module's disassembly and its own
 copy of the build folder, so size it to memory and disk). The kit is the same
 at any count. A machine's grayscale design compiles only the units that include
-one of its headers again; the rest serve both looks.
+one of its headers again; units including none of them serve both looks.
 
 ### Reuse
 
