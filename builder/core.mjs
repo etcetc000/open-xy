@@ -1969,6 +1969,35 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
   return {interface: kit.loader.interface, format: kit.loader.format, packages: resolved};
 }
 
+// A loadable package's bytes the device counts against its heap budget: the audio memory its manifest declares
+// (tooling/loadable.py counted_bytes), and the GUI role's, which is not counted.
+export const packageAudioBytes = pkg => {
+  const a = pkg?.memory?.audio ?? {};
+  return (a.code ?? 0) + (a.data ?? 0) + (a.working ?? 0);
+};
+export const packageGuiBytes = pkg => {
+  const g = pkg?.memory?.gui ?? {};
+  return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0);
+};
+
+// Which selected loadable synths the device will load under its heap budget, as both roles decide at start
+// (tooling/loadable.py budget_plan): in slot order (bytewise ID), until the next would cross the budget; it and
+// every later one stay off ('heap budget'). Beyond the base's slots, the rest stay off too ('no free slot').
+// Returns {budget, used, gui, loaded: [pkg], off: [{pkg, reason}]}.
+export function loadableBudget(kit, packages = []) {
+  const budget = kit?.loader?.heapBudget ?? 0, slots = kit?.loader?.slots ?? 0;
+  const ordered = [...packages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const loaded = [], off = [];
+  let used = 0, gui = 0, full = false;
+  for (const pkg of ordered) {
+    const bytes = packageAudioBytes(pkg);
+    if (loaded.length + off.length >= slots) off.push({pkg, reason: 'no free slot'});
+    else if (full || bytes > budget - used) { full = true; off.push({pkg, reason: 'heap budget'}); }
+    else { used += bytes; gui += packageGuiBytes(pkg); loaded.push(pkg); }
+  }
+  return {budget, used, gui, loaded, off};
+}
+
 // Validate a selection of loadable synth packages against a linked loader base (and optional
 // artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
 // versions (!= kit.loader.interface), wrong format, digest/size/CRC mismatches, corrupt headers

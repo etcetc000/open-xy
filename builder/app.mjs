@@ -543,7 +543,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         'Package': `${m.file} (${kib(m.bytes)})`,
         'Interface': m.interface,
         'Loading': 'Loaded from /open-xy/modules/ at start',
-        ...(m.memory?.audio_bytes ? {'Audio memory': kib(m.memory.audio_bytes)} : {}),
+        ...(core.packageAudioBytes(m) ? {'Runtime memory': kib(core.packageAudioBytes(m)) + ' (audio), ' +
+          kib(core.packageGuiBytes(m)) + ' (screen)'} : {}),
         ...(m.needs?.length ? {'Requires': m.needs.join(', ')} : {}),
         ...(m.source ? {'Release': m.source.tag, 'Commit': m.source.commit.slice(0, 12)} : {}),
       });
@@ -1410,6 +1411,31 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('capacity-foot').textContent = kib(limit) + ' for machines' +
       (memoryInput.checked ? ' (experimental)' : '') + '; CPU load is not measured';
   }
+  // The loaded synths' share of the OP–XY's working memory, against the base's tested-safe budget
+  // (core.loadableBudget): each synth's audio memory as a segment, and which selected synths stay off, and why.
+  function runtimeMeter(memory, packages) {
+    if (!memory.loader || !packages.length) return;
+    const plan = core.loadableBudget(memory, packages);
+    $('runtime-capacity').hidden = false;
+    const segments = plan.loaded.map((pkg, i) => ({name: pkg.name ?? pkg.id, size: core.packageAudioBytes(pkg),
+      color: colors[i % colors.length]}));
+    segments.push({name: 'Available', size: plan.budget - plan.used, color: 'var(--paper)'});
+    const map = $('runtime-map'), legend = $('runtime-legend');
+    map.replaceChildren(); legend.replaceChildren();
+    for (const a of segments) {
+      const segment = node('div', undefined, 'memory-segment'); segment.style.width = a.size / plan.budget * 100 + '%';
+      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); map.append(segment);
+      const entry = node('span', a.name + ' ' + kib(a.size)); entry.style.setProperty('--swatch', a.color); legend.append(entry);
+    }
+    map.setAttribute('aria-label', segments.map(a => a.name + ': ' + kib(a.size)).join(', '));
+    $('runtime-value').textContent = mib(plan.used) + ' of ' + mib(plan.budget) + ' used';
+    facts($('runtime-details'), {'Loaded synths': plan.loaded.length + ' of ' + packages.length,
+      'Audio (counted)': kib(plan.used), 'Screen (not counted)': kib(plan.gui), 'Tested-safe budget': kib(plan.budget)});
+    const why = reason => reason === 'heap budget' ? 'over the memory budget' : 'no free slot';
+    $('runtime-off').textContent = plan.off.length ? 'Will stay off: ' + plan.off.map(({pkg, reason}) =>
+      (pkg.name ?? pkg.id) + ' (' + why(reason) + ')').join(', ') + '. Deselect a synth earlier in A to Z order to make room.' : '';
+    $('runtime-off').title = $('runtime-off').textContent;
+  }
   function recalculate() {
     selectionError = '';
     setMachineLimit(core.moduleBytes(chosenKit().profile));
@@ -1418,13 +1444,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
     $('selection-capacity').dataset.over = 'false';
+    $('runtime-capacity').hidden = true; $('runtime-off').textContent = '';
     try {
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       const {builtIn, loadable} = core.partitionSelection(memory, selected);
       const baseLinked = core.linkKit(memory, builtIn, numbers, selectedExtensions);
-      core.checkLoadableSelection(memory, baseLinked, loadable);
+      const checked = core.checkLoadableSelection(memory, baseLinked, loadable);
       linked = baseLinked;
+      runtimeMeter(memory, checked.packages);
       setMachineLimit(linked.sizes.limit ?? machineLimit);
       drawMemory(memory, linked.segments, linked.sizes.allocated);
       $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';

@@ -368,6 +368,23 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
   assert.match($('flow-detail').textContent, /no reflash needed/i);
 });
 
+test('loadableBudget loads synths A to Z until the next would cross the budget, as the device does', () => {
+  const pkg = (id, code, data = 0, working = 0, gui = 0) => ({id, memory: {audio: {code, data, working, load_overhead: 9},
+    gui: {code: gui, data: 0, working: 0}}});
+  const kit = {loader: {heapBudget: 950, slots: 144}};
+  const chosen = [pkg('zeta', 100), pkg('alpha', 400, 100, 100, 7), pkg('beta', 300), pkg('gamma', 50), pkg('delta', 10)];
+  assert.equal(Core.packageAudioBytes(chosen[1]), 600);  // code + data + working: what both roles count
+  const plan = Core.loadableBudget(kit, chosen);
+  // gamma would cross the budget: it and every synth after it stay off, though zeta alone would fit.
+  assert.deepEqual(plan.loaded.map(p => p.id), ['alpha', 'beta', 'delta']);
+  assert.deepEqual(plan.off.map(({pkg, reason}) => [pkg.id, reason]), [['gamma', 'heap budget'], ['zeta', 'heap budget']]);
+  assert.deepEqual([plan.budget, plan.used, plan.gui], [950, 910, 7]);
+  // Past the base's slots the rest stay off too, for that reason.
+  const few = Core.loadableBudget({loader: {heapBudget: 1e9, slots: 2}}, chosen);
+  assert.deepEqual(few.off.map(({pkg, reason}) => [pkg.id, reason]),
+    [['delta', 'no free slot'], ['gamma', 'no free slot'], ['zeta', 'no free slot']]);
+});
+
 test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {
   class Element {
     hidden = false; disabled = false; textContent = ''; dataset = {}; children = []; value = ''; checked = false; open = false;
@@ -516,6 +533,10 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   byLabel('Nexus').checked = false;
   byLabel('Nexus').onchange();
   assert.equal($('build').disabled, false);
+  // The Runtime memory meter shows the selected synths against the base's tested-safe budget, beside Base firmware.
+  assert.equal($('runtime-capacity').hidden, false);
+  assert.equal($('runtime-value').textContent, '0 MiB of 3.8 MiB used');
+  assert.equal($('runtime-off').textContent, '');
 
   // Corrupt package download is rejected before producing a build.
   serveCorrupt = true;
