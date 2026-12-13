@@ -1667,26 +1667,31 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       placements.set(o.name + ':' + s.index, cursor);
       if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
       cursor += s.size;
-      if (cursor > kit.profile.module_base + limit) {
-        // One pool for every machine's code, data and state: say who uses it.
-        const used = new Map();
-        for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        // Each machine by its title; the SDK's own code as shared code.
-        const named = owner => owner === 'sdk' ? 'shared code'
-          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
-        // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
-        const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
-        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
-          `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
-        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
-        error.capacity = true;  // callers can tell a selection that does not fit from other link errors
-        throw error;
-      }
     }
     if (group === 'data') initializedEnd = cursor;
   }
-  const allocated = cursor - kit.profile.module_base, initialized = initializedEnd - kit.profile.module_base;
+  const allocated = cursor - kit.profile.module_base;
+  if (allocated > limit) {
+    // One pool for every machine's code, data and state: say who uses it.
+    const used = new Map();
+    for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
+    // Each machine by its title; the SDK's own code as shared code.
+    const named = owner => owner === 'sdk' ? 'shared code'
+      : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+    const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
+    // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
+    const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
+    const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
+      `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
+    const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
+    error.capacity = true;  // callers can tell a selection that does not fit from other link errors
+    // The whole selection is placed, past the limit too, so the memory bar can draw it: each owner's segments and the
+    // bytes allocated, as a link that fits gives them (the builder's memory bar).
+    error.segments = segments;
+    error.sizes = {allocated, limit, over: allocated - limit};
+    throw error;
+  }
+  const initialized = initializedEnd - kit.profile.module_base;
   const bssStart = Math.min(cursor, ...segments.filter(s => s.group === 'bss').map(s => s.address));
   check(initialized > 0, 'Empty module');
   const definedValue = (o, s) => {
