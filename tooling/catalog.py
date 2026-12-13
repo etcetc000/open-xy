@@ -14,6 +14,7 @@ effect and page numbers are not the catalog's: each firmware's layout gives them
 (tooling.machines.assign_numbers).
 """
 import argparse
+import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -24,6 +25,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -280,15 +282,47 @@ GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', '
                 '-c', 'maintenance.auto=false', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=30')
 
 
+class Timeout(ValueError):
+    """A git command that gave no answer in time: it and every process it started were stopped."""
+
+
+def stop_tree(process):
+    """Stops `process` and every process it started (git's transport helpers, index-pack, ssh)."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
+                       creationflags=NO_WINDOW)
+    else:
+        try:
+            os.killpg(process.pid, 9)
+        except OSError:
+            pass
+    process.kill()
+
+
 def git(*arguments, cwd=None, timeout=600):
+    """git with the catalog's settings, its output read from files (so a helper process left holding a pipe can never
+    keep it waiting); within `timeout` seconds and what is left of a fetch's deadline (fetch_deadline), else it and
+    its processes are stopped (Timeout)."""
     named = [str(a) for a in arguments if not str(a).startswith('--git-dir=')]
-    try:
-        result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
-                                timeout=timeout, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise ValueError('git ' + ' '.join(named[:2]) + f' failed: no answer within {timeout:.0f} s') from None
-    require(result.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + result.stderr.strip())
-    return result.stdout
+    left = time_left()
+    if left is not None:
+        require(left > 0, f'the catalog fetch ran past its {deadline_seconds()} s deadline (OPXY_CATALOG_FETCH_DEADLINE)')
+        timeout = min(timeout, left)
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(['git', *GIT_SETTINGS, *arguments], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                   stderr=err, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW | NEW_GROUP,
+                                   start_new_session=os.name != 'nt')
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            stop_tree(process)
+            process.wait(timeout=60)
+            raise Timeout('git ' + ' '.join(named[:2]) + f' failed: no answer within {timeout:.0f} s') from None
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = (f.read().decode('utf-8', 'replace').replace('\r\n', '\n') for f in (out, err))
+    require(process.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + stderr.strip())
+    return stdout
 
 
 # A command that reads a repository over the network is tried this many times more after any failure, waiting
@@ -305,18 +339,51 @@ LOCKED = re.compile(r"Unable to create '[^']*\.lock'|cannot lock ref|shallow fil
 # answering fails the fetch in minutes, never hangs it.
 NETWORK_TIMEOUT = 180
 FETCH_DEADLINE = 1200
-_deadline = None
+NEW_GROUP = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+_deadline, _depth, _deadline_lock = None, 0, threading.Lock()
+
+
+def deadline_seconds():
+    value = os.environ.get('OPXY_CATALOG_FETCH_DEADLINE')
+    if value is None:
+        return FETCH_DEADLINE
+    require(value.isascii() and value.isdigit() and int(value) >= 1,
+            'OPXY_CATALOG_FETCH_DEADLINE is a whole number of seconds, 1 or more')
+    return int(value)
+
+
+def time_left():
+    deadline = _deadline
+    return None if deadline is None else deadline - time.monotonic()
+
+
+@contextlib.contextmanager
+def fetch_deadline():
+    """Every git command inside, from any thread, finishes by deadline_seconds() from the outermost entry."""
+    global _deadline, _depth
+    seconds = deadline_seconds()
+    with _deadline_lock:
+        if _depth == 0:
+            _deadline = time.monotonic() + seconds
+        _depth += 1
+    try:
+        yield
+    finally:
+        with _deadline_lock:
+            _depth -= 1
+            if _depth == 0:
+                _deadline = None
 
 
 def over_network(*arguments, cwd=None):
-    """git for a command that reads a remote repository, tried again after a failure (NETWORK_RETRIES), each try
-    within NETWORK_TIMEOUT and all of them within fetch_all's deadline."""
+    """git for a command that reads a remote repository, tried again after a quick failure (NETWORK_RETRIES), each
+    try within NETWORK_TIMEOUT and the fetch's deadline. A try that timed out is not repeated: a silent host fails
+    once."""
     for attempt in range(NETWORK_RETRIES + 1):
-        left = None if _deadline is None else _deadline - time.monotonic()
-        require(left is None or left > 0, f'the catalog fetch ran past its {FETCH_DEADLINE} s deadline '
-                                          '(OPXY_CATALOG_FETCH_DEADLINE)')
         try:
-            return git(*arguments, cwd=cwd, timeout=NETWORK_TIMEOUT if left is None else min(NETWORK_TIMEOUT, left))
+            return git(*arguments, cwd=cwd, timeout=NETWORK_TIMEOUT)
+        except Timeout:
+            raise
         except ValueError as error:
             if attempt == NETWORK_RETRIES or LOCKED.search(str(error)):
                 raise
@@ -423,6 +490,17 @@ def kept_folder(repositories, repository):
     return folder
 
 
+def remove_locks(folder, since):
+    """The lock files a stopped git command left in kept repository `folder`: those made since it started (one
+    repository's fetches run one after another, fetch_all), so the next fetch is not refused as locked."""
+    for path in folder.rglob('*.lock'):
+        try:
+            if path.is_file() and path.stat().st_mtime >= since - 2:
+                path.unlink()
+        except OSError:
+            pass
+
+
 def kept_commit(repositories, repository, commit):
     """The kept repository of `repository`, holding `commit`: fetched over the network only when absent. Another
     process writing the same repository is waited out (LOCK_WAITS), and the commit is not fetched again if it
@@ -431,10 +509,14 @@ def kept_commit(repositories, repository, commit):
     for attempt in range(LOCK_WAITS + 1):
         if kept(folder, commit):
             break
+        started = time.time()
         try:
             over_network(*kept_git(folder, 'fetch', '--quiet', '--no-write-fetch-head', '--depth', '1', repository,
                                    f'+{commit}:refs/pinned/{commit}'))
             break
+        except Timeout:
+            remove_locks(folder, started)
+            raise
         except ValueError as error:
             if not LOCKED.search(str(error)):
                 raise
@@ -449,6 +531,11 @@ def fetch(entry, cache=CACHE, repositories=None):
     """One published machine's or extension's folder at exactly its catalog commit,
     checked against its entry. With `repositories` (REPOSITORIES_VARIABLE), the commit comes
     from the repository kept there, fetched into it first when it lacks it."""
+    with fetch_deadline():
+        return fetched(entry, cache, repositories)
+
+
+def fetched(entry, cache, repositories):
     extension = entry['kind'] == 'extension'
     folder = Path(cache) / f"{'extension-' if extension else ''}{entry['id']}-{entry['commit'][:12]}"
     if folder.exists() and not head(folder):
@@ -502,16 +589,10 @@ def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JO
             results[i] = error
         return results
 
-    global _deadline
     found = {}
-    value = os.environ.get('OPXY_CATALOG_FETCH_DEADLINE', '')
-    _deadline = time.monotonic() + (int(value) if value.isdigit() else FETCH_DEADLINE)
-    try:
-        with ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
-            for results in pool.map(repository, groups.values()):
-                found.update(results)
-    finally:
-        _deadline = None
+    with fetch_deadline(), ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
+        for results in pool.map(repository, groups.values()):
+            found.update(results)
     failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
     if failed:
         raise failed[0]

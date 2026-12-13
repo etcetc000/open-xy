@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -343,23 +344,52 @@ class KeptRepositories(Fetching):
         self.assertEqual(failing.call_count, catalog.NETWORK_RETRIES + 1)
 
     def test_a_silent_host_times_out_and_the_fetch_has_a_deadline(self):
-        def silent(command, **options):
-            raise subprocess.TimeoutExpired(command, options['timeout'])
-        with mock.patch.object(catalog.subprocess, 'run', silent), \
-                self.assertRaisesRegex(ValueError, r'git ls-remote .*no answer within 180 s'):
+        # git that never answers and leaves a helper holding its output, as a stalled transport helper would.
+        script = ('import subprocess, sys, time; '
+                  'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]); time.sleep(120)')
+        real = subprocess.Popen
+        # Only git is replaced: stopping it (taskkill) goes through Popen too.
+        silent = lambda argv, **options: real([sys.executable, '-c', script] if argv[0] == 'git' else argv, **options)
+        started = time.monotonic()
+        with mock.patch.object(catalog.subprocess, 'Popen', silent), mock.patch.object(catalog, 'NETWORK_TIMEOUT', 2), \
+                mock.patch.object(catalog.time, 'sleep') as slept, \
+                self.assertRaisesRegex(catalog.Timeout, r'git ls-remote .*no answer within 2 s'):
             catalog.tag_commits('https://github.com/a/b', ['v1'])
+        self.assertLess(time.monotonic() - started, 60)
+        slept.assert_not_called()  # a timeout is not tried again
         self.assertIn('http.lowSpeedTime=30', catalog.GIT_SETTINGS)
+        # Every git command, local ones too, fits in what is left of the deadline, and none starts after it.
         calls = []
-        def slow(*arguments, cwd=None, timeout=None):
-            calls.append(timeout)
-            raise ValueError('git ls-remote failed: no answer')
-        with mock.patch.object(catalog, 'git', slow), mock.patch.object(catalog, '_deadline', time.monotonic() + 5):
-            with self.assertRaises(ValueError):
-                catalog.tag_commits('https://github.com/a/b', ['v1'])
-            self.assertTrue(all(t <= 5 for t in calls))
-        with mock.patch.object(catalog, '_deadline', time.monotonic() - 1), \
-                self.assertRaisesRegex(ValueError, 'ran past its'):
-            catalog.tag_commits('https://github.com/a/b', ['v1'])
+        def answer(argv, **options):
+            calls.append(argv)
+            return real([sys.executable, '-c', 'pass'] if argv[0] == 'git' else argv, **options)
+        with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': '1'}), \
+                mock.patch.object(catalog.subprocess, 'Popen', answer):
+            with catalog.fetch_deadline():
+                catalog.git('status')
+                time.sleep(1.1)
+                with self.assertRaisesRegex(ValueError, 'ran past its 1 s deadline'):
+                    catalog.git('status')
+            self.assertIsNone(catalog.time_left())
+        self.assertEqual(len(calls), 1)
+        for value in ('0', 'soon'):
+            with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': value}), \
+                    self.assertRaisesRegex(ValueError, 'OPXY_CATALOG_FETCH_DEADLINE'):
+                catalog.deadline_seconds()
+
+    def test_a_stopped_kept_fetch_leaves_no_lock(self):
+        repositories = Path(self.temporary.name) / "kept-stopped"
+        folder = catalog.kept_folder(repositories, self.entry['repository'])
+        def stopped(*arguments, cwd=None):
+            (folder / 'shallow.lock').write_text('')
+            raise catalog.Timeout('git fetch failed: no answer within 180 s')
+        old = folder / 'refs' / 'old.lock'
+        old.write_text('')
+        os.utime(old, (time.time() - 3600,) * 2)
+        with mock.patch.object(catalog, 'over_network', stopped), self.assertRaises(catalog.Timeout):
+            catalog.kept_commit(repositories, self.entry['repository'], self.entry['commit'])
+        self.assertFalse((folder / 'shallow.lock').exists())
+        self.assertTrue(old.exists())  # not this command's
 
     def test_addresses_get_their_own_folders(self):
         a = catalog.repository_folder('kept', 'https://github.com/a/opxy-x')
