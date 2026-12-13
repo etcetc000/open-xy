@@ -155,7 +155,7 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     Handle* handle = static_cast<Handle*>(self);
     if (Slot* slot = held(handle))
         {m.definition['id']}::release({values['VOICE_OF_HELD']}, shared, slot->owner);
-    else if (pending(handle) || handle->wants) handle->released = 1;
+    else if (pending(handle) || handle->wants || handle->slot) handle->released = 1;
     return 0;
 }}
 ''' if release else '')
