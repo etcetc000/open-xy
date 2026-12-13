@@ -591,7 +591,11 @@ The export checks that:
   the largest extension choice that holds it. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
-  firmware workers up to 8;
+  firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a
+  selection whose browser module and every input GNU ld reads (ld and objcopy,
+  the script, each object, the definitions and aliases, a placed link's order)
+  match one proven identical before skips the GNU link; the browser still
+  links it. Proofs unused for 30 days go, then the oldest beyond 200,000;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

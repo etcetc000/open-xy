@@ -1,7 +1,8 @@
 // GNU reference-link support for the private release checker.
 import assert from 'node:assert/strict';
-import {readFileSync, writeFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {readFileSync, writeFileSync, mkdirSync, existsSync, readdirSync, statSync, rmSync, utimesSync} from 'node:fs';
+import {resolve, join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {availableParallelism} from 'node:os';
 import {extensionChoices, linkKit, moduleBytes} from '../builder/core.mjs';
@@ -143,4 +144,50 @@ export function settingChecks(kit) {
     if ((e.capabilities ?? []).includes('hot_code'))
       for (const extensions of [[e.id], largest(e.id)]) add(extensions, 'hot_code', 0);
   return checks;
+}
+
+// Kept GNU link proofs (OPXY_LINK_CHECK_CACHE, a folder): a selection whose browser module and every input GNU ld
+// would read (ld and objcopy by contents, the script, each object by contents, the definitions and aliases, a placed
+// link's order) were proven identical before is not linked with GNU again; the browser still links it. Null without
+// the variable. Proofs unused for MAX_AGE go, then the oldest past MAX_PROOFS, when the folder is opened.
+const PROOF_FORMAT = 1, MAX_AGE = 30 * 24 * 3600 * 1000, MAX_PROOFS = 200000;
+export function linkProofs(env = process.env) {
+  const folder = env.OPXY_LINK_CHECK_CACHE;
+  if (!folder) return null;
+  mkdirSync(folder, {recursive: true});
+  const now = Date.now(), all = [];
+  for (const shard of readdirSync(folder)) {
+    const dir = join(folder, shard);
+    if (!statSync(dir).isDirectory()) continue;
+    for (const name of readdirSync(dir)) {
+      const file = join(dir, name), used = statSync(file).mtimeMs;
+      if (now - used > MAX_AGE) rmSync(file, {force: true}); else all.push([used, file]);
+    }
+  }
+  all.sort((a, b) => b[0] - a[0]).slice(MAX_PROOFS).forEach(([, file]) => rmSync(file, {force: true}));
+  const digests = new Map();
+  const fileDigest = path => {
+    if (!digests.has(path)) digests.set(path, createHash('sha256').update(readFileSync(path)).digest('hex'));
+    return digests.get(path);
+  };
+  const place = key => join(folder, key.slice(0, 2), key);
+  return {
+    // The proof's name for one selection's link (as referenceLink would run it) and the browser's module.
+    key(ld, objcopy, script, linked, objectDir) {
+      const facts = {format: PROOF_FORMAT, ld: fileDigest(ld), objcopy: fileDigest(objcopy), script: fileDigest(script),
+        placed: linked.codePlacement ? linked.codePlacement.order : null,
+        definitions: Object.entries(linked.definitions).map(([k, v]) => [k, v.toString(16)]),
+        aliases: [...linked.aliases.entries()].map(([k, v]) => [k, v.toString(16)]),
+        objects: linked.objects.map(o => [o.path ?? o.name, o.elf ? createHash('sha256').update(o.elf).digest('hex')
+          : fileDigest(resolve(objectDir, o.path ?? o.name))]),
+        module: createHash('sha256').update(linked.module).digest('hex')};
+      return createHash('sha256').update(JSON.stringify(facts)).digest('hex');
+    },
+    has(key) {
+      if (!existsSync(place(key))) return false;
+      try { utimesSync(place(key), new Date(), new Date()); } catch { /* removed meanwhile: still proven */ }
+      return true;
+    },
+    keep(key) { mkdirSync(join(folder, key.slice(0, 2)), {recursive: true}); writeFileSync(place(key), ''); },
+  };
 }
