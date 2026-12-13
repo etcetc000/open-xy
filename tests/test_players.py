@@ -814,7 +814,7 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
                                    capture_output=True, timeout=120, **flags)
             self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
             objects.append(str(obj))
-        binary = self.root / ('kits.exe' if os.name == 'nt' else 'kits')
+        binary = self.root / ('kits_binary.exe' if os.name == 'nt' else 'kits_binary')
         linked = subprocess.run([HOST_CXX, *objects, '-o', str(binary)], capture_output=True, timeout=120, **flags)
         self.assertEqual(linked.returncode, 0, linked.stderr.decode(errors='replace'))
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
