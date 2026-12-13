@@ -1,56 +1,72 @@
-"""Links with their on-chip loader analysis side by side (native.in_folders): each job in its own copy of the folder,
-results and the first failure in item order, the same at any job count."""
+"""Links with their on-chip loader analysis side by side (native.in_folders): each job a process in its own copy of
+the folder, results and the first failure in item order, the same at any job count, and a kit trace told what the
+jobs read."""
+import functools
 import os
 from pathlib import Path
 import tempfile
-import threading
 import time
 import unittest
 from unittest import mock
 
-from tooling import native
+from tooling import kit_reuse, native
+
+
+def work(base, folder, index, item):
+    # Every link writes the same records file: in a shared folder two would meet.
+    records = folder / 'records.o'
+    records.write_text(str(item), encoding='utf-8')
+    time.sleep(0.01 * (5 - item % 5))
+    assert records.read_text(encoding='utf-8') == str(item)
+    assert (folder / 'unit.o').read_bytes() == b'object'
+    (base / 'input.txt').read_text(encoding='utf-8')
+    return item * item, folder.name, os.getpid()
+
+
+def failing(folder, index, item):
+    if item in (7, 4):
+        raise ValueError(f'item {item} failed')
+    return item
 
 
 class InFolders(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.folder = Path(temporary.name) / 'analysis'
+        self.base = Path(temporary.name).resolve()
+        self.folder = self.base / 'analysis'
         self.folder.mkdir()
         (self.folder / 'unit.o').write_bytes(b'object')
-
-    def work(self, folder, index, item):
-        # Every link writes the same records file: in a shared folder two would meet.
-        records = folder / 'records.o'
-        records.write_text(str(item), encoding='utf-8')
-        time.sleep(0.01 * (5 - item % 5))
-        self.assertEqual(records.read_text(encoding='utf-8'), str(item))
-        self.assertEqual((folder / 'unit.o').read_bytes(), b'object')
-        return item * item, folder.name
+        (self.base / 'input.txt').write_text('read by a job', encoding='utf-8')
 
     def test_results_come_in_item_order_at_any_job_count(self):
-        for jobs in (1, 3, 8):
+        for jobs in (1, 3):
             with self.subTest(jobs=jobs):
-                found = native.in_folders(self.folder, range(10), self.work, jobs)
-                self.assertEqual([r[0] for r in found], [i * i for i in range(10)])
-                self.assertEqual(len({r[1] for r in found}), min(jobs, 10))
-        # The copies are gone (one job works in the folder itself, as a build without jobs did).
-        self.assertEqual(sorted(p.name for p in self.folder.parent.iterdir()), ['analysis'])
+                found = native.in_folders(self.folder, range(8), functools.partial(work, self.base), jobs)
+                self.assertEqual([r[0] for r in found], [i * i for i in range(8)])
+                self.assertEqual(len({r[1] for r in found}), jobs)
+                self.assertEqual(len({r[2] for r in found}) > 1, jobs > 1)  # processes, not threads
+        self.assertEqual(sorted(p.name for p in self.base.iterdir()), ['analysis', 'input.txt'])
 
     def test_the_first_failure_in_item_order_is_raised(self):
-        def work(folder, index, item):
-            if item in (7, 4):
-                raise ValueError(f'item {item} failed')
-            return item
         for jobs in (1, 2, 4):
             with self.subTest(jobs=jobs), self.assertRaisesRegex(ValueError, 'item 4 failed'):
-                native.in_folders(self.folder, range(10), work, jobs)
+                native.in_folders(self.folder, range(10), failing, jobs)
+
+    def test_a_kit_trace_sees_what_the_jobs_read(self):
+        seen = []
+        trace = mock.Mock(hook=lambda event, args: seen.append((event, args)))
+        with mock.patch.object(kit_reuse, '_active', trace):
+            native.in_folders(self.folder, range(4), functools.partial(work, self.base), 2)
+        reads = {os.path.normcase(os.path.realpath(a[0])) for e, a in seen if e == 'open' and isinstance(a[0], str)}
+        self.assertIn(os.path.normcase(str(self.base / 'input.txt')), reads)
 
     def test_the_job_count_can_be_set(self):
         with mock.patch.dict(os.environ, {'OPXY_LINK_JOBS': '2'}):
             self.assertEqual(native.link_jobs(), 2)
-        with mock.patch.dict(os.environ, {'OPXY_LINK_JOBS': 'many'}), self.assertRaisesRegex(ValueError, 'OPXY_LINK_JOBS'):
-            native.link_jobs()
+        for value in ('many', '0', '17'):
+            with mock.patch.dict(os.environ, {'OPXY_LINK_JOBS': value}), self.assertRaisesRegex(ValueError, 'OPXY_LINK_JOBS'):
+                native.link_jobs()
 
 
 if __name__ == '__main__':

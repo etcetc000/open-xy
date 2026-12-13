@@ -436,8 +436,9 @@ stock OS and builds of its own collection.
 
 The on-chip loader's analysis links each machine a kit's package does not
 link, and each machine with a grayscale design or larger-layout units, once
-more on its own. Those links run side by side, each in its own copy of the
-build folder, merged in collection order: at most four at once, or
+more on its own. Those links run side by side, each in a Python process of its
+own (the analysis is Python, which threads would hold to one core) and its own
+copy of the build folder, merged in collection order: at most four at once, or
 `OPXY_LINK_JOBS`, up to 16 (each job holds a module's disassembly and its own
 copy of the build folder, so size it to memory and disk). The kit is the same
 at any count. A machine's grayscale design compiles only the units that include

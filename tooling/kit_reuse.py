@@ -400,6 +400,20 @@ def untraced():
         trace.local.busy = busy
 
 
+def tracing():
+    """Whether a kit export's trace is recording (native.in_folders then has its job processes report their events)."""
+    return _active is not None
+
+
+def replay(events):
+    """Events a job process of this export saw (native.in_folders), recorded as if this process had seen them."""
+    trace = _active
+    if trace is None:
+        return
+    for event, args in events:
+        trace.hook(event, tuple(args))
+
+
 def check(command, **options):
     """subprocess.run for a check of the export (a program that only reads it and reports): not traced, and recorded
     to run again on a reused copy."""

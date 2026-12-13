@@ -13,6 +13,7 @@ import functools
 import hashlib
 import json
 import os
+import pickle
 from pathlib import Path
 import re
 import shutil
@@ -614,46 +615,92 @@ def link_jobs():
     return min(4, build_jobs())
 
 
+# The events a job process reports to its parent's kit trace (kit_reuse.Trace), which replays them as its own.
+JOB_EVENTS = ('open', 'os.listdir', 'os.scandir', 'shutil.copyfile', 'os.rename', 'os.replace', 'os.link', 'os.symlink',
+              'os.remove', 'os.truncate', 'subprocess.Popen', 'os.posix_spawn', 'os.system', 'os.startfile',
+              'ctypes.dlopen', 'socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyname_ex')
+
+
+def _job_value(value):
+    if isinstance(value, (str, int, float, bool, type(None))):
+        return value
+    if isinstance(value, (bytes, os.PathLike)):
+        return os.fsdecode(value)
+    if isinstance(value, (list, tuple)):
+        return [_job_value(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _job_value(v) for k, v in value.items()}
+    return str(value)
+
+
+def _folder_job(directory, worker, jobs, items, work, traced):
+    """One in_folders job, in its own process: its items in order in its own copy of `directory`, up to its first
+    failure. Returns ({index: result or exception}, the traced events it saw, when `traced`)."""
+    events = []
+    if traced:
+        def hook(event, args):
+            if event in JOB_EVENTS or event.startswith(('os.exec', 'os.spawn')):
+                events.append((event, _job_value(list(args))))
+        sys.addaudithook(hook)
+    results = {}
+    folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
+    try:
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(directory, folder)
+        for index in range(worker, len(items), jobs):
+            try:
+                results[index] = work(folder, index, items[index])
+            except Exception as error:
+                results[index] = error
+                break
+    except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
+        results.setdefault(worker, error)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return results, events
+
+
 def in_folders(directory, items, work, jobs=None):
-    """work(folder, index, item) for each item, side by side in up to `jobs` (link_jobs) copies of `directory`, each
-    copy taking every jobs-th item in order, so links that write the same file names (records, scripts) never meet.
-    Returns the results in item order; the first failure in item order is raised once all have run, so a kit's
-    contents and messages are the same at any job count."""
+    """work(folder, index, item) for each item, side by side in up to `jobs` (link_jobs) processes, each in its own
+    copy of `directory` taking every jobs-th item in order, so links that write the same file names (records,
+    scripts) never meet, and the loader's analysis, which is Python, runs on as many cores. `work` and the items are
+    pickled (a module-level function, or a functools.partial of one). Returns the results in item order; the first
+    failure in item order is raised once all have run, so a kit's contents and messages are the same at any job
+    count. A kit export's trace (kit_reuse) sees what each job read and ran as its own."""
     items = list(items)
     jobs = max(1, min(link_jobs() if jobs is None else jobs, len(items)))
     if jobs == 1:
         return [work(Path(directory), index, item) for index, item in enumerate(items)]
-    results, failed, lock = {}, [len(items)], threading.Lock()
+    from . import kit_reuse
+    traced = kit_reuse.tracing()
 
     def run(worker):
-        folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
-        try:
-            shutil.rmtree(folder, ignore_errors=True)
-            shutil.copytree(directory, folder)
-            for index in range(worker, len(items), jobs):
-                if index > failed[0]:
-                    return  # an earlier item failed: it is the one raised, so later ones need not run
-                try:
-                    results[index] = work(folder, index, items[index])
-                except Exception as error:
-                    results[index] = error
-                    with lock:
-                        failed[0] = min(failed[0], index)
-                    return
-        except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
-            if worker not in results:
-                results[worker] = error
-                with lock:
-                    failed[0] = min(failed[0], worker)
-        finally:
-            shutil.rmtree(folder, ignore_errors=True)
+        # A Python of its own (python -m tooling.link_job), not multiprocessing: that would import the caller's main
+        # script again in each job.
+        with tempfile.TemporaryDirectory(prefix='opxy-link-job-') as scratch:
+            task, answer = Path(scratch) / 'task.pickle', Path(scratch) / 'answer.pickle'
+            with open(task, 'wb') as f:
+                pickle.dump(list(sys.path), f)
+                pickle.dump((Path(directory), worker, jobs, items, work, traced), f)
+            result = subprocess.run([sys.executable, '-m', 'tooling.link_job', str(task), str(answer)], cwd=ROOT,
+                                    capture_output=True, text=True, timeout=4 * 3600, creationflags=NO_WINDOW)
+            if result.returncode != 0 or not answer.is_file():
+                return {worker: RuntimeError(f'link job {worker} failed:\n{result.stdout[-2000:]}{result.stderr[-4000:]}')}, []
+            with open(answer, 'rb') as f:
+                return pickle.load(f)
 
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        list(pool.map(run, range(jobs)))
-    for index in sorted(results):
-        if isinstance(results[index], Exception):
-            raise results[index]
-    return [results[index] for index in range(len(items))]  # none failed: every item ran
+    with kit_reuse.untraced():  # the job processes: what they read and ran comes back as events
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            done = list(pool.map(run, range(jobs)))
+    results = {}
+    for found, events in done:
+        results.update(found)
+        kit_reuse.replay(events)
+    failed = sorted(i for i, r in results.items() if isinstance(r, Exception))
+    if failed:
+        raise results[failed[0]]
+    require(len(results) == len(items), 'A link job ended without all of its items')
+    return [results[index] for index in range(len(items))]
 
 
 def in_parallel(groups, work, jobs=None):
@@ -2000,17 +2047,7 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     definitions = configuration(package_collection(package))[2]
     from .catalog import OFFICIAL
     core = [m for m in machines if m.id in OFFICIAL and m.id in report['linked']]
-
-    def alone(folder, _index, m):
-        # Beside the official machines when it fits there; otherwise on its own, as the package checked it fits
-        # (linked_machines).
-        chosen = core + [m]
-        if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
-            chosen = [m]
-            overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
-            require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
-        return l2_loader_plans(folder, tools, profile, subset(machines, chosen, ()), runtime_members, 'l2alone')
-
+    alone = functools.partial(l2_loader_alone, tools, profile, definitions, machines, core, runtime_members)
     # Each machine the package does not link, in its own link: side by side (in_folders), merged in collection order.
     unlinked = [m for m in machines if m.id not in report['linked'] and m.kind in l2_loader.SERVED_KINDS]
     for m, (found, why, proven) in zip(unlinked, in_folders(directory, unlinked, alone)):
@@ -2036,6 +2073,18 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         wide_objects['sdk/l2_loader.o'] = read(obj)
         require(wide_objects['sdk/l2_loader.o'] != objects['sdk/l2_loader.o'], 'l2_wide does not change the loader unit')
     return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
+
+
+def l2_loader_alone(tools, profile, definitions, machines, core, runtime_members, folder, _index, m):
+    """l2_loader_kit's link of machine `m`, which the package does not link, in `folder` (an in_folders job): beside
+    the official machines when it fits there, otherwise on its own, as the package checked it fits (linked_machines);
+    its l2_loader_plans."""
+    chosen = core + [m]
+    if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+        chosen = [m]
+        overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+        require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
+    return l2_loader_plans(folder, tools, profile, subset(machines, chosen, ()), runtime_members, 'l2alone')
 
 
 def l2_loader_graphics(directory, graphics_dir, tools, profile, definitions, machines, linked, core, runtime_members,
@@ -2064,6 +2113,28 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
                               'the two memory layouts')
 
 
+def l2_loader_group(tools, larger, definitions, machines, runtime_members, plans, owners, units, label, differs,
+                    folder, n, chosen):
+    """l2_loader_replaced's link of group `chosen` in `folder` (an in_folders job): the verdicts of the replaced
+    units' sites, every owner's plan required to be its plan in `plans`."""
+    name = f'l2{label}{n}'
+    overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+    require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
+    program, view, code, _symbols = l2_loader_view(folder, tools, larger, subset(machines, chosen, ()),
+                                                   runtime_members, name)
+    found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
+    for owner in owners & set(found):
+        require(found[owner] == plans.get(owner), f'{owner}: {differs}')
+    for p in found.values():
+        l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
+    mine = {view.identity(n) for n in units}
+    verdicts = {}
+    for owner in owners & set(found):
+        verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
+                         if k.split('|')[0] in mine})
+    return verdicts
+
+
 def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machines, linked, core, runtime_members, plans,
                        label, differs):
     """l2_loader_layout and l2_loader_graphics: links, under `larger` (a profile), with the units in `units_dir` in
@@ -2080,23 +2151,8 @@ def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machine
             shutil.copyfile(units_dir / path, child(expanded, path.as_posix()))
     groups = [linked] if any(m.id in owners for m in linked) else []
     groups += [core + [m] for m in machines if m.id in owners and m not in linked]
-    def group(folder, n, chosen):
-        name = f'l2{label}{n}'
-        overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
-        require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
-        program, view, code, _symbols = l2_loader_view(folder, tools, larger, subset(machines, chosen, ()),
-                                                       runtime_members, name)
-        found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
-        for owner in owners & set(found):
-            require(found[owner] == plans.get(owner), f'{owner}: {differs}')
-        for p in found.values():
-            l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
-        mine = {view.identity(n) for n in units}
-        verdicts = {}
-        for owner in owners & set(found):
-            verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
-                             if k.split('|')[0] in mine})
-        return verdicts
+    group = functools.partial(l2_loader_group, tools, larger, definitions, machines, runtime_members, plans, owners,
+                              units, label, differs)
 
     # One link per group, side by side (in_folders), merged in group order; the copy goes once they are done.
     verdicts = {}
