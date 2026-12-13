@@ -520,7 +520,8 @@ class Profile(unittest.TestCase):
         tick = [p for p in profile['patches'] if p['address'] == '0x8c0ba4f4']
         self.assertEqual(len(tick), 1)
         self.assertEqual(tick[0]['service'], 'audio_tick')
-        self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
+        self.assertEqual(tick[0]['symbols'], {'loadable': 'sdk_loader_tick_hook', 'l2_loader': 'sdk_l2_tick_hook',
+                                             'telemetry': 'sdk_telemetry_tick'})
         hooks = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
         body = hooks[hooks.index('sdk_l2_tick_hook:'):]
         # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)

@@ -66,7 +66,8 @@ def calls(table, wrapper, service, linked):
     return declarations, text
 
 
-def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
+def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
+           loadable=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (machine_record.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -79,7 +80,12 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     stock Drumline's second page). The shared hooks reach it through
     sdk_drumline_get, defined here: without the service it answers null; with it,
     the service's sdk_drumline_service, which the browser builder resolves to
-    kit_absent (null) when the selection leaves the extension out."""
+    kit_absent (null) when the selection leaves the extension out.
+    loadable: the build has run-time loadable synths (loadable.cpp.in). The menu, the
+    owned-page check and the preset check then also ask its slots; the step-lock calls
+    every build links also reach its loader, "loaded" with each deserialized project and
+    "frame" once a GUI frame; the initializers record their runs in its log and the audio
+    role's registers its slots after the built-in engines."""
     declarations, screens = [], []
     kept = 'u32 sdk_project_kept(void*) { return 0; }'
     load = []
@@ -93,6 +99,14 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         load.append('sdk_control_kept_load(path);')
     kept += '\nvoid sdk_project_loaded(const char*' + (' path' if control else '') + ') {'
     kept += (' ' + ' '.join(load) + ' ' if load else '') + '}'
+    loader = {'loaded': 'sdk_loader_project(a0);', 'frame': 'sdk_loader_frame();'} if loadable else {}
+    if loadable:
+        declarations += ['void sdk_loader_project(void*) __asm__("sdk_loader_project");',
+                         'void sdk_loader_frame() __asm__("sdk_loader_frame");',
+                         'void sdk_loader_event(u32) __asm__("sdk_loader_event");',
+                         'int sdk_loader_catalog(const void*, u32) __asm__("sdk_loader_catalog");',
+                         'int sdk_loader_owned(u32) __asm__("sdk_loader_owned");',
+                         'int sdk_loader_installed(const void*) __asm__("sdk_loader_installed");']
     for result, name, types, empty in LOCK_CALLS:
         arguments = ', '.join(f'a{i}' for i in range(len(types)))
         if locks:
@@ -101,6 +115,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
             body = ' ' + ('return ' if result != 'void' else '') + f'sdk_step_locks_{name}({arguments}); '
         else:
             parameters, body = ', '.join(types), f' {empty} ' if empty else ''
+        if name in loader:
+            parameters = ', '.join(f'{t} a{i}' for i, t in enumerate(types))
+            body = f' {loader[name]}{body or " "}'
         kept += f'\n{result} sdk_project_locks_{name}({parameters}) {{{body}}}'
     # Always the service's: a declared opt-in, stubbed at link time (PLAYER_CALLS).
     player_declarations, player_calls = calls(PLAYER_CALLS, 'sdk_project_players_', 'sdk_player_project_', True)
@@ -126,8 +143,17 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         declarations.append('const void* sdk_drumline_get() { return sdk_drumline_service(); }')
     else:
         declarations.append('const void* sdk_drumline_get() { return nullptr; }')
+    # The runtime's hooks (loadable.cpp.in), each a line before the template's own, or nothing.
+    hooks = dict(LOADER_SYNTH='    if (stock_gui_role()) sdk_loader_event(2);\n',
+                 LOADER_ENGINES='    sdk_loader_event(1);\n',
+                 LOADER_SCREEN='    sdk_loader_event(3);\n',
+                 LOADER_CATALOG='    if (const int loaded = sdk_loader_catalog(name, id))\n'
+                                '        return loaded > 0 ? stock_catalog_insert(catalog, name, id) : 0;\n',
+                 LOADER_OWNED='    if (sdk_loader_owned(page)) return 1;\n',
+                 LOADER_INSTALLED='    if (sdk_loader_installed(name)) return 1;\n')
     values = dict(DECLARATIONS='\n'.join(declarations), AUX_STARTUP='\n'.join(screens),
-                  ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept)
+                  ENGINE_SENTINEL=str(ENGINE_SENTINEL), PROJECT_KEPT=kept,
+                  **{key: text if loadable else '' for key, text in hooks.items()})
     source = (ROOT / TEMPLATE).read_text(encoding='utf-8')
     for key, text in values.items():
         require(source.count('@' + key + '@') == 1, 'Startup template placeholder missing')
@@ -136,7 +162,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     return source
 
 
-def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
+def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
+             loadable=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint), encoding='utf-8', newline='\n')
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, loadable),
+                           encoding='utf-8', newline='\n')
     return destination

@@ -413,13 +413,17 @@
     ],
     "audio_tick": [
       "audioTransport",
-      "l2_loader"
+      "l2_loader",
+      "loadable"
     ],
     "fast_memory": [
       "fast_memory"
     ],
     "l2_data": [
       "l2_data"
+    ],
+    "loadable": [
+      "loadable"
     ]
   },
   "patches": [
@@ -1297,7 +1301,7 @@
     },
     {
       "kind": "hook",
-      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick",
+      "name": "Audio processor's background service, after stock's: the audio transport's, the on-chip loader's tick, the machine loader's",
       "address": "0x8c0ba4f4",
       "file_offset": "0xf1730",
       "length": 8,
@@ -1306,6 +1310,7 @@
       "service": "audio_tick",
       "call": true,
       "symbols": {
+        "loadable": "sdk_loader_tick_hook",
         "l2_loader": "sdk_l2_tick_hook",
         "telemetry": "sdk_telemetry_tick"
       }
@@ -1319,6 +1324,17 @@
       "before": "f9e3d525",
       "symbol": "sdk_telemetry_receive_hook",
       "service": "telemetry",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Machine loader: the processors' agreement message, in the board receiver's default case before stock's handler",
+      "address": "0x8d5b18c4",
+      "file_offset": "0x1e8b1c",
+      "length": 4,
+      "before": "ffe34ae9",
+      "symbol": "sdk_loader_board",
+      "service": "loadable",
       "call": true
     },
     {

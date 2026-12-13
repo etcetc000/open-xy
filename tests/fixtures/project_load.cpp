@@ -3,6 +3,7 @@
 // layout with the patterns the command line gives, or fails.
 // project_load <path> <deserialize result> [<track>:<number>,<number>...]...
 // prints each given track's pattern numbers after the load, as signed integers.
+// and on stderr what the reader made of the companion (sdk_companion_outcome).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -115,6 +116,7 @@ int main(int argc, char** argv) {
     if (!allocation) return 2;
     project = allocation + (static_cast<opxy::u32>(reinterpret_cast<Address>(allocation)) ? 0 : 16);
     if (sdk_project_load(project, argv[1]) != deserialize_result) return 1;
+    std::fprintf(stderr, "companion=%u\n", static_cast<unsigned>(sdk_companion_outcome));
     for (int i = 0; i < tracks; ++i) {
         const unsigned track = static_cast<unsigned>(std::strtoul(specs[i], nullptr, 10));
         std::printf("%u:", track);

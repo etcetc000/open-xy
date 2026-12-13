@@ -67,6 +67,8 @@ extern "C" void sdk_project_players_kept(u32 track, const char* id, u32 length) 
 extern "C" void sdk_project_players_words() __asm__("sdk_project_players_words");
 // What open-xy.locks takes in the companion being written (project_companion.hpp).
 u32 sdk_companion_reserved;
+// What the last project load made of its companion (project_companion.hpp).
+u32 sdk_companion_outcome;
 // The GUI's frame shows what the last save left to say (players.cpp sdk_player_substitute).
 extern "C" void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 
@@ -1307,6 +1309,7 @@ void remap(unsigned char* project) {
 
 // Applies the companion; true when its open-xy.locks section is valid and it matches.
 bool apply_companion(void* project, const char* path) {
+    sdk_companion_outcome = 0;
     if (!companion_path(path, read_companion_path)) return false;
     File* file = file_open(read_companion_path, "rb");
     if (!file) return false;  // no companion: the numbers are read as saved
@@ -1314,10 +1317,13 @@ bool apply_companion(void* project, const char* path) {
     bool machines_apply=false;
     const bool applies = read_document(file, bytes, crc, machines_apply);
     file_close(file);
-    // Saved since by stock or another tool, for other firmware, or invalid: as saved.
-    if (!applies || !measure(path, read_chunk, measured_bytes, measured_crc) || measured_bytes != bytes ||
-        measured_crc != crc)
+    sdk_companion_outcome = 1;
+    if (!applies) return false;  // invalid, or nothing in it for this firmware: as saved
+    sdk_companion_outcome = 2;
+    // Saved since by stock or another tool: as saved.
+    if (!measure(path, read_chunk, measured_bytes, measured_crc) || measured_bytes != bytes || measured_crc != crc)
         return false;
+    sdk_companion_outcome = machines_apply ? 4 : 3;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
     // Its players in its part: they load only from the part this companion names (its size and

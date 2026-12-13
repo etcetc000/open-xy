@@ -218,6 +218,14 @@ class RecordOrder(unittest.TestCase):
         self.assertEqual(re.findall(r'\.long ([a-z0-9_]+_record)', text), [records.symbol(m) for m in ordered])
         self.assertIn(f'.space {records.space_bytes(12)}', text)
 
+    def test_a_build_of_loaded_machines_only_has_no_records(self):
+        # Loaded machines have no record (the runtime registers them from their files): with none built in, the
+        # table is empty, which a build with nothing selected at all still refuses.
+        text = records.assembly([], loaded=True)
+        self.assertIn('sdk_machine_record_count:\n    .long 0', text)
+        with self.assertRaisesRegex(ValueError, 'No machines or extensions selected'):
+            records.assembly([])
+
     def test_a_record_never_depends_on_the_other_machines(self):
         alone = {m.id: records.render(m) for m in every_row()}
         for m in every_row():

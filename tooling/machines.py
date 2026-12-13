@@ -223,6 +223,7 @@ class Machine:
     grayscale_include: str | None = None  # the grayscale design's own headers (graphics_variant), SDK 1.45
     native: tuple = ()  # its NativeUnits (native/<name>.s), in name order
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
+    loadable: int = False  # linked apart and loaded at run time: its place in --loadable, from 1 (tooling/loadable.py)
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
 
     @property

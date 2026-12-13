@@ -1250,6 +1250,25 @@ class FirmwareReader(unittest.TestCase):
             with self.subTest(name):
                 self.check(raw, TRACKS)
 
+    def test_the_loader_log_learns_what_the_reader_made_of_the_companion(self):
+        # sdk_companion_outcome (project_companion.hpp), which the machine loader logs.
+        def outcome(raw, project=PROJECT):
+            with tempfile.TemporaryDirectory(prefix='companion-') as directory:
+                song = Path(directory) / 'song.xy'
+                song.write_bytes(project)
+                if raw is not None:
+                    (Path(directory) / 'song.oxy').write_bytes(raw)
+                run = subprocess.run([str(self.reader), str(song), '1', '0:41'], capture_output=True, text=True,
+                                     timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            return run.stderr.split()
+        self.assertEqual(outcome(None), ['companion=0'])
+        self.assertEqual(outcome(b'{'), ['companion=1'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED, profile='opxy-9.9.9')), ['companion=1'])
+        # Saved since without it (as stock saves): the numbers stay as saved.
+        self.assertEqual(outcome(companion(PROJECT, SAVED), project=PROJECT + b'!'), ['companion=2'])
+        self.assertEqual(outcome(companion(PROJECT, SAVED)), ['companion=4'])
+
     def test_exactly_64_kib_is_read(self):
         raw = companion(PROJECT, SAVED)
         raw += b' ' * (LIMIT - len(raw))

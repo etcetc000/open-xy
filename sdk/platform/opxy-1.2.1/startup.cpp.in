@@ -56,12 +56,12 @@ int kit_absent() { return 0; }
 // register here on the audio role only. Both roles build the shared tables first.
 void sdk_startup_synth() {
     sdk_machine_tables();
-    for (u32 i = 0; i < sdk_machine_record_count; ++i)
+@LOADER_SYNTH@    for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kEffect) record(i).register_machine();
     if (stock_gui_role()) return;
     for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (is_engine(record(i))) record(i).register_machine();
-}
+@LOADER_ENGINES@}
 
 // On the GUI role an engine with its own page registers only after its screen
 // is in place; a failed page skips only that engine. Effects register their own
@@ -70,7 +70,7 @@ void sdk_startup_synth() {
 // A sample engine shows a stock page: its own screen, if any, never holds it back.
 void sdk_startup_screen() {
     sdk_machine_tables();
-    for (u32 i = 0; i < sdk_machine_record_count; ++i)
+@LOADER_SCREEN@    for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kEffect && record(i).register_screen) record(i).register_screen();
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
         const MachineRecord& m = record(i);
@@ -97,7 +97,7 @@ u32 extensions_catalog_checked(void* catalog, const void* name, u32 id) {
         if (is_engine(m) && m.name_matches(name))
             return id == value(m.number) && m.ready() == 1 ? stock_catalog_insert(catalog, name, id) : 0;
     }
-    return stock_catalog_insert(catalog, name, id);
+@LOADER_CATALOG@    return stock_catalog_insert(catalog, name, id);
 }
 
 // 1 when page is the own screen of a machine that is ready (screen_order.cpp.in):
@@ -107,7 +107,7 @@ int sdk_screen_owned(u32 page) {
         const MachineRecord& m = record(i);
         if (m.page && page == value(m.page)) return m.ready() == 1;
     }
-    return 0;
+@LOADER_OWNED@    return 0;
 }
 
 // While page is the stock sampler's page (2), the own screen page of the
@@ -133,5 +133,5 @@ int sdk_engine_installed(const void* name) {
     if (sdk_stock_engine_known(name)) return 1;
     for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (is_engine(record(i)) && record(i).name_matches(name)) return 1;
-    return 0;
+@LOADER_INSTALLED@    return 0;
 }
