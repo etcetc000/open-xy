@@ -304,24 +304,34 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
             source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
         return mv, source, obj
 
+    inside = os.path.normcase(os.path.realpath(directory)) + os.sep
+
+    def noted(m, reads):
+        """Notes a unit's reads outside the copies by contents as they are listed, before its compile reads them;
+        whether one has the assembler read what -M does not list (an inline .include or .incbin), which compiles
+        and leaves its machine's result never taken as kept (unlisted)."""
+        mine = read_files.setdefault(m.id, {})
+        for path in reads:
+            if not path.startswith(inside) and path not in mine:
+                mine[path] = object_cache.file_identity(path)
+        assembled = any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f)) for f in reads)
+        if assembled:
+            unlisted.add(m.id)
+        return assembled
+
     def build(unit):
         name, m, step = unit
         require(name in objects, f'The native build has no {name}')
         mv, source, obj = compiled('colorful', name, m, step)
         reads = machine_unit_reads(gcc, mv, source, offered)
-        read_files.setdefault(m.id, set()).update(reads)
-        # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles,
-        # and its machine's result is not kept (unlisted).
-        assembled = any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f)) for f in reads)
-        if assembled:
-            unlisted.add(m.id)
+        assembled = noted(m, reads)
         if not reads & replaced[m.id] and not assembled:
             shared.add(name)  # includes none of the design's headers: the native object serves both looks
             return
         for look in looks:
             if look != 'colorful':
                 mv, source, obj = compiled(look, name, m, step)
-                read_files[m.id].update(machine_unit_reads(gcc, mv, source, offered))
+                noted(m, machine_unit_reads(gcc, mv, source, offered))
             compile_machine_cxx(gcc, tools, mv, source, obj, offered)
             obj.write_bytes(finish_machine_object(read(obj), mv, step))
             no_truncated_relocations(tools, obj, name)
@@ -353,11 +363,13 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
                 if name in built:
                     for path in (Path(name), Path(name).with_suffix('.s')):
                         files[path.as_posix()] = read(child(kept_dir, path.as_posix()))
-            inside = os.path.normcase(os.path.realpath(directory)) + os.sep
-            reads = {path: object_cache.file_identity(path) for path in sorted(read_files.get(m.id, ()))
-                     if not path.startswith(inside)}
+            reads = dict(sorted(read_files.get(m.id, {}).items()))
+            try:  # a read changed while the units compiled: their objects may be of either; never taken as kept
+                steady = all(object_cache.file_identity(path) == digest for path, digest in reads.items())
+            except OSError:
+                steady = False
             return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
-                        files=files, reads=reads, listed=m.id not in unlisted)
+                        files=files, reads=reads, listed=m.id not in unlisted and steady)
         facts = dict(kind='graphics', machine=object_cache.machine_identity(m), id=m.id, prefix=m.prefix,
                      design=m.grayscale_include, sdk=object_cache.sdk_identity(),
                      compiler=object_cache.compiler_identity(gcc['cxx']),
