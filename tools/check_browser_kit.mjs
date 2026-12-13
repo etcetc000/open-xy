@@ -2,7 +2,7 @@
 import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import assert from 'node:assert/strict';
-import {referenceLink, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
+import {referenceLink, linkProofs, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
 import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
@@ -26,6 +26,9 @@ if (offersExpandedMemory(kit.profile)) {
   writeFileSync(script, reviewed.replace(memoryLine(kit.profile), memoryLine(expanded.profile)));
   layouts.push({suffix: '-expanded', kit: expanded, script, results: [], file: 'selections-expanded.json'});
 }
+// Kept proofs of earlier GNU links (OPXY_LINK_CHECK_CACHE), and how many links they spared.
+const proofs = linkProofs();
+let proven = 0;
 // The capability settings checked beyond each extension choice's own (browser_link_reference.mjs settingChecks).
 const unitChecks = settingChecks(kit);
 // Links one selection in the browser and with GNU ld and requires identical modules. Resolves with what to record:
@@ -58,18 +61,24 @@ async function parity(memory, mask, selected, extensions, numbering, name, setti
     console.log('GNU capacity rejection:', selected.join(' + '), 'extensions:', extensions.join(','), excess, 'bytes over');
     return {rejection: {name, selected, extensions, layout:numbering, excess, ...(Object.keys(settings).length ? {settings} : {})}};
   }
-  await referenceLink(ld, memory.script, prefix, linked, objectDir);
-  await run(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin']);
-  const actual = readFileSync(prefix + '.bin');
-  // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
-  // minutes and exhausts memory instead of failing. The first differing offset says where to look.
-  const browser = Buffer.from(linked.module);
-  if (!browser.equals(actual)) {
-    let at = 0;
-    while (at < Math.min(browser.length, actual.length) && browser[at] === actual[at]) at++;
-    assert.fail('GNU linker mismatch: ' + selected.join(', ') +
-      (Object.keys(settings).length ? ' settings ' + JSON.stringify(settings) : '') +
-      `: ${browser.length} bytes in the browser, ${actual.length} from GNU, first difference at module offset 0x${at.toString(16)}`);
+  // A link proven identical before, by everything GNU ld reads and the browser's module (linkProofs), is not run again.
+  const proof = proofs?.key(ld, objcopy, memory.script, linked, objectDir);
+  if (proof && proofs.has(proof)) proven++;
+  else {
+    await referenceLink(ld, memory.script, prefix, linked, objectDir);
+    await run(objcopy, ['-O', 'binary', prefix + '.elf', prefix + '.bin']);
+    const actual = readFileSync(prefix + '.bin');
+    // Compared as bytes: assert.deepEqual's diff of two differing modules (hundreds of KiB of elements) runs for
+    // minutes and exhausts memory instead of failing. The first differing offset says where to look.
+    const browser = Buffer.from(linked.module);
+    if (!browser.equals(actual)) {
+      let at = 0;
+      while (at < Math.min(browser.length, actual.length) && browser[at] === actual[at]) at++;
+      assert.fail('GNU linker mismatch: ' + selected.join(', ') +
+        (Object.keys(settings).length ? ' settings ' + JSON.stringify(settings) : '') +
+        `: ${browser.length} bytes in the browser, ${actual.length} from GNU, first difference at module offset 0x${at.toString(16)}`);
+    }
+    if (proof) proofs.keep(proof);
   }
   // Export exact symbol addresses for independent Python LDR assembly too.
   const result = {name, mask: mask.toString(), selected, extensions, layout: numbering, sizes: linked.sizes, globals: Object.fromEntries(linked.globals),
@@ -177,5 +186,6 @@ if (kit.graphicsObjects) {
   }
   layouts.push(...looks);
 }
+if (proofs) console.log(`GNU link parity: ${proven} links proven identical by an earlier check (OPXY_LINK_CHECK_CACHE)`);
 for (const memory of layouts) writeFileSync(resolve(destination, memory.file), JSON.stringify(memory.results, null, 2));
 writeFileSync(resolve(destination, 'capacity-rejections.json'), JSON.stringify(rejections, null, 2));

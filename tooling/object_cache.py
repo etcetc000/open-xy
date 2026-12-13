@@ -34,12 +34,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pickle
+import re
 import shutil
 import subprocess
 import threading
 import time
 
-from .pipeline import hidden_process, host_pins
+from .pipeline import ROOT, hidden_process, host_pins
 
 VARIABLE = 'OPXY_BUILD_CACHE'
 FORMAT = 1
@@ -173,6 +175,286 @@ def compiler_identity(cxx):
         return None
 
 
+# A preprocessor's line marker: the file the lines after it come from.
+MARKER = re.compile(rb'^# \d+ "((?:[^"\\]|\\.)*)"', re.MULTILINE)
+# Windows compilers print paths in the ANSI code page.
+MARKER_ENCODING = __import__('locale').getencoding()
+# What a unit's compile writes beside its object (KEPT, and the object's own rewrites): never a file it includes, so
+# left out of a folder's names (Reads), where units of one folder compile side by side.
+WRITTEN = ('.o', '.s', '.su', '.tmp')
+# The checkout's folders a unit never includes from: ignored outputs, tools and caches (kit_reuse.SKIPPED and local/).
+ROOT_SKIPPED = ('.git', 'local', 'node_modules')
+
+
+def preprocessed_files(text, cwd):
+    """Every file a unit's preprocessed text names in its line markers (each file it read), as absolute paths."""
+    found = []
+    for name in dict.fromkeys(MARKER.findall(text)):
+        name = os.fsdecode(re.sub(rb'\\(.)', rb'\1', name)) if os.name != 'nt' else \
+            re.sub(rb'\\(.)', rb'\1', name).decode(MARKER_ENCODING, 'replace')
+        if not name.startswith('<'):
+            found.append(os.path.normpath(name if os.path.isabs(name) else os.path.join(cwd, name)))
+    return found
+
+
+def names_digest(folder, skipped=(), written=False):
+    """A digest of every file and folder name under folder (links followed), outside the skipped relative folders,
+    __pycache__ and .git; with `written`, without the files a compile writes (WRITTEN)."""
+    digest, seen = hashlib.sha256(), set()
+    for top, directories, names in os.walk(folder, followlinks=True):
+        real = os.path.realpath(top)
+        if real in seen:
+            directories[:] = []
+            continue
+        seen.add(real)
+        relative = os.path.relpath(top, folder).replace(os.sep, '/')
+        relative = '' if relative == '.' else relative + '/'
+        directories[:] = sorted(d for d in directories
+                                if d not in ('__pycache__', '.git') and relative + d not in skipped)
+        for d in directories:
+            digest.update(f'{relative}{d}/\n'.encode('utf-8'))
+        for name in sorted(names):
+            if not (written and name.endswith(WRITTEN)):
+                digest.update(f'{relative}{name}\n'.encode('utf-8'))
+    return digest.hexdigest()
+
+
+_names = {}
+
+
+def folder_names(path, cwd):
+    """names_digest of a folder a unit's includes are looked up in: the checkout outside ROOT_SKIPPED, the unit's own
+    folder (a generated source's, where its build writes) without WRITTEN files, any other folder whole. Each folder
+    but the unit's own is listed once per process: a kept unit's reads are checked against the tree the build began
+    with, and the build's provenance check refuses sources that change while it runs."""
+    real = os.path.normcase(os.path.realpath(path))
+    if real == os.path.normcase(os.path.realpath(cwd)) and real != os.path.normcase(os.path.realpath(ROOT)):
+        return names_digest(real, written=True)
+    with _lock:
+        if real in _names:
+            return _names[real]
+    value = names_digest(real, ROOT_SKIPPED if real == os.path.normcase(os.path.realpath(ROOT)) else ())
+    with _lock:
+        _names[real] = value
+    return value
+
+
+# Callables told of the files a unit read when its reads, not its preprocessed text, gave its key (Reads.key): (cwd,
+# [absolute paths]), such as a kit export's trace (kit_reuse.Trace.read_through).
+read_observers = []
+READS = 'reads'
+
+
+class Reads:
+    """What gave a unit's key last time (as ccache's direct mode): every file its preprocessed text named, by contents,
+    and the names in every folder its includes could be found in (its -I folders, its own folder and each read file's
+    folder), which a new file shadowing an included one changes. While all are unchanged its preprocessed text is too,
+    so its key is the one recorded, and the preprocessor need not run. Kept under the cache's READS folder by the
+    unit's facts but its text (Unit)."""
+
+    def __init__(self, cache, facts, cwd, flags, toolchain=None):
+        self.cwd = os.path.realpath(cwd)
+        self.includes = [f[2:] for f in (str(f) for f in flags) if f.startswith('-I') and len(f) > 2]
+        # Where the compiler is, too: its unpinned headers and include folders are read by their recorded paths.
+        name = hashlib.sha256(json.dumps(dict(facts, own_folder=self.cwd == os.path.realpath(ROOT),
+                                              toolchain=toolchain),
+                                         sort_keys=True).encode('utf-8')).hexdigest()
+        self.path = Path(cache) / READS / name[:2] / (name + '.json')
+
+    def place(self, path):
+        """A read file as recorded: relative to the unit's folder when in it (a generated source's folder moves)."""
+        try:
+            relative = os.path.relpath(path, self.cwd)
+        except ValueError:  # another drive
+            return path
+        return relative.replace(os.sep, '/') if not relative.startswith('..') and not os.path.isabs(relative) else path
+
+    def resolve(self, name):
+        return os.path.normpath(os.path.join(self.cwd, name))
+
+    def folders(self, files):
+        return sorted({self.cwd, *self.includes, *(os.path.dirname(f) for f in files)},
+                      key=lambda f: self.place(f))
+
+    def names(self, files):
+        return {self.place(f): folder_names(f, self.cwd) for f in self.folders(files) if os.path.isdir(f)}
+
+    def key(self):
+        """The recorded key when every read and folder is as recorded, else None."""
+        try:
+            record = json.loads(self.path.read_text(encoding='utf-8'))
+            files = [self.resolve(name) for name in record['files']]
+            if any(file_identity(f) != digest for f, digest in zip(files, record['files'].values())):
+                return None
+            if self.names(files) != record['names']:
+                return None
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return None
+        try:
+            os.utime(self.path)
+        except OSError:
+            pass
+        for observe in list(read_observers):
+            observe(self.cwd, files)
+        return record['key']
+
+    def record(self, key, files, began):
+        """Records the key the preprocessor gave and the files it read, unless one changed after it began (the record
+        would pair new contents with the old text's key). A failure to record never fails the build."""
+        try:
+            stamps = {f: os.stat(f).st_mtime for f in files}
+            # A source edited as the build ran (a second of slack: some file systems keep coarse times); the unit's
+            # own folder holds the build's generated sources, written just before.
+            own = os.path.normcase(self.cwd) + os.sep if self.cwd != os.path.realpath(ROOT) else '\0'
+            if any(t >= began - 1 and not os.path.normcase(f).startswith(own) for f, t in stamps.items()):
+                return
+            record = dict(key=key, files={self.place(f): file_identity(f) for f in files}, names=self.names(files))
+            if any(os.stat(f).st_mtime != t for f, t in stamps.items()):
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            partial = self.path.with_name(f'{self.path.name}.{os.getpid()}.{threading.get_ident()}.tmp')
+            partial.write_text(json.dumps(record, sort_keys=True), encoding='utf-8')
+            os.replace(partial, self.path)
+        except (OSError, ValueError):
+            pass
+
+
+FACTS = 'facts'
+
+
+def _fact(parts):
+    cache = folder()
+    if cache is None:
+        return None
+    name = hashlib.sha256(json.dumps([FORMAT, *parts]).encode('utf-8')).hexdigest()
+    return cache / FACTS / name[:2] / name
+
+
+def known(*parts):
+    """Whether a check of a build's output (a JSON-able description naming what decides it: the checking tool's and
+    the checked file's contents) passed before, as learn recorded. Always False with the cache off."""
+    path = _fact(parts)
+    try:
+        if path is None or not path.is_file():
+            return False
+        os.utime(path)
+        return True
+    except OSError:
+        return False
+
+
+def learn(*parts):
+    """Records that the check `parts` describe passed (known). A failure to record never fails the build."""
+    path = _fact(parts)
+    if path is None:
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    except OSError:
+        pass
+
+
+_tooling = []
+
+
+def tooling_identity():
+    """Every file of tooling/ by contents, read once per process: the code that computes a kept result (remembered)."""
+    with _lock:
+        if _tooling:
+            return _tooling[0]
+    digest = hashlib.sha256()
+    for path in sorted((ROOT / 'tooling').rglob('*')):
+        if path.is_file() and '__pycache__' not in path.parts:
+            digest.update(f'{path.relative_to(ROOT).as_posix()}\0{file_digest(path)}\n'.encode('utf-8'))
+    with _lock:
+        _tooling[:] = [digest.hexdigest()]
+    return _tooling[0]
+
+
+_sdk = []
+
+
+def sdk_identity():
+    """The SDK as a kept result reads it, once per process: every file of sdk/ and tools/ by contents, and the
+    checkout's names (a header that would shadow an included one)."""
+    with _lock:
+        if _sdk:
+            return _sdk[0]
+    files = [p for top in ('sdk', 'tools') for p in sorted((ROOT / top).rglob('*'))
+             if p.is_file() and '__pycache__' not in p.parts]
+    value = dict(files={p.relative_to(ROOT).as_posix(): file_identity(p) for p in files},
+                 names=folder_names(ROOT, ROOT))
+    with _lock:
+        _sdk[:] = [value]
+    return value
+
+
+def machine_identity(m):
+    """A machine's folder as a kept result reads it: every file by contents, by its name in the folder (not where
+    the folder is), and every name in it."""
+    return dict(files={p.relative_to(m.root).as_posix(): file_identity(p)
+                       for p in sorted(Path(m.root).rglob('*'))
+                       if p.is_file() and not {'.git', '__pycache__'} & set(p.relative_to(m.root).parts)},
+                names=names_digest(m.root))
+
+
+RESULT = 'result.pickle'
+
+
+def remembered(facts, folder_, names, compute, stands=None):
+    """compute()'s result, kept under a key of `facts` (JSON-able: everything but files that decides it), the tooling
+    (tooling_identity) and the contents of each of `names`, files in `folder_` that compute reads, by their names in
+    it; a later call with the same key returns the kept result instead (pickled: the cache folder is the user's own).
+    With the cache off, compute() alone. Kept as a unit entry is (a folder under its key's shard), so trim bounds both
+    alike. With `stands`, a kept result for which stands(result) is false is computed again and replaces it."""
+    cache = folder()
+    if cache is None:
+        return compute()
+    try:
+        files = {name: file_identity(Path(folder_) / name) for name in sorted(set(names))}
+    except OSError:
+        return compute()
+    key = hashlib.sha256(json.dumps(dict(format=FORMAT, kind='result', facts=facts, tooling=tooling_identity(),
+                                         files=files), sort_keys=True).encode('utf-8')).hexdigest()
+    place = cache / key[:2] / key
+    try:
+        meta = json.loads((place / 'meta.json').read_text(encoding='utf-8'))
+        data = (place / RESULT).read_bytes()
+        if meta.get('key') == key and meta.get('files', {}).get(RESULT) == hashlib.sha256(data).hexdigest():
+            kept = pickle.loads(data)
+            if stands is None or stands(kept):
+                os.utime(place / 'meta.json')
+                return kept
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, pickle.UnpicklingError, EOFError):
+        pass
+    # Damaged, or no longer standing: out of the way of the result computed below.
+    stale = place.with_name(f'{key}.{os.getpid()}.{threading.get_ident()}.stale.tmp')
+    try:
+        os.rename(place, stale)
+    except OSError:
+        pass  # none kept (or another build moved it first)
+    shutil.rmtree(stale, ignore_errors=True)
+    result = compute()
+    with _lock:
+        if not _used:
+            atexit.register(trim_used)
+        _used.add(cache)
+    partial = place.with_name(f'{key}.{os.getpid()}.{threading.get_ident()}.tmp')
+    try:
+        data = pickle.dumps(result)
+        partial.mkdir(parents=True)
+        (partial / RESULT).write_bytes(data)
+        (partial / 'meta.json').write_text(json.dumps(dict(key=key, files={RESULT: hashlib.sha256(data).hexdigest()}),
+                                                      sort_keys=True), encoding='utf-8')
+        os.rename(partial, place)
+    except (OSError, pickle.PicklingError, TypeError, AttributeError):
+        pass  # kept by another build first, or not kept: the next one computes it again
+    finally:
+        shutil.rmtree(partial, ignore_errors=True)
+    return result
+
+
 class Unit:
     """One compile_cxx unit's place in the cache: its key, or none when the cache is off for it."""
 
@@ -188,20 +470,27 @@ class Unit:
             assembler_state = file_identity(assembler)
         except OSError:
             return
-        # The preprocessor's view of the unit, with the compile's own arguments.
-        seen = subprocess.run([str(cxx), *flags, '-E', source], cwd=cwd, capture_output=True, timeout=300,
-                              **hidden_process())
-        if seen.returncode != 0:
-            return  # the compile itself reports it
-        for observe in list(observers):
-            observe([str(cxx), *flags, '-E', source], cwd, seen.stdout)
         facts = dict(format=FORMAT, compiler=compiler, driver=os.path.relpath(os.path.realpath(cxx),
                                                                               Path(os.path.realpath(cxx)).parents[1]),
                      assembler=assembler_state, recipe=recipe, flags=[str(f) for f in flags], source=str(source),
                      hot=list(hot) if hot is not None else None,
-                     environment={name: os.environ.get(name) for name in ENVIRONMENT},
-                     preprocessed=hashlib.sha256(seen.stdout).hexdigest())
-        self.key = hashlib.sha256(json.dumps(facts, sort_keys=True).encode('utf-8')).hexdigest()
+                     environment={name: os.environ.get(name) for name in ENVIRONMENT})
+        # The unit's reads as an earlier compile listed them (Reads): its key without running the preprocessor.
+        reads = Reads(cache, facts, cwd, flags, os.path.normcase(str(Path(os.path.realpath(cxx)).parents[1])))
+        # A package's verification preprocesses every unit (verifying): its key never rests on recorded reads.
+        self.key = reads.key() if _verifying is None else None
+        if self.key is None:
+            # The preprocessor's view of the unit, with the compile's own arguments.
+            began = time.time()
+            seen = subprocess.run([str(cxx), *flags, '-E', source], cwd=cwd, capture_output=True, timeout=300,
+                                  **hidden_process())
+            if seen.returncode != 0:
+                return  # the compile itself reports it
+            for observe in list(observers):
+                observe([str(cxx), *flags, '-E', source], cwd, seen.stdout)
+            self.key = hashlib.sha256(json.dumps(dict(facts, preprocessed=hashlib.sha256(seen.stdout).hexdigest()),
+                                                 sort_keys=True).encode('utf-8')).hexdigest()
+            reads.record(self.key, preprocessed_files(seen.stdout, cwd), began)
         self.place = cache / self.key[:2] / self.key
         with _lock:
             if not _used:
@@ -330,6 +619,27 @@ def trim(cache, max_bytes=None, max_entries=None, max_age=None, now=None):
                 entries.append((used, entry_size(place), place))
             except OSError:
                 shutil.rmtree(place, ignore_errors=True)  # an entry without its record is never read
+    # The units' reads (Reads) and the checks known passed (known): small records, kept while used, at most as many
+    # of each as the entries.
+    for small in (READS, FACTS):
+        records = []
+        for shard in (cache / small).iterdir() if (cache / small).is_dir() else ():
+            for record in shard.iterdir() if shard.is_dir() else ():
+                try:
+                    if record.name.endswith('.tmp'):
+                        if now - record.stat().st_mtime > STALE:
+                            record.unlink()
+                        continue
+                    records.append((record.stat().st_mtime, record))
+                except OSError:
+                    pass
+        records.sort(reverse=True)
+        for index, (used, record) in enumerate(records):
+            if now - used > max_age or index >= max_entries:
+                try:
+                    record.unlink()
+                except OSError:
+                    pass
     entries.sort(key=lambda e: e[0], reverse=True)
     kept, total = [], 0
     for used, size, place in entries:

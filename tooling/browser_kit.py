@@ -43,8 +43,10 @@ def catalog_sources(machines, personal, entries=None):
     published kit holds reviewed ones only: those. A personal kit may hold any folder."""
     from .catalog import load, pinned
     entries = load() if entries is None else entries
-    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m in machines
-               if pinned(m, entries)}
+    # Each folder's git state, side by side (a few short git reads per folder).
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        held = list(pool.map(lambda m: pinned(m, entries), machines))
+    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m, at in zip(machines, held) if at}
     require(personal or all(m.id in sources for m in machines),
             'A published kit holds catalog machines and extensions at their pinned commits '
             '(sdk.py catalog fetch); build other folders into a --personal kit')

@@ -213,6 +213,28 @@ class GraphicsObjectTests(unittest.TestCase):
             changed = dict(objects, **{'grayprobe/display.o': objects['grayprobe/display.o'] + b'x'})
             with self.assertRaisesRegex(ValueError, 'differs from the native build'):
                 native.graphics_objects(folder / 'again', tools, TOOLS.parent, profile, machines_, changed, sweep)
+            # With kept units, the second build of the same machine is kept, and leaves in its GRAYSCALE folder the
+            # objects and assembly the first left (l2_loader_graphics links them); a changed design header builds again.
+            from unittest import mock
+            from tooling import object_cache
+            looks = lambda name: {p.relative_to(folder / name).as_posix(): p.read_bytes()
+                                  for p in (folder / name / native.GRAYSCALE / 'objects').rglob('*') if p.suffix in ('.o', '.s')}
+            with mock.patch.dict(os.environ, {'OPXY_BUILD_CACHE': str(folder / 'cache')}):
+                first = native.graphics_objects(folder / 'kept1', tools, TOOLS.parent, profile, machines_, objects,
+                                                sweep)
+                with mock.patch.object(native, 'compile_machine_cxx', side_effect=AssertionError('compiled')):
+                    self.assertEqual(native.graphics_objects(folder / 'kept2', tools, TOOLS.parent, profile, machines_,
+                                                             objects, sweep), first)
+                self.assertEqual(first, built)
+                self.assertEqual(looks('kept2'), looks('kept1'))
+                self.assertTrue(looks('kept1'))
+                header = source / 'grayscale/include/row.h'
+                header.write_bytes(header.read_bytes() + b'\n#define GRAYPROBE_CHANGED 1\n')
+                with mock.patch.object(native, 'compile_machine_cxx', wraps=native.compile_machine_cxx) as compiles:
+                    self.assertEqual(native.graphics_objects(folder / 'kept3', tools, TOOLS.parent, profile,
+                                                             machines_, objects, sweep), first)  # a define nothing uses
+                self.assertTrue(compiles.called)
+                self.assertEqual(sorted(looks('kept3')), sorted(looks('kept1')))
             # A design without its own headers, or none, builds no units: the kit is as before.
             record = json.loads((source / 'machine.json').read_bytes())
             record['graphics'] = {'grayscale': 'grayscale/panel.svg.fragment'}

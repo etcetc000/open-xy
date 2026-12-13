@@ -212,7 +212,7 @@ def unit_variants(directory, tools, compiler, profile, machines):
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 compile_unit_source(gcc, tools, fast if value else PLAIN_SOURCES[unit], obj, defines)
                 obj.write_bytes(normalize_object(read(obj)))
-                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + unit)
+                no_truncated_relocations(tools, obj, unit)
                 chosen['sdk/' + unit + '.o'] = read(obj)
     return variants
 
@@ -240,7 +240,7 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
         source = adapter_source(obj.parent, m, step, sweep, services, memory)
         compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
         obj.write_bytes(finish_machine_object(read(obj), m, step))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        no_truncated_relocations(tools, obj, name)
         if memory == voice_heap.STANDARD:
             require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
 
@@ -282,6 +282,9 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     offered = hot_code_offered(machines, profile)
     looks = ('colorful', GRAYSCALE)
+    # Each machine's folder as it is before it is copied (a kept result's key): an edit after this is in no key.
+    identities = ({m.id: object_cache.machine_identity(m) for m in chosen} if object_cache.folder() is not None
+                  else {})
     staged = {}
     for look in looks:
         for m in chosen:
@@ -292,7 +295,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
     # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
     replaced = {m.id: {os.path.normcase(os.path.realpath(staged['colorful', m.id].root / relative))
                        for relative in grayscale_headers(m.root, m.grayscale_include)} for m in chosen}
-    built, shared = {}, set()
+    built, shared, read_files, unlisted = {}, set(), {}, set()
 
     def compiled(look, name, m, step):
         mv = staged[look, m.id]
@@ -304,22 +307,37 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
             source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
         return mv, source, obj
 
+    inside = os.path.normcase(os.path.realpath(directory)) + os.sep
+
+    def noted(m, reads):
+        """Notes a unit's reads outside the copies by contents as they are listed, before its compile reads them;
+        whether one has the assembler read what -M does not list (an inline .include or .incbin), which compiles
+        and leaves its machine's result never taken as kept (unlisted)."""
+        mine = read_files.setdefault(m.id, {})
+        for path in reads:
+            if not path.startswith(inside) and path not in mine:
+                mine[path] = object_cache.file_identity(path)
+        assembled = any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f)) for f in reads)
+        if assembled:
+            unlisted.add(m.id)
+        return assembled
+
     def build(unit):
         name, m, step = unit
         require(name in objects, f'The native build has no {name}')
         mv, source, obj = compiled('colorful', name, m, step)
         reads = machine_unit_reads(gcc, mv, source, offered)
-        # The assembler reads what an inline .include or .incbin names, which -M does not list: such a unit compiles.
-        if not reads & replaced[m.id] and not any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f))
-                                                  for f in reads):
+        assembled = noted(m, reads)
+        if not reads & replaced[m.id] and not assembled:
             shared.add(name)  # includes none of the design's headers: the native object serves both looks
             return
         for look in looks:
             if look != 'colorful':
                 mv, source, obj = compiled(look, name, m, step)
+                noted(m, machine_unit_reads(gcc, mv, source, offered))
             compile_machine_cxx(gcc, tools, mv, source, obj, offered)
             obj.write_bytes(finish_machine_object(read(obj), mv, step))
-            require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+            no_truncated_relocations(tools, obj, name)
             if look == 'colorful':
                 require(read(obj) == objects[name],
                         f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
@@ -328,8 +346,63 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
 
     # Each machine's units in order in one job (they share its generated-source folders), the jobs side by side
     # (in_parallel); only a unit that includes one of its design's headers compiles, once per look. The result in plan
-    # order whatever the timing.
-    in_parallel([[u for u in units if u[1] is c] for c in chosen], build)
+    # order whatever the timing. With kept units (object_cache.remembered), a machine's result is kept by its folder,
+    # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back, and holds
+    # what the build leaves in the GRAYSCALE folder (each object with its assembly, which l2_loader_graphics links) and
+    # every file its units read outside the copies, in both looks, which must be unchanged for it to stand (else it is
+    # built and kept again). A machine whose unit has the assembler read what -M does not list is never taken as kept.
+    lock = threading.Lock()
+    kept_dir = Path(directory) / GRAYSCALE / 'objects'
+
+    def machine(m):
+        mine = [u for u in units if u[1] is m]
+        names = [name for name, _m, _step in mine]
+
+        def compute():
+            for unit in mine:
+                build(unit)
+            files = {}
+            for name in names:
+                if name in built:
+                    for path in (Path(name), Path(name).with_suffix('.s')):
+                        files[path.as_posix()] = read(child(kept_dir, path.as_posix()))
+            reads = dict(sorted(read_files.get(m.id, {}).items()))
+            try:  # a read changed while the units compiled: their objects may be of either; never taken as kept
+                steady = all(object_cache.file_identity(path) == digest for path, digest in reads.items())
+            except OSError:
+                steady = False
+            return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
+                        files=files, reads=reads, listed=m.id not in unlisted and steady)
+        facts = dict(kind='graphics', machine=identities.get(m.id), id=m.id, prefix=m.prefix,
+                     design=m.grayscale_include, sdk=object_cache.sdk_identity(),
+                     compiler=object_cache.compiler_identity(gcc['cxx']),
+                     assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
+                     environment={name: os.environ.get(name) for name in object_cache.ENVIRONMENT},
+                     root=os.path.normcase(str(ROOT)),  # the reads are this checkout's files
+                     services=sorted(services), offered=offered, sweep=sweep, profile=profile,
+                     units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
+        if object_cache.folder() is None or facts['compiler'] is None or facts['machine'] is None:
+            compute()
+            return
+        def stands(kept):
+            try:
+                return kept['listed'] and all(object_cache.file_identity(path) == digest
+                                              for path, digest in kept['reads'].items())
+            except OSError:
+                return False
+        computed = []
+        kept = object_cache.remembered(facts, directory, (), lambda: computed.append(1) or compute(), stands)
+        if computed:
+            return  # built here: its units are in built and shared already
+        for relative, data in kept['files'].items():
+            target = child(kept_dir, relative)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() or read(target) != data:
+                target.write_bytes(data)
+        with lock:
+            built.update(kept['built'])
+            shared.update(kept['shared'])
+    in_parallel([[c] for c in chosen], machine)
     print(f'Grayscale designs: {len(built)} units compiled for both looks, {len(shared)} shared (they include none of '
           'the design headers)', flush=True)
     return {name: built[name] for name, _m, _step in units if name in built and built[name] != objects[name]}
@@ -1577,17 +1650,33 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
                *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
                *(runtime.object_name(member) for member in runtime_members), *loader]
-    try:
-        subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120)
-    except subprocess.CalledProcessError as error:
-        rom_float.require_declared(error.output)
-        overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
-        if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
-            raise
-        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
-        total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
-        return memory_summary(usage, total, limit)
-    return None
+    def linked():
+        try:
+            subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True,
+                                    timeout=120)
+        except subprocess.CalledProcessError as error:
+            rom_float.require_declared(error.output)
+            overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
+            if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
+                raise
+            usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
+            total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
+            return memory_summary(usage, total, limit)
+        return None
+    if name != FIT:
+        return linked()
+    # A link that only asks whether the selection fits (linked_machines; its module is removed): its answer, kept by
+    # everything ld reads (object_cache.remembered), the objects' owners and the tool, as the link's own.
+    inputs = [str(a) for a in command[6:] if not str(a).startswith('--defsym=')]  # after -o and its output
+    script = Path(command[2])
+    return object_cache.remembered(
+        dict(link=[str(a) for a in command[1:]], ld=object_cache.file_identity(tools['ld']),
+             script=object_cache.file_identity(script), owners=[[m.id, m.kind] for m in chosen],
+             profile=profile, variants=variants), directory, inputs, linked)
+
+
+# The name of a link that only asks whether its selection fits (linked_machines).
+FIT = 'fit'
 
 
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
@@ -1604,10 +1693,10 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
             'Machines exceed the shared module memory, ' + overflow)
     for m in machines:
         if m not in core:
-            alone = link(directory, tools, profile, definitions, machines, [m], 'fit', runtime_members, ())
+            alone = link(directory, tools, profile, definitions, machines, [m], FIT, runtime_members, ())
             require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
-        beside = link(directory, tools, profile, definitions, machines, core, 'fit', runtime_members, (e,))
+        beside = link(directory, tools, profile, definitions, machines, core, FIT, runtime_members, (e,))
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)
@@ -1928,7 +2017,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        no_truncated_relocations(tools, obj, name)
 
     in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
                 lambda unit: finished_unit(*unit))
@@ -1950,7 +2039,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             obj = directory / 'sdk' / 'plain' / Path(name).name
             build_unit(obj, None, step, input_features=False)
             obj.write_bytes(normalize_object(read(obj)))
-            require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+            no_truncated_relocations(tools, obj, name)
     if 'input_monitor' in services:
         obj = directory / 'sdk/input_monitor_absent.o'
         build_unit(obj, None, 'input_monitor_absent')
@@ -2006,6 +2095,16 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
+def no_truncated_relocations(tools, obj, name):
+    """Requires that object `obj` (unit `name`) has no truncated address relocation (R_BFIN_RIMM16), as objdump lists
+    its relocations; an object of the same bytes checked before with the same objdump passed (object_cache.known)."""
+    fact = ('no R_BFIN_RIMM16', object_cache.file_identity(tools['objdump']), sha(read(obj)))
+    if object_cache.known(*fact):
+        return
+    require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+    object_cache.learn(*fact)
+
+
 def check_l2_services(services):
     """l2_wide only widens the on-chip loader's range: on without l2_loader it would edit stock's page tables for
     nothing (docs/cpu-capabilities.md#l2_wide), so such a build is refused before anything compiles."""
@@ -2055,14 +2154,33 @@ def l2_loader_view(directory, tools, profile, machines, runtime_members, name='m
 def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='module'):
     """Every served machine's plan and its table verdicts, from the linked module: ({owner: plan}, [left],
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
-    program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
-    found, left = l2_loader.plans(program, machines)
-    for p in found.values():
-        l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
-    proven = {}
-    for p in found.values():
-        proven.update(l2_loader.verdicts(p, view, code))
-    return found, left, proven
+    def analysis():
+        program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
+        found, left = l2_loader.plans(program, machines)
+        for p in found.values():
+            l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
+        proven = {}
+        for p in found.values():
+            proven.update(l2_loader.verdicts(p, view, code))
+        return found, left, proven
+    return object_cache.remembered(loader_facts('plans', tools, profile, machines, runtime_members), directory,
+                                   loader_reads(directory, profile, machines, runtime_members, name), analysis)
+
+
+def loader_reads(directory, profile, machines, runtime_members, name='module'):
+    """The files of `directory` l2_loader_view reads for the link `name`: its objects, the assembly beside them and
+    the linked module and map."""
+    directory = Path(directory)
+    names = [n for n, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
+    assembly = [Path(n).with_suffix('.s').as_posix() for n in names if (directory / n).with_suffix('.s').is_file()]
+    return [*names, *assembly, name + '.elf', name + '.map']
+
+
+def loader_facts(kind, tools, profile, machines, runtime_members, **more):
+    """What, beside the files loader_reads names and the tooling, decides an on-chip loader analysis of a link: the
+    profile (its hooks), each machine as the analysis tells them apart, the runtime members and the disassembler."""
+    return dict(analysis=kind, profile=profile, machines=[[m.id, m.kind, m.prefix] for m in machines],
+                runtime=list(runtime_members), objdump=object_cache.file_identity(tools['objdump']), **more)
 
 
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
@@ -2220,18 +2338,24 @@ def l2_loader_group(tools, larger, definitions, machines, runtime_members, plans
     name = f'l2{label}{n}'
     overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
     require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
-    program, view, code, _symbols = l2_loader_view(folder, tools, larger, subset(machines, chosen, ()),
-                                                   runtime_members, name)
-    found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
-    for owner in owners & set(found):
+    linked = subset(machines, chosen, ())
+
+    def analysis():
+        program, view, code, _symbols = l2_loader_view(folder, tools, larger, linked, runtime_members, name)
+        found, _left = l2_loader.plans(program, linked)
+        for p in found.values():
+            l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
+        mine = {view.identity(n) for n in units}
+        verdicts = {}
+        for owner in owners & set(found):
+            verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
+                             if k.split('|')[0] in mine})
+        return {owner: found[owner] for owner in owners & set(found)}, verdicts
+    found, verdicts = object_cache.remembered(
+        loader_facts('group', tools, larger, linked, runtime_members, owners=sorted(owners), units=list(units)),
+        folder, loader_reads(folder, larger, linked, runtime_members, name), analysis)
+    for owner in sorted(found):
         require(found[owner] == plans.get(owner), f'{owner}: {differs}')
-    for p in found.values():
-        l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
-    mine = {view.identity(n) for n in units}
-    verdicts = {}
-    for owner in owners & set(found):
-        verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
-                         if k.split('|')[0] in mine})
     return verdicts
 
 

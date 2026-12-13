@@ -399,6 +399,25 @@ finished. The folder is trimmed as a build ends, at most once an hour: entries u
 then the least recently used beyond 200,000 entries or 4 GiB
 (`OPXY_BUILD_CACHE_MAX_DAYS`, `_MAX_ENTRIES`, `_MAX_BYTES`).
 
+A unit's key needs no preprocessor run once it is known: each unit also keeps
+its reads, the files its preprocessed text named by contents and the names in
+every folder an include of it could be found in (its `-I` folders, its own
+folder and each read file's folder; the checkout's outside `.git`, `local` and
+`node_modules`). While all of them are unchanged, the recorded key stands, as
+ccache's direct mode works; a changed file, or a new file that could shadow an
+included one, runs the preprocessor again; a package's verification always runs
+it. A unit whose sources changed as the
+preprocessor ran records nothing. The same folder keeps per-machine results of
+a kit export, each under a key of everything it read: a machine's browser
+preview (its module and the contract checks it passed), a grayscale design's
+units (by the machine's files, the SDK, the files outside the machine their compiles read in either look and the native objects they must match), each on-chip loader
+analysis of a link (by every object, assembly file, module and map it reads,
+the profile, the machines and the tooling), and which objects passed the
+truncated-relocation check. So a kit export after a change to one machine
+compiles, previews and analyses only what that change reaches. These records
+are trimmed with the units: entries by bytes as above, the small reads and
+check records by age and count.
+
 The key also holds the source of the code that marks and assembles a unit, so
 a change to it compiles every unit again. A unit whose assembly includes a file
 (`.include`, `.incbin`) is never kept. A package's verification takes a kept
