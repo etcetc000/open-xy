@@ -9,9 +9,14 @@ def main(task, answer):
         sys.path[:] = pickle.load(f)
         arguments = pickle.load(f)
     from tooling import native
-    result = native._folder_job(*arguments)
+    results, events = native._folder_job(*arguments)
+    for index, value in list(results.items()):
+        try:
+            pickle.dumps(value)
+        except Exception as error:  # an answer that does not pickle is reported, not lost
+            results[index] = RuntimeError(f'{type(value).__name__}: {value!r} ({error})')
     with open(answer + '.partial', 'wb') as f:
-        pickle.dump(result, f)
+        pickle.dump((results, events), f)
     import os
     os.replace(answer + '.partial', answer)
 

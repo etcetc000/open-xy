@@ -53,13 +53,15 @@ class InFolders(unittest.TestCase):
             with self.subTest(jobs=jobs), self.assertRaisesRegex(ValueError, 'item 4 failed'):
                 native.in_folders(self.folder, range(10), failing, jobs)
 
-    def test_a_kit_trace_sees_what_the_jobs_read(self):
-        seen = []
-        trace = mock.Mock(hook=lambda event, args: seen.append((event, args)))
-        with mock.patch.object(kit_reuse, '_active', trace):
-            native.in_folders(self.folder, range(4), functools.partial(work, self.base), 2)
-        reads = {os.path.normcase(os.path.realpath(a[0])) for e, a in seen if e == 'open' and isinstance(a[0], str)}
-        self.assertIn(os.path.normcase(str(self.base / 'input.txt')), reads)
+    def test_a_kit_trace_sees_what_the_jobs_read_and_refuses_nothing(self):
+        trace = kit_reuse.Trace(self.base / 'out', [self.base]).start()
+        try:
+            with mock.patch.object(kit_reuse, '_active', trace):
+                native.in_folders(self.folder, range(4), functools.partial(work, self.base), 2)
+        finally:
+            trace.stopped = True
+        self.assertEqual(trace.refusals, set())
+        self.assertIn(os.path.normcase(str(self.base / 'input.txt')), {os.path.normcase(str(p)) for p in trace.files})
 
     def test_the_job_count_can_be_set(self):
         with mock.patch.dict(os.environ, {'OPXY_LINK_JOBS': '2'}):

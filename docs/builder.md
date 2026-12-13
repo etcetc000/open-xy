@@ -439,8 +439,9 @@ link, and each machine with a grayscale design or larger-layout units, once
 more on its own. Those links run side by side, each in a Python process of its
 own (the analysis is Python, which threads would hold to one core) and its own
 copy of the build folder, merged in collection order: at most four at once, or
-`OPXY_LINK_JOBS`, up to 16 (each job holds a module's disassembly and its own
-copy of the build folder, so size it to memory and disk). The kit is the same
+`OPXY_LINK_JOBS`, up to 16 (each job is a Python process holding its own parse of the
+units, a module's disassembly and its own copy of the build folder, so size it
+to memory and disk). The kit is the same
 at any count. A machine's grayscale design compiles only the units that include
 one of its headers again; units including none of them serve both looks.
 

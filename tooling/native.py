@@ -616,9 +616,12 @@ def link_jobs():
 
 
 # The events a job process reports to its parent's kit trace (kit_reuse.Trace), which replays them as its own.
-JOB_EVENTS = ('open', 'os.listdir', 'os.scandir', 'shutil.copyfile', 'os.rename', 'os.replace', 'os.link', 'os.symlink',
-              'os.remove', 'os.truncate', 'subprocess.Popen', 'os.posix_spawn', 'os.system', 'os.startfile',
-              'ctypes.dlopen', 'socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyname_ex')
+def job_events():
+    from .check_cache import SPAWNING
+    return frozenset(SPAWNING) | {'open', 'os.listdir', 'os.scandir', 'shutil.copyfile', 'os.rename', 'os.replace',
+                                  'os.link', 'os.symlink', 'os.remove', 'os.truncate', 'socket.getaddrinfo',
+                                  'socket.gethostbyname', 'socket.gethostbyname_ex', 'socket.connect', 'socket.sendto',
+                                  'urllib.Request'}
 
 
 def _job_value(value):
@@ -633,14 +636,17 @@ def _job_value(value):
     return str(value)
 
 
-def _folder_job(directory, worker, jobs, items, work, traced):
+def _folder_job(directory, worker, jobs, items, work, traced, stop=None):
     """One in_folders job, in its own process: its items in order in its own copy of `directory`, up to its first
     failure. Returns ({index: result or exception}, the traced events it saw, when `traced`)."""
-    events = []
+    events, forwarded = [], job_events()
     if traced:
         def hook(event, args):
-            if event in JOB_EVENTS or event.startswith(('os.exec', 'os.spawn')):
-                events.append((event, _job_value(list(args))))
+            if event in forwarded or event.startswith(('os.exec', 'os.spawn')):
+                args = list(args)
+                if event == 'subprocess.Popen' and len(args) > 3 and isinstance(args[3], dict):
+                    args[3] = {k: v for k, v in args[3].items() if k.upper() == 'PATH'}  # all a spawn reads of it
+                events.append((event, _job_value(args)))
         sys.addaudithook(hook)
     results = {}
     folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
@@ -648,10 +654,14 @@ def _folder_job(directory, worker, jobs, items, work, traced):
         shutil.rmtree(folder, ignore_errors=True)
         shutil.copytree(directory, folder)
         for index in range(worker, len(items), jobs):
+            if stop is not None and stop.exists():
+                break  # another job failed: an earlier item may be the one raised, so this job's later ones need not run
             try:
                 results[index] = work(folder, index, items[index])
             except Exception as error:
                 results[index] = error
+                if stop is not None:
+                    stop.write_text(str(index), encoding='utf-8')
                 break
     except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
         results.setdefault(worker, error)
@@ -660,38 +670,65 @@ def _folder_job(directory, worker, jobs, items, work, traced):
     return results, events
 
 
+def stop_tree(process):
+    """Stops `process` and every process it started."""
+    if os.name == 'nt':
+        try:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
+                           creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    process.kill()
+    try:
+        process.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def in_folders(directory, items, work, jobs=None):
     """work(folder, index, item) for each item, side by side in up to `jobs` (link_jobs) processes, each in its own
     copy of `directory` taking every jobs-th item in order, so links that write the same file names (records,
     scripts) never meet, and the loader's analysis, which is Python, runs on as many cores. `work` and the items are
     pickled (a module-level function, or a functools.partial of one). Returns the results in item order; the first
     failure in item order is raised once all have run, so a kit's contents and messages are the same at any job
-    count. A kit export's trace (kit_reuse) sees what each job read and ran as its own."""
+    count. A kit export's trace (kit_reuse) sees what each job read and ran as its own. Each job is a Python process
+    with its own memory; a test's mocks do not reach it."""
     items = list(items)
     jobs = max(1, min(link_jobs() if jobs is None else jobs, len(items)))
     if jobs == 1:
         return [work(Path(directory), index, item) for index, item in enumerate(items)]
     from . import kit_reuse
     traced = kit_reuse.tracing()
+    shared = Path(tempfile.mkdtemp(prefix='opxy-link-jobs-'))
+    stop = shared / 'stop'
 
     def run(worker):
         # A Python of its own (python -m tooling.link_job), not multiprocessing: that would import the caller's main
-        # script again in each job.
-        with tempfile.TemporaryDirectory(prefix='opxy-link-job-') as scratch:
-            task, answer = Path(scratch) / 'task.pickle', Path(scratch) / 'answer.pickle'
-            with open(task, 'wb') as f:
-                pickle.dump(list(sys.path), f)
-                pickle.dump((Path(directory), worker, jobs, items, work, traced), f)
-            result = subprocess.run([sys.executable, '-m', 'tooling.link_job', str(task), str(answer)], cwd=ROOT,
-                                    capture_output=True, text=True, timeout=4 * 3600, creationflags=NO_WINDOW)
-            if result.returncode != 0 or not answer.is_file():
-                return {worker: RuntimeError(f'link job {worker} failed:\n{result.stdout[-2000:]}{result.stderr[-4000:]}')}, []
-            with open(answer, 'rb') as f:
-                return pickle.load(f)
+        # script again in each job. Not traced (each thread's own): what it read and ran comes back as events.
+        task, answer, log = (shared / f'{worker}.{name}' for name in ('task', 'answer', 'log'))
+        with open(task, 'wb') as f:
+            pickle.dump(list(sys.path), f)
+            pickle.dump((Path(directory), worker, jobs, items, work, traced, stop), f)
+        with kit_reuse.untraced(), open(log, 'wb') as output:
+            process = subprocess.Popen([sys.executable, '-m', 'tooling.link_job', str(task), str(answer)], cwd=ROOT,
+                                       stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                       creationflags=NO_WINDOW)
+            try:
+                process.wait(timeout=4 * 3600)
+            except BaseException:  # interrupted or out of time: the job and its ld/objdump go too
+                stop_tree(process)
+                raise
+        if process.returncode != 0 or not answer.is_file():
+            text = log.read_text(encoding='utf-8', errors='replace')
+            return {worker: RuntimeError(f'link job {worker} failed:\n{text[-4000:]}')}, []
+        with open(answer, 'rb') as f:
+            return pickle.load(f)
 
-    with kit_reuse.untraced():  # the job processes: what they read and ran comes back as events
+    try:
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             done = list(pool.map(run, range(jobs)))
+    finally:
+        shutil.rmtree(shared, ignore_errors=True)
     results = {}
     for found, events in done:
         results.update(found)
