@@ -873,8 +873,10 @@ test('a selection over the limit keeps the bar, scaled to its total, with the li
   assert.equal(page.$('memory-legend').children.at(-1).textContent, 'Over by 32.0 KiB');
   assert.equal(page.$('memory-map')['aria-label'], 'Probe: 1000.0 KiB, Alpha: 600.0 KiB, Beta: 300.0 KiB, Gamma: 20.0 KiB, ' +
     'Shared: 160.0 KiB, System: 64.0 KiB; over by 32.0 KiB past the 2048.0 KiB limit');
-  // Said beside the bar, not at the top; announced once.
-  assert.match(page.$('selection-warning').textContent, /need more than the 2048 KiB available/);
+  // Said beside the bar, not at the top; announced once. The expanded-memory button below stands in for the
+  // "Turn on …" hint, so the warning does not repeat it.
+  assert.equal(page.$('selection-warning').textContent, 'These machines need more than the 2048 KiB available.');
+  assert.equal(page.$('extension-memory').textContent, 'These machines need more than the 2048 KiB available.');
   assert.equal(page.$('status').textContent, '');
   assert.match(page.$('selection-announcement').textContent, /does not fit/);
   // Machines that close the gap alone, largest first, at most three (Gamma frees too little), then the larger memory.

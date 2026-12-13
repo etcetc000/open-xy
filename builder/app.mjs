@@ -1420,9 +1420,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch (error) {
       // A selection that does not fit standard memory points to the larger option this site offers.
       const larger = error.capacity === true && !expandedMemory() && !checkingOs && fitsLarger(selected, numbers, selectedExtensions);
+      // Beside the bar, a failed link that says its sizes has the expanded-memory button (capacityFixes) in place of the
+      // hint; the hint stays in the message said elsewhere (the status at the top, on other pages).
+      const beside = error.capacity === true && error.sizes && error.segments ? error.message : null;
       if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
-      selectionError = error.message; $('capacity-details').replaceChildren();
-      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = error.message;
+      selectionError = beside === null ? error.message : sentence(beside); $('capacity-details').replaceChildren();
+      $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
       // The failed link's sizes, when it says them: the bar as it would be, how far over, and what would make room.
       if (error.capacity === true && error.sizes && error.segments) {
         const {limit, over} = drawMemory(chosenKit(), error.segments, error.sizes.allocated);
