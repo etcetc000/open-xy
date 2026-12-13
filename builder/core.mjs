@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '012ed74bedd6291aaa394bc73ecd768ab05fafc92263b2aea4a4358b21c5eb73';
+export const PROFILE_SHA256 = 'd2168c0fb00bf50fed4555a2093c21133e98bd565abe44c5818c7c75d4200762';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -1272,6 +1272,10 @@ function l2PlaceTables(tables, candidates, offset, capacity) {
   return lay([...candidates].sort((a, b) => tupleCompare([tables[a][1], a], [tables[b][1], b])));
 }
 // One link as finalize reads it (tooling/l2_loader.py Link).
+// What an import no object defines resolves to: an unselected extension's accessor only in shared objects; a
+// service's entry point, while the selection does not use the service, in any object (linkObjects).
+const aliasOf = (aliases, o, name) =>
+  o.owner === null && o.extension === undefined || aliases.services?.has(name) ? aliases.get(name) : undefined;
 function l2Link(kit, objects, placements, module, globals, aliases) {
   const base = kit.profile.module_base, byName = new Map(objects.map(o => [o.name, o]));
   const sectionOf = (obj, name) => {
@@ -1300,8 +1304,7 @@ function l2Link(kit, objects, placements, module, globals, aliases) {
       const o = byName.get(obj);
       return o.relocations.filter(r => r.section === s.index).map(r => {
         const sym = o.symbols[r.symbol];
-        const S = sym.section ? value(o, sym) : globals.get(sym.name) ??
-          (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+        const S = sym.section ? value(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
         return [r.offset, r.type, S === null || S === undefined ? null : S + r.addend];
       });
     },
@@ -1709,12 +1712,15 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       aliases.set(symbol, globals.get('kit_absent'));
     }
   }
-  // Shared objects may import a service's entry points, which resolve to their
-  // fallbacks while the selection does not use the service.
+  // Any object may import a service's entry points (shared ones, and a machine's own: a drum kit reading its voice's
+  // tone offset), which resolve to their fallbacks while the selection does not use the service, as the native
+  // link's --defsym aliases do (tooling/native.py). aliases.services names them.
+  aliases.services = new Set();
   for (const [service, fallbacks] of Object.entries(kit.serviceFallbacks ?? {})) if (!services.has(service)) {
     for (const [symbol, fallback] of Object.entries(fallbacks)) {
       check(!globals.has(symbol) && globals.has(fallback), 'Invalid service fallback');
       aliases.set(symbol, globals.get(fallback));
+      aliases.services.add(symbol);
     }
   }
   // The address of every function symbol of the link (STT_FUNC, local ones too), as the module ELF's symbol table
@@ -1727,8 +1733,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     }
     for (const r of o.relocations) {
       const sym = o.symbols[r.symbol], address = placements.get(o.name + ':' + r.section) + r.offset;
-      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ??
-        (o.owner === null && o.extension === undefined ? aliases.get(sym.name) : undefined);
+      const S = sym.section ? definedValue(o, sym) : globals.get(sym.name) ?? aliasOf(aliases, o, sym.name);
       check(S !== undefined, 'Unresolved import: ' + sym.name);
       const value = S + r.addend, offset = address - kit.profile.module_base;
       check(Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff, 'Symbol arithmetic overflow');

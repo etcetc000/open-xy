@@ -131,23 +131,25 @@ const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), wh
 // the first bytes of *into, as player_base_controls.
 void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
 static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
-#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS && !OPXY_PLAYER_NOTE_SOURCE
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
 #endif
 #else
 static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
-#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS && !OPXY_PLAYER_NOTE_SOURCE
 opxy::player::Controls player_controls(void* object);
 #endif
 #endif
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
-// OPXY_PLAYER_BUTTONS (tooling/native.py), and SDK 1.44: one declaring
-// resources.encoderTurns with OPXY_PLAYER_TURNS. Its controls are those above, filled
+// OPXY_PLAYER_BUTTONS (tooling/native.py), SDK 1.44: one declaring
+// resources.encoderTurns with OPXY_PLAYER_TURNS, and SDK 1.46: one declaring
+// resources.noteSource with OPXY_PLAYER_NOTE_SOURCE. Its controls are those above, filled
 // in place, with the members it declares appended from the input beside State: the
 // Shift + button presses (player_buttons.cpp counts them), then the turn counts
-// after the input (players.cpp's turn entry counts them).
+// after the input (players.cpp's turn entry counts them), then the note source, which
+// is OtherNote here and the press's own in press (player_object.cpp.in).
 static inline opxy::player::Controls controls_with_presses(void* object) {
     opxy::player::Controls controls;
     own_base_controls(object, &controls);
@@ -162,6 +164,9 @@ static inline opxy::player::Controls controls_with_presses(void* object) {
         controls.turns[i] = now;
         controls.turned[i] = static_cast<short>(static_cast<u16>(static_cast<u16>(now) - turns->read[i]));
     }
+#endif
+#if OPXY_PLAYER_NOTE_SOURCE
+    controls.note_source = opxy::player::OtherNote;
 #endif
     return controls;
 }
@@ -180,6 +185,25 @@ void player_output(void* object, opxy::player::Display& display);
 // the player keeps running, its sounding notes end at their own release, and it sounds again
 // from the first tone due after the unmute.
 void player_mute_gate(void* object);
+#if OPXY_PLAYER_NOTE_SOURCE
+// SDK 1.46, the player_source service (player_source_hooks.s), linked only with a player
+// declaring resources.noteSource: where the note stock is handing the track's player came
+// from (opxy::player::NoteSource). The service's stub at stock's call of the player's note-on
+// (8d595b6e, in note start) writes it from note start's own arguments right before the call,
+// on the sequencer role; the declaring player's press reads it.
+extern "C" volatile u8 sdk_player_note_source __asm__("sdk_player_note_source");
+#endif
+#if OPXY_PLAYER_TONE_PITCH
+// SDK 1.46, the tone_pitch service (tone_pitch.cpp), linked only with a player declaring
+// resources.tonePitch: play_plan and update_plan, then the offset of each tone they added
+// kept in its chord record's spare byte (PlayerTone::unused[0], which stock never reads),
+// so it moves with the tone when stock compacts the records.
+void tone_play(void* object, u32 root, const opxy::player::Plan& plan);
+void tone_update(void* object, const opxy::player::Update& update);
+// Stock's step of the object (kMaestroStep), during which the service's start hook reads
+// the offset of each tone the step starts; no other object's tones are read.
+void tone_step(void* object);
+#endif
 // Stock Maestro methods a player keeps.
 const u32 kMaestroVtable = 0x8409f6d0;
 const u32 kMaestroRelease = 0x8d57d744;  // +0x18 (object, note)

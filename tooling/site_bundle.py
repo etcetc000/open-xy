@@ -1137,7 +1137,7 @@ def main(argv=None):
     sealing.add_argument('--unlock', required=True, type=Path, action='append',
                          help='a file that unlocks it, read and never copied (repeat for each build of the file it '
                               f'accepts, at most {UNLOCK_FILES})')
-    sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it')
+    sealing.add_argument('--label', required=True, help='what the unlock file is, as the builder asks for it (may name the accepted version)')
     sealing.add_argument('--title', help="the bundle's title (default: its machines' names)")
     sealing.add_argument('--tag', help=f"a short tag (at most {TEXT_LIMITS['tag']} characters) the builder shows on its "
                                        "machines' cards (default: the title)")

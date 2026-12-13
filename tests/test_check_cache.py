@@ -255,6 +255,14 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(len(self.facts('node')), 2)
         self.assertEqual(len(self.calls), 1)
 
+    def test_an_unreadable_report_is_asked_once_per_run(self):
+        # A kit export's trace asks of every compile it sees: a driver that cannot report is not asked again each time.
+        self.answers = {'-print-prog-name=as': [0, 'no-such-assembler\n']}
+        for _ in range(3):
+            with self.assertRaises(check_cache.DriverUnreadable):
+                self.facts()
+        self.assertEqual(len(self.calls), 1)
+
     def test_a_report_that_cannot_be_read_in_full_records_nothing(self):
         # A constant stand-in (an error text, a missing tool) would hide a change to the tool: nothing is recorded.
         for argument, answer in (('-v', [None, 'timed out']), ('-print-prog-name=as', [1, 'error']),

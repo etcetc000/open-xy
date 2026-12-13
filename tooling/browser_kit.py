@@ -23,7 +23,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import checks, extensions, hot_code, l2_loader, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -43,8 +43,10 @@ def catalog_sources(machines, personal, entries=None):
     published kit holds reviewed ones only: those. A personal kit may hold any folder."""
     from .catalog import load, pinned
     entries = load() if entries is None else entries
-    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m in machines
-               if pinned(m, entries)}
+    # Each folder's git state, side by side (a few short git reads per folder).
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        held = list(pool.map(lambda m: pinned(m, entries), machines))
+    sources = {m.id: next(e for e in entries if e['id'] == m.id) for m, at in zip(machines, held) if at}
     require(personal or all(m.id in sources for m in machines),
             'A published kit holds catalog machines and extensions at their pinned commits '
             '(sdk.py catalog fetch); build other folders into a --personal kit')
@@ -467,10 +469,12 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     # The native package's layout numbers the selection that reproduces it: the package
     # numbers its whole collection, so a machine it leaves out can still hold a number
     # one it links asked for.
-    subprocess.run(['node', str(ROOT / 'tools/check_browser_kit.mjs'), str(kit_path),
-                    str(object_dir), str(tools['ld']), str(tools['objcopy']), str(package / 'layout.json')],
-                   cwd=ROOT, check=True)
-    write_builder(kit, output)
+    kit_reuse.check(['node', str(ROOT / 'tools/check_browser_kit.mjs'), str(kit_path),
+                     str(object_dir), str(tools['ld']), str(tools['objcopy']), str(package / 'layout.json')],
+                    cwd=ROOT, check=True)
+    # The page comes from builder/, not from the build: a reused kit writes it again (kit_reuse).
+    with kit_reuse.untraced():
+        write_builder(kit, output)
     return kit
 
 
@@ -594,6 +598,23 @@ def list_bundles(kit, personal, catalog=None):
     return kit
 
 
+def reuse_arguments(args):
+    """The export's arguments as a kept export is matched on: --out, --overwrite and --reuse aside, each path made
+    absolute (a bare --preview-cxx as PATH finds it)."""
+    def placed(value):
+        if isinstance(value, (str, Path)) and value and Path(value).exists():
+            return str(Path(value).resolve())
+        return str(value) if isinstance(value, Path) else value
+    facts = {}
+    for name, value in sorted(vars(args).items()):
+        if name in ('out', 'overwrite', 'reuse'):
+            continue
+        if name == 'preview_cxx' and value:
+            value = shutil.which(str(value)) or value
+        facts[name] = [placed(v) for v in value] if isinstance(value, list) else placed(value)
+    return facts
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('stock-os', 'out'):
@@ -617,8 +638,14 @@ def main(argv=None):
                         help='write which release test modules ran and which were reused (JSON)')
     parser.add_argument('--personal', action='store_true',
                         help='a kit for your own collection on any pinned host, without release verification')
+    parser.add_argument('--reuse', type=Path, nargs='?', const=kit_reuse.home(), metavar='FOLDER',
+                        help='with --personal: keep the finished export in this folder (default: the local app data '
+                             "folder's OPXY-SDK/kit-reuse) and copy a kept one instead of building when every input it "
+                             'read is unchanged (docs/builder.md#reuse)')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
+    if args.reuse is not None and not args.personal:
+        parser.error('--reuse applies to personal kits; a release kit is always built and checked in full')
     if args.personal and args.reuse_check:
         parser.error('--reuse-check applies to release kits; a personal kit runs no release check')
     if args.personal and (args.fail_fast or args.full_check or args.check_report):
@@ -640,6 +667,32 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     out = fresh_output(args.out, args.overwrite, [args.stock_os, args.stock_content, args.toolchain, args.compiler,
                                                   *(m.root for m in machines)])
+    store = None
+    if args.reuse is not None:
+        roots = [m.root for m in machines] + [e.root for e in native.extensions_of(machines)]
+        store = kit_reuse.Store(args.reuse, reuse_arguments(args), roots)
+        try:
+            kept = store.lookup()
+            entry = None
+            if kept is not None:
+                try:
+                    entry = store.restore(kept, out)
+                except (kit_reuse.Damaged, OSError, ValueError) as damaged:
+                    print(f'Not reused: {damaged}; removed it, building afresh')
+                    shutil.rmtree(kept, ignore_errors=True)
+                    for leftover in out.iterdir():
+                        shutil.rmtree(leftover) if leftover.is_dir() else leftover.unlink()
+            if entry is not None:
+                write_builder(json.loads((out / 'kit.json').read_text(encoding='utf-8')), out)
+                kit_reuse.run_checks(entry, out)
+                (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
+                print(f"Reused the export of {entry['made']}: every input it read is unchanged ({kept})")
+                print('Browser builder: ' + str(out / 'opxy-builder.html'))
+                print('Personal kit: for your own collection and device; published kits come from release verification.')
+                return 0
+        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+            parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
+        store.start(out)
     try:
         package = out / 'source'
         native.build(package, Path(args.toolchain), Path(args.compiler),
@@ -660,11 +713,16 @@ def main(argv=None):
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
                stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
         # Validate firmware and content output against the independent Python writer.
-        subprocess.run([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
-                        args.stock_os, args.stock_content], cwd=ROOT, check=True)
+        kit_reuse.check([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
+                         args.stock_os, args.stock_content], cwd=ROOT, check=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        if store is not None:
+            store.stop()
         # The unnamed builder and its inputs stay in --out for inspection.
         parser.exit(1, f'ERROR: {error}\nIncomplete export left in {out}; use a new --out or --overwrite to retry.\n')
+    if store is not None:
+        why = store.keep(out, store.stop())
+        print('Kept for reuse' if why is None else f'Not kept for reuse: {why}')
     (out / 'builder.pending.html').rename(out / 'opxy-builder.html')
     print('Browser builder: ' + str(out / 'opxy-builder.html'))
     if args.personal:

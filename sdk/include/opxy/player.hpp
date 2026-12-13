@@ -43,9 +43,21 @@ struct Tone {
     u16 delay;
 };
 
+// SDK 1.46, tonePitch: 1 in resources (docs/api.md#a-players-tone-pitch-sdk-146): offset[i]
+// moves the sound of tones[i] by that many semitones, -tone_offset_most..tone_offset_most,
+// while the instrument still takes the tone's pitch to choose what plays (a drum pad and its
+// sample, a kit's key) and the tone is still released by its pitch. The SDK zeroes offset
+// before each press and update, and keeps each tone's offset with it until it starts (an Add
+// keeps a tone already in the chord, offset too). The member exists only for a player
+// declaring tonePitch: the SDK compiles that player's own units with OPXY_PLAYER_TONE_PITCH
+// and links the tone_pitch service. Every other player keeps its Plan and its code.
+const i32 tone_offset_most = 48;
 struct Plan {
     u32 count;
     Tone tones[max_tones];
+#if OPXY_PLAYER_TONE_PITCH
+    i8 offset[max_tones];
+#endif
 };
 
 // Optional update(State&, const Controls&, Update&) yields changes to roots
@@ -267,6 +279,18 @@ struct Update {
 // in shift_value), so a mode entered from the Shift row answers at once. The members exist only for a player declaring
 // resources.encoderTurns: the SDK compiles that player's own units with
 // OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
+//
+// SDK 1.46, appended last (after turns, shift_presses or instrument, where a player has
+// them): note_source says, in press, where the note came from (docs/api.md#a-players-note-source-sdk-146):
+// SequencedNote for a note the track's pattern plays; KeyboardNote for a key of the
+// OP-XY's own keyboard (and for a held key stock plays again: an octave change or a
+// track switch while keys are held, even of a held MIDI note); MidiNote for a note-on from
+// MIDI in (USB or the MIDI port), on the selected track or another; OtherNote for anything
+// else that reaches a player. update and display see OtherNote. The member exists only for
+// a player declaring resources.noteSource: the SDK compiles that player's own units with
+// OPXY_PLAYER_NOTE_SOURCE and links the player_source service. Every other player keeps its
+// Controls and its code.
+enum NoteSource : u32 { SequencedNote = 0, KeyboardNote = 1, MidiNote = 2, OtherNote = 3 };
 enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
 const u32 minus_button = 0, plus_button = 1;
 struct Controls {
@@ -286,6 +310,9 @@ struct Controls {
 #if OPXY_PLAYER_TURNS
     i32 turns[8];
     i32 turned[8];
+#endif
+#if OPXY_PLAYER_NOTE_SOURCE
+    u32 note_source;
 #endif
 };
 

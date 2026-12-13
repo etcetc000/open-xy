@@ -282,9 +282,13 @@ generator must make the same parts from each, as every part is pinned by its
 own SHA-256. `--unlock-version <path>` names a small text file in the folder
 whose first line is the unlock file's version: when the chosen folder's file
 opens none of the wrapped keys, the builder says "The `<file name>` in this
-folder is not one these machines support yet (version `<first line>`). Please
-report it." (without the version when that file is missing, over 4 KiB or has
-no printable text; at most 80 characters of it are shown).
+folder is not one these machines support yet (version `<first line>`). These
+machines accept `<label>`. If the device runs another version, update it, copy
+the folder over again and choose it here; if not, please report it." (without
+the version when that file is missing, over 4 KiB or has no printable text; at
+most 80 characters of it are shown). When the accepted builds share one
+version, naming it in `--label` lets that message and the unlock target say
+which version to update to.
 
 `seal` reads the files at `key` and in `files` from the folder (names matched
 without regard to case), refuses a key file that is not the unlock file, and
@@ -480,8 +484,8 @@ reload.
 | Command | Does |
 | --- | --- |
 | `python sdk.py catalog check [--base <ref>] [--allow-control-changes]` | Validates the catalog. With `--base`, also against an earlier catalog: every entry stays, with its kind, and its status only moves forward, except published back to draft; a published machine whose commit moved is fetched at both commits and its [controls compared](#controls); and each new or moved synth release, and each new or changed sweep record's release, is fetched to check that it has [stage fields](profiling.md#add-the-catalog-field) exactly when the release declares a track stage |
-| `python sdk.py catalog fetch [--tags] [--prune]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. `--tags` also confirms each tag still names its commit; `--prune` then deletes fetched folders the catalog no longer pins |
-| `python sdk.py catalog test [--tags] [--changed-from <revision>] [--jobs <n>] [--no-cpu]` | Fetches, then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once |
+| `python sdk.py catalog fetch [--tags] [--prune] [--repositories <folder>]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. Repositories are read side by side, and a failed network read is tried twice more; each read gives up after 3 minutes without an answer (or 30 s below 1 KB/s) and is not tried again, stopping every process it started (a lock it left is removed once older than any command lives), and every git command of a fetch finishes within 20 minutes of that fetch's start (each `fetch` run, and each machine `catalog check` fetches) (`OPXY_CATALOG_FETCH_DEADLINE`, seconds). `--tags` also confirms each tag still names its commit (one listing per repository); `--prune` then deletes fetched folders the catalog no longer pins; `--repositories` (or `OPXY_CATALOG_REPOSITORIES`) keeps each repository in that folder between fetches, so a pinned commit crosses the network only when that folder lacks it, and every folder is made from it and checked as before (`catalog check` does not use it) |
+| `python sdk.py catalog test [--tags] [--repositories <folder>] [--changed-from <revision>] [--jobs <n>] [--no-cpu]` | Fetches (as `fetch`), then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once |
 
 A fetched folder that changed is refused; delete it to fetch again. Pass the
 collection to any build command:

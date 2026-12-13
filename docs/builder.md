@@ -432,6 +432,52 @@ serve it as in [web development](#web-development), to select machines,
 preview them and use the installation guide with your device. It accepts your
 stock OS and builds of its own collection.
 
+### Link jobs
+
+The on-chip loader's analysis links each machine a kit's package does not
+link, and each machine with a grayscale design or larger-layout units, once
+more on its own. Those links run side by side, each in a Python process of its
+own (the analysis is Python, which threads would hold to one core) and its own
+copy of the build folder, merged in collection order: at most four at once, or
+`OPXY_LINK_JOBS`, up to 16 (each job is a Python process holding its own parse of the
+units, a module's disassembly and its own copy of the build folder, so size it
+to memory and disk). The kit is the same
+at any count. A machine's grayscale design compiles only the units that include
+one of its headers again; units including none of them serve both looks.
+
+### Reuse
+
+A personal kit can be kept and reused whole: `--reuse [<folder>]` (default
+`%LOCALAPPDATA%/OPXY-SDK/kit-reuse`, or `~/.cache/opxy-sdk/kit-reuse`) keeps
+the finished export with everything it was seen to read, and a later export
+with the same arguments copies it instead of building when every one of those
+inputs is unchanged. What an export reads is observed, not listed
+(`tooling/kit_reuse.py`):
+
+- the arguments (`--out`, `--overwrite` and `--reuse` aside), Python, the
+  platform, the `OPXY_` variables and those GCC and Clang read for paths and
+  options, and each compiler driver by its report;
+- the names of every file and folder in the checkout (outside `.git`,
+  `__pycache__`, `node_modules` and `local/`) and in each collection folder:
+  an export may only ask whether a file exists. Keep `--out` outside the
+  checkout or under `local/`: a new file elsewhere in it is a changed input;
+- every file its Python read or listed (an audit hook), and every file of
+  `tooling/`;
+- what each program it starts reads: a compiler's sources and headers (asked
+  again with `-M`), an assembler's source and includes, a linker's or binary
+  tool's files and scripts, and each git command's answer. Any other program
+  but a check, or a compile input that cannot be found, leaves the export
+  unkept.
+
+The page is not kept: a reused export writes it again from `builder/`, and
+runs again every check the kept one ran (preview contracts, the GNU ld subset
+check, the firmware check) on the copied files. A change to the builder alone
+reuses the kit; a change to any SDK source, tool, machine or setting it read
+builds it again. An export is kept only when its inputs are still those it
+read once it ends. Kept exports expire after 30 days and are capped at two
+per set of arguments and 6 GiB in all. A release kit is always built and
+checked in full.
+
 ### Capabilities
 
 A kit carries an extension's [capabilities](extensions.md#settings-extensions)
@@ -545,7 +591,11 @@ The export checks that:
   the largest extension choice that holds it. Links run one per CPU at once (by
   default at most 16) and firmware checks in at most 8 workers, since each holds
   the whole kit. `OPXY_RELEASE_JOBS` sets the link count as given and the
-  firmware workers up to 8;
+  firmware workers up to 8. With `OPXY_LINK_CHECK_CACHE` naming a folder, a
+  selection whose browser module and every input GNU ld reads (ld and objcopy,
+  the script, each object, the definitions and aliases, a placed link's order)
+  match one proven identical before skips the GNU link; the browser still
+  links it. Proofs unused for 30 days go, then the oldest beyond 200,000;
 - browser output matches the Python writer, with correct catalog, artwork and ZIP;
 - every output is recognized and its selection restored, and corruption inside
   or outside the allowed edits is rejected.

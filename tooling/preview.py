@@ -8,7 +8,7 @@ import subprocess
 import sys
 from xml.etree.ElementTree import ParseError
 
-from . import audio_telemetry, rom_float
+from . import audio_telemetry, object_cache, rom_float
 from .formats import require, sha
 from .svg_safety import ARTWORK_LIMIT
 from .definitions import EXTENDED_KEYS, ROOT, extended_display, shift_parameters, synth_shift
@@ -80,8 +80,9 @@ def link_wasm(compiler, out, units, paths, exports, defines=()):
 
 def run_check(script, *arguments):
     """Run a preview contract check from tools/ under node and print what it reports."""
-    result = subprocess.run(['node', str(ROOT / 'tools' / script), *(str(argument) for argument in arguments)],
-                            capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
+    from .kit_reuse import check
+    result = check(['node', str(ROOT / 'tools' / script), *(str(argument) for argument in arguments)],
+                   capture_output=True, text=True, timeout=120, creationflags=NO_WINDOW)
     require(result.returncode == 0, 'Preview contract check failed:\n' + result.stdout + result.stderr)
     print(result.stdout.strip())
 
@@ -180,8 +181,10 @@ def source_hashes(m):
     for folder in SDK_FOLDERS:
         paths |= {p.relative_to(ROOT).as_posix() for p in (ROOT / folder).rglob('*')
                   if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.md'}
-    hashes = {name: sha((ROOT / name).read_bytes()) for name in paths}
-    hashes.update({name: sha(path.read_bytes()) for name, path in m.files().items()})
+    # Each file hashed once per process while its size and time stay the same (object_cache.file_identity): a kit
+    # export asks this of every machine's preview several times.
+    hashes = {name: object_cache.file_identity(ROOT / name) for name in paths}
+    hashes.update({name: object_cache.file_identity(path) for name, path in m.files().items()})
     return dict(sorted(hashes.items()))
 
 
@@ -226,29 +229,59 @@ def build(compiler, m, out, overwrite=False):
         validate_panel(m)
     before = source_hashes(m)
     out = fresh_output(out, overwrite, [m.root])
-    if m.kind == 'player':
-        compile_player_preview(compiler, m, out)
-    elif m.kind == 'effect':
-        compile_effect_preview(compiler, m, out)
-    else:
-        compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
+    version = subprocess.check_output([str(compiler), '--version'], text=True, timeout=30).splitlines()[0]
+    compiler_sha = object_cache.file_identity(compiler)
+
+    def compiled():
+        if m.kind == 'player':
+            compile_player_preview(compiler, m, out)
+        elif m.kind == 'effect':
+            compile_effect_preview(compiler, m, out)
+        else:
+            compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
+        return {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob('*')) if p.is_file()}
+    # With kept units (OPXY_BUILD_CACHE): the same machine's preview built before by everything that decides it, its
+    # contract checks passed then (kept_preview).
+    kept = compiled() if object_cache.folder() is None else \
+        object_cache.remembered(preview_facts(m, compiler, version, compiler_sha), out, (), compiled)
+    for name, data in kept.items():
+        target = out / name
+        if not target.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
     if drawn:
         (out / 'panel.svg').write_bytes((m.root / 'panel.svg.fragment').read_bytes())
     if drawn and m.grayscale:
         (out / 'panel.grayscale.svg').write_bytes((m.root / m.grayscale).read_bytes())
     require(source_hashes(m) == before, 'Source changed during preview build')
-    version = subprocess.check_output([str(compiler), '--version'], text=True, timeout=30).splitlines()[0]
     manifest = dict(schema=1, kind='cpp-browser-preview', engine=m.id, root=str(m.root),
                     description=m.description,
                     definition=m.definition, sample_rate=44100,
                     wasm_sha256=sha((out / 'engine.wasm').read_bytes()), sources=before,
-                    graphics=graphics_metadata(m) if drawn else {}, compiler=dict(version=version, sha256=sha(compiler.read_bytes())))
+                    graphics=graphics_metadata(m) if drawn else {}, compiler=dict(version=version, sha256=compiler_sha))
     (out / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8', newline='\n')
     preview_bundle(out)
     print(m.name + ' preview built: ' + str(out))
     # The harness auditions sound; a player's page shows in the builder.
     if m.kind != 'player':
         print(run_hint(m, out))
+
+
+def preview_facts(m, compiler, version, compiler_sha):
+    """Everything but the tooling (object_cache.remembered) that decides machine `m`'s preview module and its contract
+    checks: the machine (its definition and every file of it, by its name in it: not where it is, which no byte of the
+    module names), the whole SDK tree and the checks by contents, the checkout's names (a header shadowing an included
+    one), and Clang, wasm-ld and Node."""
+    from .native import controls_defines
+    beside = shutil.which('wasm-ld', path=str(Path(compiler).parent))
+    node = shutil.which('node')
+    return dict(kind='preview', id=m.id, machine_kind=m.kind, definition=m.definition, sources=list(m.sources),
+                includes=list(m.includes), grayscale=m.grayscale, display=m.display,
+                defines=list(controls_defines(m)) if m.kind == 'player' else [],
+                machine=object_cache.machine_identity(m), sdk=object_cache.sdk_identity(),
+                compiler=dict(version=version, sha256=compiler_sha),
+                wasm_ld=object_cache.file_identity(beside) if beside else None,
+                node=object_cache.file_identity(node) if node else None)
 
 
 def run_hint(m, out):

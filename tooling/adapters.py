@@ -153,9 +153,11 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
                   RELEASE_FUNCTION=f'''int {m.prefix}_release(void* self) {{
     Handle* handle = static_cast<Handle*>(self);
+    // Remembered either way: a note that waits, or whose voice is freed while stock still
+    // renders it, gets its release when it takes a voice (begin).
     if (Slot* slot = held(handle))
         {m.definition['id']}::release({values['VOICE_OF_HELD']}, shared, slot->owner);
-    else if (pending(handle) || handle->wants) handle->released = 1;
+    handle->released = 1;
     return 0;
 }}
 ''' if release else '')
@@ -434,6 +436,28 @@ def player_buttons(m):
     if getattr(m, 'kind', 'synth') != 'player':
         return 0
     return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
+
+
+def player_note_source(m):
+    """Whether a note player's press reads where its note came from (resources.noteSource, SDK 1.46):
+    its own units compile with OPXY_PLAYER_NOTE_SOURCE and its build links the player_source
+    service (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('noteSource', 0))
+
+
+def kit_tone_pitch(m):
+    """Whether a drum kit reads its voices' tone offsets (resources.tonePitch, SDK 1.46,
+    opxy/tone.hpp): the kit's own code calls sdk_tone_voice_offset, the tone_voices service's when
+    a player declaring tonePitch is linked, else kit_absent (native.service_fallbacks, the kit_tone
+    service). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'drum' and bool(m.definition['resources'].get('tonePitch', 0))
+
+
+def player_tone_pitch(m):
+    """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
+    own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
+    (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('tonePitch', 0))
 
 
 def player_turns(m):

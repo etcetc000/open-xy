@@ -187,14 +187,29 @@ def resolved_tool(printed, driver, path):
 
 def driver_identity(driver, path):
     """A compiler driver as its runs see it: its -v report, and the assembler, linker and runtime library it
-    resolves (each by contents). Queried once per driver per snapshot. Raises DriverUnreadable when a query fails
+    resolves (each by contents). Queried once per driver per snapshot, a failure too. Raises DriverUnreadable when a query fails
     or a tool cannot be found: a constant stand-in would hide a change to it. A clang driver's assembler is built
     in when none is found (the driver's own contents key it), and its runtime is compiler-rt when it finds no
     libgcc."""
     key = (driver, file_state(driver), path)
     with IDENTITIES_LOCK:
         if key in IDENTITIES:
-            return IDENTITIES[key]
+            known = IDENTITIES[key]
+            if isinstance(known, DriverUnreadable):  # asked before in this snapshot: the same answer
+                raise DriverUnreadable(str(known))
+            return known
+    try:
+        identity = _driver_identity(driver, path)
+    except DriverUnreadable as error:
+        with IDENTITIES_LOCK:
+            IDENTITIES[key] = error
+        raise
+    with IDENTITIES_LOCK:
+        IDENTITIES[key] = identity
+    return identity
+
+
+def _driver_identity(driver, path):
     answers = dict(zip(('version', 'assembler', 'linker', 'runtime'), query(driver, DRIVER_QUERIES, path)))
     for part, (code, output) in answers.items():
         if code != 0:
@@ -211,8 +226,6 @@ def driver_identity(driver, path):
         if identity[part] is None:
             raise DriverUnreadable(f'{driver} reports a {part} that cannot be found '
                                    f'({answers[part][1].strip()[-200:]!r})')
-    with IDENTITIES_LOCK:
-        IDENTITIES[key] = identity
     return identity
 
 
