@@ -790,18 +790,16 @@ def in_parallel(groups, work, jobs=None):
         future.result()
 
 
-def compile_machine_cxx(gcc, tools, m, source, obj, offered):
+def compile_machine_cxx(gcc, tools, m, source, obj, offered, compile=None):
     """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
     its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
     one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
     and layout_objects both compile machine units with it, so the larger layout's rebuild for standard memory
-    gives back the native build's object. Returns compile_cxx's result."""
-    return compile_cxx(gcc['cxx'], tools['as'], source, obj, *machine_unit_form(m, offered))
-
-
-def machine_unit_form(m, offered):
-    """compile_cxx's includes, defines and hot list for machine `m`'s own units (compile_machine_cxx, machine_unit_reads)."""
-    return (includes(m), own_unit_defines(m), (hot_functions(m) or ()) if offered else None)
+    gives back the native build's object. Returns compile_cxx's result (or `compile`'s, which machine_unit_reads
+    passes to take the same form)."""
+    compile = compile or compile_cxx
+    return compile(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+                   (hot_functions(m) or ()) if offered else None)
 
 
 def finish_machine_object(data, m, step):
@@ -842,7 +840,9 @@ def cxx_command(source, includes=(), defines=(), hot=None):
 def machine_unit_reads(gcc, m, source, offered):
     """Every file machine `m`'s C++ unit `source` includes, compiled as compile_machine_cxx compiles it (the driver
     with -M), as resolved paths."""
-    flags, name, cwd = cxx_command(source, *machine_unit_form(m, offered))
+    form = compile_machine_cxx(gcc, {'as': None}, m, source, None, offered,
+                               lambda _cxx, _as, _source, _obj, *form: form)  # the form its compile takes
+    flags, name, cwd = cxx_command(source, *form)
     result = subprocess.run([str(gcc['cxx']), *flags, '-M', str(name)], cwd=cwd, capture_output=True, text=True,
                             timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'Listing what {source} includes failed:\n{result.stderr}')
