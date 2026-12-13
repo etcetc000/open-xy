@@ -71,15 +71,31 @@ class Keys(unittest.TestCase):
         with mock.patch.object(object_cache.subprocess, 'run', seen.run):
             self.assertIsNone(seen.unit().key)
 
-    def test_verification_compiles_without_it(self):
+    def test_verification_compiles_again_only_what_no_verification_proved(self):
         seen = Seen(self)
-        with object_cache.bypassed():
-            self.assertIsNone(seen.unit().key)
-            self.assertIsNone(object_cache.folder())
-        self.assertIsNotNone(seen.unit().key)
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(work, ignore_errors=True))
+        unit = seen.unit()
+        unit.keep(written(work / 'fresh', o=b'object', s=b'asm'))
+        # The build took (or compiled and kept) it; its verification compiles it again, then proves the entry.
+        with object_cache.verifying() as tally:
+            again = seen.unit()
+            self.assertEqual(again.restore(written(work / 'v1', o=b'x')), (False, None))
+            again.keep(written(work / 'v1', o=b'object', s=b'asm'))
+        self.assertEqual(tally.passed(), (1, 0))
+        self.assertTrue((unit.place / object_cache.VERIFIED).is_file())
+        # A later verification takes the proven entry.
+        with object_cache.verifying() as tally:
+            self.assertEqual(seen.unit().restore(written(work / 'v2', o=b'x')), (True, None))
+        self.assertEqual(tally.passed(), (0, 1))
+        # A verification that failed proves nothing: no passed(), no mark.
+        other = seen.unit(flags=('-O1',))
+        other.keep(written(work / 'other', o=b'object'))
+        with object_cache.verifying():
+            self.assertEqual(seen.unit(flags=('-O1',)).restore(written(work / 'v3', o=b'x')), (False, None))
+        self.assertFalse((other.place / object_cache.VERIFIED).exists())
         source = Path(native.__file__).read_text(encoding='utf-8')
-        self.assertIn("with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.bypassed():",
-                      source)
+        self.assertIn("object_cache.verifying() as tally:", source)
 
     def test_the_reviewed_compiler_files_are_its_identity(self):
         with tempfile.TemporaryDirectory() as temporary:

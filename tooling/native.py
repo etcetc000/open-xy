@@ -2905,9 +2905,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     late = manifest.get('late_blocks', False)
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
     profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
-    # A fresh rebuild: every unit compiled again, none taken from the kept units (object_cache), so the comparison
-    # below also proves the units the build took from them.
-    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.bypassed():
+    # A rebuild that compiles again every unit this build compiled, and every kept unit (object_cache) no earlier
+    # verification proved; only proven kept units are taken. The comparison below proves the rest.
+    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.verifying() as tally:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
                                                            definitions, package_version(package), profiling, sweep,
@@ -2933,6 +2933,10 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
             require(sha(read(child(package, name))) == digest, 'Package hash mismatch: ' + name)
         actual = {p.relative_to(package).as_posix() for p in (package / 'candidate').rglob('*') if p.is_file()}
         require(actual == {p for p in expected if p.startswith('candidate/')}, 'Unexpected deployment file')
+        if tally.compiled or tally.skipped:
+            compiled, skipped = tally.passed()
+            print(f'Verification: {compiled} units compiled again and matched; {skipped} kept units an earlier '
+                  'verification proved were taken, not compiled again', flush=True)
     result = dict(target=TARGET, status='experimental-unqualified', os_sha256=sha(expected_assets['os.ldr']),
                   machines=[m.source() for m in machines],
                   linked=report['linked'],

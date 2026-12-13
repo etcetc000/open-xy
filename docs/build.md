@@ -401,9 +401,12 @@ then the least recently used beyond 200,000 entries or 4 GiB
 
 The key also holds the source of the code that marks and assembles a unit, so
 a change to it compiles every unit again. A unit whose assembly includes a file
-(`.include`, `.incbin`) is never kept. A package's verification compiles every
-unit again without the cache, so a build that took units from it still proves,
-byte for byte, that they are what its sources compile to: a stale unit fails
-the build (delete the folder and build again). The units only a kit export
+(`.include`, `.incbin`) is never kept. A package's verification compiles again
+every unit this build compiled and every kept unit no earlier verification
+proved, then compares the whole package byte for byte; once it matches, those
+entries are marked proven, and later verifications take them instead of
+compiling them again. It prints how many units it compiled again and how many
+proven ones it took. A stale unit fails the build (delete the folder and build
+again). The units only a kit export
 compiles (the larger layout's, grayscale designs', unit sources and the on-chip
 loader's) have no such second compile.

@@ -24,8 +24,9 @@ Bounded (trim): entries unused for MAX_AGE go first, then the least recently use
 MAX_BYTES remain; OPXY_BUILD_CACHE_MAX_BYTES, _MAX_ENTRIES and _MAX_DAYS override them. Each process that used the cache
 trims it as it exits; temporary folders an hour old (a stopped build's) go then too.
 
-A package's verification (native.verification) compiles every unit again without the cache (bypassed), so every build
-still proves, byte for byte, that the units it took from the cache are the ones its sources compile to.
+A package's verification (native.verification, verifying) compiles again every unit this build compiled and every
+kept unit no earlier verification proved, and compares the package byte for byte; a match marks those entries proven,
+so later verifications take them instead of compiling them again.
 """
 import atexit
 import contextlib
@@ -68,6 +69,51 @@ def folder():
     if not value or _bypassed:
         return None
     return Path(value)
+
+
+class Verifying:
+    """A package verification's rebuild (verifying): which units it compiled again and which it took from entries an
+    earlier verification had already proven."""
+
+    def __init__(self):
+        self.compiled, self.skipped = set(), set()
+
+    def passed(self):
+        """The rebuild matched the package: every entry of a unit it compiled again is now proven (a 'verified'
+        mark), so later verifications take it instead of compiling it again. Returns (compiled, skipped) counts."""
+        for key in self.compiled:
+            cache = folder_of_key(key)
+            if cache is not None and (cache / 'meta.json').is_file():
+                try:
+                    (cache / VERIFIED).touch()
+                except OSError:
+                    pass
+        return len(self.compiled), len(self.skipped)
+
+
+VERIFIED = 'verified'
+_verifying = None
+
+
+def folder_of_key(key):
+    value = os.environ.get(VARIABLE)
+    return Path(value) / key[:2] / key if value else None
+
+
+@contextlib.contextmanager
+def verifying():
+    """A package verification's rebuild: a unit is taken from the cache only when an earlier verification proved its
+    entry (VERIFIED); every other unit, one this build compiled or took from an unproven entry, is compiled again, so
+    the comparison that follows proves it. Yields the Verifying tally."""
+    global _verifying
+    tally = Verifying()
+    with _lock:
+        previous, _verifying = _verifying, tally
+    try:
+        yield tally
+    finally:
+        with _lock:
+            _verifying = previous
 
 
 @contextlib.contextmanager
@@ -169,6 +215,11 @@ class Unit:
         found) or (False, None) when nothing is kept under the key."""
         if self.place is None:
             return False, None
+        tally = _verifying
+        if tally is not None and not (self.place / VERIFIED).is_file():
+            with _lock:
+                tally.compiled.add(self.key)
+            return False, None
         try:
             meta = json.loads((self.place / 'meta.json').read_text(encoding='utf-8'))
             if meta.get('key') != self.key:
@@ -186,6 +237,9 @@ class Unit:
                 else:
                     shutil.copyfile(self.place / ('unit' + suffix), target)
             os.utime(self.place / 'meta.json')  # the newest used is the last trimmed
+            if tally is not None:
+                with _lock:
+                    tally.skipped.add(self.key)
         except (OSError, ValueError, KeyError, TypeError):
             return False, None
         found = meta.get('found')
@@ -194,6 +248,9 @@ class Unit:
     def keep(self, obj, found=None):
         """Keeps the files a fresh compile wrote beside obj under the key; a failure to keep never fails the build."""
         if self.place is None or self.place.exists():
+            if self.place is not None and _verifying is not None:
+                with _lock:
+                    _verifying.compiled.add(self.key)
             return
         partial = self.place.with_name(f'{self.key}.{os.getpid()}.{threading.get_ident()}.tmp')
         try:
