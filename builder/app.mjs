@@ -1687,6 +1687,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           // Either failing (storage full or refused) means this unlock is not kept: it works until the page reloads.
           keepable = Bundles.rememberBundleParts(bundleStorage(), bundle, digests) && await keptContent().put(content);
           if (epoch !== bundleEpoch) return;
+          if (keepable) Bundles.forgetUnlistedParts(bundleStorage(), bundle, siteBundles.map(b => b.id));
         }
         bundle.payload = payload;
         const unlocked = [...unlockedBundles.filter(b => b !== bundle), bundle], value = await bundledKit(unlocked);
@@ -1728,6 +1729,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       } catch (error) { if (epoch === bundleEpoch) $('bundle-result').textContent = error.message || String(error); }
     });
   }
+  // Why a kept unlock no longer opens its bundle after a release changed some of its machines' made content.
+  function changedNote(bundle, ids) {
+    const names = ids.map(id => bundle.listing.machines.find(m => m.id === id)).map(m => m?.title ?? m?.name ?? '');
+    const shown = names.length > 4 ? names.slice(0, 3).join(', ') + ` and ${names.length - 3} more` :
+      names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names.at(-1) : names[0];
+    return `${bundle.listing.title} was updated in this site release, and ${shown} ${names.length === 1 ? 'is' : 'are'} now ` +
+      `made differently from your folder. Choose ${bundle.listing.unlock.label} again: until then its machines stay locked.`;
+  }
   // The bundles a newly loaded site lists, fetched and opened with the keys this browser kept. A kept key that no
   // longer opens its bundle (the cipher refuses it) is dropped, and the bundle stays locked; any other failure keeps
   // the key for the next load. Either is said.
@@ -1749,14 +1758,21 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         try {
           let payload = await Bundles.openBundle(bundle, key);
           if (payload.generated !== undefined) {
-            const digests = Bundles.generatedDigests(payload);
-            payload = await Bundles.fillGenerated(payload, await keptContent().get(digests));
+            const digests = Bundles.generatedDigests(payload), content = await keptContent().get(digests);
+            // Sealed again since it was unlocked, with some machines' content made differently: only the folder makes
+            // that again, and until then the whole bundle stays locked.
+            const changed = content.size ? Bundles.lackingMachines(payload, content) : [];
+            if (changed.length) {
+              notes.push(changedNote(bundle, changed));
+              continue;
+            }
+            payload = await Bundles.fillGenerated(payload, content);
             if (!Bundles.rememberBundleParts(bundleStorage(), bundle, digests)) {
               // Its parts are no longer safe from another bundle's forget: open this visit only.
               Bundles.forgetBundleKey(bundleStorage(), bundle);
               notes.push(`This browser could not keep the unlock of ${bundle.listing.title}, so it lasts until this ` +
                 `page is reloaded: then choose ${bundle.listing.unlock.label} again.`);
-            }
+            } else Bundles.forgetUnlistedParts(bundleStorage(), bundle, listed.map(b => b.id));
           }
           bundle.payload = payload; opened.push(bundle);
         } catch (error) {

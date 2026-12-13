@@ -347,8 +347,13 @@ strings, integers (within 2^53 - 1), booleans, null, lists and objects.
 The made parts, never the folder's files, are kept in this browser's
 IndexedDB by SHA-256 (at most 4096 parts and 64 MiB, the oldest dropped
 first), so a kept unlock opens the bundle on the next visit without the folder.
-If they are gone, the bundle stays locked and the builder asks for the folder
-again. Which parts each kept unlock uses is stored beside the keys, per
+That holds across releases too: a bundle sealed again with the same salt and
+unlock files opens with the kept key, and needs the folder only when parts it
+pins were made differently (a machine's generated content changed). Then the
+bundle stays locked and the builder names those machines and asks for the
+folder again; if the parts are gone, it asks for the folder again. Once a
+bundle opens, the lists of earlier bundles with its salt that the site no
+longer lists are dropped, and their parts go at the next visit. Which parts each kept unlock uses is stored beside the keys, per
 bundle, before the parts are kept; if the browser cannot store it, the unlock
 lasts only until the page reloads, and the builder says so. **Forget unlock**
 removes the key at once and again after any unlock already under way, then the

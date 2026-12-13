@@ -421,6 +421,13 @@ export function forgetBundleParts(storage, bundle) {
   const others = new Set(Object.values(parts).flatMap(e => e.parts));
   return mine.filter(d => !others.has(d));
 }
+// Drop the lists of other bundles sealed with this one's salt that the site no longer lists (`listed`, the IDs it
+// lists): a release's bundle replaces the one before it, and the next visit removes the parts no list names then.
+export function forgetUnlistedParts(storage, bundle, listed) {
+  const parts = keptParts(storage), salt = bundle.listing.unlock.salt, before = Object.keys(parts).length;
+  for (const [id, e] of Object.entries(parts)) if (e.salt === salt && id !== bundle.id && !listed.includes(id)) delete parts[id];
+  if (Object.keys(parts).length !== before) storeParts(storage, parts);
+}
 // Drop the lists whose key is gone (past the grace time): every part a remaining list names, to be kept.
 export function prunedBundleParts(storage, now = Date.now()) {
   const keys = keptKeys(storage), parts = keptParts(storage);
@@ -727,6 +734,15 @@ export async function makeGenerated(payload, files, options = {}) {
   check(!wrong.length, 'This folder’s files did not make what these machines were sealed with (' +
     [...new Set(wrong)].join(', ') + '). Nothing was unlocked.');
   return content;
+}
+
+// The machines (IDs, in listing order) with generated content that `content` lacks: after a bundle is sealed again,
+// those whose content was made differently, which only the folder can make again.
+export function lackingMachines(payload, content) {
+  const g = payload.generated;
+  if (g === undefined) return [];
+  const lacking = new Set([...g.data, ...g.previews, ...g.fields].filter(e => !content.has(e.sha256)).map(e => e.machine));
+  return payload.machines.map(m => m.id).filter(id => lacking.has(id));
 }
 
 // The payload with its generated content put back from `content` (SHA-256 -> bytes or JSON text, as

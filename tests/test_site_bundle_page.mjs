@@ -37,10 +37,16 @@ async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fi
       ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
   const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
-  // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file.
-  if (generated !== undefined) payload.generated = {generator: GENERATOR, data: [], previews: [],
-    files: {'content/art.txt': await Core.sha256(utf8.encode(generated.artwork))},
-    fields: [{machine: ids[0], field: 'artwork', sha256: await Bundles.fieldDigest(generated.artwork)}]};
+  // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file, or
+  // each machine's from its own (generated.arts, by machine).
+  if (generated !== undefined) {
+    const arts = generated.arts ?? {[ids[0]]: generated.artwork}, files = {}, fields = [];
+    for (const [id, art] of Object.entries(arts)) {
+      files[generated.arts ? `content/${id}.txt` : 'content/art.txt'] = await Core.sha256(utf8.encode(art));
+      fields.push({machine: id, field: 'artwork', sha256: await Bundles.fieldDigest(art)});
+    }
+    payload.generated = {generator: GENERATOR, data: [], previews: [], files, fields};
+  }
   const iv = new Uint8Array(12).fill(3);
   const cipher = await crypto.subtle.importKey('raw', contentKey, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: utf8.encode(Bundles.canonicalJson(listing))},
@@ -72,7 +78,8 @@ class Element {
 
 // The test generator: the artwork is content/art.txt's text.
 const GENERATOR = `export default async ({files, wanted}) => ({data: {}, fields: Object.fromEntries(wanted.fields.map(
-  ({machine}) => [machine, {artwork: new TextDecoder().decode(files.get('content/art.txt'))}]))});`;
+  ({machine}) => [machine, {artwork: new TextDecoder().decode(files.get('content/' + machine + '.txt') ??
+    files.get('content/art.txt'))}]))});`;
 // This browser's generated-content store, in memory (Bundles.generatedStore's interface).
 const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(digests.filter(d => map.has(d)).map(d => [d, map.get(d)])),
   put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
@@ -801,4 +808,60 @@ test('parts another tab keeps while this visit is pruning stay: the lists are re
   opening.resolve();
   await page.tick(() => pruned);
   assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
+});
+
+// A bundle sealed again for a site release, with the same salt and unlock file: Bundle R's two machines, each made
+// from its own folder file (`arts`).
+const resealed = arts => ({title: 'Bundle R', url: 'bundles/r.json', file: utf8.encode('the device key'), ids: ['wisp', 'glint'],
+  generated: {key: 'upgrade/key.bin', arts}});
+const artsFolder = arts => [['Copy/upgrade/key.bin', 'the device key'], ...Object.entries(arts).map(([id, art]) =>
+  [`Copy/content/${id}.txt`, art])].map(([path, text]) =>
+  ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length, arrayBuffer: async () => utf8.encode(text).buffer}));
+
+test('a kept unlock survives its bundle sealed again when what it made is unchanged, and the old list goes', async t => {
+  const arts = {wisp: '<g id="wisp_panel" />', glint: '<g id="glint_panel" />'};
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [resealed(arts)], store});
+  await page.tick(() => page.locked().length);
+  await page.ofClass(page.section('Bundle R'), 'unlock-file')[0].onchange({target: {files: artsFolder(arts), value: ''}});
+  await page.tick(() => !page.locked().length);
+  const first = Object.keys(partLists(page));
+  // The next release: the same salt, file and made content, other machines' code (so another bundle file and ID).
+  const next = {...resealed(arts), ids: ['wisp', 'glint', 'moss']};
+  const again = await bundlePage(t, {bundles: [next], store, stored: Object.fromEntries(page.storage)});
+  await again.tick(() => again.lastKit()?.machines.some(m => m.id === 'glint'));
+  assert.deepEqual(again.locked(), []);
+  assert.equal(again.result(), '');
+  assert.equal(again.lastKit().machines.find(m => m.id === 'glint').artwork, '<g id="glint_panel" />');
+  // Its list replaced the one the site no longer lists; the parts both name stay.
+  assert.deepEqual(Object.keys(partLists(again)), [next.sha256]);
+  assert.notDeepEqual(first, [next.sha256]);
+  assert.equal(store.map.size, 2);
+});
+
+test('a kept unlock whose bundle was sealed again with a machine made differently names it and asks for the folder', async t => {
+  const arts = {wisp: '<g id="wisp_panel" />', glint: '<g id="glint_panel" />'};
+  const store = memoryStore();
+  const page = await bundlePage(t, {bundles: [resealed(arts)], store});
+  await page.tick(() => page.locked().length);
+  await page.ofClass(page.section('Bundle R'), 'unlock-file')[0].onchange({target: {files: artsFolder(arts), value: ''}});
+  await page.tick(() => !page.locked().length);
+  const changed = {...arts, glint: '<g id="glint_panel_2" />'};
+  const again = await bundlePage(t, {bundles: [resealed(changed)], store, stored: Object.fromEntries(page.storage)});
+  await again.tick(() => again.result());
+  assert.equal(again.result(), 'Bundle R was updated in this site release, and GLINT is now made differently from ' +
+    'your folder. Choose Bundle R file again: until then its machines stay locked.');
+  assert.deepEqual(again.locked().sort(), ['GLINT', 'WISP']);
+  assert.deepEqual(again.kept().length, 1);
+  // The folder makes it again, and the unlock is kept for the next visit.
+  await again.ofClass(again.section('Bundle R'), 'unlock-file')[0].onchange({target: {files: artsFolder(changed), value: ''}});
+  await again.tick(() => !again.locked().length);
+  assert.equal(again.lastKit().machines.find(m => m.id === 'glint').artwork, '<g id="glint_panel_2" />');
+  const third = await bundlePage(t, {bundles: [resealed(changed)], store, stored: Object.fromEntries(again.storage)});
+  await third.tick(() => third.lastKit()?.machines.some(m => m.id === 'glint'));
+  assert.deepEqual(third.locked(), []);
+  // The first release's list is gone, so its changed part goes at this visit's prune.
+  assert.equal(Object.keys(partLists(third)).length, 1);
+  await third.tick(() => store.map.size === 2);
+  assert.equal(store.map.size, 2);
 });
