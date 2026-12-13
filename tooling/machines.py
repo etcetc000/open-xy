@@ -872,6 +872,8 @@ def machine_at(root, identity=None):
         require(not definition['resources'].get('runAfterReset') or defines_running(root),
                 'runAfterReset needs running(const State&): it is what keeps the player stepping')
     # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'heldRootUpdates' in definition['resources']:
+        require_sdk(version, (1, 45), "A note player's experimental held-root updates (heldRootUpdates)")
     if kind == 'player' and 'encoderTurns' in definition['resources']:
         require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")
     # A player's project state room (SDK 1.44): the declaration itself.

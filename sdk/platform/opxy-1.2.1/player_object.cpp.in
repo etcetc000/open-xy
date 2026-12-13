@@ -20,6 +20,9 @@
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
+#if OPXY_PLAYER_HELD_ROOTS
+#include "player_roots.hpp"
+#endif
 extern "C" {
 const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 // The stock type: an absolute symbol the linker supplies.
@@ -179,6 +182,18 @@ void take_global(void* object) {
 #else
 #define OPXY_PLAYER_TAKE_GLOBAL(object) (void)0
 #endif
+#if OPXY_PLAYER_HELD_ROOTS
+// A latch must be explicit: release() returning true also covers silent controls.
+template<class S> auto retains_root(const S& s, u32 root, int) -> decltype(bool(retain_root(s, root))) {
+    return retain_root(s, root);
+}
+template<class S> bool retains_root(const S&, u32, long) { return false; }
+void held_update(void* object, const opxy::player::Update& change) {
+    using namespace opxy::platform;
+    player_owned_update(player_roots(object), player_root_records(object), player_root_count(object), change,
+        [object](u32 root) { stock<void(void*, u32)>(kMaestroRelease)(object, root); });
+}
+#endif
 void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
 #if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
@@ -198,7 +213,11 @@ void apply_updates(void* object) {
         }
 #endif
         if (!more) break;
+#if OPXY_PLAYER_HELD_ROOTS
+        held_update(object, change);
+#else
         opxy::platform::update_plan(object, change);
+#endif
     }
 #if OPXY_PLAYER_CONTROL_UPDATES
     note_read(object, controls);
@@ -241,15 +260,36 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
         static_cast<volatile opxy::u8*>(object)[8] = 0;
 #endif
+#if OPXY_PLAYER_HELD_ROOTS
+    if (note < 128 && opxy::platform::valid_player_plan(plan)) {
+        opxy::platform::player_roots(object).take(note);
+        // A silent duplicate press must not interrupt the record it already owns.
+        if (plan.count) held_update(object, opxy::player::Update{note, opxy::player::Replace, plan});
+    }
+#else
     opxy::platform::play_plan(object, note, plan);
+#endif
     apply_updates(object);
     return 1;
 }
 // +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
 static void release(void* object, u32 note) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    const bool consumed = @NAMESPACE@::release(state(object), note);
+    auto& roots = opxy::platform::player_roots(object);
+    const bool owned = roots.owns(note);
+    const bool latch = consumed && owned && retains_root(static_cast<const State&>(state(object)), note, 0);
+    if (!latch) {
+        roots.forget(note);  // before any update() can try to resume this root
+        if (!consumed || (owned && opxy::platform::player_has_root(opxy::platform::player_root_records(object),
+                                                                  opxy::platform::player_root_count(object), note)))
+            opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+    }
+#else
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
+#endif
     apply_updates(object);
 }
 #if OPXY_PLAYER_LOOP
@@ -262,6 +302,9 @@ static void loop_player(void* object, u32 start) {
 #endif
 static void reset_player(void* object) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    opxy::platform::player_roots(object).clear();
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 #if OPXY_PLAYER_LIFECYCLE
@@ -272,6 +315,9 @@ static void reset_player(void* object) {
 }
 static void all_off(void* object) {
     OPXY_PLAYER_WRITING(object);
+#if OPXY_PLAYER_HELD_ROOTS
+    opxy::platform::player_roots(object).clear();
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
 #if OPXY_PLAYER_LIFECYCLE
     // Stock all-notes-off silences the track but keeps the chord records; State

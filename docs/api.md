@@ -2918,3 +2918,9 @@ Not verified on a device: none of it has run on an OP-XY. What stock itself does
 with Shift + minus or plus on the player page is not known from its code (its
 top controller's shifted key handler, then a global one); a declaring player
 gives that up on its own page.
+
+### Held-root updates (provisional SDK 1.45)
+
+A note player declaring `resources.heldRootUpdates: 1` and `lifecycle: 1` may use `Replace` to resume a root after a zero-tone rest, including a taken press whose initial plan is empty. A separate transient 128-bit ownership ledger records taken, valid presses; it is not the stock sounding-chord array and is never saved or restored. An update cannot introduce an unowned root. The stock limit of eight sounding chord records and eight tones per record is unchanged. `Add` still acts on existing records only.
+
+A release revokes ownership before subsequent updates, even when the player's release callback consumes a silent key. For an intentional latch, return true from release and provide `bool retain_root(const State&, u32 root)` returning true for that root after release. To end a latched root, send `EndRoot` with an empty plan: this releases its tones and revokes its ownership until a new taken press. Ordinary zero-tone `Replace` instead preserves ownership. Reset, all-notes-off and a new build always clear ownership. The option does not add sequencer steps; use `lifecycle` and `running()` if a rhythmic player needs to keep stepping during rests. Native device behavior and timing still require hardware validation.
