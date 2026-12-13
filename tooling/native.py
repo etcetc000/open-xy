@@ -546,6 +546,8 @@ def controls_defines(m):
     return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
+            (('-DOPXY_PLAYER_UI_CLOCK=1',) if getattr(m, 'kind', 'synth') == 'player' and
+             m.definition['resources'].get('playerUiClock', 0) else ()) +
             (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()))
 
 

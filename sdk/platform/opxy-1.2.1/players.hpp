@@ -121,6 +121,11 @@ u32 player_row(u32 track);
 // The page stock selected for the last GUI frame (players.cpp, published by the
 // compositor's substitute); kMaestroPage while a player's page is shown.
 extern volatile u32 player_page_selected;
+// Experimental UI Controls: filled in place, never returned by a shared
+// unit whose Controls layout lacks the opt-in fields.
+struct PlayerUiSnapshot;
+PlayerUiSnapshot player_ui_snapshot(u32 track, u32 type);
+void player_ui_controls(void* object, u32 type, u32* frame, u32* epoch, u32* focused);
 const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), which a player's page replaces
 // The track's eight parameters.
 #if OPXY_PLAYER_INSTRUMENT
@@ -131,17 +136,17 @@ const u32 kMaestroPage = 46;           // the stock Maestro page (chord.svg), wh
 // the first bytes of *into, as player_base_controls.
 void sdk_instrument_controls_into(void* object, void* into) __asm__("sdk_instrument_controls_into");
 static inline void own_base_controls(void* object, void* into) { sdk_instrument_controls_into(object, into); }
-#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS && !OPXY_PLAYER_UI_CLOCK
 opxy::player::Controls sdk_instrument_controls(void* object) __asm__("sdk_instrument_controls");
 static inline opxy::player::Controls player_controls(void* object) { return sdk_instrument_controls(object); }
 #endif
 #else
 static inline void own_base_controls(void* object, void* into) { player_base_controls(object, into); }
-#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS
+#if !OPXY_PLAYER_BUTTONS && !OPXY_PLAYER_TURNS && !OPXY_PLAYER_UI_CLOCK
 opxy::player::Controls player_controls(void* object);
 #endif
 #endif
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_UI_CLOCK
 // SDK 1.39: a player declaring resources.shiftButtons compiles its own units with
 // OPXY_PLAYER_BUTTONS (tooling/native.py), and SDK 1.44: one declaring
 // resources.encoderTurns with OPXY_PLAYER_TURNS. Its controls are those above, filled
@@ -149,7 +154,11 @@ opxy::player::Controls player_controls(void* object);
 // Shift + button presses (player_buttons.cpp counts them), then the turn counts
 // after the input (players.cpp's turn entry counts them).
 static inline opxy::player::Controls controls_with_presses(void* object) {
+#if OPXY_PLAYER_UI_CLOCK
+    opxy::player::Controls controls{};
+#else
     opxy::player::Controls controls;
+#endif
     own_base_controls(object, &controls);
 #if OPXY_PLAYER_BUTTONS
     const volatile PlayerInput* input = player_input(object);
@@ -216,6 +225,15 @@ struct PlayerLife {
     u32 turns_seen;
 };
 const u32 kPlayerLifeOffset = 0x1080;
+// The reserved word between the original lifecycle record and kept copies.
+// The opt-in adapter owns it; the lifecycle factory clears it.
+const u32 kPlayerUiStampOffset = 0x10fc;
+static_assert(kPlayerLifeOffset + sizeof(PlayerLife) <= kPlayerUiStampOffset &&
+              kPlayerUiStampOffset + sizeof(u32) <= 0x1100,
+              "Player UI stamp overlaps lifecycle or kept copies");
+inline volatile u32& player_ui_stamp_seen(void* object) {
+    return *reinterpret_cast<volatile u32*>(static_cast<char*>(object) + kPlayerUiStampOffset);
+}
 static_assert(kPlayerTurnsOffset + sizeof(PlayerTurns) <= kPlayerLifeOffset,
               "The turn counts overlap the lifecycle words");
 inline volatile PlayerLife* player_life(void* object) {

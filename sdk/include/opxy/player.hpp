@@ -287,6 +287,14 @@ struct Controls {
     i32 turns[8];
     i32 turned[8];
 #endif
+#if OPXY_PLAYER_UI_CLOCK
+    // Experimental opt-in. Wrapping compositor frames, not musical ticks.
+    // Compare the epoch for equality, not ordering. An unfocused or changed
+    // epoch cancels a pending gesture. The compositor need not run at a fixed Hz.
+    u32 ui_frame;
+    u32 ui_focus_epoch;
+    u32 ui_focused;  // 0 or 1
+#endif
 };
 
 // An enum word's choice, 0..choices-1, as the SDK steps it: e.g.

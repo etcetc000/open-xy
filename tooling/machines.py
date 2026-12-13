@@ -871,6 +871,9 @@ def machine_at(root, identity=None):
         require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
         require(not definition['resources'].get('runAfterReset') or defines_running(root),
                 'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # Experimental UI clock (#781). The public API version is assigned at merge.
+    if kind == 'player' and 'playerUiClock' in definition['resources']:
+        require_sdk(version, (1, 45), "A note player's experimental UI clock (playerUiClock)")
     # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
     if kind == 'player' and 'encoderTurns' in definition['resources']:
         require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")

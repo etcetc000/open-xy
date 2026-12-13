@@ -26,7 +26,19 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
+#if OPXY_PLAYER_UI_CLOCK
+#include "player_ui_clock.hpp"
+// The own unit owns the extended Controls layout. Fill the original prefix
+// via the existing in-place helper, then append its experimental UI fields.
+static inline opxy::player::Controls ui_controls(void* object) {
+    auto c = opxy::platform::controls_with_presses(object);
+    opxy::platform::player_ui_controls(object,
+        static_cast<opxy::u32>(reinterpret_cast<__UINTPTR_TYPE__>(@PREFIX@_player_id)),
+        &c.ui_frame, &c.ui_focus_epoch, &c.ui_focused);
+    return c;
+}
+#define OPXY_PLAYER_BASE_CONTROLS(object) ui_controls(object)
+#elif OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
@@ -107,6 +119,10 @@ template<class S> bool keeps_running(const S&, long) { return false; }
 bool unread(void* object, const opxy::player::Controls& c) {
     volatile opxy::platform::PlayerLife* life = opxy::platform::player_life(object);
     if (!life->seen) return true;
+#if OPXY_PLAYER_UI_CLOCK
+    if (opxy::platform::player_ui_due(opxy::platform::player_ui_stamp_seen(object),
+            opxy::platform::player_ui_stamp(c.ui_frame, c.ui_focused))) return true;
+#endif
     for (u32 i = 0; i < 8; ++i)
         if (life->value[i] != c.value[i] || life->shift_value[i] != c.shift_value[i] ||
             life->shift_turns[i] != c.shift_turns[i]) return true;
@@ -131,6 +147,9 @@ void note_read(void* object, const opxy::player::Controls& c) {
     for (u32 i = 0; i < 4; ++i) life->clicks[i] = c.clicks[i];
 #if OPXY_PLAYER_BUTTONS
     for (u32 i = 0; i < 4; ++i) life->shift_presses[i] = c.shift_presses[i];
+#endif
+#if OPXY_PLAYER_UI_CLOCK
+    opxy::platform::player_ui_stamp_seen(object) = opxy::platform::player_ui_stamp(c.ui_frame, c.ui_focused);
 #endif
     life->seen = 1;
 }

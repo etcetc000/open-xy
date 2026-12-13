@@ -146,6 +146,8 @@ def compile_player_preview(compiler, m, out):
     from .adapters import generate_player_preview
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
+    if m.definition['resources'].get('playerUiClock', 0):
+        exports += ('opxy_player_ui_frame',)
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root]
     units = [generate_player_preview(out, m), ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition)]
     # Controls.instrument and shift_presses, as the device unit has them (native.controls_defines).

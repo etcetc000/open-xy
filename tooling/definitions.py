@@ -239,7 +239,7 @@ KEPT_RECORD_BYTES = 44
 COMPANION_LIMIT = 64 * 1024
 PLAYERS_PART_LIMIT = 256 * 1024
 PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
-                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes')
+                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes', 'playerUiClock')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
                 *DRUM_KIT_CONTROLS)
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
@@ -373,6 +373,10 @@ def validate_definition(value, kind):
                 'runAfterReset needs lifecycle: running() decides whether the player keeps stepping')
         require(resources.get('globalState', 0) in (0, 1), 'globalState must be 0 or 1')
         require(resources.get('encoderTurns', 0) in (0, 1), 'encoderTurns must be 0 or 1')
+        require(type(resources.get('playerUiClock', 0)) is int and resources.get('playerUiClock', 0) in (0, 1),
+                'playerUiClock must be 0 or 1')
+        require(not resources.get('playerUiClock') or resources.get('controlUpdates') == 1,
+                'playerUiClock needs controlUpdates')
         require(not resources.get('globalState') or resources.get('projectState') == 1,
                 'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
         require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,
