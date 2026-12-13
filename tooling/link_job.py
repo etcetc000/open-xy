@@ -12,7 +12,7 @@ def main(task, answer):
     results, events = native._folder_job(*arguments)
     for index, value in list(results.items()):
         try:
-            pickle.dumps(value)
+            pickle.loads(pickle.dumps(value))
         except Exception as error:  # an answer that does not pickle is reported, not lost
             results[index] = RuntimeError(f'{type(value).__name__}: {value!r} ({error})')
     with open(answer + '.partial', 'wb') as f:

@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
@@ -630,7 +631,7 @@ def _job_value(value):
     if isinstance(value, (bytes, os.PathLike)):
         return os.fsdecode(value)
     if isinstance(value, (list, tuple)):
-        return [_job_value(v) for v in value]
+        return type(value)(_job_value(v) for v in value)
     if isinstance(value, dict):
         return {str(k): _job_value(v) for k, v in value.items()}
     return str(value)
@@ -654,14 +655,14 @@ def _folder_job(directory, worker, jobs, items, work, traced, stop=None):
         shutil.rmtree(folder, ignore_errors=True)
         shutil.copytree(directory, folder)
         for index in range(worker, len(items), jobs):
-            if stop is not None and stop.exists():
-                break  # another job failed: an earlier item may be the one raised, so this job's later ones need not run
+            if stop is not None and any(int(f.name) < index for f in stop.iterdir()):
+                break  # an earlier item failed in another job: it is the one raised, so this one need not run
             try:
                 results[index] = work(folder, index, items[index])
             except Exception as error:
                 results[index] = error
                 if stop is not None:
-                    stop.write_text(str(index), encoding='utf-8')
+                    (stop / str(index)).touch()
                 break
     except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
         results.setdefault(worker, error)
@@ -700,7 +701,9 @@ def in_folders(directory, items, work, jobs=None):
     from . import kit_reuse
     traced = kit_reuse.tracing()
     shared = Path(tempfile.mkdtemp(prefix='opxy-link-jobs-'))
-    stop = shared / 'stop'
+    stop = shared / 'failed'  # a file per failed item, named by its index
+    stop.mkdir()
+    cancel, running = threading.Event(), []
 
     def run(worker):
         # A Python of its own (python -m tooling.link_job), not multiprocessing: that would import the caller's main
@@ -710,24 +713,38 @@ def in_folders(directory, items, work, jobs=None):
             pickle.dump(list(sys.path), f)
             pickle.dump((Path(directory), worker, jobs, items, work, traced, stop), f)
         with kit_reuse.untraced(), open(log, 'wb') as output:
+            if cancel.is_set():
+                return {worker: RuntimeError('link jobs cancelled')}, []
             process = subprocess.Popen([sys.executable, '-m', 'tooling.link_job', str(task), str(answer)], cwd=ROOT,
                                        stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
                                        creationflags=NO_WINDOW)
-            try:
-                process.wait(timeout=4 * 3600)
-            except BaseException:  # interrupted or out of time: the job and its ld/objdump go too
-                stop_tree(process)
-                raise
+            running.append(process)
+            started = time.monotonic()
+            while process.poll() is None:  # in short waits, so the caller's interruption is heard
+                if cancel.is_set() or time.monotonic() - started > 4 * 3600:
+                    stop_tree(process)
+                    return {worker: RuntimeError(f'link job {worker} cancelled or out of time')}, []
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
         if process.returncode != 0 or not answer.is_file():
             text = log.read_text(encoding='utf-8', errors='replace')
             return {worker: RuntimeError(f'link job {worker} failed:\n{text[-4000:]}')}, []
         with open(answer, 'rb') as f:
             return pickle.load(f)
 
+    pool = ThreadPoolExecutor(max_workers=jobs)
     try:
-        with ThreadPoolExecutor(max_workers=jobs) as pool:
-            done = list(pool.map(run, range(jobs)))
+        futures = [pool.submit(run, worker) for worker in range(jobs)]
+        done = [future.result() for future in futures]
+    except BaseException:  # interrupted (only this thread hears it): every job and its programs go too
+        cancel.set()
+        for process in list(running):
+            stop_tree(process)
+        raise
     finally:
+        pool.shutdown(wait=True)
         shutil.rmtree(shared, ignore_errors=True)
     results = {}
     for found, events in done:
