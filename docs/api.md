@@ -2220,9 +2220,9 @@ A kit or sample engine that ignores `pitch` does not move. Nothing else changes:
 the key, its velocity, timing and release are the tone's.
 
 Limits:
-- The offset belongs to the track and key of the latest note-on: a key started
-  again by anything else on that track (a step of its pattern, another player
-  tone without an offset) plays unmoved from then on.
+- A voice keeps the offset it started with (or took at a legato retune) while it
+  sounds; a new note-on of the same key by anything else (a step of the
+  pattern, a key, a tone without an offset) plays unmoved.
 - A tone's offset reaches only the note-on that follows its message; if that
   note-on never comes, the track's next note-on takes it instead.
 - Tones of an `Update` with `Add` keep the offsets their pitches already had in
@@ -2233,17 +2233,20 @@ Limits:
 
 `offset` follows `tones` (`Plan` is then 44 bytes). It exists only for a player
 declaring `tonePitch`: the SDK compiles that player's own code with it and links
-the tone pitch service: eight hooks, 1 KB of audio-side state and two messages
+the tone pitch service: eight hooks, 1.5 KB of audio-side state and two messages
 around each tone that has an offset. Every other player keeps its `Plan` and its
 code exactly as without it, and a build without a declaring player links nothing
 of it. In a build with the service, on the audio processor each note-on costs
-about 25 more instructions and each computation of a voice's pitch about 40, or
-about 100 for a key with an offset. Stock computes it at a voice's start, at a
+about 25 more instructions and each computation of a voice's pitch about 60, or
+about 120 for a key with an offset. Stock computes it at a voice's start, at a
 legato retune, and in each block for every sounding voice of a track whose pitch
 it recomputes. On the GUI each tone a declaring player starts costs about 10,
 and one with an offset two more messages to the audio processor.
 
-Not verified on a device: none of it has run on an OP-XY.
+Not verified on a device: none of it has run on an OP-XY. Not established from
+the firmware either: whether a key or MIDI note started on another GUI task
+between a tone's offset message and its note-on could take the offset, and how
+stock's message queue behaves when a dense chord of moved tones fills it.
 
 ## Effect pages and shift rows
 

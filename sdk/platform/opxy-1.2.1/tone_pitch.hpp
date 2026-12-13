@@ -84,17 +84,51 @@ inline void tone_mark(PlayerChord* records, u32 held, u32 root, const player::Pl
 // The audio side. pending: each track's offset for its next note-on, as the GUI's last
 // message for it said; that note-on takes it (so a lost end message moves one note at most).
 // offsets: each track's and key's offset, taken from pending at every note-on of that key (0
-// for a note no message preceded), and read wherever stock computes the pitch of a voice for
-// a key: at the voice's start and at a legato retune to that key. key: the key stock is
-// computing the pitch for (its argument, + 1; 0 outside those two calls), since a legato
-// retune computes the new key's pitch before the voice holds it), and voice: the pitch state
-// (voice + 0x74) it is computed for, so another voice's computation never takes that key.
+// for a note no message preceded), and read when stock computes a voice's pitch for a key: at
+// the voice's start and at a legato retune to that key. key: the key stock is computing the
+// pitch for (its argument, + 1; 0 outside those two calls, since a legato retune computes the
+// new key's pitch before the voice holds it), and voice: the pitch state (voice + 0x74) it is
+// computed for. voices: the offset each voice took there, with its key, which stock's renderer
+// reads again when it recomputes a sounding voice's pitch, so a later note-on of the same key
+// does not move a voice still sounding.
+const u32 kToneVoices = 64, kToneProbes = 4;
+struct ToneVoice {
+    const void* voice;
+    u8 key;
+    i8 offset;
+};
 struct ToneAudio {
     i8 pending[kPlayerTracks];
     i8 offsets[kPlayerTracks][128];
     u32 key;
     const void* voice;
+    ToneVoice voices[kToneVoices];
 };
+inline u32 tone_slot(const void* voice) {
+    return (static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(voice)) * 2654435761u) >> 26;  // 0..63
+}
+// The voice's entry, or a free one near it, or (all taken) the first near it.
+inline void tone_remember(ToneAudio& audio, const void* voice, u32 key, i8 offset) {
+    const u32 first = tone_slot(voice);
+    ToneVoice* chosen = nullptr;
+    for (u32 i = 0; i < kToneProbes; ++i) {
+        ToneVoice& entry = audio.voices[(first + i) % kToneVoices];
+        if (entry.voice == voice) { chosen = &entry; break; }
+        if (!entry.voice && !chosen) chosen = &entry;
+    }
+    if (!chosen) chosen = &audio.voices[first];
+    chosen->voice = voice;
+    chosen->key = static_cast<u8>(key);
+    chosen->offset = offset;
+}
+inline const ToneVoice* tone_recall(const ToneAudio& audio, const void* voice, u32 key) {
+    const u32 first = tone_slot(voice);
+    for (u32 i = 0; i < kToneProbes; ++i) {
+        const ToneVoice& entry = audio.voices[(first + i) % kToneVoices];
+        if (entry.voice == voice) return entry.key == key ? &entry : nullptr;
+    }
+    return nullptr;
+}
 // Whether stock's message queue sends the service's kind as it sends any other, in order: the
 // queue object the note-message channel names (its word at + 0x3f4f8: the authenticated
 // intercore queue, vtable 0803f134) with the kind's bit clear in its per-kind bitmap at
@@ -118,10 +152,19 @@ inline void tone_note_on(ToneAudio& audio, u32 track, u32 key) {
     if (key < 128) audio.offsets[track][key] = audio.pending[track];
     audio.pending[track] = 0;
 }
-// `held`: the key the voice holds (its byte at +0x50), used unless this voice's pitch is being
-// computed for a key (stock's renderer recomputes a held voice's pitch with that key too).
-inline i32 tone_target(const ToneAudio& audio, const void* pitch, u32 track, u32 held, i32 increment) {
-    const u32 key = audio.key && audio.voice == pitch ? audio.key - 1 : held;
-    return track < kPlayerTracks && key < 128 ? tone_scaled(increment, audio.offsets[track][key]) : increment;
+// `held`: the key the voice holds (its byte at +0x50). While this voice's pitch is computed for
+// a key (its start, a legato retune) it takes that key's offset and keeps it; otherwise (stock's
+// renderer recomputing a sounding voice) it keeps the offset it took, or, for a voice the service
+// never saw start, its key's.
+inline i32 tone_target(ToneAudio& audio, const void* pitch, u32 track, u32 held, i32 increment) {
+    if (track >= kPlayerTracks) return increment;
+    if (audio.key && audio.voice == pitch) {
+        const u32 key = audio.key - 1;
+        const i8 offset = key < 128 ? audio.offsets[track][key] : 0;
+        tone_remember(audio, pitch, key, offset);
+        return tone_scaled(increment, offset);
+    }
+    if (const ToneVoice* voice = tone_recall(audio, pitch, held)) return tone_scaled(increment, voice->offset);
+    return held < 128 ? tone_scaled(increment, audio.offsets[track][held]) : increment;
 }
 }}

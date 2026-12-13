@@ -3167,8 +3167,8 @@ GUI. A declaring player's plans are stored as every player's (`players.cpp`), th
 first spare byte (`PlayerTone::unused[0]`, record tone + 6); `player_append`
 already zeroes both spare bytes of each tone it adds. Stock never reads them:
 Maestro's tone start (`8d57d5e8`) reads a tone's delay, pitch and velocity, its
-release (`8d57d6d0`) the delay and pitch, and the step's compaction
-(`8d57d8cc`) moves whole 72-byte records, so the byte moves with its tone.
+release (`8d57d6d0`) the delay and pitch, and the step itself (`8d57d8cc`), when
+it compacts the records, moves whole 72-byte records, so the byte moves with its tone.
 Stock Maestro's own add (`8d57d56a`) writes the spare bytes with whatever is on
 its stack, so they are read only while a declaring player's step runs: its
 adapter calls stock's step through `tone_step`, which sets `sdk_tone_stepping`
@@ -3219,9 +3219,17 @@ after, at `8d51adae`). Both calls enter `sdk_tone_pitch`, which notes the key
 argument and the voice for `sdk_tone_target` and calls `8d51aa70`. Its third
 caller, stock's normal voice renderer in L1 (an absolute `CALL` at `11a09f1e`,
 with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
-whose pitch stock asks to recompute, `8d5be958`), is not hooked: there, and for
-any voice other than the noted one, `sdk_tone_target` reads the key the voice
-holds (`B[wrapper + 0x50]`, its pitch state's address − 0x24). The renderers read
+whose pitch stock asks to recompute, `8d5be958`), is not hooked. A voice's
+offset is fixed where it is computed for a key: the service keeps it per voice
+(64 entries keyed by the pitch state's address, with the key), and the
+renderer's recompute, or any computation for a voice other than the noted one,
+reads that entry while the voice holds the same key (`B[wrapper + 0x50]`, its
+pitch state's address − 0x24), else its key's latest offset.
+
+Not established: whether a note start on another GUI task (a key or MIDI in)
+can run between a tone's offset message and its note start, which would hand
+that note the offset; and what stock's queue does when full, now that a tone
+with an offset adds two messages to its note-on. The renderers read
 the result: the synth renderer and SDK synths and sample engines through the
 per-voice increments (`11902c00`), the drum renderer (`8d51b274`) through the
 increment's top half (`8d51b440`), from which SDK kits get `pitch`

@@ -305,6 +305,46 @@ int main() {
     require(pitch_increment == base);
     platform::audio.key = 0;
 
+    // A sounding voice keeps the offset it started with when stock's renderer recomputes its
+    // pitch (11a09f1e, the key it holds), whatever later note-ons of that key record: a pad
+    // rolled with a rising offset leaves each earlier hit where it was.
+    message(5, 7);
+    note_on(5, 64);
+    wrapper[0x50] = 64;
+    require(sdk_tone_pitch(wrapper, 64, 0) == 0x77 && pitch_increment == platform::tone_scaled(base, 7));
+    note_on(5, 64);  // the next hit of the key, unmoved
+    other_voice[0x50] = 64;
+    platform::audio.voice = other_voice + 0x74;
+    platform::audio.key = 64 + 1;
+    sdk_tone_target(other_voice + 0x74, 5, 1, base, 0x1234, 7);  // the new voice's start
+    platform::audio.key = 0;
+    require(pitch_increment == base);
+    sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);      // the renderer's recompute
+    require(pitch_increment == platform::tone_scaled(base, 7));
+    sdk_tone_target(other_voice + 0x74, 5, 1, base, 0x1234, 7);
+    require(pitch_increment == base);
+    // A legato retune moves the voice's entry to its new key and offset.
+    require(sdk_tone_pitch(wrapper, 62, 0) == 0x77 && pitch_increment == base);
+    wrapper[0x50] = 62;
+    sdk_tone_target(wrapper + 0x74, 5, 1, base, 0x1234, 7);
+    require(pitch_increment == base);
+    // The table holds many voices; one whose slot was taken falls back to its key's offset.
+    static unsigned char many[200][0x140];
+    message(6, -5);
+    note_on(6, 30);
+    for (u32 i = 0; i < 200; ++i) {
+        many[i][0x50] = 30;
+        platform::audio.voice = many[i] + 0x74;
+        platform::audio.key = 30 + 1;
+        sdk_tone_target(many[i] + 0x74, 6, 1, base, 0x1234, 7);
+        platform::audio.key = 0;
+        require(pitch_increment == platform::tone_scaled(base, -5));
+    }
+    for (u32 i = 0; i < 200; ++i) {
+        sdk_tone_target(many[i] + 0x74, 6, 1, base, 0x1234, 7);
+        require(pitch_increment == platform::tone_scaled(base, -5));
+    }
+
     // A kit voice: stock's drum renderer publishes the increment's top half (8d51b440), which
     // the drum adapter expands to Pitch (drum_voice.cpp.in); the phase follows the moved pitch.
     const i32 increment = 0x01234567;
