@@ -27,7 +27,7 @@ import time
 import xml.etree.ElementTree as ET
 
 from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -507,6 +507,13 @@ PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
 # Controls.turns (opxy/player.hpp), which players.hpp appends to its controls from the counts
 # players.cpp keeps for every player. No SDK unit, and no other machine's, compiles with it.
 PLAYER_TURNS_DEFINE = '-DOPXY_PLAYER_TURNS=1'
+# Defined for the own units of a note player declaring resources.noteSource (SDK 1.46): its
+# Controls.note_source (opxy/player.hpp), which its press takes from the player_source service
+# (player_source_hooks.s); and for one declaring resources.tonePitch: its Plan.offset, which the
+# tone_pitch service (tone_pitch.cpp) keeps with each tone and sends with its note. No SDK unit
+# but the tone_pitch service's own, and no other machine's, compiles with them.
+PLAYER_NOTE_SOURCE_DEFINE = '-DOPXY_PLAYER_NOTE_SOURCE=1'
+PLAYER_TONE_PITCH_DEFINE = '-DOPXY_PLAYER_TONE_PITCH=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
@@ -567,10 +574,14 @@ def controls_defines(m):
     resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
     shiftButtons (adapters.player_buttons, SDK 1.39); Controls.turns for one declaring
     encoderTurns (adapters.player_turns, SDK 1.44); opxy::player::state_extra for one declaring
-    stateExtraBytes (adapters.player_state_extra, SDK 1.44); none otherwise."""
+    stateExtraBytes (adapters.player_state_extra, SDK 1.44); Controls.note_source for one declaring
+    noteSource and Plan.offset for one declaring tonePitch (adapters.player_note_source,
+    player_tone_pitch, SDK 1.46); none otherwise."""
     return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
             ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
             ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
+            ((PLAYER_NOTE_SOURCE_DEFINE,) if player_note_source(m) else ()) +
+            ((PLAYER_TONE_PITCH_DEFINE,) if player_tone_pitch(m) else ()) +
             (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()))
 
 
@@ -1059,6 +1070,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
+             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -1144,6 +1156,15 @@ def project_state_sizes(machines):
 UNIT_SERVICES['player_loops'] = 'player_loops'
 # A player's device-wide state (SDK 1.44, player_global.cpp): only with a player declaring globalState.
 UNIT_SERVICES['player_global'] = 'player_global'
+# A player's note source (SDK 1.46, player_source_hooks.s): note start's call of the track's
+# player, only with a player declaring noteSource.
+UNIT_SERVICES['player_source_hooks'] = 'player_source'
+# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, and the
+# voices' side (tone_voices.cpp: the messages taken, the voices' pitch moved, a kit's reading),
+# only with a player declaring tonePitch. A drum kit declaring tonePitch (the kit_tone service,
+# which links nothing) reads 0 through kit_absent without one (service_fallbacks).
+UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
+UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -1220,7 +1241,8 @@ def service_users(machines):
     declaring trackEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
-    'saveShift', 'shiftButtons': a note player declaring them;
+    'saveShift', 'shiftButtons', 'noteSource', 'tonePitch': a note player declaring them;
+    'kitTonePitch': a drum kit declaring tonePitch;
     'romFloat': a machine of any kind declaring romFloat),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
@@ -1256,6 +1278,9 @@ def service_users(machines):
             ['projectState' for m in machines if player_project_state(m)] +
             ['patternLoop' for m in machines if player_pattern_loop(m)] +
             ['globalState' for m in machines if player_global_state(m)] +
+            ['noteSource' for m in machines if player_note_source(m)] +
+            ['tonePitch' for m in machines if player_tone_pitch(m)] +
+            ['kitTonePitch' for m in machines if kit_tone_pitch(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +
@@ -1456,6 +1481,11 @@ def service_fallbacks(services, shared=False):
         # the extensions' router when the build links it; kit_absent tells it to call stock's
         # own dispatcher instead.
         fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
+    if 'kit_tone' in services:
+        # A drum kit's reading of its voice's tone offset (opxy/tone.hpp): the tone_voices service's
+        # when the selection has a player declaring tonePitch; kit_absent, which answers 0 (no
+        # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
+        fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).

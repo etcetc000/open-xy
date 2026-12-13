@@ -3126,6 +3126,142 @@ those bytes (`PlayerLife::shift_presses`, `+0x10ec`). `players.cpp` now zeroes
 the four bytes when it builds a player and exports the published page; every
 player's own unit without the declaration compiles to the same object as before.
 
+### Players: note source
+
+The note source (SDK 1.46, `noteSource`) is the `player_source` service
+(`player_source_hooks.s`), linked only with a declaring player; its one hook,
+and so the call it replaces, is stock in any other build.
+
+Stock hands a track's player a note in one place: note start (`8d595738`,
+`LINK 0x4c`; arguments controller, track, note, `a3`, `a4`, velocity, `a6`,
+then on the stack source, low, high, flags and event), whose call
+`CALL 8d57ede0` at `8d595b6e` reaches the track's player's note-on (vtable
+`+0x14`, `(object, note, 0, flag, velocity)`, `flag` = source == 1). It makes
+the call only for a note whose flags carry bit 1. `8d57ede0` has no other
+caller and no other code calls a player's `+0x14`. The callers that set that
+bit, read from stock:
+
+| Note | Caller | source | event |
+| --- | --- | --- | --- |
+| A step of the track's pattern | the sequencer, `8d5abc86` → `8d593980` | 0 | null |
+| A key of the OP-XY's keyboard | the key path `8d594278` (its call at `8d594376`), from `8c092188`, `8c0b2e4c` and `8c0a5d8c`, each passing a null event | 1 | null |
+| A MIDI-in note-on | `8d579cf8` → `8d58ec3a` (status `0x90`) → `8d58e4a4`, through `8c092188` on the selected track or straight to `8d594278` | 1 | the MIDI message + 4 |
+| A held key replayed | `8d594cfc` (octave change), `8d594e84` (track switch) | the key's stored source | null |
+
+Previews, stock machines' own notes and the SDK's track-control notes pass flags
+without bit 1 and never reach a player. Note start never writes its source
+(`[FP + 0x24]`) or event (`[FP + 0x34]`) slots, and `8d595d00`'s re-dispatch
+passes both through. So the service's stub, entered by the hooked call in note
+start's frame, writes `sdk_player_note_source` (one byte): source 0 is
+`SequencedNote`, source 1 with a null event `KeyboardNote`, with an event
+`MidiNote`, anything else `OtherNote`. It then jumps to `8d57ede0` with every
+register and stack argument as stock set them (it uses only `P0`, `P1`, `R3` and
+`CC`, which the call may clobber), and the declaring player's `press` reads the
+byte into its `Controls` (`player_object.cpp.in`). All of this runs before any
+engine-specific code, so it is the same on every track's instrument.
+
+### Players: tone pitch
+
+The tone pitch (SDK 1.46, `tonePitch`) is two services, with decisions in
+`tone_pitch.hpp`. The GUI side, `tone_pitch` (`tone_pitch.cpp`,
+`tone_pitch_hooks.s`, the hook at `8d57d6c8`), links only with a declaring
+player. The audio side, `tone_voices` (`tone_voices.cpp`, `tone_voices_hooks.s`,
+the other seven hooks), links only with a declaring player too. All eight hooks
+are stock in any other build. A drum kit declaring `tonePitch` uses the `kit_tone`
+service, which links nothing: its `sdk_tone_voice_offset` resolves to
+`tone_voices.cpp`'s with a declaring player in the selection, and to `kit_absent`
+(answers 0) otherwise (`native.service_fallbacks`).
+
+GUI. A declaring player's plans are stored as every player's (`players.cpp`), then
+`tone_play` and `tone_update` put each new tone's offset in its chord record's
+first spare byte (`PlayerTone::unused[0]`, record tone + 6); `player_append`
+already zeroes both spare bytes of each tone it adds. Stock never reads them:
+Maestro's tone start (`8d57d5e8`) reads a tone's delay, pitch and velocity, its
+release (`8d57d6d0`) the delay and pitch, and the step itself (`8d57d8cc`), when
+it compacts the records, moves whole 72-byte records, so the byte moves with its tone.
+Stock Maestro's own add (`8d57d56a`) writes the spare bytes with whatever is on
+its stack, so they are read only while a declaring player's step runs: its
+adapter calls stock's step through `tone_step`, which sets `sdk_tone_stepping`
+around it. Maestro's tone start calls note start at `8d57d6c8` (`CALL 8d595738`)
+with `P5` the tone's pitch byte (`P5 = record + 4`, `+ 8` a tone; the pitch it
+passes is `B[P5]`); the service's hook there passes any other call straight to
+note start, and for a tone whose spare byte is not 0 jumps to `sdk_tone_start`,
+which sends the audio processor a message of kind `0x9a` (track, offset) through
+stock's note-message channel (`11a00ec0` on endpoint `841460b4`, as stock's
+note-on `0x98` is sent from inside note start), calls note start with the same
+arguments, then sends `0x9a` (track, 0). A note start that sends no note-on
+(a muted track, a full note list) leaves nothing behind.
+
+Audio. Stock's message receiver (`8d5b1260`) reads the kind at message + 2 and
+dispatches kinds `0x98..0xc9` through the table at `840ab380`; kind `0x9a`'s
+entry, like every kind stock does not handle, is its exit `8d5b1298`
+(`R0 = 0 || P5 = [SP + 0x18]`, then `UNLINK; RTS`), which no stock sender
+reaches with `0x9a`. The service's hook replaces that bundle with a jump to
+`sdk_tone_receive_hook`, which for kind `0x9a` stores the offset as the track's
+pending one (`sdk_tone_receive`) and answers 1, and for any other kind answers 0
+as stock does, then repeats the exit. The voice manager's note-on call
+`CALL 8d51ddc4` at `8d50e954` (in `8d50e81c`, kind `0x98`'s handler, tracks 0..7)
+enters `sdk_tone_note_on`, which records the track's pending offset for the
+note's key (8 × 128 signed bytes), clears the pending one (so a lost end message
+moves one note at most) and calls `8d51ddc4` with its arguments. That handler
+returns early for engine `0x1d` before the call, and `8d51ddc4`'s other caller,
+`8d51e33c` (a mono voice returning to a key still held), passes no message:
+there the key keeps the offset its own note-on recorded.
+
+Messages are sent only when stock's queue sends kind `0x9a` as it sends any
+other kind, in order: the queue object the channel names (its word at
+`+ 0x3f4f8`, the intercore queue `84185824`, vtable `0803f134`) with the bits of
+`0x9a` and of stock's note-on `0x98` clear in its per-kind bitmap at `+ 0x38`, which stock's enqueue (`11a00838`)
+tests to send a kind by another path. The telemetry service tests the same for
+its own kind. Otherwise the tone starts unmoved. A
+voice's pitch (`8d51aa70`, the voice's key at wrapper `+0x50`) computes the target
+phase increment for every kind of instrument (from the key and transpose for a
+synth or sampler voice, from the tune table `840ad1b8` for Drumline, from the
+sample rate, region tuning and transpose for the drum sampler and SDK kits)
+and hands it to `8d51a6d2(wrapper + 0x74, track, flag, increment, glide, x)` by
+its three calls at `8d51abf6`, `8d51ac7e` and `8d51acf4`, its only callers. Each
+enters `sdk_tone_target`, which scales the increment by 2^(offset/12) for the
+key being computed, held at `0x7fffffff`, and calls `8d51a6d2`. `8d51aa70` has
+two callers: a voice's start (`CALL` at `8d51aed6` in `8d51adf8`, with
+`R1 = B[voice + 0x50]`, the key it holds) and a legato retune (`CALL` at
+`8d51adf2` in `8d51ad04`, with `R1` the new key, which the voice takes only
+after, at `8d51adae`). Both calls enter `sdk_tone_pitch`, which notes the key
+argument and the voice for `sdk_tone_target` and calls `8d51aa70`. Its third
+caller, stock's normal voice renderer in L1 (an absolute `CALL` at `11a09f1e`,
+with `R1 = B[voice + 0x50]` and `R2 = 1`, for each sounding voice of a track
+whose pitch stock asks to recompute, `8d5be958`), is not hooked. A voice's
+offset is fixed where it is computed for a key: the service keeps it per voice,
+by the wrapper's number (its byte 0, 0..26, stored by the wrapper constructor
+`8d51c546`), with the key, the track and the pitch state's address, and the
+renderer's recompute, or any computation for a voice other than the noted one,
+reads that entry while the voice holds the same key on the same track
+(`B[wrapper + 0x50]`, its pitch state's address − 0x24), else its key's latest
+offset. (A voice start whose engine factory returns 0 returns before computing
+the pitch, leaving the voice's entry as it was; the key and track checks keep it
+from applying to the new note.) The renderers read the result: the synth
+renderer and SDK synths and sample engines through the per-voice increments
+(`11902c00`), the drum renderer (`8d51b274`) through the increment's top half
+(`8d51b440`), from which SDK kits get `pitch` (`drum_voice.cpp.in`).
+
+A drum kit declaring `tonePitch` reads, beside a declaring player (otherwise its
+call resolves to `kit_absent`, 0), its voice's
+entry through `sdk_tone_voice_offset(owner)`: `owner` is the SDK drum adapter's
+stock voice index plus one (`drum_voice.cpp.in`), and that index is the
+wrapper's number, which the voice start (`8d51adf8`) passes to the engine
+factory (`8d506e92`) from the wrapper's byte 0 before it computes the pitch. An
+entry the service never wrote, or an owner past the table, reads 0.
+
+Not established: whether a note start on another GUI task (a key or MIDI in)
+can run between a tone's offset message and its note start, which would hand
+that note the offset; and what stock's queue does when full, now that a tone
+with an offset adds two messages to its note-on.
+
+Kind `0x9a` and the exit's bytes, the receiver's table entries, the tone
+start's `P5` and its pitch read, note start's frame and its player call, and the
+bytes of every hooked call are checked against the authenticated stock image by
+`tests/test_player_source_pitch.py`. Not traced: whether every Drumline engine's
+synthesis follows the rate `8d51a6d2` sets.
+
 ## Effect pages and shift rows
 
 A paged effect's press, on a send page, moves every position to its next

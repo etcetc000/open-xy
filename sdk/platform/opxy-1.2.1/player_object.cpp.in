@@ -17,6 +17,12 @@
 // SDK 1.44: a player declaring encoderTurns compiles this unit with OPXY_PLAYER_TURNS (its
 // Controls carry turns, which players.cpp's turn entry counts for every player); likewise
 // conditional.
+//
+// SDK 1.46: a player declaring noteSource compiles this unit with OPXY_PLAYER_NOTE_SOURCE (its
+// press's Controls carry where the note came from, which the player_source service's stub
+// writes), and one declaring tonePitch with OPXY_PLAYER_TONE_PITCH (its Plan carries each
+// tone's offset, which the tone_pitch service keeps with the tone and sends with its note);
+// likewise conditional.
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
@@ -26,7 +32,7 @@ const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 extern const char @PREFIX@_player_id[] __asm__("@PREFIX@_player_id");
 @PAGE_DECLARATIONS@
 }
-#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS
+#if OPXY_PLAYER_BUTTONS || OPXY_PLAYER_TURNS || OPXY_PLAYER_NOTE_SOURCE
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::controls_with_presses(object)
 #else
 #define OPXY_PLAYER_BASE_CONTROLS(object) opxy::platform::player_controls(object)
@@ -179,6 +185,19 @@ void take_global(void* object) {
 #else
 #define OPXY_PLAYER_TAKE_GLOBAL(object) (void)0
 #endif
+#if OPXY_PLAYER_TONE_PITCH
+// tonePitch: a tone the player leaves without an offset plays at its pitch.
+inline void no_offsets(opxy::player::Plan& plan) {
+    for (u32 i = 0; i < opxy::player::max_tones; ++i) plan.offset[i] = 0;
+}
+#define OPXY_PLAYER_PLAY(object, root, plan) opxy::platform::tone_play(object, root, plan)
+#define OPXY_PLAYER_UPDATE(object, change) opxy::platform::tone_update(object, change)
+#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)
+#else
+#define OPXY_PLAYER_PLAY(object, root, plan) opxy::platform::play_plan(object, root, plan)
+#define OPXY_PLAYER_UPDATE(object, change) opxy::platform::update_plan(object, change)
+#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object)
+#endif
 void apply_updates(void* object) {
     OPXY_PLAYER_TAKE_GLOBAL(object);
 #if OPXY_PLAYER_CONTROL_UPDATES && OPXY_PLAYER_TURNS
@@ -188,6 +207,9 @@ void apply_updates(void* object) {
     auto controls = OPXY_PLAYER_CONTROLS(object);
     opxy::player::Update change;
     for (u32 i = 0; i < 8; ++i) {
+#if OPXY_PLAYER_TONE_PITCH
+        no_offsets(change.plan);
+#endif
         const bool more = next_update(state(object), controls, change, 0);
 #if OPXY_PLAYER_TURNS
         // The drain's first update takes the turns; the rest of the drain sees none, so each
@@ -198,7 +220,7 @@ void apply_updates(void* object) {
         }
 #endif
         if (!more) break;
-        opxy::platform::update_plan(object, change);
+        OPXY_PLAYER_UPDATE(object, change);
     }
 #if OPXY_PLAYER_CONTROL_UPDATES
     note_read(object, controls);
@@ -224,10 +246,19 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     OPXY_PLAYER_WRITING(object);
     OPXY_PLAYER_TAKE_GLOBAL(object);
     opxy::player::Plan plan;
+#if OPXY_PLAYER_TONE_PITCH
+    no_offsets(plan);
+#endif
 #if OPXY_PLAYER_LIFECYCLE
     opxy::platform::player_life(object)->quiet = 0;
 #endif
+#if OPXY_PLAYER_NOTE_SOURCE
+    // noteSource: where this note came from, as the service's stub found it in stock's note start.
+    auto controls = OPXY_PLAYER_CONTROLS(object);
+    controls.note_source = opxy::platform::sdk_player_note_source;
+#else
     const auto controls = OPXY_PLAYER_CONTROLS(object);
+#endif
     const bool taken = @NAMESPACE@::press(state(object), controls, note, velocity, plan);
 #if OPXY_PLAYER_TURNS
     turns_taken(object, controls);  // the press saw them, whether or not it took the note
@@ -241,7 +272,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     if (!opxy::platform::stock<u32(void*)>(opxy::platform::kMaestroActive)(object))
         static_cast<volatile opxy::u8*>(object)[8] = 0;
 #endif
-    opxy::platform::play_plan(object, note, plan);
+    OPXY_PLAYER_PLAY(object, note, plan);
     apply_updates(object);
     return 1;
 }
@@ -348,7 +379,7 @@ static void step_player(void* object) {
     // A muted track's player keeps running; only the tones this step would start are dropped,
     // as stock drops its own notes on a muted track (players.hpp).
     opxy::platform::player_mute_gate(object);
-    opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
+    OPXY_PLAYER_STOCK_STEP(object);
 }
 // Stock Maestro's method table with type, mode, note-on and note-off replaced.
 const void* const @PREFIX@_player_vtable[16] = {

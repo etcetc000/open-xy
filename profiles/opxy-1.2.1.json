@@ -281,6 +281,18 @@
     "player_global": [
       "globalState"
     ],
+    "player_source": [
+      "noteSource"
+    ],
+    "tone_pitch": [
+      "tonePitch"
+    ],
+    "tone_voices": [
+      "tonePitch"
+    ],
+    "kit_tone": [
+      "kitTonePitch"
+    ],
     "step_pass": [
       "padMix",
       "drumline_page",
@@ -5584,6 +5596,96 @@
       "after": "00da9011fc7a0000",
       "move": "engine_state",
       "service": "fast_memory"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d595b6e",
+      "file_offset": "0x1ccdca",
+      "length": 4,
+      "before": "ffe33949",
+      "symbol": "sdk_player_source_call",
+      "call": true,
+      "service": "player_source"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d57d6c8",
+      "file_offset": "0x1b4924",
+      "length": 4,
+      "before": "00e338c0",
+      "symbol": "sdk_tone_start_hook",
+      "call": true,
+      "service": "tone_pitch"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5b1298",
+      "file_offset": "0x1e84f0",
+      "length": 8,
+      "before": "04cc0040b5ad0000",
+      "symbol": "sdk_tone_receive_hook",
+      "call": false,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d50e954",
+      "file_offset": "0x145bb0",
+      "length": 4,
+      "before": "00e3387a",
+      "symbol": "sdk_tone_note_on",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51abf6",
+      "file_offset": "0x151e52",
+      "length": 4,
+      "before": "ffe36efd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51ac7e",
+      "file_offset": "0x151eda",
+      "length": 4,
+      "before": "ffe32afd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51acf4",
+      "file_offset": "0x151f50",
+      "length": 4,
+      "before": "ffe3effc",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51adf2",
+      "file_offset": "0x15204e",
+      "length": 4,
+      "before": "ffe33ffe",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51aed6",
+      "file_offset": "0x152132",
+      "length": 4,
+      "before": "ffe3cdfd",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

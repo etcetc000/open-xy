@@ -798,6 +798,27 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
         subprocess.run([HOST_CXX, *objects, '-o', str(binary)], check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        # The same units over the SDK's drum-kit registry with four fixture kits
+        # (tests/fixtures/player_instrument_kits.cpp): each kit's track reads as a drum, as the
+        # drum sampler's and the drum synth's do, and a synth's and a sample engine's as another.
+        from machine_fixtures import fixture
+        (self.root / 'kits').mkdir()
+        kits = adapters.generate_drum_callbacks(self.root / 'kits', [fixture(name) for name in
+                                                                     ('probekit16', 'probekit21', 'probekit23', 'probekit25')])
+        objects = objects[:2]
+        for source, defines in ((kits, ()), (PLATFORM / 'drum_machines.cpp', ()),
+                                (ROOT / 'tests/fixtures/player_instrument_kits.cpp', (native.PLAYER_INSTRUMENT_DEFINE,))):
+            obj = self.root / (Path(source).stem + '.o')
+            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                                    '-I' + str(PLATFORM), *defines, '-c', str(source), '-o', str(obj)],
+                                   capture_output=True, timeout=120, **flags)
+            self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+            objects.append(str(obj))
+        binary = self.root / ('kits_binary.exe' if os.name == 'nt' else 'kits_binary')
+        linked = subprocess.run([HOST_CXX, *objects, '-o', str(binary)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(linked.returncode, 0, linked.stderr.decode(errors='replace'))
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
 
 LIFE_PLAYER = r'''#include <opxy/player.hpp>
@@ -2338,7 +2359,13 @@ class PlayerTrackMute(unittest.TestCase):
         body = adapter[adapter.index('static void step_player(void* object) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('apply_updates(object);'), body.index('player_mute_gate(object);'))
-        self.assertLess(body.index('player_mute_gate(object);'), body.index('(opxy::platform::kMaestroStep)(object);'))
+        self.assertLess(body.index('player_mute_gate(object);'), body.index('OPXY_PLAYER_STOCK_STEP(object);'))
+        # Stock's step, directly, or (tonePitch, SDK 1.46) through the tone pitch service's tone_step, which calls it.
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>'
+                      '(opxy::platform::kMaestroStep)(object)\n', adapter)
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)\n', adapter)
+        self.assertIn('    stock<void(void*)>(kMaestroStep)(object);\n',
+                      (PLATFORM / 'tone_pitch.cpp').read_text(encoding='utf-8'))
         # players.cpp hands stock's getter to the decision the host test runs (player_plans.hpp).
         players = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kTrackSceneFlags = 0x8d584474;', players)
