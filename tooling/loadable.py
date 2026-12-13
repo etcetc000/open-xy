@@ -388,7 +388,31 @@ def folder_of(root):
     return f'{root}/{FOLDER}'
 
 
-def base_numbers(machines):
+RECORDS_OBJECT = 'sdk/loadable_records.o'
+# Byte sizes of one searched-table row across all four tables on 32-bit Blackfin
+# (SynthControls 56 + LfoMachine 20 + ControlMachine 80 + CompanionMachine 16), plus the
+# trailing empty CompanionMachine row (loadable.cpp.in tables_start static_assert).
+LOADER_ROW_BYTES = 172
+COMPANION_ROW_BYTES = 16
+
+
+def records_space_bytes(built):
+    """(rows, bss bytes) the loader records object reserves for `built` built-in machines plus SLOTS."""
+    rows = built + 1 + SLOTS
+    return rows, rows * LOADER_ROW_BYTES + COMPANION_ROW_BYTES
+
+
+def offered_capabilities(services):
+    """Capability strings this base offers in manifest checks and status files."""
+    return [*CAPABILITIES, *(SERVICE + s for s in sorted(services))]
+
+
+def bitmask_words(numbers):
+    """Eight 32-bit little-endian words covering numbers 0..255."""
+    return [sum(1 << (n % 32) for n in numbers if n // 32 == w) for w in range(8)]
+
+
+def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
     """(engine pool, page pool, engines never given, pages never given) for a base: the
     builder's pools (contract.pools), every number the base's built-in machines hold, the
     fixed machines' and the site's reserved ones. The loader gives a new mod numbers from
@@ -396,9 +420,11 @@ def base_numbers(machines):
     from . import contract
     from .machines import FIXED_NUMBERS, occupied, site_reserved
     from .pipeline import config
-    rules = config()['identities']
+    rules = config()['identities'] if rules is None else rules
+    fixed = FIXED_NUMBERS if fixed is None else fixed
+    reserved = site_reserved() if reserved is None else reserved
     engine_pool, page_pool, engines, pages = contract.pools(rules)
-    identities = [*FIXED_NUMBERS.values(), *(r['numbers'] for r in site_reserved()),
+    identities = [*fixed.values(), *(r['numbers'] for r in reserved),
                   *(m.identity for m in machines if not loaded(m) and getattr(m, 'identity', None))]
     for identity in identities:
         for slot, n in occupied(rules, identity):
@@ -406,37 +432,82 @@ def base_numbers(machines):
     return engine_pool, page_pool, engines, pages
 
 
-def generate(directory, machines, root, preload=False, disagree=None, l2=False, services=()):
-    """loadable.cpp: the runtime (index, slots, loader, export table, the generic page and
-    the searched tables). It holds nothing per loadable machine on either role; it is
-    sized only by the number of built-in machines, whose table rows it copies
-    (machine_tables.cpp builds them from their records). `preload` (--loadable-preload)
-    has the GUI role place every enabled machine's audio part as well, for the benchmark,
-    which runs there. `disagree` (--loadable-disagree, development) is a machine ID the GUI
-    role reports with a wrong CRC, so the processors disagree about it. `l2`: the build links
-    the on-chip loader (l2_loader), so the audio role reads each file's L2PL and adds its blob
-    when the machine is activated."""
+def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
+    """loadable_records.s: the base-specific loader records (L2 flag, occupied engine/page
+    bitmasks, searched-table row budget and BSS space, export bindings, and offered capability
+    strings). builder/core.mjs loaderRecordsObject writes the exact same ELF32 object."""
+    require(type(l2) is bool, 'l2 must be a boolean')
+    built = sum(1 for m in machines if not loaded(m))
+    rows, space = records_space_bytes(built)
+    _ep, _pp, taken_engines, taken_pages = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
+    exports = export_symbols(services)
+    offers = offered_capabilities(services)
+    for cap in offers:
+        require(cap.isascii() and '"' not in cap and '\\' not in cap and '\n' not in cap,
+                f'Invalid capability name: {cap!r}')
+    lines = [
+        '/* Generated: base-specific loader records (tooling/loadable.py records_assembly). */',
+        '.section .rodata',
+        '.p2align 2',
+        '.global sdk_loader_l2',
+        'sdk_loader_l2:',
+        f'    .long {1 if l2 else 0}',
+        '.global sdk_loader_taken_engines',
+        'sdk_loader_taken_engines:',
+        *(f'    .long {word:#010x}' for word in bitmask_words(taken_engines)),
+        '.global sdk_loader_taken_pages',
+        'sdk_loader_taken_pages:',
+        *(f'    .long {word:#010x}' for word in bitmask_words(taken_pages)),
+        '.global sdk_loader_table_rows',
+        'sdk_loader_table_rows:',
+        f'    .long {rows}',
+        '.global sdk_loader_table_space_bytes',
+        'sdk_loader_table_space_bytes:',
+        f'    .long {space}',
+        '.global sdk_loader_capability_count',
+        'sdk_loader_capability_count:',
+        f'    .long {len(offers)}',
+        '.global sdk_loader_exports',
+        'sdk_loader_exports:',
+        *(f'    .long {symbol}' for symbol in exports),
+        '.global sdk_loader_capabilities',
+        'sdk_loader_capabilities:',
+        *(f'    .long .Lcap_{i}' for i in range(len(offers))),
+    ]
+    for i, cap in enumerate(offers):
+        lines.append(f'.Lcap_{i}:')
+        lines.append(f'    .asciz "{cap}"')
+    lines += [
+        '.section .bss',
+        '.p2align 2',
+        '.global sdk_loader_table_space',
+        'sdk_loader_table_space:',
+        f'    .space {space}',
+        '',
+    ]
+    return '\n'.join(lines)
+
+
+def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=()):
+    """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
+    searched-table migration). Base-specific values (L2 flag, occupied engine/page bitmasks,
+    export bindings, offered capabilities, and searched-table row budget/space) are linked
+    separately via sdk/loadable_records.o (records_assembly), so this object is invariant across
+    built-in machine and extension selections. `preload` (--loadable-preload) has the GUI role
+    place every enabled machine's audio part as well, for the benchmark. `disagree`
+    (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC."""
     require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     folder = folder_of(root)
-    declarations = [f'void sdk_export_{k}() __asm__("{name}");' for k, name in enumerate(export_symbols(services))
-                    if name != 'kit_absent']
-    bound = ', '.join('reinterpret_cast<const void*>(&kit_absent)' if name == 'kit_absent' else
-                      f'reinterpret_cast<const void*>(&sdk_export_{k})' for k, name in enumerate(export_symbols(services)))
-    offers = [*CAPABILITIES, *(SERVICE + s for s in sorted(services))]
-    built = sum(1 for m in machines if not loaded(m))
-    engine_pool, page_pool, taken_engines, taken_pages = base_numbers(machines)
+    engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
-    bits = lambda numbers: ', '.join(f'{sum(1 << (n % 32) for n in numbers if n // 32 == w):#010x}' for w in range(8))
-    values = dict(DECLARATIONS='\n'.join(declarations), FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR,
+    values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
-                  TAKEN_ENGINES=bits(taken_engines), TAKEN_PAGES=bits(taken_pages), OS=OS, IMPORT=IMPORT,
-                  STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS, BUILT_ROWS=built + 1,
-                  PRELOAD='true' if preload else 'false', DISAGREE=disagree or '', L2='true' if l2 else 'false',
+                  OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS,
+                  PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
                   WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
-                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)),
-                  EXPORTS=bound, CAPABILITIES=', '.join(f'"{c}"' for c in offers))
+                  DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)))
     return expand(TEMPLATE, values, Path(directory) / 'loadable.cpp')
 
 

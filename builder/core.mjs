@@ -110,8 +110,9 @@ export function readObject(bytes) {
 // alone. With `every` (OPXY_ALL_SELECTIONS=1, for builder and linker changes), also every combination of Open-XY's
 // own machines and each other machine with all of those: that sweep doubles with each official machine.
 export const selectionBit = i => 1n << BigInt(i);
-export function checkedSelections(machines, linked = machines.map(m => m.id), every = false) {
+export function checkedSelections(machines, linked = machines.map(m => m.id), every = false, includeEmpty = false) {
   const masks = new Set([machines.reduce((mask, m, i) => linked.includes(m.id) ? mask | selectionBit(i) : mask, 0n)]);
+  if (includeEmpty) masks.add(0n);
   machines.forEach((_m, i) => masks.add(selectionBit(i)));
   if (every) {
     const core = machines.reduce((mask, m, i) => m.origin === 'official' ? mask | selectionBit(i) : mask, 0n);
@@ -820,7 +821,7 @@ export async function openKit(kit) {
     'Firmware edit profile is not the reviewed profile: the kit comes from another SDK version or was changed. ' +
     'Export the kit again with this SDK.');
   // No more machines than the relocated engine table holds (tooling/stock_tables.py).
-  check(kit.machines.length > 0 && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
+  check((kit.machines.length > 0 || Boolean(kit.loader)) && kit.machines.length <= kit.profile.identities.engines, 'Unsupported curated kit');
   checkNumbers(kit);
   for (const m of kit.machines) checkStockId(kit.profile, m.id, machineLabel(m));
   check(kit.machines.every(validOrigin), 'Invalid machine origin or source');
@@ -891,7 +892,7 @@ export async function openKit(kit) {
     }
     extensionIds.add(e.id);
   }
-  check(kit.linked === undefined || (Array.isArray(kit.linked) && kit.linked.length > 0 &&
+  check(kit.linked === undefined || (Array.isArray(kit.linked) && (kit.linked.length > 0 || Boolean(kit.loader)) &&
     new Set(kit.linked).size === kit.linked.length && kit.linked.every(id => kit.machines.some(m => m.id === id))),
     'Invalid linked machines');
   // The bundled stock menu is authenticated where it is used (buildAssets).
@@ -900,7 +901,8 @@ export async function openKit(kit) {
   const ids = new Set(kit.machines.map(m => m.id)), names = new Set();
   const objects = [];
   for (const o of kit.objects) {
-    check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
+    check(!names.has(o.name) && o.name !== RECORDS_OBJECT && o.name !== LOADER_RECORDS_OBJECT &&
+      (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
     const inputVariant = o.requiresService ?? o.unlessService;
@@ -1042,6 +1044,52 @@ export async function openKit(kit) {
       check((has('processor') && has('panel')) || has('filter'), 'Missing master processor accessors: '+id);
     }
   }
+  if (kit.loader !== undefined) {
+    const loader = kit.loader;
+    check(loader && typeof loader === 'object' && !Array.isArray(loader) &&
+      typeof loader.interface === 'string' && /^\d+\.\d+$/.test(loader.interface) &&
+      Array.isArray(loader.abi) && loader.abi.length === 2 && loader.abi.every(Number.isInteger) &&
+      loader.abi.join('.') === loader.interface &&
+      Number.isInteger(loader.format) && loader.format === 4 &&
+      loader.device === 'op-xy' && loader.os === '1.2.1' &&
+      Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 64 &&
+      Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
+      Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
+      loader.asset === 'xymod.svg' && typeof loader.genericPage === 'string' &&
+      typeof loader.genericPageSha256 === 'string' && /^[0-9a-f]{64}$/.test(loader.genericPageSha256) &&
+      await sha256(utf8.encode(loader.genericPage)) === loader.genericPageSha256 &&
+      Array.isArray(loader.capabilities) && loader.capabilities.every(c => typeof c === 'string' && c.length > 0) &&
+      Array.isArray(loader.exports) && loader.exports.length > 0 &&
+      loader.exports.every(e => e && typeof e.name === 'string' && typeof e.symbol === 'string' &&
+        (e.service === undefined || Object.hasOwn(kit.profile.services ?? {}, e.service))),
+      'Invalid startup loader metadata');
+    check(objects.some(o => o.name === 'sdk/loadable.o' && o.owner === null && o.service === 'loadable'),
+      'Startup loader kit is missing sdk/loadable.o');
+  }
+  if (kit.packages !== undefined) {
+    check(kit.loader !== undefined, 'Loadable package catalog requires a loader-base kit');
+    const index = kit.packages;
+    check(index && typeof index === 'object' && !Array.isArray(index) &&
+      index.schema === 'open-xy.catalog-packages' && index.schema_version === 1 &&
+      index.device === kit.loader.device && index.os === kit.loader.os &&
+      Array.isArray(index.packages), 'Invalid loadable package index');
+    const packageIds = new Set();
+    for (const pkg of index.packages) {
+      check(pkg && typeof pkg === 'object' && typeof pkg.id === 'string' && /^[a-z][a-z0-9_]{0,14}$/.test(pkg.id) &&
+        !packageIds.has(pkg.id) && !ids.has(pkg.id) &&
+        pkg.kind === 'synth' && pkg.file === pkg.id + '.xymod' &&
+        Number.isInteger(pkg.bytes) && pkg.bytes > 0 &&
+        typeof pkg.sha256 === 'string' && /^[0-9a-f]{64}$/.test(pkg.sha256) &&
+        typeof pkg.crc32 === 'string' && /^[0-9a-f]{8}$/.test(pkg.crc32) &&
+        Number.isInteger(pkg.format) && typeof pkg.interface === 'string' && /^\d+\.\d+$/.test(pkg.interface) &&
+        Array.isArray(pkg.needs) && pkg.needs.every(n => typeof n === 'string' && n.length > 0) &&
+        (pkg.source === undefined || (pkg.source && typeof pkg.source === 'object' &&
+          validSource({repository: pkg.source.repository, tag: pkg.source.tag, commit: pkg.source.commit, maintainer: pkg.source.maintainer}) &&
+          (pkg.source.path === undefined || (typeof pkg.source.path === 'string' && pkg.source.path.length > 0 && !pkg.source.path.includes('..'))))),
+        'Invalid loadable package entry: ' + (pkg?.id ?? 'unknown'));
+      packageIds.add(pkg.id);
+    }
+  }
   return {...kit, objects, ...(kit.unitSources ? {unitSources} : {}), ...(kit.switchUnits ? {switchUnits} : {}),
     ...(layoutObjects ? {layoutObjects} : {}), ...(graphicsObjects ? {graphicsObjects} : {})};
 }
@@ -1129,6 +1177,7 @@ export function selectRuntime(objects, candidates, definitions = {}) {
 // kRecordTableBytes). No other object depends on which machines a selection holds.
 export const RECORD_TABLE_BYTES = 208;
 export const RECORDS_OBJECT = 'sdk/machine_records.o';
+export const LOADER_RECORDS_OBJECT = 'sdk/loadable_records.o';
 const RECORDS_SYMBOLS = new Set(['sdk_machine_records', 'sdk_machine_record_count', 'sdk_machine_record_space',
   'sdk_machine_record_space_bytes']);
 const RECORD_KINDS = ['synth', 'drum', 'sample', 'effect', 'player'];
@@ -1160,16 +1209,42 @@ function stringTable(names) {
 }
 // The records object for these machines, byte for byte as the pinned assembler writes
 // tooling/records.py's assembly of them (tests/test_machine_records.py compares the two).
-export function recordsObject(machines) {
+export function recordsObject(machines, {allowEmpty = false} = {}) {
   const ordered = recordOrder(machines), count = ordered.length, space = (count + 1) * RECORD_TABLE_BYTES;
-  check(count > 0 && count <= 256 && ordered.every(m => MACHINE_ID.test(m.prefix)) &&
+  check((allowEmpty ? count >= 0 : count > 0) && count <= 256 && ordered.every(m => MACHINE_ID.test(m.prefix)) &&
     new Set(ordered.map(m => m.prefix)).size === count, 'Invalid machine records');
   const names = ['sdk_machine_record_count', 'sdk_machine_record_space_bytes', 'sdk_machine_records',
     ...ordered.map(m => m.prefix + '_record'), 'sdk_machine_record_space'];
   const {strings, at} = stringTable(names);
-  const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
   const rodata = 8 + 4 * count, symbols = 5 + names.length;
-  const symtab = align(52 + rodata, 4), strtab = symtab + 16 * symbols, rela = align(strtab + strings.length, 4);
+  const symtab = align(52 + rodata, 4), strtab = symtab + 16 * symbols;
+  if (count === 0) {
+    const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rodata\0');
+    const shstrtab = strtab + strings.length, headers = align(shstrtab + sectionNames.length, 4);
+    const bytes = new Uint8Array(headers + 8 * 40), d = view(bytes);
+    const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+    bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+    w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 8); w16(50, 7);
+    w32(52, 0); w32(56, space);
+    const symbol = (i, name, value, info, section) => {
+      w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
+    };
+    for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
+    symbol(5, at[0], 0, 0x10, 4); symbol(6, at[1], 4, 0x10, 4); symbol(7, at[2], 8, 0x10, 4);
+    symbol(8, at[3], 0, 0x10, 3);
+    bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+    const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+    section(1, [0x1b, 1, 6, 0, 52, 0, 0, 0, 4, 0]);
+    section(2, [0x21, 1, 3, 0, 52, 0, 0, 0, 4, 0]);
+    section(3, [0x27, 8, 3, 0, 52, space, 0, 0, 4, 0]);
+    section(4, [0x2c, 1, 2, 0, 52, rodata, 0, 0, 4, 0]);
+    section(5, [0x01, 2, 0, 0, symtab, 16 * symbols, 6, 5, 4, 16]);
+    section(6, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+    section(7, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+    return bytes;
+  }
+  const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
+  const rela = align(strtab + strings.length, 4);
   const shstrtab = rela + 12 * count, headers = align(shstrtab + sectionNames.length, 4);
   const bytes = new Uint8Array(headers + 9 * 40), d = view(bytes);
   const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
@@ -1197,6 +1272,113 @@ export function recordsObject(machines) {
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
   return bytes;
+}
+
+// Occupied engine/page bitmasks (8 u32 words each) for the startup loader: contract pools' reserved
+// numbers, fixed reservations, site reservations, and linked built-in machines (tooling/loadable.py base_numbers).
+function loaderTakenBitmasks(kit, builtInMachines, numbers) {
+  const rules = kit.profile.identities;
+  const engines = new Set(rules.effects), pages = new Set([rules.pages - 1]);
+  const identities = [
+    ...Object.values(kit.fixed ?? {}),
+    ...(kit.reserved ?? []).map(r => r.numbers),
+    ...builtInMachines.map(m => numbers[m.id]).filter(Boolean),
+  ];
+  for (const identity of identities) {
+    for (const entry of occupied(rules, identity)) {
+      const [slot, n] = entry.split(' ');
+      if (slot === 'engine') engines.add(Number(n));
+      else if (slot === 'page') pages.add(Number(n));
+    }
+  }
+  const bits = set => Array.from({length: 8}, (_, w) => {
+    let word = 0;
+    for (const n of set) if (Math.floor(n / 32) === w) word = (word | (1 << (n % 32))) >>> 0;
+    return word;
+  });
+  return {takenEngines: bits(engines), takenPages: bits(pages)};
+}
+
+// Base-specific startup loader records object, byte for byte as the pinned assembler writes
+// tooling/loadable.py records_assembly (L2 flag, occupied engine/page bitmasks, searched-table row
+// budget & BSS space, export bindings, and offered capability strings).
+export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
+  const loader = kit.loader;
+  check(loader && typeof loader === 'object', 'Missing startup loader metadata');
+  const l2 = services.has('l2_loader') ? 1 : 0;
+  const {takenEngines, takenPages} = loaderTakenBitmasks(kit, builtInMachines, numbers);
+  const rows = builtInMachines.length + 1 + loader.slots;
+  const space = rows * loader.rowBytes + loader.companionBytes;
+  const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
+  const uniqueExports = [];
+  for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
+  const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
+  const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
+  const exportsAt = 0x50, capsAt = exportsAt + 4 * exportSymbols.length;
+  const capStringsAt = capsAt + 4 * capabilities.length;
+  const capOffsets = [];
+  let cursor = capStringsAt;
+  for (const buf of encodedCaps) { capOffsets.push(cursor); cursor += buf.length; }
+  const rodata = align(cursor, 4);
+  const names = [
+    'sdk_loader_l2', 'sdk_loader_taken_engines', 'sdk_loader_taken_pages',
+    'sdk_loader_table_rows', 'sdk_loader_table_space_bytes', 'sdk_loader_capability_count',
+    'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities', 'sdk_loader_table_space',
+  ];
+  const {strings, at} = stringTable(names);
+  const sectionNames = utf8.encode('\0.symtab\0.strtab\0.shstrtab\0.text\0.data\0.bss\0.rela.rodata\0');
+  const symbols = 5 + names.length, relaCount = exportSymbols.length + capabilities.length;
+  const symtab = align(52 + rodata, 4), strtab = symtab + 16 * symbols;
+  const rela = align(strtab + strings.length, 4);
+  const shstrtab = rela + 12 * relaCount, headers = align(shstrtab + sectionNames.length, 4);
+  const bytes = new Uint8Array(headers + 9 * 40), d = view(bytes);
+  const w16 = (o, n) => d.setUint16(o, n, true), w32 = (o, n) => d.setUint32(o, n, true);
+  bytes.set([0x7f, 0x45, 0x4c, 0x46, 1, 1, 1]);
+  w16(16, 1); w16(18, 106); w32(20, 1); w32(32, headers); w16(40, 52); w16(46, 40); w16(48, 9); w16(50, 8);
+  // .rodata payload
+  w32(52 + 0x00, l2);
+  takenEngines.forEach((word, i) => w32(52 + 0x04 + 4 * i, word));
+  takenPages.forEach((word, i) => w32(52 + 0x24 + 4 * i, word));
+  w32(52 + 0x44, rows);
+  w32(52 + 0x48, space);
+  w32(52 + 0x4c, capabilities.length);
+  capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
+  encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
+  // .symtab
+  const symbol = (i, name, value, info, section) => {
+    w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
+  };
+  for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
+  const fixedOffsets = [0x00, 0x04, 0x24, 0x44, 0x48, 0x4c, exportsAt];
+  fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
+  uniqueExports.forEach((_sym, i) => symbol(12 + i, at[7 + i], 0, 0x10, 0));
+  const capsSym = 12 + uniqueExports.length;
+  symbol(capsSym, at[7 + uniqueExports.length], capsAt, 0x10, 4);
+  symbol(capsSym + 1, at[8 + uniqueExports.length], 0, 0x10, 3);
+  // .rela.rodata
+  let r = 0;
+  for (let i = 0; i < exportSymbols.length; i++, r++) {
+    const symIdx = 12 + uniqueExports.indexOf(exportSymbols[i]);
+    w32(rela + 12 * r, exportsAt + 4 * i);
+    w32(rela + 12 * r + 4, (symIdx << 8) | 18);
+    w32(rela + 12 * r + 8, 0);
+  }
+  for (let i = 0; i < capabilities.length; i++, r++) {
+    w32(rela + 12 * r, capsAt + 4 * i);
+    w32(rela + 12 * r + 4, (4 << 8) | 18);
+    w32(rela + 12 * r + 8, capOffsets[i]);
+  }
+  bytes.set(strings, strtab); bytes.set(sectionNames, shstrtab);
+  const section = (i, words) => words.forEach((v, j) => w32(headers + 40 * i + 4 * j, v));
+  section(1, [0x1b, 1, 6, 0, 52, 0, 0, 0, 4, 0]);
+  section(2, [0x21, 1, 3, 0, 52, 0, 0, 0, 4, 0]);
+  section(3, [0x27, 8, 3, 0, 52, space, 0, 0, 4, 0]);
+  section(4, [0x31, 1, 2, 0, 52, rodata, 0, 0, 4, 0]);
+  section(5, [0x2c, 4, 0x40, 0, rela, 12 * relaCount, 6, 4, 4, 12]);
+  section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
+  section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
+  section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
+  return {elf: bytes, meta: {l2: Boolean(l2), takenEngines, takenPages, rows, space, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
@@ -1558,7 +1740,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
 // The GNU parity checks compare the module before hot_code, then test the step's refusals separately.
 export function linkModule(kit, selection, layout = null, extensionIds = [], settings = {}, reserveTail = false) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
-  check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
+  const hasLoader = Boolean(kit.loader);
+  check(Array.isArray(selection) && (hasLoader || selection.length > 0) && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
   const numbers = assignNumbers(kit, selection, layout);
   const definitions = {...kit.definitions, ...numberSymbols(kit, selection, numbers)};
@@ -1584,9 +1767,10 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     throw error;
   }
   const checkpoint = kit.extensions?.some(e => extensions.has(e.id) && e.actions?.includes('checkpoint'));
-  const control = kit.machines.some(m => selected.has(m.id) &&
+  const control = hasLoader || kit.machines.some(m => selected.has(m.id) &&
     (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
+    ...(hasLoader ? [{kind: 'loadable'}, {kind: 'trackControl'}, {kind: 'auxTrack'}, {kind: 'synthShift'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),
@@ -1622,9 +1806,16 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
   // the same place): the SDK's machine tables and startup read it, so every SDK kit links it.
+  const selectedMachines = kit.machines.filter(m => selected.has(m.id));
   if (objects.some(o => o.symbols.some(s => s.binding && !s.section && RECORDS_SYMBOLS.has(s.name)))) {
-    const records = recordsObject(kit.machines.filter(m => selected.has(m.id)));
+    const records = recordsObject(selectedMachines, {allowEmpty: hasLoader});
     objects.push({name:RECORDS_OBJECT, owner:null, elf:records, ...readObject(records)});
+  }
+  let loaderMeta = null;
+  if (hasLoader && services.has('loadable')) {
+    const {elf: loaderRecords, meta} = loaderRecordsObject(kit, selectedMachines, numbers, services);
+    loaderMeta = meta;
+    objects.push({name:LOADER_RECORDS_OBJECT, owner:null, elf:loaderRecords, ...readObject(loaderRecords)});
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
@@ -1650,6 +1841,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   }
   const place = (all, budget = limit) => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot, budget);
   const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
+    ...(loaderMeta ? {loader: {interface: kit.loader.interface, ...loaderMeta}} : {}),
     ...(Object.keys(units).length ? {units} : {}),
     ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
       .map(s => [o.path ?? o.name, s.name]))}} : {})});
@@ -1678,6 +1870,52 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   check(second.globals.get(L2.table) === at && second.sizes.allocated <= LOG_RING_HOME - kit.profile.module_base,
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};
+}
+
+// Validate a selection of loadable synth packages against a linked loader base (and optional
+// artifact bytes keyed by filename). Rejects missing packages/artifacts, mismatched interface
+// versions (!= kit.loader.interface), wrong format, digest/size mismatches, or unmet base
+// service needs before installation. Selected loadable synths never enter linkKit.
+export async function validateLoadableSelection(kit, linked, synthIds = [], artifacts = null) {
+  check(Array.isArray(synthIds) && new Set(synthIds).size === synthIds.length, 'Choose each loadable synth once.');
+  if (!synthIds.length) {
+    return {interface: kit.loader?.interface ?? null, format: kit.loader?.format ?? null, packages: []};
+  }
+  check(kit.loader && linked.services?.has('loadable'), 'This firmware base does not include the startup loader.');
+  check(kit.packages && Array.isArray(kit.packages.packages), 'This kit has no loadable synth package catalog.');
+  const byId = new Map(kit.packages.packages.map(p => [p.id, p]));
+  const offered = new Set([...kit.loader.capabilities, ...[...linked.services].map(s => 'service.' + s)]);
+  const ordered = [...synthIds].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const resolved = [];
+  for (const id of ordered) {
+    const pkg = byId.get(id);
+    check(pkg !== undefined, `${id}: loadable synth package is missing from this kit.`);
+    check(pkg.kind === 'synth', `${id}: only synth packages are loadable.`);
+    check(pkg.format === kit.loader.format, `${id}: package format ${pkg.format} is not supported (expected ${kit.loader.format}).`);
+    check(pkg.interface === kit.loader.interface && (!pkg.imports || pkg.imports['open-xy'] === kit.loader.interface),
+      `${id}: package interface ${pkg.interface} does not match base interface ${kit.loader.interface}.`);
+    for (const need of pkg.needs ?? []) {
+      check(offered.has(need), `${id}: requires ${need}, which this base does not offer.`);
+    }
+    if (artifacts !== null) {
+      const data = artifacts instanceof Map ? artifacts.get(pkg.file) : artifacts[pkg.file];
+      check(data instanceof Uint8Array, `${id}: missing package artifact ${pkg.file}.`);
+      check(data.length === pkg.bytes, `${id}: package artifact ${pkg.file} size mismatch (${data.length} != ${pkg.bytes}).`);
+      check(await sha256(data) === pkg.sha256, `${id}: package artifact ${pkg.file} SHA-256 mismatch.`);
+    }
+    resolved.push(pkg);
+  }
+  return {interface: kit.loader.interface, format: kit.loader.format, packages: resolved};
+}
+
+// Link the base (built-in non-synth machines, optional compiled-in local synths, extensions, and
+// startup loader) and validate the selected loadable synth packages separately so loadable synths
+// contribute zero objects to os.ldr.
+export async function planLoadableBuild(kit, {selection = [], loadable = [], layout = null, extensions = [],
+  settings = {}, artifacts = null} = {}) {
+  const linked = linkKit(kit, selection, layout, extensions, settings);
+  const plan = await validateLoadableSelection(kit, linked, loadable, artifacts);
+  return {linked, ...plan};
 }
 
 // One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
@@ -2226,7 +2464,7 @@ export async function recoverFirmware(kit, input, layout = null) {
       : guess.length ? [guess, []] : [[]];
     // The guess first, then the other extension choices, each once.
     const tries = [guess, ...choices.filter(choice => choice.join() !== guess.join())];
-    for (const selected of present.length ? presentSelections(built, present) : []) {
+    for (const selected of present.length ? presentSelections(built, present) : (built.loader ? [[]] : [])) {
       for (const extensions of tries) {
         try {
           if (await rebuilds(selected, extensions)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
@@ -2239,7 +2477,7 @@ export async function recoverFirmware(kit, input, layout = null) {
     // extension choice, each under a millisecond. Yield between candidates so file
     // changes and navigation remain responsive; the caller discards stale results.
     if (kit.machines.length <= RECOVERABLE_MACHINES) {
-      for (let mask = 1; mask < 2 ** kit.machines.length; mask++) {
+      for (let mask = built.loader ? 0 : 1; mask < 2 ** kit.machines.length; mask++) {
         const selected = kit.machines.filter((_, i) => mask & 2 ** i).map(m => m.id);
         for (const extensions of choices) {
           if (await rebuilds(selected, extensions, false)) return {stock, selected, extensions, ...memory, ...withSettings(), ...withGraphics()};
@@ -2354,7 +2592,7 @@ function checkPresetDefaults(value) {
 export const KIT_JSON_KEYS = Object.freeze(['format', 'version', 'profile', 'profileSource', 'definitions', 'fixed', 'linked',
   'machines', 'extensions', 'objects', 'notices', 'stockCatalog', 'screenTemplate', 'serviceFallbacks', 'unitSources',
   'sdk', 'build', 'reserved', 'bundles', 'hotCode', 'tailClaims', 'switches', 'l2', 'switchUnits', 'layoutObjects',
-  'graphicsObjects']);
+  'graphicsObjects', 'loader', 'packages']);
 
 // A drum kit's preview (the kit's `preview.kit`): its 24 keys, canonical 53..76, each
 // with its own model and eight controls, which the device stores as 0..127 and plays
@@ -2490,6 +2728,14 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
       }
       owners['content/display/' + m.asset] = 'Machine ' + machineLabel(m);
     }
+  }
+  if (kit.loader) {
+    const generic = utf8.encode(kit.loader.genericPage);
+    check(await sha256(generic) === kit.loader.genericPageSha256, 'Loader generic page differs');
+    const path = 'content/display/' + kit.loader.asset;
+    check(files[path] === undefined, 'Display asset collision: ' + kit.loader.asset);
+    files[path] = generic;
+    owners[path] = 'Open-XY runtime';
   }
   // Stock's own content is never replaced; the menu file is stock's, extended.
   for (const [path, owner] of Object.entries(owners)) checkStockContent(kit.profile, path, owner);

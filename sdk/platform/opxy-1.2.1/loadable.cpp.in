@@ -63,7 +63,18 @@ void sdk_loader_tick() __asm__("sdk_loader_tick");
 // The on-chip loader's run-time blobs (l2_loader.cpp): ll::kAdded, else why not; 0 in a build without it.
 u32 sdk_l2_add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add");
 u32 sdk_l2_where(u32 number, u32 cls) __asm__("sdk_l2_where");
-@DECLARATIONS@
+// Link-supplied loader records (sdk/loadable_records.o: tooling/loadable.py records_assembly,
+// builder/core.mjs loaderRecordsObject): the build's L2 flag, occupied engine/page bitmasks,
+// searched-table row budget and BSS space, export bindings, and offered capability strings.
+extern const opxy::u32 sdk_loader_l2 __asm__("sdk_loader_l2");
+extern const opxy::u32 kTakenEngines[8] __asm__("sdk_loader_taken_engines");
+extern const opxy::u32 kTakenPages[8] __asm__("sdk_loader_taken_pages");
+extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
+extern const opxy::u32 sdk_loader_table_space_bytes __asm__("sdk_loader_table_space_bytes");
+extern opxy::u8 sdk_loader_table_space[] __asm__("sdk_loader_table_space");
+extern const opxy::u32 sdk_loader_capability_count __asm__("sdk_loader_capability_count");
+extern const char* const sdk_loader_capabilities[] __asm__("sdk_loader_capabilities");
+extern const void* const kExports[@EXPORT_COUNT@] __asm__("sdk_loader_exports");
 int kit_absent() __asm__("kit_absent");  // startup's 0: an export whose service this base does not link
 unsigned long long sdk_muldi3(unsigned long long a, unsigned long long b) __asm__("sdk_muldi3");
 }
@@ -236,7 +247,6 @@ unsigned char* at_address(u32 address) { return reinterpret_cast<unsigned char*>
 // its version is exactly this one (no compatibility before 1.0). Its imports name these
 // routines by ordinal.
 const u32 kAbiMajor = @ABI_MAJOR@, kAbiMinor = @ABI_MINOR@, kStockOs = @STOCK_OS@;
-const void* const kExports[] = {@EXPORTS@};
 const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 const u32 kSlots = @SLOTS@, kLine = 32, kMaxFixups = 16384;
 
@@ -271,8 +281,8 @@ bool audio_role;
 // --loadable-preload (a development build, for the benchmark): the GUI role, where the
 // benchmark runs, places every enabled machine's audio part too, at its screen initializer.
 const bool kPreload = @PRELOAD@;
-// The build links the on-chip loader (l2_loader): the audio role reads L2PL and adds the blob at activation.
-const bool kL2 = @L2@;
+// The build links the on-chip loader (l2_loader): sdk_loader_l2 is 1, so the audio role reads L2PL and adds the blob at activation.
+bool l2_enabled() { return sdk_loader_l2 != 0; }
 u32 audio_inits;
 u32 most(u32 v, u32 limit) { return v < limit ? v : limit; }
 typedef int (*Render)(void*, opxy::i32*, const opxy::i32*);
@@ -1318,10 +1328,9 @@ u32 package_crc(const char* id, void*) {
     file_close(file);
     return read && same(head, "XYMD") ? get32(head + 12) : ~0u;
 }
-// Pools and the numbers the base never gives (tooling/loadable.py base_numbers).
+// Pools (tooling/loadable.py base_numbers); occupied engine/page bitmasks come from sdk/loadable_records.o.
 const u32 kEnginePool[] = {@ENGINE_POOL@};
 const u32 kPagePool[] = {@PAGE_POOL@};
-const u32 kTakenEngines[8] = {@TAKEN_ENGINES@}, kTakenPages[8] = {@TAKEN_PAGES@};
 // What the start read, for the status files; enabled mods left out (no number, or past the
 // last slot: `left_reason`).
 contract::How settings_how = contract::kMissing, next_start_how = contract::kMissing, state_how = contract::kMissing;
@@ -1458,7 +1467,6 @@ bool read_contract() {
 const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL"};
 const u32 kTagMajors[] = {1, 1, 1, 1, 1};
 const u32 kTagCount = 5, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4;
-const char* const kCapabilities[] = {@CAPABILITIES@};
 const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
 const u32 kHead = 32, kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
 const char kOs[] = "@OS@", kImport[] = "@IMPORT@";
@@ -1783,8 +1791,8 @@ u32 build_machine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
 }
 // The manifest's checks (contract::check_manifest) against this runtime.
 u32 check_manifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens, Placed& o) {
-    return contract::check_manifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor, kCapabilities,
-                                    sizeof kCapabilities / sizeof kCapabilities[0], o.name, o.need, sizeof o.need);
+    return contract::check_manifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor, sdk_loader_capabilities,
+                                    sdk_loader_capability_count, o.name, o.need, sizeof o.need);
 }
 u32 place(Slot& s, File* file, Placed& o) {
     unsigned char head[kHead];
@@ -1895,7 +1903,7 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
         if (const u32 reason = build_machine(s, d, bytes[kDesc], o.audio)) return reason;
         o.imports = o.audio.imports;
         o.fixups = o.audio.fixups;
-        s.l2_why = !kL2 ? 0 : section[kL2pl] ? l2_prepare(section[kL2pl], bytes[kL2pl], s, o.audio) : 2;
+        s.l2_why = !l2_enabled() ? 0 : section[kL2pl] ? l2_prepare(section[kL2pl], bytes[kL2pl], s, o.audio) : 2;
     }
     if (!audio_role) {
         // The GUI role keeps the descriptor, then places the GUI part when it can draw it;
@@ -1949,24 +1957,39 @@ using opxy::platform::LfoMachine;
 using opxy::platform::CompanionMachine;
 using opxy::platform::ControlMachine;
 using opxy::platform::SynthShift;
-const u32 kRows = @BUILT_ROWS@ + kSlots;
-SynthControls runtime_controls[kRows];
-LfoMachine runtime_lfo[kRows];
-ControlMachine runtime_control[kRows];  // GUI only: the track control table (track_control.hpp)
-CompanionMachine runtime_companions[kRows + 1];  // ends with an empty row, as companions list machines
+static_assert(sizeof(void*) != 4 || (sizeof(SynthControls) == 56 && sizeof(LfoMachine) == 20 &&
+              sizeof(ControlMachine) == 80 && sizeof(CompanionMachine) == 16),
+              "tooling/loadable.py LOADER_ROW_BYTES");
+u32 runtime_rows;
+SynthControls* runtime_controls;
+LfoMachine* runtime_lfo;
+ControlMachine* runtime_control;  // GUI only: the track control table (track_control.hpp)
+CompanionMachine* runtime_companions;  // ends with an empty row, as companions list machines
 u32 companion_count;
 bool tables_ready;
 void tables_start() {
     if (tables_ready) return;
     tables_ready = true;
     sdk_machine_tables();  // startup has built them already: this returns at once
+    const u32 rows = sdk_loader_table_rows;
+    const u32 row_bytes = sizeof(SynthControls) + sizeof(LfoMachine) + sizeof(ControlMachine) + sizeof(CompanionMachine);
+    if (!rows || rows * row_bytes + sizeof(CompanionMachine) > sdk_loader_table_space_bytes) return;
+    u8* at = sdk_loader_table_space;
+    runtime_controls = reinterpret_cast<SynthControls*>(at);
+    at += rows * sizeof(SynthControls);
+    runtime_lfo = reinterpret_cast<LfoMachine*>(at);
+    at += rows * sizeof(LfoMachine);
+    runtime_control = reinterpret_cast<ControlMachine*>(at);
+    at += rows * sizeof(ControlMachine);
+    runtime_companions = reinterpret_cast<CompanionMachine*>(at);
+    runtime_rows = rows;
     u32 controls = 0, lfo = 0;
-    for (u32 i = 0; i < sdk_synth_control_count && controls < kRows; ++i) runtime_controls[controls++] = sdk_synth_controls[i];
-    for (u32 i = 0; i < sdk_lfo_machine_count && lfo < kRows; ++i) runtime_lfo[lfo++] = sdk_lfo_machines[i];
-    for (const CompanionMachine* m = sdk_companion_machines; m->id && companion_count < kRows; ++m)
+    for (u32 i = 0; i < sdk_synth_control_count && controls < rows; ++i) runtime_controls[controls++] = sdk_synth_controls[i];
+    for (u32 i = 0; i < sdk_lfo_machine_count && lfo < rows; ++i) runtime_lfo[lfo++] = sdk_lfo_machines[i];
+    for (const CompanionMachine* m = sdk_companion_machines; m->id && companion_count < rows; ++m)
         runtime_companions[companion_count++] = *m;
     u32 control = 0;
-    for (u32 i = 0; i < sdk_control_machine_count && control < kRows; ++i) runtime_control[control++] = sdk_control_machines[i];
+    for (u32 i = 0; i < sdk_control_machine_count && control < rows; ++i) runtime_control[control++] = sdk_control_machines[i];
     opxy::platform::barrier();
     sdk_synth_controls = runtime_controls;
     sdk_lfo_machines = runtime_lfo;
@@ -2084,7 +2107,7 @@ bool (*const kFormats[kSlots])(u32, opxy::i32, char*) = XYMOD_ALL(slot_format);
 void add_control(u32 k, const Placed& o) {
     const unsigned char* d = descs[k];
     const unsigned char* r = d ? desc_record(d, desc_bytes[k], 0, kControlBytes) : nullptr;
-    if (!r || o.display || !o.gui.entries[3] || sdk_control_machine_count >= kRows) return;
+    if (!r || o.display || !o.gui.entries[3] || sdk_control_machine_count >= runtime_rows) return;
     const Slot& s = slots[k];
     const u32 saved = get32(r), flags = get32(r + 8), state_bytes = get32(r + 44), state_align = get32(r + 48);
     if (saved && (!o.gui.entries[4] || !o.gui.entries[5] || saved > 8192)) return;
@@ -2129,7 +2152,7 @@ void add_rows(u32 k, const Placed& o, bool registered) {
     const Slot& s = slots[k];
     if (!audio_role) add_control(k, o);
     const char* engine = reinterpret_cast<const char*>(static_cast<Address>(s.engine));
-    if (companion_count < kRows) {
+    if (companion_count < runtime_rows) {
         CompanionMachine& m = runtime_companions[companion_count++];
         m.number = engine;
         m.page = reinterpret_cast<const char*>(static_cast<Address>(s.page));
@@ -2137,7 +2160,7 @@ void add_rows(u32 k, const Placed& o, bool registered) {
         opxy::platform::barrier();
         m.id = s.id;
     }
-    if (o.parameters && sdk_lfo_machine_count < kRows) {
+    if (o.parameters && sdk_lfo_machine_count < runtime_rows) {
         LfoMachine& l = runtime_lfo[sdk_lfo_machine_count];
         l.id = engine;
         l.ready = kRecordReady[k];
@@ -2146,7 +2169,7 @@ void add_rows(u32 k, const Placed& o, bool registered) {
         opxy::platform::barrier();
         ++sdk_lfo_machine_count;
     }
-    if (audio_role || sdk_synth_control_count >= kRows) return;
+    if (audio_role || sdk_synth_control_count >= runtime_rows) return;
     SynthControls& c = runtime_controls[sdk_synth_control_count];
     c = SynthControls();
     c.id = engine;
@@ -2228,7 +2251,7 @@ void register_slot(u32 k) {
     if (!reason) {
         at = put(put(put(put(at, " ready ms=", ticks * 328 / 1000), " name="), s.name), " heap=", s.heap);
         at = put(put(put(hex(at, " at=", s.audio.at), " file=", s.bytes), " fixups=", s.fixups), " veneers=", s.audio.veneers);
-        if (!kL2) at = put(at, " l2=off");  // the build has no on-chip loader: it runs from RAM
+        if (!l2_enabled()) at = put(at, " l2=off");  // the build has no on-chip loader: it runs from RAM
         else at = s.l2 ? put(at, " l2-bytes=", reinterpret_cast<const ll::Blob*>(at_address(s.l2))->bytes)
                        : put(at, " l2-none=", s.l2_why);
         at = put_stages(at, prefix_bytes);
@@ -3034,7 +3057,8 @@ void write_status() {
     contract::put_text(w, kOs);
     contract::put_text(w, "\",\n\"capabilities\": [");
     bool first = true;
-    for (const char* c : kCapabilities) {
+    for (u32 i = 0; i < sdk_loader_capability_count; ++i) {
+        const char* c = sdk_loader_capabilities[i];
         contract::put_text(w, first ? "\"" : ", \"");
         contract::put_text(w, c);
         contract::put_text(w, "\"");
@@ -3313,7 +3337,7 @@ void sdk_loader_tick() {
         if (startup_state == kStartupPending && contract::startup_complete(startup_agreed, startup_agreed_at, sdk_voice_ticks()))
             job = &startup_complete_job;
         else {
-            if (!kL2 || !l2_watch()) return;
+            if (!l2_enabled() || !l2_watch()) return;
             job = &l2_job;
         }
     } else if (!decided && !heard && sdk_voice_ticks() - prepared_at < kAudioWait) {

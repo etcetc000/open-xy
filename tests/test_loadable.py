@@ -535,15 +535,28 @@ class Glue(unittest.TestCase):
         machines = [machine('qqbuilt', False), machine('qqsift'), machine('qqother')]
         with tempfile.TemporaryDirectory() as folder:
             text = L.generate(folder, machines, '/yaffs2/x').read_text()
+            same = L.generate(folder, [], '/yaffs2/x').read_text()
+        # Shared SDK unit: invariant across built-in machines, services and L2 state.
+        self.assertEqual(text, same)
         for name, path in (('kModules', 'modules'), ('kLog', 'logs/gui.log'), ('kAudioLog', 'logs/audio.log'),
                            ('kSettings', 'settings.json'), ('kNextStart', 'next-start.json'), ('kState', 'state.json'),
                            ('kStatusAudio', 'logs/status-audio.json'), ('kCrash', 'crash.json')):
             self.assertIn(f'const char {name}[] = "/yaffs2/x/open-xy/{path}";', text)
         self.assertNotIn('machines.txt', text)
         self.assertIn(f'const u32 kAbiMajor = {L.ABI_MAJOR}, kAbiMinor = {L.ABI_MINOR}, kStockOs = 0x00010201;', text)
-        self.assertIn('void sdk_export_4() __asm__("_memset");', text)
-        self.assertIn('const u32 kRows = 2 + kSlots;', text)  # one built-in machine's rows, plus a terminator
+        self.assertIn(f'extern const void* const kExports[{len(L.EXPORT_NAMES)}] __asm__("sdk_loader_exports");', text)
+        self.assertIn('extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");', text)
         self.assertIn('const char kAsset[] = "xymod.svg";', text)
+        # Base-specific records live in sdk/loadable_records.o (records_assembly).
+        asm = L.records_assembly(machines, services={'audio_tick', 'loadable'}, l2=False)
+        self.assertIn('.long _memset', asm)
+        self.assertIn('.long kit_absent', asm)  # _sdk_control_display without control service
+        self.assertIn(f'sdk_loader_table_rows:\n    .long {2 + L.SLOTS}', asm)
+        self.assertIn('sdk_loader_l2:\n    .long 0', asm)
+        asm_l2_ctrl = L.records_assembly(machines, services={'audio_tick', 'control', 'l2_loader', 'loadable'}, l2=True)
+        self.assertIn('.long _sdk_control_display', asm_l2_ctrl)
+        self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
+        self.assertIn('.asciz "service.control"', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
         self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
@@ -948,6 +961,95 @@ class RuntimeContractTests(unittest.TestCase):
                     if state_how == C.OK or (state_how == C.MISSING and assigned):
                         expected += C.write_state(numbers, skipped).decode('utf-8')
                     self.assertEqual(out, expected)
+
+    def test_fresh_device_missing_state_assigns_numbers_with_base_bitmasks(self):
+        # Regression: a fresh device (state.json absent, e.g. WebUSB/ZIP loader-base install)
+        # must assign deterministic numbers from the base's pools and taken bitmasks, write
+        # state.json, and plan the exact same numbers on the next read (GUI-after-audio or reboot).
+        from tooling import contract as C
+        built_in = [SimpleNamespace(id='ringmod', kind='effect', loadable=False, identity={'effect': 1, 'page': 21})]
+        engine_pool, page_pool, taken_engines, taken_pages = L.base_numbers(built_in)
+        taken_engine_words = L.bitmask_words(taken_engines)
+        taken_page_words = L.bitmask_words(taken_pages)
+        harness = f'''
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
+using opxy::u32;
+#include "contract.cpp"
+using namespace contract;
+static u32 read_all(const char* path, unsigned char* to, u32 room) {{
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return ~0u;
+    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
+    std::fclose(f);
+    return n;
+}}
+static u32 no_crc(const char*, void*) {{ return ~0u; }}
+int main(int argc, char** argv) {{
+    if (argc != 4) return 1;
+    static Start s;
+    static unsigned char text[kJsonBytes + 1];
+    static Token tokens[kTokens];
+    read_settings(s, text, read_all(argv[1], text, sizeof text), tokens);
+    read_next_start(s, text, ~0u, tokens);
+    read_state(s, text, read_all(argv[2], text, sizeof text), tokens);
+    const u32 engines[] = {{{', '.join(map(str, engine_pool))}}};
+    const u32 pages[] = {{{', '.join(map(str, page_pool))}}};
+    const u32 taken_e[8] = {{{', '.join(f'{w:#010x}u' for w in taken_engine_words)}}};
+    const u32 taken_p[8] = {{{', '.join(f'{w:#010x}u' for w in taken_page_words)}}};
+    assign(s, engines, sizeof engines / 4, pages, sizeof pages / 4, taken_e, taken_p);
+    Planned slots[32];
+    const u32 count = plan(s, slots, 32, no_crc, nullptr);
+    std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
+    for (u32 k = 0; k < count; ++k)
+        std::printf("%s %u %u %u\\n", slots[k].id, slots[k].engine, slots[k].page, slots[k].outcome);
+    if ((s.state == kOk || s.state == kMissing) && s.given) {{
+        const u32 n = write_state(s, reinterpret_cast<char*>(text), sizeof text);
+        FILE* out = std::fopen(argv[3], "wb");
+        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
+        std::fclose(out);
+    }}
+}}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            platform = L.ROOT / 'sdk/platform/opxy-1.2.1'
+            body = (platform / L.TEMPLATE).read_text(encoding='utf-8').split('// BEGIN contract\n')[1].split('// END contract')[0]
+            (root / 'contract.cpp').write_text(body, encoding='utf-8')
+            src, exe = root / 'fresh.cpp', root / ('fresh.exe' if os.name == 'nt' else 'fresh')
+            src.write_text(harness, encoding='utf-8')
+            subprocess.run([HOST_CXX, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            settings_path = root / 'settings.json'
+            state_path = root / 'state.json'
+            settings_path.write_bytes(C.merge_settings(None, ['additive', 'gem']))
+            # Boot 1: state.json absent -> assigns fresh numbers for both synths and writes state.json.
+            boot1 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
+                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+            expected = C.assign(['additive', 'gem'], {}, engine_pool, page_pool, taken_engines, taken_pages)
+            self.assertEqual(set(expected), {'additive', 'gem'})
+            self.assertEqual(boot1, [
+                'missing 2 2',
+                f"additive {expected['additive'][0]} {expected['additive'][1]} 0",
+                f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
+            ])
+            self.assertTrue(state_path.is_file())
+            written_numbers, written_skipped, written_how = C.state(state_path.read_bytes())
+            self.assertEqual((written_numbers, written_skipped, written_how), (expected, {}, C.OK))
+            for mod_id, (eng, page) in written_numbers.items():
+                self.assertIn(eng, engine_pool, mod_id)
+                self.assertIn(page, page_pool, mod_id)
+                self.assertNotIn(eng, taken_engines, mod_id)
+                self.assertNotIn(page, taken_pages, mod_id)
+            # Boot 2 (or GUI reading after audio writes): state=ok, given=0, identical numbers.
+            boot2 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
+                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+            self.assertEqual(boot2, [
+                'ok 0 2',
+                f"additive {expected['additive'][0]} {expected['additive'][1]} 0",
+                f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
+            ])
 
     def test_two_unfinished_starts_fall_back_and_only_a_completed_started_run_clears(self):
         with tempfile.TemporaryDirectory() as temp:
