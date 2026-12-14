@@ -1466,9 +1466,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       }
       // Not fitting is said where the memory bar is: beside it alone on the machines page, and at the top too on the
       // extensions page. Anywhere else (a saved selection restored as the site opens, an OS loaded on the first page)
-      // it stays quiet: the bar and its warning are ready for the machines page, and the build says it (ready).
+      // it stays quiet, and clears what the top said before (Loading machines…): the bar and its warning are ready for
+      // the machines page, and the build says it (ready).
       const onPage = n => !document.querySelector(`[data-page="${n}"]`).hidden;
-      if (error.capacity !== true) fail(error); else if (onPage(2)) status(); else if (onPage(3)) fail(error);
+      if (error.capacity !== true || onPage(3)) fail(error); else status();
     }
     warnSelection();
     ready();
