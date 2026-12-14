@@ -116,7 +116,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // Ticked for a browser with no saved selection (for now, the CPU extension: ticked, every speed-up it names is
   // on, as it has no settings); a saved selection keeps its own extensions.
   const DEFAULT_EXTENSIONS = ['cpu'];
-  let selectionError = '', selectionRemembered = false;
+  let machineLimit, selectionError = '', selectionRemembered = false;
   // Each unlocked bundle's machines, as its listing names them.
   const bundleMachines = bundles => bundles.map(b => b.listing.machines.map(m => m.id));
   function rememberSelection() {
@@ -239,8 +239,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (kit) facts($('expert-summary'), {
       OS: stock ? 'Verified OS 1.2.1 loaded' : 'Choose os.ldr',
       Machines: selectedMachines().map(m => m.title ?? m.name).join(' + ') || 'None',
-      Memory: linked ? kib(linked.sizes.allocated) + ' / ' + kib(core.moduleBytes(chosenKit().profile))
-        : selectionError ? 'Selection cannot be built; limit ' + kib(core.moduleBytes(chosenKit().profile)) : 'Choose machines',
+      Memory: linked ? kib(linked.sizes.allocated) + ' / ' + kib(machineLimit)
+        : selectionError ? 'Selection cannot be built; limit ' + kib(machineLimit) : 'Choose machines',
       Extensions: (kit.extensions ?? []).filter(e => selectedExtensions.includes(e.id)).map(e => e.name).join(', ') || 'None',
     });
     $('build-reason').textContent = reason;
@@ -1341,14 +1341,15 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // capacity error), scaled to the total so the limit falls inside the bar, with a marker there and the bytes past it
   // hatched.
   function drawMemory(memory, segments, allocated) {
-    const limit = core.moduleBytes(memory.profile), over = Math.max(0, allocated - limit);
-    const total = Math.max(allocated, limit) + memory.profile.table_bytes;
+    const limit = machineLimit, over = Math.max(0, allocated - limit);
+    const system = memory.profile.table_bytes + core.moduleBytes(memory.profile) - limit;
+    const total = Math.max(allocated, limit) + system;
     const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
       size: segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
       color: colors[kit.machines.indexOf(m) % colors.length]}));
     allocations.push({name: 'Shared', size: allocated - allocations.reduce((n, a) => n + a.size, 0), color: 'var(--shared)'},
       ...(over ? [] : [{name: 'Available', size: limit - allocated, color: 'var(--paper)'}]),
-      {name: 'System', size: memory.profile.table_bytes, color: 'var(--tables)'});
+      {name: 'System', size: system, color: 'var(--tables)'});
     const share = n => n / total * 100 + '%';
     for (const a of allocations) {
       const segment = node('div', undefined, 'memory-segment'); segment.style.width = share(a.size);
@@ -1416,8 +1417,14 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('room-value').focus();
     $('selection-announcement').textContent = done + ' ' + (linked ? 'The selection fits now.' : 'It still does not fit.');
   }
+  function setMachineLimit(limit) {
+    machineLimit = limit;
+    $('capacity-foot').textContent = kib(limit) + ' for machines' +
+      (memoryInput.checked ? ' (experimental)' : '') + '; CPU load is not measured';
+  }
   function recalculate() {
     selectionError = '';
+    setMachineLimit(core.moduleBytes(chosenKit().profile));
     updateOverrideCount();
     linked = null; $('selection-count').textContent = selected.length + ' selected';
     $('extension-memory').textContent = '';
@@ -1428,8 +1435,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
       const memory = chosenKit();
       linked = core.linkKit(memory, selected, numbers, selectedExtensions);
+      setMachineLimit(linked.sizes.limit ?? machineLimit);
       drawMemory(memory, linked.segments, linked.sizes.allocated);
-      $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(core.moduleBytes(memory.profile)) + ' used';
+      $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';
       $('extension-memory').textContent = $('room-value').textContent;
       facts($('capacity-details'), {'Code and data': kib(linked.sizes.initialized),
         'Working memory': kib(linked.sizes.bss),
@@ -1446,6 +1454,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
       // The failed link's sizes, when it says them: the bar as it would be, how far over, and what would make room.
       if (error.capacity === true && error.sizes && error.segments) {
+        setMachineLimit(error.sizes.limit);
         const {limit, over} = drawMemory(chosenKit(), error.segments, error.sizes.allocated);
         $('room-value').textContent = kib(error.sizes.allocated) + ' of ' + kib(limit) + ' · ' + amount(over) + ' over (' +
           // A selection only just over reads as over, never 100%.
@@ -1547,8 +1556,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   function setExpandedMemory(value) {
     const before = expandedMemory();
     memoryInput.checked = value && expandedKit !== null;
-    $('capacity-foot').textContent = kib(core.moduleBytes(chosenKit().profile)) + ' for machines' +
-      (memoryInput.checked ? ' (experimental)' : '') + '; CPU load is not measured';
+    setMachineLimit(core.moduleBytes(chosenKit().profile));
     // A collection without the option clears it with nothing to say.
     return memoryInput.checked === before || !expandedKit ? '' : memoryInput.checked
       ? 'it uses ' + expandedSize() + ' experimental memory, now turned on'

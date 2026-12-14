@@ -3,7 +3,7 @@ import {readFileSync, writeFileSync, mkdirSync} from 'node:fs';
 import {resolve, dirname} from 'node:path';
 import assert from 'node:assert/strict';
 import {referenceLink, linkProofs, capacityInputs, requireCapacityRejection, allocatedOrRefused, settingChecks, checkedChoices, inPool, releaseJobs, run} from './browser_link_reference.mjs';
-import {openKit, linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
+import {openKit, linkModule as linkKit, readLayout, sha256, checkedSelections, extensionChoices, selectionBit, memoryKit, graphicsKit, offersExpandedMemory, moduleBytes} from '../builder/core.mjs';
 
 const [kitFile, objectDir, ld, objcopy, packageLayout] = process.argv.slice(2);
 const kit = await openKit(JSON.parse(readFileSync(kitFile, 'utf8')));

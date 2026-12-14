@@ -858,10 +858,10 @@ function memoryLink(own, shared) {
     memoryKit: (kit, expanded) => expanded ? {...kit, profile: {...kit.profile, reserved_bytes: 4096 * KIB}} : kit,
     linkKit: (memory, selection) => {
       const segments = [...selection.map(id => ({owner: id, size: own[id] * KIB})), {owner: null, size: shared.kib * KIB}];
-      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes;
+      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes - (shared.reserved ?? 0) * KIB;
       if (allocated > limit) throw Object.assign(new Error(`These machines need more than the ${limit / KIB} KiB available`),
         {capacity: true, segments, sizes: {allocated, limit, over: allocated - limit}});
-      return {segments, numbers: {}, sizes: {allocated, available: limit - allocated, initialized: allocated, bss: 0}};
+      return {segments, numbers: {}, sizes: {allocated, limit, available: limit - allocated, initialized: allocated, bss: 0}};
     }}};
 }
 const machinesOf = ids => ids.map(id => ({id, prefix: id, kind: 'synth', name: id[0].toUpperCase() + id.slice(1), description: '',
@@ -897,6 +897,18 @@ test('a selection that fits draws the memory bar as before: each machine, Shared
   assert.deepEqual(page.$('capacity-fixes').children, []);
   assert.equal(page.$('selection-capacity').dataset.over, 'false');
   assert.equal(page.$('selection-warning').textContent, '');
+});
+
+test('the bar counts reserved extension space as System even when the module alone fits', async t => {
+  const page = await memoryPage(t, {probe: 1900, alpha: 74}, {kib: 0, reserved: 76});
+  page.choose('probe');
+  page.choose('alpha', false);
+  assert.equal(page.$('room-value').textContent, '1900.0 KiB of 1972.0 KiB used');
+  assert.equal(page.map().at(-1)[3], 'System: 140.0 KiB');
+  page.choose('alpha');
+  assert.match(page.$('room-value').textContent, /1974.0 KiB of 1972.0 KiB .*2.0 KiB over/);
+  assert.match(page.$('capacity-foot').textContent, /^1972.0 KiB for machines/);
+  assert.equal(page.$('selection-capacity').dataset.over, 'true');
 });
 
 test('a selection over the limit keeps the bar, scaled to its total, with the limit marked and the overflow hatched', async t => {
