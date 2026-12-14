@@ -709,7 +709,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-what { color:var(--ink); }
 .unlock-note,.unlock-status { font-size:12px; color:var(--muted); }
 .unlock-status:empty { display:none; }
-.unlock-disclaimer { margin:4px 0 8px; font-size:12px; line-height:1.4; color:#ffe083; }
+.unlock-disclaimer { margin:-4px 0 8px; font-size:12px; line-height:1.4; color:#ffe083; }
 .unlock-status { color:#ffe083; }
 .unlock-icon { width:24px; flex:none; color:var(--ink); }
 .unlock-icon svg,.card-lock svg { display:block; width:100%; }
@@ -725,8 +725,8 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-help li+li { margin-top:2px; }
 .unlock-help a { overflow-wrap:anywhere; }
 .unlock-panel+.unlock-help { margin:0 0 4px; }
-.section-head+.unlock-help { margin:-4px 0 12px; }
-.machine-section[data-folded=true] .section-head+.unlock-help { margin:6px 0 0; }
+.section-head+.unlock-help,.section-head+.unlock-disclaimer+.unlock-help { margin:-4px 0 12px; }
+.machine-section[data-folded=true] :is(.section-head,.section-head+.unlock-disclaimer)+.unlock-help { margin:6px 0 0; }
 .machine-card.locked:is(:hover,[data-drag=true])::after { content:attr(data-hint); position:absolute; left:8px; right:8px; bottom:8px; padding:6px 8px; font-size:11px; line-height:1.35; color:var(--ink); background:#000e; border:1px dashed var(--accent); border-radius:7px; pointer-events:none; }
 .machine-card.locked[data-drag=true] { background:var(--soft); }
 .machine-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(158px,1fr)); gap:10px; }

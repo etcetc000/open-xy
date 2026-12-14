@@ -659,6 +659,7 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   await input.onchange({target: {files: folder, value: ''}});
   await page.tick(() => !page.locked().length);
   assert.deepEqual(page.locked(), []);
+  assert.deepEqual(page.ofClass(page.section('Bundle G'), 'unlock-disclaimer'), []);  // gone once unlocked
   assert.deepEqual(read.sort(), ['Copy/Content/Art.txt', 'Copy/UPGRADE/Key.bin']);
   assert.equal(page.lastKit().machines.find(m => m.id === 'wisp').artwork, '<g id="wisp_panel" />');
   assert.equal(store.map.size, 1);
