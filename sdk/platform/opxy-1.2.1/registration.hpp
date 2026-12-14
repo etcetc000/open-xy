@@ -4,6 +4,7 @@
 // binds them to the stock tables. Startup and menu paths only, never audio.
 #pragma once
 #include "stock.hpp"
+#include "stock_string.hpp"
 
 namespace opxy { namespace platform {
 
@@ -29,17 +30,6 @@ struct Screen {
 };
 
 namespace registry {
-// A stock string: inline characters while capacity < 16, else a heap pointer.
-struct StockString {
-    u32 zero;
-    char text[16];  // or, from the first byte, the heap pointer
-    u32 length;
-    u32 capacity;
-};
-static_assert(sizeof(StockString) == 28, "Stock string layout");
-
-
-
 // One stock record table of 48-byte records and the name map beside it.
 // Addresses are integers so the stock tables are constant data, not constructors.
 struct Registry {

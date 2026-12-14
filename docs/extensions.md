@@ -56,9 +56,9 @@ of its own beside it.
 
 | Access | Rule | Here |
 | --- | --- | --- |
-| Observe | Read-only; every subscriber, in collection order | Every event |
+| Observe | Read-only; every subscriber, in collection order | Controller and motion observations |
 | Transform | One ordered chain that may change or drop the event | None yet |
-| Claim | One owner per build; a second claimant fails the build | `record_double_tap`; the `monitor_input` action also has one owner |
+| Claim | One owner per build; a second claimant fails the build | `record_double_tap`, the `monitor_input` action and the `name_editor_command` callback |
 
 ### Thread and host
 
@@ -97,6 +97,7 @@ only for the callback. The SDK does not sandbox native code.
 | `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures. A detailed subscriber receives track, integer note number, velocity and press/release, including while stopped | Live onset and release |
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
+| `name_editor_command` | An unmodified white encoder click in an active project or user-sample name editor, or a light-gray click in either editor | Project and sample name-editor dispatch |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
@@ -112,6 +113,21 @@ read a pitch-wheel value or report the sounding frequency, and does not promise
 that an earlier stock input stage has not transformed the note. It observes
 input even when stock later rejects it. It cannot suppress or reroute the note.
 Passing `nullptr` clears both input-activity callbacks.
+
+## Name editor
+
+An extension registers `Hooks().with_name_editor_command(callback)` to propose
+replacement drafts in Project Rename, Save As, and user Sample Rename. A
+collection can include one such callback. It receives the target, command,
+current draft, project date if available and a clock value for entropy. The
+draft pointer is borrowed for the callback.
+
+Return a zero-length `NameDraft` to leave the editor as it was. A replacement
+must be NUL-terminated, fit the editor limit and contain at most 15 ASCII
+letters, digits, spaces, hyphens or sharps. The SDK replaces the working string
+and refreshes the text field. The stock editor still handles manual editing,
+confirm and cancel. A date toggle can also return `NameFeedback` for a short stock popup.
+The callback has no storage or file actions.
 
 ## USB host drivers
 
