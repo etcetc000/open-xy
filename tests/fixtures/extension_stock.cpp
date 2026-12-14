@@ -64,7 +64,7 @@ u32 scaled_delta(u32 t, u32 delta) { failed |= t != selected; return scale == 5 
 u32 shift_down() { return shift; }
 u32 key_down(u32 key) { return other_held && key == other_held; }
 i32 rtc[6] = {0, 0, 0, 10, 11, 126};
-u32 name_key_calls, name_refreshes, date_popups;
+u32 name_key_calls, name_refreshes, date_popups, name_hint_popups;
 alignas(void*) char name_field[0x14 + sizeof(void*)];
 alignas(void*) char name_label[0x70 + sizeof(registry::StockString)];
 void set_name_label(void* label, const char* text) {
@@ -153,6 +153,13 @@ __UINT64_TYPE__ insert(void* c, const PatternNote* note, i32 radius) {
 }
 void publish(u32 t) { failed |= t != last_track; ++publishes; }
 void popup(const char* text,u32 a,u32 b,u32 duration) {
+    if (text[0] == 'W') {
+        const char expected[] = "WHITE: ROLL   GRAY: DATE ON/OFF";
+        for (u32 i = 0; i < sizeof(expected); ++i) failed |= text[i] != expected[i];
+        failed |= a != 1 || b || duration != 0x40400000u;
+        ++name_hint_popups;
+        return;
+    }
     if (text[0] == 'd') {
         const char expected[] = "date on";
         for (u32 i = 0; i < sizeof(expected); ++i) failed |= text[i] != expected[i];
@@ -274,10 +281,10 @@ int main() {
     CHECK(sdk_project_name_editor_key(&editor, 12) == 4 && name_commands == 2);
     CHECK(last_name_command.command == extensions::NameCommand::toggle_date && name_refreshes == 1);
     proposed_name = {"261211 dim air", 14, extensions::NameFeedback::date_on};
-    CHECK(sdk_project_name_editor_key(&editor, 12) == 4 && date_popups == 1);
+    CHECK(sdk_project_name_editor_key(&editor, 12) == 1 && date_popups == 1 && name_key_calls == 5);
     CHECK(editor.draft.text[0] == '2' && editor.draft.text[14] == 0 && name_refreshes == 2 && editor.cursor == 14);
     proposed_name = {"tin tap", 7, extensions::NameFeedback::none};
-    CHECK(sdk_name_editor_key(&editor, 13, 1) == 4 && name_commands == 4 && name_key_calls == 7);
+    CHECK(sdk_name_editor_key(&editor, 13, 1) == 4 && name_commands == 4 && name_key_calls == 6);
     CHECK(last_name_command.target == extensions::NameTarget::sample && last_name_command.date.year == 2026);
     CHECK(editor.draft.text[0] == 't' && editor.original.text[0] == 'b' && name_refreshes == 3 && editor.cursor == 7 && !failed);
 
@@ -289,13 +296,13 @@ int main() {
     CHECK(shown.text[0] == 't' && shown.length == 7);
     view.cursor = 3;
     sdk_name_editor_render(name_field, &view);
-    CHECK(shown.text[0] == 'i' && shown.length == 6);
+    CHECK(shown.text[0] == 'i' && shown.length == 6 && name_hint_popups == 1);
     view.active = 0;
     sdk_name_editor_render(name_field, &view);
     view.active = 1;
     view.cursor = 0;
     sdk_name_editor_render(name_field, &view);
-    CHECK(shown.text[0] == 'i' && shown.length == 6);
+    CHECK(shown.text[0] == 'i' && shown.length == 6 && name_hint_popups == 2);
 
     // Live input is forwarded unchanged; while stopped it is only activity.
     note(64,91);
