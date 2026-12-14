@@ -424,7 +424,7 @@ export function readLayout(kit, saved) {
   check(saved.memory === undefined ? saved.reserved_bytes === undefined
     : saved.memory === 'expanded' && Number.isInteger(saved.reserved_bytes) && saved.reserved_bytes > 0 &&
       saved.reserved_bytes % LAYOUT_STEP === 0, 'Invalid memory in this layout.');
-  const offered = offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes;
+  const offered = !kit.loader && offersExpandedMemory(kit.profile) && saved.reserved_bytes === kit.profile.experimental_memory.reserved_bytes;
   // memoryUnavailable names the size the layout asked for.
   const memory = saved.memory === undefined ? {} : offered ? {expanded: true} : {memoryUnavailable: saved.reserved_bytes};
   return {machines: numbers, selected, ...memory};

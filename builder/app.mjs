@@ -87,6 +87,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   const memoryInput = $('expanded-memory');
   memoryInput.checked = false; memoryInput.disabled = true;
   const expandedMemory = () => memoryInput.checked;
+  // Loader-base builds never offer experimental expanded memory: it shrinks the working heap loaded synths share.
+  const offersExpanded = value => !value.loader && core.offersExpandedMemory(value.profile);
   // Each link also takes the machine graphics chosen (core.graphicsKit): a grayscale design with its own display
   // units links them.
   // The kit with each machine's graphics choice: the selected machines', or those of a selection about to be applied
@@ -398,7 +400,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // An open-xy OS whose module base and heap edits match a layout sets the choice
       // to it, even when its machines cannot be rebuilt here. Stock OS, or an OS of
       // no known layout, keeps the current one. A change is said, never silent.
-      const memoryChange = recovered.memory ? setExpandedMemory(recovered.memory === 'expanded') : '';
+      const memoryChange = recovered.memory === 'expanded' && !expandedKit
+        ? 'it uses experimental expanded memory, which loader builds do not offer; standard memory is used'
+        : recovered.memory ? setExpandedMemory(recovered.memory === 'expanded') : '';
       const memoryNote = memoryChange && ' · ' + memoryChange;
       if (recovered.selected) {
         if (!selectionRemembered) {
@@ -1805,7 +1809,10 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       $('firmware').value = '';
     }
     kit = value; unlockedBundles = unlocked; noteNews();
-    expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
+    memoryInput.disabled = !expandedKit;
+    $('expanded-memory-option').hidden = !expandedKit;
+    if (!expandedKit) setExpandedMemory(false);
     const all = catalogMachines();
     selected = selected.filter(id => all.some(m => m.id === id));
     try {
@@ -1974,7 +1981,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     // A tap opens the memory breakdown on screens without hover.
     $('builder-version').textContent = 'v' + kit.version;
-    expandedKit = core.offersExpandedMemory(kit.profile) ? core.memoryKit(kit, true) : null;
+    expandedKit = offersExpanded(kit) ? core.memoryKit(kit, true) : null;
     memoryInput.disabled = !expandedKit;
     $('expanded-memory-option').hidden = !expandedKit;
     if (expandedKit) $('expanded-memory-size').textContent = expandedSize();

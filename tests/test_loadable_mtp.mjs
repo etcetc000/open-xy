@@ -573,3 +573,177 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
   assert.deepEqual(factory.fx_types, [{type: 'delay'}, {type: 'fx', id: 25, default_params: [0, 0, 0, 0, 0, 0, 0, 0]}]);
 });
+
+test('loader bases hide experimental expanded memory and fall back to standard on saved layouts or OS; compiled-in bases keep it', async t => {
+  const realProfile = JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8'));
+  assert.equal(Core.offersExpandedMemory(realProfile), true);
+  const expandedReserved = realProfile.experimental_memory.reserved_bytes;
+  const stockCatalog = utf8.encode('{"engine_types":[{"type":"prism"}],"fx_types":[{"type":"delay"}],"seq_types":[{"type":"arpeggio"}]}');
+  const profile = {
+    ...realProfile,
+    stock_bytes: 16, stock_sha256: '0'.repeat(64),
+    stock_catalog_sha256: await Core.sha256(stockCatalog),
+    stock_catalog_inserts: {engine_types: 33, fx_types: 63, seq_types: 97},
+  };
+  const fxMachine = {
+    id: 'probefx', prefix: 'probefx', name: 'FX', kind: 'effect', description: 'Built-in FX',
+    origin: 'personal', controls: ['Mix'], positions: [0], pages: false, identity: {effect: 25, page: 120},
+    catalog: ',{"type":"fx","id":25,"default_params":[0,0,0,0,0,0,0,0]}',
+  };
+  const baseKit = {
+    format: 'opxy-browser-kit/1', version: '0.0.8', profile, fixed: {}, notices: 'Test',
+    stockCatalog: btoa(dec.decode(stockCatalog)), screenTemplate: '<svg></svg>',
+    machines: [fxMachine], objects: [], extensions: [],
+  };
+  const loaderKit = {
+    ...baseKit,
+    loader: {
+      interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
+      slots: 144, heapBudget: 5767168, heapBudgetExpanded: 5767168, guiBudget: 8912896, guiBudgetExpanded: 7077888,
+      heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      genericPage: '<svg/>', genericPageSha256: await Core.sha256(utf8.encode('<svg/>')),
+      capabilities: ['memory.voices'], exports: [],
+    },
+    packages: {
+      schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.2',
+      imports: {'open-xy': '0.2'}, packages: [],
+    },
+  };
+
+  // Core.readLayout: compiled-in kit accepts expanded memory; loader kit treats it as unavailable.
+  const expandedLayout = {
+    format: 'opxy-layout/1', profile: profile.id, selected: ['probefx'], extensions: [],
+    memory: 'expanded', reserved_bytes: expandedReserved, machines: {probefx: {effect: 25, page: 120}},
+  };
+  assert.equal(Core.readLayout(baseKit, expandedLayout).expanded, true);
+  assert.equal(Core.readLayout(loaderKit, expandedLayout).expanded, undefined);
+  assert.equal(Core.readLayout(loaderKit, expandedLayout).memoryUnavailable, expandedReserved);
+
+  async function mountBuilder(kitValue, savedSelection = null) {
+    class Element {
+      constructor() {
+        this.children = []; this.dataset = {}; this.style = {setProperty() {}}; this.hidden = false; this.disabled = false;
+        this.checked = false; this.value = ''; this.textContent = ''; this._classes = new Set();
+        this.classList = {
+          toggle: (c, v) => v ? this._classes.add(c) : this._classes.delete(c),
+          add: c => this._classes.add(c), remove: c => this._classes.delete(c),
+          contains: c => this._classes.has(c),
+        };
+      }
+      setAttribute(k, v) { this[k] = v; }
+      getAttribute(k) { return this[k] ?? null; }
+      removeAttribute(k) { delete this[k]; }
+      append(...c) { this.children.push(...c); }
+      replaceChildren(...c) { this.children = c; }
+      addEventListener() {}
+      showModal() {} close() {} focus() {} click() {}
+      get isConnected() { return true; }
+      get parentElement() { return new Element(); }
+      cloneNode() { return new Element(); }
+      querySelector(sel) {
+        if (!this._q) this._q = new Map();
+        if (!this._q.has(sel)) this._q.set(sel, new Element());
+        return this._q.get(sel);
+      }
+      querySelectorAll() { return []; }
+      closest() { return new Element(); }
+      reportValidity() { return true; }
+    }
+    const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+    const elements = new Map([...html.matchAll(/\bid="([^"]+)"[^>]*>/g)].map(([, id]) => [id, new Element()]));
+    elements.set('kit-data', new Element());
+    const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
+    const steps = [1, 2, 3, 4].map(s => Object.assign(new Element(), {dataset: {step: String(s)}}));
+    const pages = [1, 2, 3, 4, 5].map(p => Object.assign(new Element(), {dataset: {page: String(p)}}));
+    $('kit-data').textContent = JSON.stringify(kitValue);
+    const store = new Map();
+    if (savedSelection) store.set('open-xy-selection', JSON.stringify(savedSelection));
+    const globals = {
+      document: {
+        getElementById: $, addEventListener() {}, createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()}),
+        createElementNS: () => new Element(),
+        querySelectorAll: s => ({'[data-page]': pages, '.steps button': steps, '[data-step]': steps}[s] ?? []),
+        querySelector: s => {
+          const st = /data-step="(\d)"/.exec(s); if (st) return steps[Number(st[1]) - 1];
+          const pg = /data-page="(\d)"/.exec(s); return pg ? pages[Number(pg[1]) - 1] : new Element();
+        },
+      },
+      window: {addEventListener() {}},
+      localStorage: {getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v))},
+      location: {pathname: '/', search: '', hash: ''},
+      history: {replaceState() {}},
+      matchMedia: () => ({matches: true}),
+      isSecureContext: true,
+      navigator: {requestMIDIAccess() {}, usb: {requestDevice() {}}},
+      URL: {createObjectURL: () => 'blob:test', revokeObjectURL() {}},
+      Blob,
+    };
+    const prevs = Object.entries(globals).map(([k, v]) => {
+      const prev = Object.getOwnPropertyDescriptor(globalThis, k);
+      Object.defineProperty(globalThis, k, {value: v, configurable: true});
+      return [k, prev];
+    });
+    const restoreGlobals = () => {
+      for (const [k, prev] of prevs) prev ? Object.defineProperty(globalThis, k, prev) : delete globalThis[k];
+    };
+    t.after(restoreGlobals);
+    const stubCore = {
+      ...Core,
+      openKit: async k => k,
+      linkKit: (_k, sel) => ({
+        module: new Uint8Array(4), segments: [], sizes: {allocated: 1024, initialized: 512, bss: 512, available: 15360},
+        services: new Set(kitValue.loader ? ['loadable', 'audio_tick'] : []), extensions: [],
+        numbers: sel.includes('probefx') ? {probefx: {effect: 25, page: 120}} : {},
+      }),
+      recoverFirmware: async () => ({stock: new Uint8Array(16), selected: ['probefx'], extensions: [], memory: 'expanded', earlier: false}),
+      patchFirmware: async () => new Uint8Array([9, 8, 7, 6]),
+    };
+    const stubWizard = {
+      createWizard: () => ({
+        clearSourceBackup() {}, setFirmwareState() {}, supportsQuickInstall: () => true,
+        quickInstall() {}, previewLink: () => false, previewPage: () => null, invalidate() {}, navigate() {},
+      }),
+    };
+    const ready = createBuilder({core: stubCore, wizardApi: stubWizard, visuals: Visuals, supportsBrowser: () => true});
+    $('risk-acknowledgement').checked = true;
+    $('risk-acknowledgement').onchange();
+    $('risk-form').onsubmit({preventDefault() {}});
+    await ready;
+    return {$, restoreGlobals};
+  }
+
+  // 1. Loader base: expanded memory hidden/disabled even when localStorage had expandedMemory: true.
+  {
+    const {$, restoreGlobals} = await mountBuilder(loaderKit, {
+      format: 'opxy-selection/1', profile: profile.id, selected: ['probefx'], extensions: [], expandedMemory: true,
+    });
+    assert.equal($('expanded-memory-option').hidden, true);
+    assert.equal($('expanded-memory').disabled, true);
+    assert.equal($('expanded-memory').checked, false);
+
+    // Loading an expanded-memory open-xy OS keeps standard memory and explains why.
+    await $('firmware').onchange({target: {files: [{name: 'os.ldr', size: 16, arrayBuffer: async () => new ArrayBuffer(16)}]}});
+    assert.equal($('expanded-memory').checked, false);
+    assert.equal($('expanded-memory').disabled, true);
+    assert.match($('firmware-result').textContent, /experimental expanded memory.*standard memory/i);
+
+    // Restoring an expanded-memory layout.json falls back to standard memory with a visible note.
+    const layoutBytes = utf8.encode(JSON.stringify(expandedLayout));
+    await $('restore').onchange({target: {
+      value: 'layout.json',
+      files: [{name: 'layout.json', size: layoutBytes.length, arrayBuffer: async () => layoutBytes.buffer.slice(layoutBytes.byteOffset, layoutBytes.byteOffset + layoutBytes.byteLength)}],
+    }});
+    assert.equal($('expanded-memory').checked, false);
+    assert.match($('status').textContent, /experimental memory.*standard memory/i);
+    restoreGlobals();
+  }
+
+  // 2. Compiled-in base (no loader): still offers expanded memory, visible and on by default.
+  {
+    const {$, restoreGlobals} = await mountBuilder(baseKit, null);
+    assert.equal($('expanded-memory-option').hidden, false);
+    assert.equal($('expanded-memory').disabled, false);
+    assert.equal($('expanded-memory').checked, true);
+    restoreGlobals();
+  }
+});
