@@ -882,11 +882,11 @@ test('a selection over the limit keeps the bar, scaled to its total, with the li
     'Shared: 160.0 KiB, System: 64.0 KiB; over by 32.0 KiB past the 2048.0 KiB limit');
   // Said beside the bar in one short line, not at the top, and announced once: how far over, and the larger memory
   // when it would make room. No machine is listed with its size, and nothing is suggested for removal.
-  const short = 'Over by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) to make room.';
+  const short = 'Over the memory limit by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) to make room.';
   assert.equal(page.$('selection-warning').textContent, short);
   assert.equal(page.$('extension-memory').textContent, short);
   assert.equal(page.$('status').textContent, '');
-  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; how far over is shown beside the memory bar\.$/);
+  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; why is shown beside the memory bar\.$/);
   // On the extensions page the top says the same short line.
   page.steps[2].onclick();
   await page.tick();
@@ -900,7 +900,7 @@ test('a selection over the larger memory too says only how far over', async t =>
   page.$('expanded-memory').checked = true; page.$('expanded-memory').onchange();
   for (const id of ['probe', 'beta']) page.choose(id);
   assert.equal(page.$('room-value').textContent, '4150.0 KiB of 4032.0 KiB · 118.0 KiB over (103%)');
-  assert.equal(page.$('selection-warning').textContent, 'Over by 118.0 KiB.');
+  assert.equal(page.$('selection-warning').textContent, 'Over the memory limit by 118.0 KiB.');
 });
 
 test('a selection only just over says so in bytes and never reads as 100%', async t => {

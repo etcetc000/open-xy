@@ -257,7 +257,7 @@ took 48 KiB of it again for a saved selection that had outgrown 3888 KiB. An OS
 or layout from an earlier size recovers or restores as one from another site
 (its machines are chosen again; a layout keeps its numbers). A selection that
 does not fit is drawn past the meter's limit, hatched, with one short line
-("Over by 3.0 KiB.", and the larger memory's hint when it would make room)
+("Over the memory limit by 3.0 KiB.", and the larger memory's hint when it would make room)
 beside it on the machines page, at the top of the extensions page and in the
 build's reason, not as the site opens with a saved selection. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build

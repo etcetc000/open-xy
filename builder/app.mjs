@@ -104,6 +104,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = then => ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+  // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
+  // message, naming every machine's size, is for the tools); any other capacity error as it is.
+  const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
   const roomHint = (message, then, ...selection) => sentence(message) + (!checkingOs && fitsLarger(...selection) ? largerHint(then) : '');
   let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
@@ -1314,7 +1317,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (warning.textContent !== selectionError) warning.textContent = warning.title = selectionError;
     if (Boolean(selectionError) !== overLimit) {
       overLimit = Boolean(selectionError);
-      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; how far over is shown beside the memory bar.' : '';
+      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; why is shown beside the memory bar.' : '';
     }
   }
   // Overflow past the limit, hatched in the site's own greys (style.css .memory-overflow).
@@ -1385,7 +1388,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       // with the larger memory's hint when it would make room: beside the bar, in the build's reason and at the top of
       // the extensions page alike. core.linkKit's own message, naming every machine's size, is for the tools.
       const sized = error.capacity === true && error.sizes && error.segments;
-      if (sized) error.message = 'Over by ' + amount(error.sizes.over) + '.' + (larger ? largerHint('to make room') : '');
+      if (sized) error.message = brief(error) + (larger ? largerHint('to make room') : '');
       else if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
       selectionError = error.message; $('capacity-details').replaceChildren();
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
@@ -1621,11 +1624,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         catch (error) {
           if (error.capacity !== true) throw error;
           if (wanted || !expandedKit || !expandedMemory()) {
-            error.message = context + (wanted ? error.message
-              : roomHint(error.message, 'and load the layout again', loaded.selected, loaded.machines, extensions));
+            error.message = context + (wanted ? brief(error)
+              : roomHint(brief(error), 'and load the layout again', loaded.selected, loaded.machines, extensions));
             throw error;
           }
-          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + larger.message; throw larger; }
+          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + brief(larger); throw larger; }
           wanted = grown = true;
         }
       }
