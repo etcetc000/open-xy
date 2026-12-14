@@ -251,19 +251,24 @@ unsigned char* at_address(u32 address) { return reinterpret_cast<unsigned char*>
 const u32 kAbiMajor = @ABI_MAJOR@, kAbiMinor = @ABI_MINOR@, kStockOs = @STOCK_OS@;
 const u32 kExportCount = sizeof kExports / sizeof kExports[0];
 const u32 kSlots = @SLOTS@, kLine = 32, kMaxFixups = 16384;
-// The audio heap the start's mods may take in all (tooling/loadable.py HEAP_BUDGET): each
-// mod counts its audio part's code, data and working memory (its manifest's memory.audio) in
-// slot order, and from the first one past the budget on, every mod stays off (28). The
-// builder's experimental larger memory leaves stock a smaller heap, so it has its own budget
-// (HEAP_BUDGET_EXPANDED), picked by where the base's module region starts: that layout
-// moves its start below the standard one (tooling/memory.py linker_text).
+// The heap the start's mods may take in all, on each processor (tooling/loadable.py HEAP_BUDGET,
+// GUI_BUDGET). Each mod counts, in slot order, its audio part's code, data and working memory
+// against the audio processor's (its manifest's memory.audio) and its page against the GUI
+// processor's (memory.gui: the descriptor, the GUI part, its renderer and what stock keeps of
+// its artwork); from the first one past either budget on, every mod stays off (28). The
+// builder's experimental larger memory leaves stock smaller heaps, so it has its own budgets
+// (HEAP_BUDGET_EXPANDED, GUI_BUDGET_EXPANDED), picked by where the base's module region
+// starts: that layout moves its start below the standard one (tooling/memory.py linker_text).
 const u32 kHeapBudget = @HEAP_BUDGET@, kHeapBudgetExpanded = @HEAP_BUDGET_EXPANDED@, kOverBudget = 28;
+const u32 kGuiBudget = @GUI_BUDGET@, kGuiBudgetExpanded = @GUI_BUDGET_EXPANDED@;
 const u32 kStandardModuleBase = @MODULE_BASE@;
-u32 budget_used;
-bool budget_full;
-u32 heap_budget() {
-    return reinterpret_cast<u32>(extensions_reserved_start) < kStandardModuleBase ? kHeapBudgetExpanded : kHeapBudget;
-}
+u32 budget_used, gui_used;
+u32 budget_over;  // 0 while both budgets hold; then the heap whose budget the first mod left off passed
+const u32 kAudioHeap = 1, kGuiHeap = 2;
+const char* const kHeapNames[] = {"", "audio", "gui"};
+bool expanded_memory() { return reinterpret_cast<u32>(extensions_reserved_start) < kStandardModuleBase; }
+u32 heap_budget() { return expanded_memory() ? kHeapBudgetExpanded : kHeapBudget; }
+u32 gui_budget() { return expanded_memory() ? kGuiBudgetExpanded : kGuiBudget; }
 
 // A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part { u32 at, end, image, imports, fixups, veneers, entries[8], block_at[4], purposes[4], blocks; };
@@ -286,7 +291,7 @@ struct Slot {
     u32 block_bytes[kTaken];
     u32 l2, l2_why;                // the on-chip loader's blob (an ll::Blob in a block it holds), or why none (l2_prepare)
     u32 l2_added;                  // sdk_l2_add's answer at activation (ll::kAdded: the loader serves it)
-    u32 counted;                   // the audio heap it counts against the budget (place_file), once checked
+    u32 counted, counted_gui;      // the heap it counts against each processor's budget (place_file), once checked
 };
 // Every slot's state on this role is in one heap block taken once the start's plan is known
 // (slots_take), slot_count of each: a start with more machines takes more heap, never a
@@ -1565,9 +1570,9 @@ bool read_contract() {
 // and the capabilities (the manifest's needs) it provides. Bit 16 marks a section required:
 // one this runtime does not read, or knows only at a lower major, refuses the file; any other
 // is skipped. The package formats it loads: kStandardMin..kStandardMax.
-const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL"};
-const u32 kTagMajors[] = {1, 1, 1, 1, 1};
-const u32 kTagCount = 5, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4;
+const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT"};
+const u32 kTagMajors[] = {1, 1, 1, 1, 1, 1};
+const u32 kTagCount = 6, kDesc = 0, kReqs = 1, kAudp = 2, kGuip = 3, kL2pl = 4, kCont = 5;
 const u32 kStandardMin = 4, kStandardMax = 4, kCritical = 1u << 16;
 const u32 kHead = 32, kManifestLimit = 16384, kMaxSections = 32, kAlign = 16;
 const char kOs[] = "@OS@", kImport[] = "@IMPORT@";
@@ -1888,6 +1893,47 @@ u32 build_machine(Slot& s, const unsigned char* d, u32 bytes, const Part& audio)
                               reinterpret_cast<const u32*>(opxy::platform::kPitchIncrements));
     return 0;
 }
+// What stock keeps on the GUI processor's heap of a page's artwork once it has parsed it, from the SVG's
+// text (tooling/loadable.py artwork_bytes): a fixed part, and so much an element (`<` and a letter), an
+// attribute (`="`) and a path command (a command letter in a `d` attribute). Measured on the device for the
+// 72 catalog pages (20 to 294 KB each): this is at or above every one of them, 18% above in all. A file
+// without artwork shows the generic page, whose artwork stock parses once a slot.
+const u32 kArtwork = 4096, kArtworkElement = 256, kArtworkAttribute = 16, kArtworkCommand = 32, kGenericArtwork = 9216;
+u32 svg_bytes(const unsigned char* t, u32 n) {
+    u32 elements = 0, attributes = 0, commands = 0;
+    bool path = false;
+    for (u32 i = 0; i < n; ++i) {
+        const u32 c = t[i], next = i + 1 < n ? t[i + 1] : 0;
+        if (path) {
+            if (c == '"') path = false;
+            else for (const char* m = "MmLlHhVvCcSsQqTtAaZz"; *m; ++m) commands += c == static_cast<u32>(*m);
+        } else if (c == '<' && (next & 0xdf) - 'A' < 26u) {
+            ++elements;
+        } else if (c == '=' && next == '"') {
+            ++attributes;
+            path = i >= 2 && t[i - 1] == 'd' && (t[i - 2] == ' ' || t[i - 2] == '\t' || t[i - 2] == '\r' || t[i - 2] == '\n');
+            ++i;
+        }
+    }
+    return kArtwork + kArtworkElement * elements + kArtworkAttribute * attributes + kArtworkCommand * commands;
+}
+// The file's artwork: CONT's first `display/` entry (tooling/loadable.py encode_cont).
+u32 artwork_bytes(const unsigned char* cont, u32 bytes) {
+    if (!cont || bytes < 4) return kGenericArtwork;
+    u32 at = 4;
+    for (u32 left = get32(cont); left && at + 2 <= bytes; --left) {
+        const u32 length = get16(cont + at), name = at + 2, size_at = (name + length + 3) & ~3u;
+        if (size_at + 4 > bytes) break;
+        const u32 size = get32(cont + size_at), data = size_at + 4;
+        if (size > bytes - data) break;
+        const char* const folder = "display/";
+        u32 k = 0;
+        while (k < 8 && k < length && cont[name + k] == static_cast<unsigned char>(folder[k])) ++k;
+        if (k == 8) return svg_bytes(cont + data, size);
+        at = (data + size + 3) & ~3u;
+    }
+    return kGenericArtwork;
+}
 // The manifest's checks (contract::check_manifest) against this runtime.
 u32 check_manifest(const Slot& s, const unsigned char* text, u32 bytes, contract::Token* tokens, Placed& o) {
     return contract::check_manifest(text, bytes, tokens, s.id, kOs, kImport, kAbiMajor, kAbiMinor, sdk_loader_capabilities,
@@ -1995,15 +2041,23 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
         block_align[b][blocks[b]] = a;
         purposes[b][blocks[b]++] = purpose;
     }
-    // The budget, on both roles alike: what the audio part takes on the audio role.
+    // The budgets, on both roles alike: what the audio part takes on the audio role, and what the page takes on
+    // the GUI role: the descriptor, the GUI part and its blocks, its renderer and frame, and its artwork as stock
+    // keeps it.
     u32 counted = audio_head.image + audio_head.bss + loaded::block_bytes(o.shape) + loaded::block_align(o.shape) - 1;
     for (u32 k = 0; k < blocks[0]; ++k) counted += block_bytes[0][k];
-    if (budget_full || counted > heap_budget() - budget_used) {
-        budget_full = true;
-        return kOverBudget;
-    }
+    u32 counted_gui = bytes[kDesc] + artwork_bytes(section[kCont], bytes[kCont]);
+    if (bytes[kGuip] >= 8) counted_gui += get32(section[kGuip]) + get32(section[kGuip] + 4);
+    for (u32 k = 0; k < blocks[1]; ++k) counted_gui += block_bytes[1][k];
+    const DisplayRecord* shown;
+    if (!display_record(d, bytes[kDesc], shown)) counted_gui += renderer_bytes(*shown) + shown->frame;
+    if (!budget_over)
+        budget_over = counted > heap_budget() - budget_used ? kAudioHeap : counted_gui > gui_budget() - gui_used ? kGuiHeap : 0;
+    if (budget_over) return kOverBudget;
     budget_used += counted;
+    gui_used += counted_gui;
     s.counted = counted;
+    s.counted_gui = counted_gui;
     // AUDP: the audio part, placed now on the audio role (and, preloading, on the GUI role
     // for the benchmark).
     if (audio_role || kPreload) {
@@ -2369,6 +2423,7 @@ void register_slot(u32 k) {
     } else {
         at = put(at, " failed reason=", reason);
         if (reason == 21 || reason == 27) at = put(put(at, " needs="), o.need);
+        if (reason == kOverBudget) at = put(put(at, " heap="), kHeapNames[budget_over]);
     }
     emit(put(at, result < 0 ? " registered=-" : " registered=", result < 0 ? static_cast<u32>(-result) : result));
 }
@@ -3093,6 +3148,7 @@ void gui_slot(u32 k) {
     at = put(put(at, " page=", s.page), " ms=", ticks * 328 / 1000);
     at = reason ? put(put(at, " failed reason=", reason), " shows=") : put(put(at, " name="), s.name);
     if (reason) at = put(put(put(at, s.id), ": "), kMessages[reason & 31]);
+    if (reason == kOverBudget) at = put(put(at, " heap="), kHeapNames[budget_over]);
     else at = put(put_stages(at, prefix_bytes), " parameters=", o.parameters);
     if (kept[k]) {
         at = put(hex(put(at, " display=part reason=ok"), " at=", o.gui.at), " heap=", s.heap);
@@ -3258,6 +3314,10 @@ void write_status() {
     contract::put_number(w, heap_budget());
     contract::put_text(w, ", \"budget_used\": ");
     contract::put_number(w, budget_used);
+    contract::put_text(w, ", \"gui_budget\": ");
+    contract::put_number(w, gui_budget());
+    contract::put_text(w, ", \"gui_used\": ");
+    contract::put_number(w, gui_used);
     contract::put_text(w, ", \"slot_block\": ");
     contract::put_number(w, slot_block_bytes);
     contract::put_text(w, ",\n\"modules\": {\n");
@@ -3282,6 +3342,13 @@ void write_status() {
         contract::put_number(w, s.heap);
         contract::put_text(w, ", \"counted\": ");
         contract::put_number(w, s.counted);
+        contract::put_text(w, ", \"counted_gui\": ");
+        contract::put_number(w, s.counted_gui);
+        if (s.reason == kOverBudget) {
+            contract::put_text(w, ", \"over\": \"");
+            contract::put_text(w, kHeapNames[budget_over]);
+            contract::put_text(w, "\"");
+        }
         if (!audio_role)
             contract::put_text(w, s.reason ? ", \"display\": \"none\""
                                   : displays[k].record ? ", \"display\": \"part\"" : ", \"display\": \"generic\"");

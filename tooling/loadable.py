@@ -92,7 +92,7 @@ KNOWN = {b'DESC': (1, 4, True, FOR_AUDIO | FOR_GUI), b'REQS': (1, 0, True, FOR_A
          b'AUDP': (1, 0, True, FOR_AUDIO), b'GUIP': (1, 0, False, FOR_GUI), b'CONT': (1, 0, False, 0),
          b'SRCD': (1, 0, False, 0), b'SUMS': (1, 0, False, FOR_GUI), b'L2PL': (1, 1, False, FOR_AUDIO)}
 # The runtime's side: the tags it reads and the majors it knows.
-READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1}
+READS = {b'DESC': 1, b'REQS': 1, b'AUDP': 1, b'GUIP': 1, b'SUMS': 1, b'L2PL': 1, b'CONT': 1}
 STANDARDS = (4, 4)  # the format versions this runtime loads, oldest to newest
 FILE_LIMIT, MANIFEST_LIMIT, ALIGN = 4 << 20, 16384, 16
 MANIFEST_SCHEMA = 'open-xy.module'
@@ -202,6 +202,16 @@ HEAP_BUDGET = 5_767_168  # 5.5 MiB: all 72 catalog synths (5,454,005) fit; 7.6 M
 HEAP_BUDGET_EXPANDED = 5_767_168  # the same: 7.6 MB passed there too, with 9.1 MB of the audio heap still free
 MODULE_BASE = 0x8d2d0380
 HEAP_BUDGET_REASON = 28
+# The GUI processor's heap has its own budget (loadable.cpp.in kGuiBudget), counted the same way and at the
+# same time: each mod's page (counted_gui_bytes, the manifest's memory.gui) in slot order; a mod past either
+# budget, and every one after it, stays off. Stock fills that heap itself, so this is what is left of it
+# under the stress routine, less a buffer (docs/loadable.md).
+GUI_BUDGET = 8_912_896  # 8.5 MiB: all 72 catalog synths (8,627,700) fit, with 3 MiB of the heap left at its peak
+GUI_BUDGET_EXPANDED = 7_077_888  # 6.75 MiB, for the same 3 MiB: the first 61 of the 72 fit
+# What stock keeps on that heap of a page's artwork once parsed, from the SVG's text (artwork_bytes): a fixed
+# part, and so much an element, an attribute and a path command. Measured on the device for the 72 catalog
+# pages: at or above every one, 18% above in all. A file without artwork shows the generic page.
+ARTWORK, ARTWORK_ELEMENT, ARTWORK_ATTRIBUTE, ARTWORK_COMMAND, GENERIC_ARTWORK = 4096, 256, 16, 32, 9216
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
 VENEER_BYTES = 10  # P2.H = target; P2.L = target; JUMP (P2): a call out of a part's reach (loadable.cpp.in fix)
@@ -507,11 +517,12 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     place every enabled machine's audio part as well, for the benchmark. `disagree`
     (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC.
     `heap_budget` (--loadable-heap-budget, development: a stress test past the tested figures)
-    replaces both HEAP_BUDGET and HEAP_BUDGET_EXPANDED."""
+    replaces all four budgets: HEAP_BUDGET and GUI_BUDGET, standard and expanded."""
     require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
     require(heap_budget is None or type(heap_budget) is int and 0 <= heap_budget < 1 << 32,
             'The heap budget must be a byte count')
     standard, expanded = (HEAP_BUDGET, HEAP_BUDGET_EXPANDED) if heap_budget is None else (heap_budget, heap_budget)
+    gui, gui_expanded = (GUI_BUDGET, GUI_BUDGET_EXPANDED) if heap_budget is None else (heap_budget, heap_budget)
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     folder = folder_of(root)
     engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
@@ -520,6 +531,7 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
                   OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS, HEAP_BUDGET=f'{standard}u',
                   HEAP_BUDGET_EXPANDED=f'{expanded}u', MODULE_BASE=f'{MODULE_BASE:#010x}u',
+                  GUI_BUDGET=f'{gui}u', GUI_BUDGET_EXPANDED=f'{gui_expanded}u',
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OXL_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
@@ -995,6 +1007,10 @@ def with_content(data, files):
     for _ in range(3):
         memory = {role: dict(m, load_overhead=len(data) + 16 * 2048)
                   for role, m in fields['manifest'].get('memory', {}).items()}
+        # The rest of what its page counts on the GUI processor: the descriptor, further blocks and the artwork.
+        if memory:
+            gui = dict(memory.get('gui', dict(code=0, data=0, working=0, load_overhead=len(data) + 16 * 2048)), page=0)
+            memory['gui'] = dict(gui, page=counted_gui_bytes(data) - gui['code'] - gui['data'] - gui['working'])
         fields['manifest'] = dict(fields['manifest'], memory=memory)
         data = pack(sections=sections, **fields)
     return data
@@ -1180,17 +1196,66 @@ def counted_bytes(data):
     return image + bss + audio + pool_bytes(desc_record(sections[b'DESC'], 2, VOICE))
 
 
-def budget_plan(packages, budget=HEAP_BUDGET):
-    """The start's budget over `packages` [(id, counted bytes)] in slot order (bytewise by ID,
-    as contract.plan): (loaded ids, ids left off for the budget, bytes counted)."""
-    used, loaded, over = 0, [], []
-    for id, counted in sorted(packages, key=lambda p: p[0].encode()):
-        if over or counted > budget - used:
+def artwork_bytes(svg):
+    """What stock keeps on the GUI processor's heap of a page's artwork (loadable.cpp.in svg_bytes), from
+    the SVG's bytes; None is the generic page."""
+    if svg is None:
+        return GENERIC_ARTWORK
+    elements, attributes, commands, path = 0, 0, 0, None
+    for token in re.finditer(rb'="|"|<(?=[A-Za-z])', svg):  # the runtime's scan, a byte at a time
+        at = token.start()
+        if path is not None:  # inside a `d` attribute, up to the next quote
+            if token.group() != b'<':
+                commands += len(re.findall(rb'[MmLlHhVvCcSsQqTtAaZz]', svg[path:token.end() - 1]))
+                path = None
+        elif token.group() == b'<':
+            elements += 1
+        elif token.group() == b'="':
+            attributes += 1
+            if at >= 2 and svg[at - 1:at] == b'd' and svg[at - 2:at - 1] in (b' ', b'\t', b'\r', b'\n'):
+                path = token.end()
+    if path is not None:
+        commands += len(re.findall(rb'[MmLlHhVvCcSsQqTtAaZz]', svg[path:]))
+    return ARTWORK + ARTWORK_ELEMENT * elements + ARTWORK_ATTRIBUTE * attributes + ARTWORK_COMMAND * commands
+
+
+def counted_gui_bytes(data):
+    """The GUI heap a package counts against the start's GUI budget (loadable.cpp.in place_file, on both
+    roles): its descriptor, its GUI part's image, bss and requests, its renderer and frame, and its
+    artwork as stock keeps it (artwork_bytes); the manifest's memory.gui code + data + working + page."""
+    _magic, _standard, _head, _size, _crc, count, _flags, _m_at, _m_bytes, _zero = HEADER.unpack_from(data)
+    sections = {}
+    for k in range(count):
+        tag, offset, length, _word = SECTION.unpack_from(data, HEADER.size + k * SECTION.size)
+        sections[tag] = data[offset:offset + length]
+    cont = decode_cont(sections[b'CONT']) if b'CONT' in sections else {}
+    art = next((body for path, body in sorted(cont.items()) if path.startswith('display/')), None)
+    counted = len(sections[b'DESC']) + artwork_bytes(art)
+    if len(sections.get(b'GUIP', b'')) >= 8:
+        counted += sum(PART.unpack_from(sections[b'GUIP'])[:2])
+    requests, stride = struct.unpack_from('<2I', sections[b'REQS'])
+    counted += sum(REQUEST.unpack_from(sections[b'REQS'], 8 + k * stride)[3] for k in range(requests)
+                   if REQUEST.unpack_from(sections[b'REQS'], 8 + k * stride)[0] == ROLE_GUI)
+    display, _why = display_of(sections[b'DESC'])
+    if display is not None:
+        counted += renderer_bytes(display) + display['frame_bytes']
+    return counted
+
+
+def budget_plan(packages, budget=HEAP_BUDGET, gui_budget=None):
+    """The start's budgets over `packages` [(id, counted bytes, counted GUI bytes)] in slot order (bytewise
+    by ID, as contract.plan): (loaded ids, ids left off for a budget, audio bytes counted, GUI bytes
+    counted). `gui_budget` None counts no GUI budget (and the GUI bytes may be left out)."""
+    used, gui_used, loaded, over = 0, 0, [], []
+    for id, counted, *gui in sorted(packages, key=lambda p: p[0].encode()):
+        gui = gui[0] if gui else 0
+        if over or counted > budget - used or (gui_budget is not None and gui > gui_budget - gui_used):
             over.append(id)
             continue
         used += counted
+        gui_used += gui
         loaded.append(id)
-    return loaded, over, used
+    return loaded, over, used, gui_used
 
 
 def place(data, at, end, exports, line_id):
@@ -1558,6 +1623,11 @@ def verify_package(data, line_id, *, exports=None, address=None):
     expected_content = [{'path': path, 'bytes': len(body)} for path, body in sorted(cont.items())]
     require(unpacked['manifest'].get('content', []) == expected_content,
             f'{line_id}: manifest content list does not match CONT')
+    memory = unpacked['manifest'].get('memory', {})
+    if 'page' in memory.get('gui', {}):  # a packaged file states what the device counts against each budget
+        total = lambda m: m['code'] + m['data'] + m['working'] + m.get('page', 0)
+        require(total(memory['audio']) == counted_bytes(data) and total(memory['gui']) == counted_gui_bytes(data),
+                f'{line_id}: manifest memory does not match what the device counts')
     if b'L2PL' in sections:
         decode_l2pl(sections[b'L2PL'], placed['at'], exports=exports)
     return dict(id=line_id, format=standard, interface=interface, crc32=f'{crc:08x}',

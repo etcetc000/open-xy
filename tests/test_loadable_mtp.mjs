@@ -368,26 +368,33 @@ test('wizard skips write-os step when base OS is unchanged in guided and expert 
   assert.match($('flow-detail').textContent, /no reflash needed/i);
 });
 
-test('loadableBudget loads synths A to Z until the next would cross the budget, as the device does', () => {
-  const pkg = (id, code, data = 0, working = 0, gui = 0) => ({id, memory: {audio: {code, data, working, load_overhead: 9},
-    gui: {code: gui, data: 0, working: 0}}});
-  const kit = {loader: {heapBudget: 950, slots: 144}};
-  const chosen = [pkg('zeta', 100), pkg('alpha', 400, 100, 100, 7), pkg('beta', 300), pkg('gamma', 50), pkg('delta', 10)];
+test('loadableBudget loads synths A to Z until the next would cross either heap budget, as the device does', () => {
+  const pkg = (id, code, data = 0, working = 0, gui = 0, page = 0) => ({id, memory: {audio: {code, data, working, load_overhead: 9},
+    gui: {code: gui, data: 0, working: 0, page}}});
+  const kit = {loader: {heapBudget: 950, guiBudget: 100, slots: 144}};
+  const chosen = [pkg('zeta', 100), pkg('alpha', 400, 100, 100, 7, 3), pkg('beta', 300, 0, 0, 20), pkg('gamma', 50), pkg('delta', 10)];
   assert.equal(Core.packageAudioBytes(chosen[1]), 600);  // code + data + working: what both roles count
+  assert.equal(Core.packageGuiBytes(chosen[1]), 10);  // and its page, on the GUI processor
   const plan = Core.loadableBudget(kit, chosen);
   // gamma would cross the budget: it and every synth after it stay off, though zeta alone would fit.
   assert.deepEqual(plan.loaded.map(p => p.id), ['alpha', 'beta', 'delta']);
   assert.deepEqual(plan.off.map(({pkg, reason}) => [pkg.id, reason]), [['gamma', 'heap budget'], ['zeta', 'heap budget']]);
-  assert.deepEqual([plan.budget, plan.used, plan.gui], [950, 910, 7]);
+  assert.deepEqual([plan.budget, plan.used, plan.guiBudget, plan.gui, plan.over], [950, 910, 100, 30, 'audio']);
+  // The GUI processor's budget ends the list the same way: beta's page would cross it.
+  const tight = Core.loadableBudget({loader: {heapBudget: 950, guiBudget: 29, slots: 144}}, chosen);
+  assert.deepEqual([tight.loaded.map(p => p.id), tight.over, tight.used, tight.gui], [['alpha'], 'gui', 600, 10]);
+  assert.deepEqual(tight.off.map(({pkg}) => pkg.id), ['beta', 'delta', 'gamma', 'zeta']);
   // Past the base's slots the rest stay off too, for that reason.
-  const few = Core.loadableBudget({loader: {heapBudget: 1e9, slots: 2}}, chosen);
+  const few = Core.loadableBudget({loader: {heapBudget: 1e9, guiBudget: 1e9, slots: 2}}, chosen);
   assert.deepEqual(few.off.map(({pkg, reason}) => [pkg.id, reason]),
     [['delta', 'no free slot'], ['gamma', 'no free slot'], ['zeta', 'no free slot']]);
-  // With the experimental larger memory, stock keeps a smaller heap: the meter counts against that layout's budget.
+  // With the experimental larger memory, stock keeps smaller heaps: the meter counts against that layout's budgets.
   const profile = JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8'));
-  const both = {profile, objects: [], loader: {heapBudget: 950, heapBudgetExpanded: 700, slots: 144}};
+  const both = {profile, objects: [], loader: {heapBudget: 950, heapBudgetExpanded: 700, guiBudget: 100, guiBudgetExpanded: 10,
+    slots: 144}};
   assert.equal(Core.loadableBudget(Core.memoryKit(both, false), chosen).budget, 950);
   assert.deepEqual(Core.loadableBudget(Core.memoryKit(both, true), chosen).loaded.map(p => p.id), ['alpha']);
+  assert.equal(Core.loadableBudget(Core.memoryKit(both, true), chosen).guiBudget, 10);
 });
 
 test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {
@@ -444,7 +451,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     extensions: [],
     loader: {
       interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, heapBudget: 3984588, heapBudgetExpanded: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      slots: 144, heapBudget: 3984588, heapBudgetExpanded: 3984588, guiBudget: 3984588, guiBudgetExpanded: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },
@@ -540,7 +547,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   assert.equal($('build').disabled, false);
   // The Runtime memory meter shows the selected synths against the base's tested-safe budget, beside Base firmware.
   assert.equal($('runtime-capacity').hidden, false);
-  assert.equal($('runtime-value').textContent, '0 MiB of 3.8 MiB used');
+  assert.equal($('runtime-value').textContent, '0 MiB of 3.8 MiB used (audio)');
   assert.equal($('runtime-off').textContent, '');
 
   // Corrupt package download is rejected before producing a build.

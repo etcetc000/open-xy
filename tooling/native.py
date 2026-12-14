@@ -2000,9 +2000,9 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
     it the runner is compiled as before. With `loadable_preload` the GUI role places the loaded synths' audio
     parts too, and a profiling build measures them (docs/profiling.md). `loadable_disagree`: a loaded machine
-    the GUI role reports wrong, so the processors disagree about it (development). `loadable_heap_budget`: the audio
-    heap the start's mods may take with either memory (None: the tested loadable.HEAP_BUDGET and HEAP_BUDGET_EXPANDED;
-    another only for a stress test, development)."""
+    the GUI role reports wrong, so the processors disagree about it (development). `loadable_heap_budget`: the
+    heap the start's mods may take on each processor with either memory (None: the tested loadable.HEAP_BUDGET,
+    GUI_BUDGET and their expanded figures; another only for a stress test, development)."""
     require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
             'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
@@ -3846,9 +3846,11 @@ def main(argv=None, command=None):
                                 help='development: the GUI role reports this loaded machine wrong, so the two '
                                      'processors disagree and leave it off (docs/loadable.md)')
             parser.add_argument('--loadable-heap-budget', type=int, default=None, metavar='BYTES',
-                                help='development: the audio heap the start\'s mods may take in all, instead of the '
-                                     f'tested {loadable.HEAP_BUDGET} (standard memory) or {loadable.HEAP_BUDGET_EXPANDED} '
-                                     '(expanded) (a stress test past them; docs/loadable.md)')
+                                help='development: the heap the start\'s mods may take in all on each processor, '
+                                     f'instead of the tested {loadable.HEAP_BUDGET} audio and {loadable.GUI_BUDGET} GUI '
+                                     f'(standard memory) or {loadable.HEAP_BUDGET_EXPANDED} and '
+                                     f'{loadable.GUI_BUDGET_EXPANDED} (expanded) (a stress test past them: '
+                                     'see docs/loadable.md)')
     args = parser.parse_args(argv)
     # A failed command removes only the --out folder it created itself.
     created = command != 'verify' and not args.out.exists()

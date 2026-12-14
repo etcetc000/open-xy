@@ -81,12 +81,9 @@ refused file registers a silent record with its held numbers, named by its ID.
 
 **GUI role**, at its screen initializer (`sdk_startup_screen`, before the built-in
 screens; the experiment's logs show `synth-init gui`, `screen-init`, then the first
-project load): reads the same contract files and, for each enabled module, the header,
-section table, manifest and sections it uses (`SUMS`, `DESC`, `REQS`, `GUIP`, which
-the packer puts before `AUDP` and `CONT`; `tooling/loadable.py` `gui_prefix`) into the
-top of its own copy of the area over the link, makes the same checks (each section's CRC from
-`SUMS` instead of the whole file's), keeps `DESC` (bump-placed in
-its area, 0.2-1 KB), places the GUI part when it can draw it (below), and registers, in the
+project load): reads the same contract files and each enabled module's whole file, as the
+audio role does (so both count the same [budgets](#loading-at-start) from it), makes the same
+checks, keeps `DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and registers, in the
 slot: its page (the part page with the machine's own artwork, or the generic page with
 asset `xymod.svg`; a stock screen object with the runtime's method table), then the record (name from
 the manifest, parameter names from `DESC` through the slot's trampoline, and held numbers),
@@ -167,15 +164,26 @@ stock fails later, when it allocates. Each role therefore counts every file it p
 larger memory, which leaves stock 1840 KiB less heap; development builds set both with `--loadable-heap-budget`):
 the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
 the blocks its `REQS` name for the audio role and its voice pool; `loadable.counted_bytes`).
+The GUI processor's heap has a budget of its own (`loadable.GUI_BUDGET`, 8.5 MiB; `GUI_BUDGET_EXPANDED`,
+6.75 MiB), counted from the same file at the same time: the page (`memory.gui` code, data, working and
+`page`; `loadable.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks, the
+renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
+artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the
+SVG's text (`loadable.artwork_bytes`: 4096 bytes, 256 an element, 16 an attribute, 32 a path command;
+9216 for the generic page). Measured for the 72 catalog synths, the estimate is never under what stock
+kept (19 to 294 KB a synth, 5.8 MB in all) and 18% over in total.
 Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
-the first file that would cross the budget, and every one after it, is refused with 28 (`over
-the memory budget`, `heap-budget` in the status file), so which machines load depends only on the
-enabled list (`loadable.budget_plan`, which the builder shows). `status-audio.json` gives
-`heap_budget`, `budget_used` and each module's `counted` bytes. The GUI role's blocks (descriptor,
-GUI part, renderer; `memory.gui`) are not counted: the 72 catalog synths take 1.6 MiB there. The
-72 take 5.2 MiB of audio memory together; the largest, `troupe`, takes 0.98 MB. The runtime picks the
-budget by where its module region starts (`heap_budget()`: below `loadable.MODULE_BASE` is the larger
-layout), and the builder's meter counts against the same one (`memoryKit`).
+the first file that would cross either budget, and every one after it, is refused with 28 (`over
+the memory budget`, `heap-budget` in the status file, where `over` names the heap and each role's log line
+ends `heap=audio` or `heap=gui`), so which machines load depends only on the
+enabled list (`loadable.budget_plan`, which the builder shows: its meter draws the tighter heap and lists
+both). `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
+`counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page, 9 KB
+that no budget counts. The
+72 take 5.2 MiB of audio memory together (the largest, `troupe`, takes 0.98 MB) and 8.2 MiB of the GUI
+processor's: all 72 load with standard memory, the first 61 with the larger. The runtime picks the
+budgets by where its module region starts (`heap_budget()`, `gui_budget()`: below `loadable.MODULE_BASE` is
+the larger layout), and the builder's meter counts against the same ones (`memoryKit`).
 
 The figures come from the stress routine below. With standard memory, all 72 (5.2 MiB counted) passed
 it, and so did all 72 plus 2 MiB taken from the heap and held (7.6 MB); 6 MiB more hung the OS. The
@@ -187,14 +195,18 @@ Each processor has its own copy of stock's heap (18 MiB with standard memory, 16
 and the two fill differently (stock's own heap statistics, read in a development build with the larger
 memory). On the audio processor stock holds about 0.25 MB, so the budget is what fills it: with 7.6 MB
 taken, 9.1 MB stayed free through the routine. On the GUI processor stock holds 7.4 MB at its peak with one
-small synth loaded, and each further synth adds about 0.11 MB, most of it stock's own and not the loader's
-blocks: with all 72 it peaked at 15.3 MB, which left 1.65 MB free (about 3.5 MB with standard memory).
-So the GUI processor's heap, which the budget does not count, is the one many synths come closest to filling.
+small synth loaded, and each further synth adds about 0.11 MB, most of it the parsed artwork: with all 72 it
+peaked at 15.3 MB at most over the runs, which left 1.65 MB free with the larger memory (3.7 MB with
+standard memory, at 15.2 MB). That peak less what the 72 count (8.6 MB) is stock's own share, 6.7 MB; the GUI
+budgets are each layout's heap less that share and a 3 MiB buffer, rounded down. Loading two of stock's
+largest projects first, one after the other, changed neither heap's peak (the audio heap's was 6.4 MB with
+all 72 on either layout).
 
 `tools/loadable_stress.py` checks a budget on the device: with the OS running a start, it puts every loaded
 engine on a track, seven at a time on tracks 2-8, plays each alone as it arrives and then the seven at full
-polyphony, sets every master effect on FX I and II, visits each aux track, steps tracks through patterns, loads
-a project (`--project`) and plays every engine again, recording the USB audio. It fails when the OS stops answering, a
+polyphony, sets every master effect on FX I and II, visits each aux track, steps tracks through patterns
+and plays every engine again, recording the USB audio. Projects named with `--project` load first, one after
+another. It fails when the OS stops answering, a
 played step is silent (its loudest 0.1 s is under the floor; alone, that names the synth) or the recording does
 not cover a step; the start's `status-audio.json` and `crash.json`, read from the menu afterwards, say the rest.
 A build with `--loadable-heap-budget` past the default tests a larger budget.

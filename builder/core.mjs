@@ -786,9 +786,10 @@ export const memoryKit = (kit, expanded) => {
   // tooling/voice_heap.py), linked in place of the standard ones under the same names.
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
   // experimental marks the kit (not the profile, which matches the release check's) for linkKit. The loaded
-  // synths' heap budget is this layout's (loadable.cpp.in heap_budget: stock keeps a smaller heap here).
+  // synths' heap budgets are this layout's (loadable.cpp.in heap_budget, gui_budget: stock keeps smaller heaps here).
   return {...kit, profile: expandedProfile(kit.profile), experimental: true,
-    ...(kit.loader ? {loader: {...kit.loader, heapBudget: kit.loader.heapBudgetExpanded}} : {}),
+    ...(kit.loader ? {loader: {...kit.loader, heapBudget: kit.loader.heapBudgetExpanded,
+      guiBudget: kit.loader.guiBudgetExpanded}} : {}),
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
 // The kit linked for the chosen machine graphics ({graphics, graphicsOverrides}, as buildAssets takes them): a machine
@@ -1060,7 +1061,8 @@ export async function openKit(kit) {
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
       Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
-      [loader.heapBudget, loader.heapBudgetExpanded].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 32) &&
+      [loader.heapBudget, loader.heapBudgetExpanded, loader.guiBudget, loader.guiBudgetExpanded].every(n =>
+        Number.isInteger(n) && n >= 0 && n < 2 ** 32) &&
       Number.isInteger(loader.heapBudgetReason) && loader.heapBudgetReason > 0 &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
@@ -1973,33 +1975,36 @@ export function checkLoadableSelection(kit, linked, synthIds = []) {
   return {interface: kit.loader.interface, format: kit.loader.format, packages: resolved};
 }
 
-// A loadable package's bytes the device counts against its heap budget: the audio memory its manifest declares
-// (tooling/loadable.py counted_bytes), and the GUI role's, which is not counted.
+// A loadable package's bytes the device counts against its heap budgets, as its manifest declares them: the
+// audio memory against the audio processor's (tooling/loadable.py counted_bytes), and its page against the GUI
+// processor's (counted_gui_bytes: `page` is its descriptor and its artwork as the OS keeps it).
 export const packageAudioBytes = pkg => {
   const a = pkg?.memory?.audio ?? {};
   return (a.code ?? 0) + (a.data ?? 0) + (a.working ?? 0);
 };
 export const packageGuiBytes = pkg => {
   const g = pkg?.memory?.gui ?? {};
-  return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0);
+  return (g.code ?? 0) + (g.data ?? 0) + (g.working ?? 0) + (g.page ?? 0);
 };
 
-// Which selected loadable synths the device will load under its heap budget, as both roles decide at start
-// (tooling/loadable.py budget_plan): in slot order (bytewise ID), until the next would cross the budget; it and
-// every later one stay off ('heap budget'). Beyond the base's slots, the rest stay off too ('no free slot').
-// Returns {budget, used, gui, loaded: [pkg], off: [{pkg, reason}]}.
+// Which selected loadable synths the device will load under its heap budgets, as both roles decide at start
+// (tooling/loadable.py budget_plan): in slot order (bytewise ID), until the next would cross the audio or the
+// GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
+// Beyond the base's slots, the rest stay off too ('no free slot').
+// Returns {budget, used, guiBudget, gui, over, loaded: [pkg], off: [{pkg, reason}]}.
 export function loadableBudget(kit, packages = []) {
-  const budget = kit?.loader?.heapBudget ?? 0, slots = kit?.loader?.slots ?? 0;
+  const budget = kit?.loader?.heapBudget ?? 0, guiBudget = kit?.loader?.guiBudget ?? 0, slots = kit?.loader?.slots ?? 0;
   const ordered = [...packages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const loaded = [], off = [];
-  let used = 0, gui = 0, full = false;
+  let used = 0, gui = 0, over = null;
   for (const pkg of ordered) {
-    const bytes = packageAudioBytes(pkg);
-    if (loaded.length + off.length >= slots) off.push({pkg, reason: 'no free slot'});
-    else if (full || bytes > budget - used) { full = true; off.push({pkg, reason: 'heap budget'}); }
-    else { used += bytes; gui += packageGuiBytes(pkg); loaded.push(pkg); }
+    const bytes = packageAudioBytes(pkg), page = packageGuiBytes(pkg);
+    if (loaded.length + off.length >= slots) { off.push({pkg, reason: 'no free slot'}); continue; }
+    over ??= bytes > budget - used ? 'audio' : page > guiBudget - gui ? 'gui' : null;
+    if (over) off.push({pkg, reason: 'heap budget'});
+    else { used += bytes; gui += page; loaded.push(pkg); }
   }
-  return {budget, used, gui, loaded, off};
+  return {budget, used, guiBudget, gui, over, loaded, off};
 }
 
 // Validate a selection of loadable synth packages against a linked loader base (and optional

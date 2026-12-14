@@ -92,10 +92,11 @@ reset only. Device qualification of the crash capture and restart path is pendin
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
 off for this start, the result of agreement, and each module's state and reason.
-It also gives the heap budget (`heap_budget`, which depends on the base's memory layout), the bytes counted against it
-(`budget_used`) and each module's `counted` bytes: the audio memory its manifest
-declares. Modules load in slot order until the next would cross the budget; it and
-every later module are refused with reason 28 (`heap-budget`).
+It also gives each processor's heap budget (`heap_budget` for the audio processor, `gui_budget` for the GUI
+processor; both depend on the base's memory layout), the bytes counted against them (`budget_used`, `gui_used`)
+and each module's `counted` and `counted_gui` bytes: the audio memory and the page its manifest
+declares (`memory.audio`, `memory.gui`). Modules load in slot order until the next would cross either budget; it and
+every later module are refused with reason 28 (`heap-budget`), and `over` names the heap (`audio` or `gui`).
 A module can load in RAM when L2 placement is unavailable. See the
 [loader reasons](loadable.md#display-and-track-control).
 

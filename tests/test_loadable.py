@@ -558,7 +558,7 @@ class Glue(unittest.TestCase):
         self.assertIn('sdk_loader_l2:\n    .long 1', asm_l2_ctrl)
         self.assertIn('.asciz "service.control"', asm_l2_ctrl)
         # The GUI role reads GUIP (all majors 1) and logs why a slot got the generic page.
-        self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL"};', text)
+        self.assertIn('const char* const kTags[] = {"DESC", "REQS", "AUDP", "GUIP", "L2PL", "CONT"};', text)
         self.assertIn('const u32 kStandardMin = 4, kStandardMax = 4', text)
         self.assertIn('const char* const kDisplayReasons[32] = {"ok", "no-part", "no-display", "budget", "no-state", ', text)
         self.assertEqual({t: v for t, v in L.READS.items()}, dict.fromkeys(L.READS, 1))
@@ -1161,11 +1161,25 @@ class StandalonePackaging(unittest.TestCase):
         packages = [('zeta', 100), ('alpha', 600), ('beta', 300), ('gamma', 50), ('delta', 10)]
         # alpha 600 + beta 300 = 900; delta (10) would fit, but gamma, the next in slot order, would not:
         # from there on every mod stays off, whatever its size.
-        self.assertEqual(L.budget_plan(packages, 950), (['alpha', 'beta', 'delta'], ['gamma', 'zeta'], 910))
-        self.assertEqual(L.budget_plan(packages, 2000), (['alpha', 'beta', 'delta', 'gamma', 'zeta'], [], 1060))
-        self.assertEqual(L.budget_plan(packages, 0), ([], ['alpha', 'beta', 'delta', 'gamma', 'zeta'], 0))
+        self.assertEqual(L.budget_plan(packages, 950), (['alpha', 'beta', 'delta'], ['gamma', 'zeta'], 910, 0))
+        self.assertEqual(L.budget_plan(packages, 2000), (['alpha', 'beta', 'delta', 'gamma', 'zeta'], [], 1060, 0))
+        self.assertEqual(L.budget_plan(packages, 0), ([], ['alpha', 'beta', 'delta', 'gamma', 'zeta'], 0, 0))
+        # The GUI processor's budget ends the list the same way: beta's page (20) would cross it.
+        pages = [('zeta', 100, 1), ('alpha', 600, 10), ('beta', 300, 20), ('gamma', 50, 1), ('delta', 10, 1)]
+        self.assertEqual(L.budget_plan(pages, 2000, 29), (['alpha'], ['beta', 'delta', 'gamma', 'zeta'], 600, 10))
+        self.assertEqual(L.budget_plan(pages, 2000, 33), (['alpha', 'beta', 'delta', 'gamma', 'zeta'], [], 1060, 33))
         self.assertEqual((L.REASONS[L.HEAP_BUDGET_REASON], L.WHY[L.HEAP_BUDGET_REASON]), ('heap budget', 'heap-budget'))
         self.assertLessEqual(len(L.failure_message('a' * 15, L.HEAP_BUDGET_REASON)), 39)  # a page's status line
+
+    def test_artwork_counts_what_the_os_keeps_of_a_page_by_its_elements_attributes_and_path_commands(self):
+        svg = b'<svg width="8"><g id="a"><path d="M0 0L1 1zC" fill="none"/><text x="1">Lazy</text></g></svg>'
+        # 4 elements (a closing tag is none), 5 attributes, and the 4 commands of the one `d` attribute: letters
+        # in another attribute (id="a") or in text count nothing.
+        self.assertEqual(L.artwork_bytes(svg), L.ARTWORK + 4 * L.ARTWORK_ELEMENT + 5 * L.ARTWORK_ATTRIBUTE +
+                         4 * L.ARTWORK_COMMAND)
+        self.assertEqual(L.artwork_bytes(svg), 5328)
+        self.assertEqual(L.artwork_bytes(b''), L.ARTWORK)
+        self.assertEqual(L.artwork_bytes(None), L.GENERIC_ARTWORK)  # no artwork: the generic page's
 
     def test_the_runtime_has_an_entry_point_of_each_kind_per_slot_and_the_budget(self):
         from tooling import l2_hot
@@ -1178,6 +1192,11 @@ class StandalonePackaging(unittest.TestCase):
         self.assertEqual(text.count('OXL_ROW, ') + 1, L.SLOTS)
         self.assertIn(f'kHeapBudget = {L.HEAP_BUDGET}u, kHeapBudgetExpanded = {L.HEAP_BUDGET_EXPANDED}u', text)
         self.assertIn(f'kHeapBudget = {5 << 20}u, kHeapBudgetExpanded = {5 << 20}u', tested)
+        self.assertIn(f'kGuiBudget = {L.GUI_BUDGET}u, kGuiBudgetExpanded = {L.GUI_BUDGET_EXPANDED}u', text)
+        self.assertIn(f'kGuiBudget = {5 << 20}u, kGuiBudgetExpanded = {5 << 20}u', tested)
+        self.assertIn(f'kArtwork = {L.ARTWORK}, kArtworkElement = {L.ARTWORK_ELEMENT}, kArtworkAttribute = '
+                      f'{L.ARTWORK_ATTRIBUTE}, kArtworkCommand = {L.ARTWORK_COMMAND}, kGenericArtwork = {L.GENERIC_ARTWORK};',
+                      text)
         # The budget follows the base's memory: the larger layout moves the module region's start below the
         # standard one, MODULE_BASE.
         profile = json.loads((Path(__file__).resolve().parents[1] / 'profiles/opxy-1.2.1.json').read_text())
@@ -1317,6 +1336,13 @@ class StandalonePackaging(unittest.TestCase):
             audio = head['memory']['audio']
             self.assertEqual(L.counted_bytes((out1 / f'{m.id}.xymod').read_bytes()),
                              audio['code'] + audio['data'] + audio['working'])
+            # And against the GUI processor's: its page, artwork included.
+            gui = head['memory']['gui']
+            packed = L.unpack((out1 / f'{m.id}.xymod').read_bytes())
+            art = L.decode_cont(dict((t, b) for t, b, _w in packed['sections'])[b'CONT'])[f'display/{m.native_name}.svg']
+            self.assertEqual(L.counted_gui_bytes((out1 / f'{m.id}.xymod').read_bytes()),
+                             gui['code'] + gui['data'] + gui['working'] + gui['page'])
+            self.assertGreater(gui['page'], L.artwork_bytes(art))
             self.assertEqual(L.main(['verify', str(out1)]), 0)
             # If the fixture produced L2PL, it must resolve cleanly against two distinct base export tables.
             sections = {tag: body for tag, body, _word in L.unpack((out1 / f'{m.id}.xymod').read_bytes())['sections']}
