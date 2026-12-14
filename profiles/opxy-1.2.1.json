@@ -2912,7 +2912,7 @@
     },
     {
       "kind": "hook",
-      "name": "A control change arrives: CC 60 to 75 queue a pattern launch",
+      "name": "A control change arrives: CC 108 to 123 queue a pattern launch",
       "address": "0x8d58e712",
       "file_offset": "0x1c596e",
       "length": 8,
