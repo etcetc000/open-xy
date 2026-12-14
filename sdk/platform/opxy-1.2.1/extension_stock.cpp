@@ -245,6 +245,7 @@ constexpr u32 light_gray_click = 12, white_click = 13;
 constexpr u32 rtc_time = 0x08010e88;  // Stock local struct tm used for log filenames.
 
 const char* rolled_text;
+const void* hinted_name_field;
 
 char* string_data(StockString& text) {
     return text.capacity < 16 ? text.text : *reinterpret_cast<char* const*>(text.text);
@@ -276,12 +277,12 @@ bool valid_draft(const NameDraft& draft, u32 limit) {
     return true;
 }
 
-void suggest_name(char* editor, u32 key, NameTarget target) {
-    if (key != white_click && key != light_gray_click) return;
-    if (!*reinterpret_cast<const u8*>(editor + 0x40) || !unmodified(key)) return;
+bool suggest_name(char* editor, u32 key, NameTarget target) {
+    if (key != white_click && key != light_gray_click) return false;
+    if (!*reinterpret_cast<const u8*>(editor + 0x40) || !unmodified(key)) return false;
     auto* text = reinterpret_cast<StockString*>(editor + 4);
     char* current = string_data(*text);
-    if (!current) return;
+    if (!current) return false;
     Time time = 0;
     stock<void(Time*)>(0x8d5be3a0)(&time);
     const NameRequest request{target, key == white_click ? NameCommand::suggest : NameCommand::toggle_date,
@@ -299,17 +300,18 @@ void suggest_name(char* editor, u32 key, NameTarget target) {
         *reinterpret_cast<u32*>(editor + 0x3c) = draft.length;
         stock<void(void*)>(0x8c095198)(editor);
     }
-    if (request.command != NameCommand::toggle_date) return;
+    if (request.command != NameCommand::toggle_date) return false;
     if (accepted && draft.feedback == NameFeedback::date_on) extension_notify("date on");
     if (accepted && draft.feedback == NameFeedback::date_off) extension_notify("date off");
     if (draft.feedback == NameFeedback::date_unavailable) extension_notify("set device date");
+    return accepted || draft.feedback == NameFeedback::date_unavailable;
 }
 }
 }}
 
 extern "C" opxy::u32 sdk_name_editor_key(void* editor, opxy::u32 key, opxy::u32 sample) {
     using namespace opxy::platform;
-    suggest_name(static_cast<char*>(editor), key, sample ? NameTarget::sample : NameTarget::project);
+    if (suggest_name(static_cast<char*>(editor), key, sample ? NameTarget::sample : NameTarget::project)) return 1;
     return stock<opxy::u32(void*, opxy::u32)>(0x8c095568)(editor, key);
 }
 
@@ -321,6 +323,15 @@ extern "C" void sdk_name_editor_render(void* field, const void* update) {
     using namespace opxy::platform;
     stock<void(void*, const void*)>(0x8d56cfa0)(field, update);
     const auto& view = *static_cast<const NameFieldUpdate*>(update);
+    if (view.active) {
+        if (hinted_name_field != field) {
+            hinted_name_field = field;
+            stock<void(const char*, u32, u32, u32)>(0x8d549168)("WHITE: ROLL   GRAY: DATE ON/OFF", 1, 0,
+                                                                 0x40400000u);
+        }
+    } else if (hinted_name_field == field) {
+        hinted_name_field = nullptr;
+    }
     if (!rolled_text || view.text != rolled_text) return;
     if (!view.active) { rolled_text = nullptr; return; }
     if (view.cursor > 1 || !rolled_text[0] || !rolled_text[1]) return;
