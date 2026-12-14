@@ -14,14 +14,18 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 
-from .definitions import (AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_INSTRUMENT_SDK, paged,
+from .definitions import (KEPT_POOL_BYTES, KEPT_RECORD_BYTES, PLAYERS_PART_LIMIT, PROJECT_STATE_DEFAULT, AUDIO_SDK, AUDIO_SDK_KEYS, DEVICE_IDENTITY_SDK, PLAYER_BUTTONS_SDK, PLAYER_LOOP_SDK, PLAYER_PROJECT_STATE_SDK, PLAYER_TIMED_STEP_SDK, PLAYER_TURNS_SDK, NOTE_SOURCE_SDK, TONE_PITCH_SDK, PLAYER_LIFECYCLE_OPTIONS, PLAYER_LIFECYCLE_SDK, ROM_FLOAT_SDK, DRUM_KIT_CONTROLS, EXTENDED_SCREENS_SDK, EXTENDED_SDK, KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, SDK_1_2_TEXTS, SDK_1_6_TEXTS, SDK_1_7_NODES, STOCK_VOICES, TRACK_ENVELOPE_SDK, TRACK_INSTRUMENT_SDK, paged,
                           shift_parameters, stock_name, synth_shift, validate_definition)
 from .contributors import validate_native_assembly
 from .formats import require
 from .memory import LAYOUT_STEP, mib_name
 from . import track_stage, voice_heap
 from .pipeline import config
+
+# trackEnvelope kits whose own presets keep the template's release, warned about once a process.
+_WARNED_RELEASE = set()
 
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
@@ -115,9 +119,9 @@ MACHINE_TITLE_SDK = (1, 32)
 # and every capability had to carry pack agreement. Machines build as before.
 # 1.36 adds encrypted site bundles (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles) and the
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
+# 1.37 adds live note input and press/release routing for aux track controls (trackControl.inputNotes).
 # 1.38 adds a note player's lifecycle options (resources.controlUpdates, lifecycle, saveShift; the
-# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). 1.37 is left to an open draft
-# that claims it. Players that declare none build as before.
+# player_lifecycle service; PLAYER_LIFECYCLE_SDK in definitions.py). Players that declare none build as before.
 # 1.39 lets a note player take buttons pressed with Shift on its page (resources.shiftButtons,
 # Controls.shift_presses; the player_buttons service; PLAYER_BUTTONS_SDK in definitions.py).
 # 1.41 lets a note player keep its own bytes with the project (resources.projectState, save and load;
@@ -127,7 +131,29 @@ MACHINE_TITLE_SDK = (1, 32)
 # (PLAYER_TIMED_STEP_SDK in definitions.py); a 1.42 player names nothing else step at namespace
 # scope, and one without lifecycle defines none (player_steps).
 # 1.43 adds Input::read_stored to the GUI track-control callback.
-SDK_VERSION = (1, 43)
+# 1.44 lets a lifecycle player define void loop(State&, bool start) or void loop(State&), run
+# before the first sequenced note of each pass through its pattern and of each transport start
+# (resources.patternLoop; the player_loops service; PLAYER_LOOP_SDK in definitions.py); a
+# projectState player keep device-wide bytes in user storage (resources.globalState; the
+# player_global service); a lifecycle player defining running() keep stepping after
+# stock's reset or all-notes-off (resources.runAfterReset); a note player read the detents
+# of its page's turns without Shift as wrapping counts that never stop at a control's ends
+# (resources.encoderTurns, Controls.turns; PLAYER_TURNS_SDK in definitions.py); a drum kit
+# take trackEnvelope, M2 as the synth ADSR page on every voice (TRACK_ENVELOPE_SDK in definitions.py);
+# and a projectState player declare its save's room, 1 to 4096 bytes in place of 1024
+# (resources.projectStateBytes; PROJECT_STATE_MOST in definitions.py), a collection's players
+# together within each track's kept-copy room (check_kept_room), and extra bytes kept beside
+# State on each track (resources.stateExtraBytes; STATE_EXTRA_MOST).
+# 1.45 understands a grayscale design with its own display headers (machine.json `graphics.grayscale` as
+# {"artwork", "include"}) and grayscale artwork on any machine with its own drawn page (resources.display).
+# Declaring either needs no newer `sdk`: an SDK before 1.45 refuses the declaration outright, and the
+# machine keeps the rules of the SDK it targets. Machines without one build as before.
+# 1.46 lets a note player's press read where its note came from (resources.noteSource,
+# Controls.note_source; the player_source service; NOTE_SOURCE_SDK in definitions.py) and a
+# player move a tone's sound by semitones while the instrument chooses the sound by its pitch
+# (resources.tonePitch, Plan.offset; the tone_pitch service; TONE_PITCH_SDK in definitions.py).
+# Players that declare neither build as before.
+SDK_VERSION = (1, 46)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -194,6 +220,7 @@ class Machine:
     dry_level: int | None = None  # a fixed source dry, Q31 (SDK 1.7)
     requested: dict = None  # the numbers machine.json asks for, when a layout gave others
     grayscale: str | None = None
+    grayscale_include: str | None = None  # the grayscale design's own headers (graphics_variant), SDK 1.45
     native: tuple = ()  # its NativeUnits (native/<name>.s), in name order
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
@@ -240,20 +267,72 @@ def _relative(machine_root, value):
     return value
 
 
-def graphics_path(record):
-    """The optional grayscale source, explicitly opted into by SDK 1.5 synths
-    and by SDK 1.7 effects that draw their own page."""
+# A grayscale design's own display headers (SDK 1.45): at most this many files, each this large.
+GRAYSCALE_HEADERS = 64
+GRAYSCALE_HEADER_BYTES = 4 * 1024 * 1024
+GRAYSCALE_HEADER_SUFFIXES = ('.h', '.hpp', '.inc')
+
+
+def graphics_variant(record):
+    """The optional grayscale design machine.json declares, as (artwork path, include folder or None), or
+    (None, None): `"graphics": {"grayscale": "<artwork>"}`, or `"graphics": {"grayscale": {"artwork": "<artwork>",
+    "include": "<folder>"}}`, whose folder holds the design's own versions of the machine's headers
+    (grayscale_headers). A synth (sdk 1.5) or an effect (sdk 1.7) may declare one as before; from SDK 1.45 a drum kit,
+    sample engine or note player with its own drawn page may too, and any of them the object form. Those need no
+    newer `sdk`: an SDK before 1.45 refuses the declaration, and the machine keeps its own SDK's rules."""
     if 'graphics' not in record:
-        return None
+        return None, None
     kind = record.get('kind')
-    require_sdk(sdk_version(record.get('sdk')), (1, 7) if kind == 'effect' else (1, 5), 'Developer grayscale artwork')
     graphics = record['graphics']
-    require(kind in ('synth', 'effect') and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
-            'graphics requires a synth or an effect with its own page, and exactly one grayscale artwork path')
-    path = graphics['grayscale']
-    require(relative_path(path) and path.endswith('.svg.fragment') and path != 'panel.svg.fragment',
-            'graphics.grayscale names a separate local .svg.fragment file')
-    return path
+    require(kind in KINDS and isinstance(graphics, dict) and set(graphics) == {'grayscale'},
+            'graphics declares exactly one grayscale design, {"grayscale": ...}, on a synth, effect, drum kit, '
+            'sample engine or note player with its own drawn page')
+    value, include = graphics['grayscale'], None
+    if isinstance(value, dict):
+        require(set(value) <= {'artwork', 'include'} and 'artwork' in value,
+                'graphics.grayscale is a path, or {"artwork": path, "include": folder}')
+        value, include = value['artwork'], value.get('include')
+        require(include is None or (isinstance(include, str) and relative_path(include) and
+                                    include.strip('/') == include and include != '.'),
+                'graphics.grayscale.include names a folder inside the machine')
+    if kind in ('synth', 'effect'):
+        require_sdk(sdk_version(record.get('sdk')), (1, 7) if kind == 'effect' else (1, 5), 'Developer grayscale artwork')
+    require(isinstance(value, str) and relative_path(value) and value.endswith('.svg.fragment') and
+            value != 'panel.svg.fragment', 'graphics.grayscale names a separate local .svg.fragment file')
+    return value, include
+
+
+def graphics_path(record):
+    """The optional grayscale artwork path (graphics_variant)."""
+    return graphics_variant(record)[0]
+
+
+def grayscale_headers(root, include):
+    """A grayscale design's own headers: {path relative to the machine: file}. The include folder mirrors the
+    machine's folder: each file in it, at its path below the folder, takes the place of the machine's header at
+    that path when the grayscale build compiles (tooling.native.graphics_objects). Only headers, each replacing
+    one the machine has outside the folder; sources, definition.json, presets and resources stay shared."""
+    root = Path(root)
+    folder = root / include
+    require(folder.resolve() == folder.absolute() and folder.is_dir(),
+            'Missing or redirected grayscale header folder: ' + include)
+    files = {}
+    for path in sorted(folder.rglob('*')):
+        if path.is_dir():
+            continue
+        relative = path.relative_to(folder).as_posix()
+        target = root / relative
+        require(path.resolve() == path.absolute() and path.suffix in GRAYSCALE_HEADER_SUFFIXES and
+                0 < path.stat().st_size <= GRAYSCALE_HEADER_BYTES,
+                f'{include}/{relative}: a grayscale header is a .h, .hpp or .inc file of at most '
+                f'{GRAYSCALE_HEADER_BYTES // (1024 * 1024)} MiB')
+        require(not target.resolve().is_relative_to(folder.resolve()) and target.is_file() and
+                target.resolve() == target.absolute(),
+                f'{include}/{relative} replaces no header of the machine: put it at the path of the header it replaces')
+        files[relative] = path
+    require(0 < len(files) <= GRAYSCALE_HEADERS,
+            f'{include}: a grayscale header folder holds 1 to {GRAYSCALE_HEADERS} headers')
+    return files
 
 
 @dataclass(frozen=True)
@@ -766,8 +845,12 @@ def machine_at(root, identity=None):
     if kind == 'drum' and any(definition['resources'].get(k) for k in ('padMix', 'padControls')):
         # One gate for a kit's per-key mixer: pan, level, pad controls and sends.
         require_sdk(version, (1, 10), "A drum kit's per-key mixer (padMix, padControls)")
+    # trackEnvelope's own gate first: its 1.44 is the version such a kit needs.
+    # The declaration itself, even as 0, as the other 1.44 options.
+    if kind == 'drum' and 'trackEnvelope' in definition['resources']:
+        require_sdk(version, TRACK_ENVELOPE_SDK, "A drum kit's track envelope (trackEnvelope)")
     if kind == 'drum' and any(definition['resources'].get(k) for k in DRUM_KIT_CONTROLS):
-        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope)')
+        require_sdk(version, KIT_CONTROLS_SDK, 'The drum-kit controls (padVolume, padRandom, ampEnvelope; trackEnvelope from 1.44)')
     if definition['resources'].get('parameterEdit'):
         require_sdk(version, (1, 21), 'Per-model drum value editing (parameterEdit)')
     if definition['resources'].get('modelEdit'):
@@ -785,6 +868,30 @@ def machine_at(root, identity=None):
     # A player's Shift buttons (SDK 1.39): the declaration itself.
     if kind == 'player' and 'shiftButtons' in definition['resources']:
         require_sdk(version, PLAYER_BUTTONS_SDK, "A note player's Shift buttons (shiftButtons)")
+    # A player's device-wide state (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'globalState' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's device-wide state (globalState)")
+    # A player that keeps running after a reset (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'runAfterReset' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player that keeps running after a reset (runAfterReset)")
+        require(not definition['resources'].get('runAfterReset') or defines_running(root),
+                'runAfterReset needs running(const State&): it is what keeps the player stepping')
+    # A player's note source and tone pitch (SDK 1.46): the declaration itself, even as 0.
+    if kind == 'player' and 'noteSource' in definition['resources']:
+        require_sdk(version, NOTE_SOURCE_SDK, "A note player's note source (noteSource)")
+    if kind in ('player', 'drum') and 'tonePitch' in definition['resources']:
+        require_sdk(version, TONE_PITCH_SDK, "A note player's or drum kit's tone pitch (tonePitch)")
+    # A player's encoder turns (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'encoderTurns' in definition['resources']:
+        require_sdk(version, PLAYER_TURNS_SDK, "A note player's encoder turns (encoderTurns)")
+    # A player's project state room (SDK 1.44): the declaration itself.
+    if kind == 'player' and 'projectStateBytes' in definition['resources']:
+        require_sdk(version, PLAYER_TURNS_SDK, "A note player's project state room (projectStateBytes)")
+    if kind == 'player' and 'stateExtraBytes' in definition['resources']:
+        require_sdk(version, PLAYER_TURNS_SDK, "A note player's extra state (stateExtraBytes)")
+    # A player's pattern loop (SDK 1.44): the declaration itself, even as 0.
+    if kind == 'player' and 'patternLoop' in definition['resources']:
+        require_sdk(version, PLAYER_LOOP_SDK, "A note player's pattern loop (patternLoop)")
     # A player's project state (SDK 1.41): the declaration itself, even as 0.
     if kind == 'player' and 'projectState' in definition['resources']:
         require_sdk(version, PLAYER_PROJECT_STATE_SDK, "A note player's project state (projectState)")
@@ -851,9 +958,10 @@ def machine_at(root, identity=None):
     if definition['resources'].get('display', {}).get('nodes', 0) > SDK_1_7_NODES:
         require_sdk(version, (1, 8), 'More than %d display nodes' % SDK_1_7_NODES)
     require(definition['id'] == identity, 'Machine directory and definition identity disagree')
-    grayscale = graphics_path(value)
+    grayscale, grayscale_include = graphics_variant(value)
     require(not grayscale or kind == 'synth' or 'display' in definition['resources'],
-            'An effect\'s grayscale artwork needs its own page (resources.display)')
+            'Grayscale artwork on an effect, drum kit, sample engine or note player needs its own drawn page '
+            '(resources.display)')
     # After the feature checks, which name the SDK version each feature needs.
     requested = requested_numbers(config()['identities'], kind, value, version,
                                   'drawing' if 'display' in definition['resources'] else 'stock')
@@ -919,6 +1027,8 @@ def machine_at(root, identity=None):
                 'Pad settings and drum controls need the drum sampler base ("base": "drumSampler")')
     if 'trackControl' in definition['resources']:
         require_sdk(version, (1, 9), 'Track control (trackControl)')
+        if definition['resources']['trackControl'].get('inputNotes'):
+            require_sdk(version, (1, 37), 'Track control live input (inputNotes)')
         require((root / 'control.cpp').is_file(), 'A synth with track control supplies control.cpp')
     defaults = value.get('presetDefaults', {})
     require(isinstance(defaults, dict) and set(defaults) <= {'amp', 'volume'}, 'Invalid preset defaults')
@@ -927,6 +1037,10 @@ def machine_at(root, identity=None):
     amp = defaults.get('amp', {})
     require(isinstance(amp, dict) and set(amp) <= {'attack', 'decay', 'release', 'sustain'} and
             all(type(v) is int and 0 <= v <= 32767 for v in amp.values()), 'Invalid preset amp defaults')
+    # A trackEnvelope kit's init preset is its envelope: the shared template's release (32767, the page's shortest)
+    # would cut every hit at note-off, so the kit names its release (0 lets hits play out).
+    require(not (kind == 'drum' and definition['resources'].get('trackEnvelope')) or 'release' in amp,
+            'A trackEnvelope kit sets presetDefaults.amp.release (0: a note-off lets each hit play out)')
     samples = None
     if 'samples' in value:
         require_sdk(version, (1, 10), "A sample engine's own samples (samples)")
@@ -943,6 +1057,14 @@ def machine_at(root, identity=None):
                                pad_mix=kind == 'drum' and bool(definition['resources'].get('padMix', 0)))
         if kind == 'drum' and any(preset['regions'] for preset in presets.values()):
             require_sdk(version, (1, 21), 'Sample-free drum-kit preset records')
+        if kind == 'drum' and definition['resources'].get('trackEnvelope'):
+            # Allowed (a kit may want note-offs to cut), but rarely meant: the template's release.
+            cutting = sorted(name for name, preset in presets.items()
+                             if preset.get('envelope', {}).get('amp', {}).get('release') == 32767)
+            if cutting and (identity, tuple(cutting)) not in _WARNED_RELEASE:
+                _WARNED_RELEASE.add((identity, tuple(cutting)))   # once a process per kit and set of such presets
+                print(f'{identity}: preset(s) {", ".join(cutting)} keep amp release 32767, the shortest: with trackEnvelope '
+                      'every hit is cut at its note-off (0 lets hits play out)', file=sys.stderr)
     if samples:
         # Every sample is there for a preset: one no preset loads only takes up the player's storage.
         loaded = {region['sample'] for preset in (presets or {}).values() for region in preset['regions']}
@@ -954,6 +1076,8 @@ def machine_at(root, identity=None):
         from .svg_safety import ARTWORK_LIMIT
         require(path.resolve() == path and path.is_file() and 0 < path.stat().st_size <= ARTWORK_LIMIT,
                 'Missing, redirected or oversized grayscale artwork: ' + grayscale)
+        if grayscale_include:
+            grayscale_headers(root, grayscale_include)
     title = value.get('title', definition['name'])
     if 'title' in value:
         require_sdk(version, MACHINE_TITLE_SDK, 'A builder title (title)')
@@ -964,7 +1088,8 @@ def machine_at(root, identity=None):
                    definition=definition,
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
-                   grayscale=grayscale, native=native, sdk=version, title=title)
+                   grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
+                   title=title)
     if grayscale:
         from .native import validate_panel
         validate_panel(result)
@@ -990,7 +1115,9 @@ FIXED_NUMBERS = {'fm2op': {'engine': 34, 'page': 82}, 'macroosc': {'engine': 26,
 # Numbers a site reserves for machines it does not publish, such as an encrypted site bundle's
 # (tooling/site_bundle.py, docs/catalog.md#encrypted-site-bundles): catalog/bundles.json "reserved", each naming
 # its machine by reserved_name(id) only. Like fixed numbers they are held in every firmware, whether or not it
-# holds the machine, and a layout that gives one to another machine is refused. builder/core.mjs numberLayout
+# holds the machine, except that a layout comes first (held_reservations): a reservation yields to a layout that
+# lists its machine or that gives one of its numbers to another machine that keeps it, since projects store them.
+# The machine is then numbered like any other, asking for its reserved numbers. builder/core.mjs numberLayout
 # applies the same rule (tests/fixtures/numbers.json).
 BUNDLE_CATALOG = ROOT / 'catalog/bundles.json'
 RESERVED_NAME = re.compile(r'^[0-9a-f]{16}$')
@@ -1058,6 +1185,29 @@ def with_reserved(fixed, reserved, names):
     digest) that number_layout leaves out of the layout."""
     owners = {reserved_name(n): n for n in names}
     return list(fixed) + [(owners.get(r['machine'], '#' + r['machine']), None, dict(r['numbers'])) for r in reserved]
+
+
+def held_reservations(rules, fixed, reserved, layout):
+    """The reservations held with this layout (number_layout): each, unless the layout lists its machine (whose
+    numbers the layout then gives) or gives one of its numbers to a machine that keeps it there. A layout from before
+    a reservation may hold its numbers, and projects store them, so the reservation yields: its machine is numbered
+    like any other, asking for the reserved numbers that are still free."""
+    pools = number_pools(rules)
+    fixed_names = {name for name, _kind, _identity in fixed}
+    fixed_engines = {identity['engine'] for _name, _kind, identity in fixed if 'engine' in identity}
+    listed, kept = set(), set()
+    for name, identity in (layout or {}).items():
+        listed.add(reserved_name(name))
+        # Numbers number_layout lets go are not kept: an unusable effect number (with its page), or an engine number
+        # among the effect numbers that no fixed machine holds (its machine keeps its page).
+        if name in fixed_names or 'effect' in identity and identity['effect'] not in pools['effect']:
+            continue
+        if ('engine' in identity and identity['engine'] in pools['engine'] and identity['engine'] in rules['effects']
+                and identity['engine'] not in fixed_engines):
+            kept.update(key for key in occupied(rules, identity) if key[0] == 'page')
+        else:
+            kept.update(occupied(rules, identity))
+    return [r for r in reserved if r['machine'] not in listed and not kept.intersection(occupied(rules, r['numbers']))]
 
 
 def number_pools(rules):
@@ -1166,8 +1316,13 @@ def number_layout(rules, fixed, layout, machines, site_numbers=()):
     machines' and any given out now. Machines are (id, kind, requested identity), None
     where they ask for no number; fixed ones (id, kind, identity). A sample engine's
     stock page is its base's, part of what it is. `site_numbers`: numbers the site reserves
-    (site_reserved), held as fixed numbers are (with_reserved)."""
-    fixed = with_reserved(fixed, site_numbers, [*(layout or {}), *(m[0] for m in machines)])
+    (site_reserved), held as fixed numbers are (with_reserved) unless the layout comes first (held_reservations)."""
+    held = held_reservations(rules, fixed, site_numbers, layout)
+    # A machine whose reservation yields asks for its reserved numbers, given where still free.
+    asks = {r['machine']: r['numbers'] for r in site_numbers if r not in held}
+    machines = [(name, kind, {**requested, **{k: v for k, v in asks.get(reserved_name(name), {}).items()
+                                               if requested.get(k) is None}}) for name, kind, requested in machines]
+    fixed = with_reserved(fixed, held, [*(layout or {}), *(m[0] for m in machines)])
     pools = number_pools(rules)
     numbers, holders = {}, {}
 
@@ -1337,7 +1492,67 @@ def collection(entries=None, layout=None):
     # Heap voices are reserved at boot, so their budget is checked here. Sample analyses
     # come and go: the device shares one allowance among them (sample_cache.cpp).
     voice_heap.check_budget(machines)
+    check_kept_room(machines)
+    check_players_part(machines)
     return machines
+
+
+def project_room(m):
+    """The most a projectState player's save may write (resources.projectStateBytes, else the
+    default); 0 for any other machine (adapters.player_project_bytes, without importing it)."""
+    resources = m.definition.get('resources', {}) if m.kind == 'player' else {}
+    return resources.get('projectStateBytes', PROJECT_STATE_DEFAULT) if resources.get('projectState') else 0
+
+
+def kept_room(machines):
+    """What a project load needs to stage each track's kept copies in the track's slot: KEPT_RECORD_BYTES
+    and the room rounded to 4 for each projectState player at a room up to the default. A player with
+    more stages its kept copies in its own memory (player_project.cpp big rooms)."""
+    return sum(KEPT_RECORD_BYTES + (project_room(m) + 3) // 4 * 4 for m in machines
+               if 0 < project_room(m) <= PROJECT_STATE_DEFAULT)
+
+
+def players_part_bytes(machines):
+    """An upper bound of open-xy.players for `machines` in the players' part (project_companion.cpp
+    write_part): its envelope; on each of the eight instrument tracks, the entry of the largest room
+    and a kept copy (state and words) of every projectState player at its room; each a base64 of
+    its bytes and less than the ID and framing allowed here."""
+    rooms = [project_room(m) for m in machines if project_room(m)]
+    if not rooms:
+        return 0
+    encoded = lambda n: (n + 2) // 3 * 4
+    entry = 96 + encoded(max(rooms))
+    kept = sum(192 + encoded(room) for room in rooms)
+    return 512 + 8 * (entry + kept)
+
+
+def check_players_part(machines):
+    """A save writes every projectState track's bytes and every kept copy, in the companion or,
+    when they do not fit there, all in its players' part, which a reader takes up to
+    PLAYERS_PART_LIMIT. A collection whose players could need more is refused rather than have a
+    save leave any of it out (docs/api.md#more-room)."""
+    need = players_part_bytes(machines)
+    require(need <= PLAYERS_PART_LIMIT,
+            'These note players could keep more with a project than its companion holds: '
+            + ', '.join(f'{m.id} {project_room(m)} bytes' for m in machines if project_room(m))
+            + f' need up to {need} bytes of the {PLAYERS_PART_LIMIT} a project keeps for players (eight '
+              'tracks, each with every such player kept). Declare smaller rooms with resources.projectStateBytes, '
+              'or select fewer of these players')
+
+
+def check_kept_room(machines):
+    """A project load stages each track's kept copies of projectState players in a fixed room
+    (KEPT_POOL_BYTES) of the track's slot, and leaves out whole a copy that does not fit: that
+    player's state on the track would be lost. Players with a room above the default stage theirs
+    in their own memory. A collection whose other players, each at its declared room, could not
+    all fit is refused (docs/api.md#more-room)."""
+    rooms = sorted(((project_room(m), m.id) for m in machines if 0 < project_room(m) <= PROJECT_STATE_DEFAULT), reverse=True)
+    need = kept_room(machines)
+    require(need <= KEPT_POOL_BYTES,
+            'These note players keep more with a project than a track can stage on load: '
+            + ', '.join(f'{name} {room} bytes' for room, name in rooms)
+            + f' need {need} bytes of the {KEPT_POOL_BYTES} each track has ({KEPT_RECORD_BYTES} per player plus its '
+              'room). Declare smaller rooms with resources.projectStateBytes, or select fewer of these players')
 
 
 def by_kind(machines, *kinds):

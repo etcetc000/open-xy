@@ -1,5 +1,6 @@
-// Audio role: an ampEnvelope kit's note-off (SDK 1.23, drum_kit_voice.hpp). Linked and
-// hooked only with the amp_envelope service, which a kit declaring ampEnvelope selects.
+// Audio role: an ampEnvelope or trackEnvelope kit's note-off (SDK 1.23 and 1.44,
+// drum_kit_voice.hpp). Linked and hooked only with the amp_envelope service, which a kit
+// declaring either selects.
 //
 // The drum renderer calls stock's per-block ADSR stepper (8d50e358) for every drum
 // voice at 8d51b38a, just before the voice's render (its method +12 at 8d51b55a): its

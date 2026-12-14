@@ -72,7 +72,7 @@ class GrayscaleTests(unittest.TestCase):
         (effect / 'machine.json').write_text(json.dumps(record))
         definition = json.loads((effect / 'definition.json').read_bytes())
         self.assertNotIn('display', definition['resources'])  # the starter uses the stock page
-        with self.assertRaisesRegex(ValueError, 'its own page'):
+        with self.assertRaisesRegex(ValueError, 'needs its own drawn page'):
             machine_at(effect)
 
     def test_colored_decorations_palettes_and_incompatible_bindings_are_rejected(self):

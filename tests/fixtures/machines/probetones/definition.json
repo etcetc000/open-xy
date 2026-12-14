@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "id": "probetones",
+  "name": "Probe Tones",
+  "resources": {
+    "noteSource": 1,
+    "tonePitch": 1
+  },
+  "presets": {},
+  "parameters": [
+    {
+      "id": "latch",
+      "label": "Latch",
+      "default": 0,
+      "display": "enum",
+      "mapping": {
+        "kind": "enum",
+        "labels": [
+          "Off",
+          "On"
+        ]
+      }
+    },
+    {
+      "id": "offset",
+      "label": "Offset",
+      "default": 0.5,
+      "display": "enum",
+      "mapping": {
+        "kind": "enum",
+        "labels": [
+          "-12",
+          "-11",
+          "-10",
+          "-9",
+          "-8",
+          "-7",
+          "-6",
+          "-5",
+          "-4",
+          "-3",
+          "-2",
+          "-1",
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11",
+          "12"
+        ]
+      }
+    },
+    {
+      "id": "p2",
+      "label": "P2",
+      "default": 0,
+      "display": "percent",
+      "mapping": {
+        "kind": "linear",
+        "minimum": 0,
+        "maximum": 1
+      }
+    },
+    {
+      "id": "p3",
+      "label": "P3",
+      "default": 0,
+      "display": "percent",
+      "mapping": {
+        "kind": "linear",
+        "minimum": 0,
+        "maximum": 1
+      }
+    }
+  ]
+}

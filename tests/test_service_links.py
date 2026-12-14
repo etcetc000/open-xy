@@ -143,6 +143,30 @@ class ServiceLinks(unittest.TestCase):
                               ('size', 'write', 'begin', 'byte', 'loaded', 'held_value', 'held_set', 'frame')})
 
 
+    def test_a_tone_pitch_kit_alone_links_the_stub_not_the_tone_services(self):
+        # A kit declaring tonePitch (SDK 1.46) calls sdk_tone_voice_offset from its own code. Alone,
+        # no player gives offsets: the build links neither tone service's objects (nor so their hooks
+        # and 1.3 KB) and the call resolves to kit_absent, which answers 0. Beside a player declaring
+        # tonePitch it calls the tone_voices service's reading.
+        def table(elf):
+            listing = run([TOOLS / ('bfin-elf-objdump' + ('.exe' if os.name == 'nt' else '')), '-t', elf])
+            self.assertEqual(listing.returncode, 0, listing.stdout + listing.stderr)
+            return {line.split()[-1]: int(line.split()[0], 16) for line in listing.stdout.splitlines()
+                    if len(line.split()) >= 4 and line.split()[0].isalnum()}
+        with tempfile.TemporaryDirectory(prefix='links-tone-') as folder:
+            out, report = self.compile(Path(folder) / 'alone', FIXTURES / 'probekittone')
+            self.assertFalse({'tone_voices', 'tone_pitch'} & set(report['services']))
+            for unit in ('tone_voices', 'tone_voices_hooks', 'tone_pitch', 'tone_pitch_hooks'):
+                self.assertFalse((out / 'sdk' / (unit + '.o')).exists(), unit)
+            found = table(out / 'module.elf')
+            self.assertEqual(found['sdk_tone_voice_offset'], found['kit_absent'])
+            self.assertNotIn('sdk_tone_receive_hook', found)
+            out, report = self.compile(Path(folder) / 'both', FIXTURES / 'probekittone', FIXTURES / 'probetones')
+            self.assertTrue({'tone_voices', 'tone_pitch'} <= set(report['services']))
+            found = table(out / 'module.elf')
+            self.assertNotEqual(found['sdk_tone_voice_offset'], found['kit_absent'])
+            self.assertIn('sdk_tone_receive_hook', found)
+
     def test_only_a_kit_declaring_sdk_1_21_links_the_played_pad_snapshot(self):
         # A real build of the 1.16 fixture kit, alone and beside the 1.21 one: the Python
         # path compiles and links sdk_drum_trigger only with the 1.21 kit, and the browser

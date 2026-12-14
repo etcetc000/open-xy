@@ -135,8 +135,12 @@ def child(root, relative):
 
 def reviewed_profile_sha256():
     """The reviewed profile digest. One constant, shared with the browser builder that enforces it too."""
-    match = re.search(r"^export const PROFILE_SHA256 = '([0-9a-f]{64})';$", read(ROOT / 'builder/core.mjs').decode('utf-8'),
-                      re.MULTILINE)
+    # Not a kit input of its own (kit_reuse): the profile it must match is read and recorded, so a reused kit still
+    # stands only while this digest names it.
+    from .kit_reuse import untraced
+    with untraced():
+        text = read(ROOT / 'builder/core.mjs').decode('utf-8')
+    match = re.search(r"^export const PROFILE_SHA256 = '([0-9a-f]{64})';$", text, re.MULTILINE)
     require(match, 'Missing reviewed profile digest')
     return match.group(1)
 

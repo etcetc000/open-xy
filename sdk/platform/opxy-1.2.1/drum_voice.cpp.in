@@ -59,8 +59,9 @@ static Shared shared;
 // (the same pad, at any octave), each fading out linearly over these frames
 // (2.9 ms at 44.1 kHz) inside its own render, then freed.
 const bool kChoke = @CHOKE@;
-// The drum-kit controls (SDK 1.23): padVolume, padRandom and ampEnvelope, which this
-// kit's notes play through Kit (drum_kit_voice.hpp); with none, Kit does nothing.
+// The drum-kit controls (SDK 1.23): padVolume, padRandom and ampEnvelope, and
+// trackEnvelope (SDK 1.44), which this kit's notes play through Kit
+// (drum_kit_voice.hpp); with none, Kit does nothing.
 // kAmpDefaults: with ampEnvelope, the amp words 8..11 a key plays when it keeps none.
 using Kit = opxy::platform::DrumKitVoice<kKitControls, kChoke>;
 static const opxy::i32 kAmpDefaults[opxy::platform::kKitAmpValues] = {@AMP_DEFAULTS@};
@@ -307,7 +308,7 @@ static inline void render_voice(void* self, opxy::i32* output, const opxy::i32* 
             if (void* object = opxy::platform::drum_filter_object(stock_filter_factory, handle->filter, handle->filter_type,
                                                                   filter, handle->pool, handle->track))
                 opxy::platform::drum_filter_run(object, output, parameters, opxy::platform::drum_filter_key(handle->note), envelope);
-        if (!Kit::shape(*slot, output, amplitude, region, kAmpDefaults))
+        if (!Kit::shape(*slot, output, amplitude, region, kAmpDefaults, parameters + 8))
             for (unsigned i = 0; i < opxy::block_frames; ++i)
                 output[i] = opxy::q31::multiply(output[i], amplitude[i]);
         // A stored boost plays at 0 dB, so a voice keeps its declared peak; a

@@ -24,7 +24,7 @@ extern "C" void sdk_project_locks_byte(opxy::u32 b) { sdk_step_locks_byte(b); }
 extern "C" void sdk_project_locks_loaded(void* p, opxy::u32 v) { sdk_step_locks_loaded(p, v); }
 // What startup.cpp gives a build without players' project state.
 extern "C" opxy::u32 sdk_project_players_size() { return 0; }
-extern "C" void sdk_project_players_write(void*) {}
+extern "C" unsigned sdk_project_players_write(void*) { return 0; }
 extern "C" void sdk_project_players_begin() {}
 extern "C" void sdk_project_players_entry(opxy::u32) {}
 extern "C" void sdk_project_players_id(const char*, opxy::u32) {}
@@ -514,6 +514,36 @@ int main(int argc, char** argv) {
         CHECK(kept.get(h, kSnare, 0, v) && v == -15 && kept.get(h3, kKick, 0, v) && v == 22);
     }
 
+    // Stock saves from a copy of the active project: the copy's section is the
+    // project's own. A buffer that holds other handles saves none.
+    {
+        unsigned char* copy = buffers[1];
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text() == text);
+        const Address c = pattern_at(reinterpret_cast<Address>(copy), 0, 0);
+        const u32 h12 = handle(c, 12);
+        u32 cleared = 0;
+        for (u32 s = 0; s < 128; ++s)   // the copy lacks h, on every step that held it
+            if (handle(c, s) == h12) { mask(c, s)[1] &= ~kBit; ++cleared; }
+        CHECK(cleared > 0);
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memcpy(copy, reinterpret_cast<unsigned char*>(active), kProjectBytes);
+        CHECK(!handle(c, 30));
+        row(c, 30)[kWord] = 0x3ff;  // the copy holds a handle the project does not
+        mask(c, 30)[1] |= kBit;
+        remove_companion();
+        CHECK(sdk_project_save(copy, path) == 1);
+        CHECK(companion_text().find("open-xy.locks") == std::string::npos);
+        std::memset(copy, 0, kProjectBytes);
+        remove_companion();
+        CHECK(sdk_project_save(reinterpret_cast<void*>(active), path) == 1);
+        CHECK(companion_text() == text);
+    }
+
     // Loading it back into the other buffer: staged, nothing swept, then active.
     hold(~0u);
     CHECK(sdk_project_load(buffers[1], path) == 1);
@@ -657,3 +687,7 @@ full:
 // The machine tables are this fixture's own (above); startup would build them on the device.
 extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
 void sdk_machine_tables() {}
+
+// lock_handles.cpp's step entry tells players' pattern loops after its pass (player_loops.cpp);
+// none here.
+extern "C" void sdk_player_loop_note(opxy::u32, opxy::u32) {}

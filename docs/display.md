@@ -517,6 +517,44 @@ The selection happens while packaging, without a firmware drawing ABI change or
 a new saved sound parameter. Preview artifacts authenticate the variant's hash
 and source alongside the original; rebuilding is required after editing either.
 
+A machine that declares a grayscale variant is never converted automatically:
+set to grayscale it shows its variant, set to its original design it shows its
+original, whether or not **Grayscale machine graphics** is on.
+
+### A grayscale design with its own display headers
+
+SDK 1.45 lets a grayscale design carry its own versions of the machine's
+headers, for display code that holds colours or layout of its own (colour words
+written to nodes at run time, animations blending between compiled colours,
+generated tables of node colours or positions):
+
+```json
+"graphics": {"grayscale": {"artwork": "grayscale/panel.svg.fragment", "include": "grayscale/include"}}
+```
+
+The `include` folder mirrors the machine's folder: each file in it, at its path
+below the folder, takes the place of the machine's header at that path in the
+grayscale build. Only `.h`, `.hpp` and `.inc` files, each replacing a header the
+machine has outside the folder, 1 to 64 of them, each at most 4 MiB. Sources,
+`definition.json`, presets, resources and the sound path stay shared; keep the
+headers' changes to display code. From SDK 1.45 any machine with its own drawn
+page (`resources.display`) may declare grayscale artwork, in either form.
+
+Neither needs a newer `sdk` in machine.json: the machine keeps the rules of the
+SDK it targets, and an SDK before 1.45 refuses the declaration instead of
+misreading it. A synth's artwork still needs `sdk` 1.5, and an effect's 1.7.
+
+A browser kit compiles each such machine's units twice, from a copy of its
+folder as it is (which must give the native build's objects back) and with the
+design's headers in place, and carries the units that differ as the design's
+own (`kit.graphicsObjects`). The builder links them for the machine whenever it
+is set to grayscale, always with the design's artwork (never the original, even
+an already-grayscale one), and links the machine's own units otherwise. The
+design's bindings keep their IDs, types and mutable-outline form; as its display
+code is its own, their origins, ancestor transforms and fill behaviour may
+change. The memory bar and the build's size follow the chosen look. `sdk.py
+build` and the browser preview build the original design.
+
 ## Extended drawing
 
 A synth's or effect's screen, and from SDK 1.28 a drum kit's screen or a
@@ -645,9 +683,9 @@ LFO amplitude stock prepared for the voice being rendered, before velocity and
 output gain; it is null outside an ordinary synth render on the device, in
 browser previews, in `track_process`, and always for an effect. Read it only during that `render` call and never keep the pointer.
 
-Browser previews run synths only, so an effect's snapshot reaches its page on
-the device alone. A host test calls `render` with a context from
-`opxy::HostTelemetryBank` in
+A browser preview gives an effect's page its own audio snapshots, with output
+levels unavailable ([previews](preview.md#send-effects)). A host test calls
+`render` with a context from `opxy::HostTelemetryBank` in
 [`opxy/audio_transport.hpp`](../sdk/include/opxy/audio_transport.hpp), whose
 tracks are 0..7; it tests an effect's `process` with an `opxy::AudioContext` it
 builds over its own words, with track 14 or 15.
