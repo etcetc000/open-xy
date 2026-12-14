@@ -184,8 +184,10 @@ test('post-install disable runs directly and retries without restarting setup', 
   assert.match(f.$('flow-detail').textContent, /soundpacks/);
   const restartSteps = f.$('flow-instructions').children.map(li => li.children[0].textContent);
   assert.equal(restartSteps.length, 4);
-  assert.match(restartSteps[0], /finished copying.*track 2 for “2\. exit”/);
-  assert.match(restartSteps[1], /off, then hold COM while switching it on/);
+  assert.match(restartSteps[0], /finished copying, switch your OP–XY off/);
+  assert.match(restartSteps[1], /^Hold COM while switching it on/);
+  assert.match(restartSteps[2], /Release COM when the te-boot menu appears/);
+  assert.ok(!restartSteps.some(step => /track 2|2\. exit/.test(step)));
   assert.match(restartSteps[3], /track 3 for “3\. dev menu”.*factory menu/);
   assert.equal(f.$('flow-install-reminder').hidden, false);
   f.click('I’m in the dev menu');
@@ -568,7 +570,7 @@ test('expert build-and-copy chooses USB in the gesture, builds before opening, v
   assert.match(log, /os.ldr.*verified/);
   assert.ok(log.indexOf('Added content/') < log.indexOf('Added os.ldr'));
   assert.match(f.$('flow-title').textContent, /Files verified/);
-  assert.match(f.$('flow-detail').textContent, /^Exit MTP \(track 2\), switch off, hold COM while switching on, open the dev menu \(track 3\), write OS \(track 5\)/);
+  assert.match(f.$('flow-detail').textContent, /^Switch off, hold COM while switching on, open the dev menu \(track 3\), write OS \(track 5\)/);
   assert.equal(f.$('device-flow').dataset.quick, 'true');
   assert.equal(f.$('flow-exit').textContent, 'Back to expert mode');
   assert.equal(fake.state.opened, false);

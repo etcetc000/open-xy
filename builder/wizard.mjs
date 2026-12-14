@@ -74,7 +74,7 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
   function content() {
     if (quickMode && stage === 'transfer') return [
       delivered ? 'Files verified on your OP–XY.' : busy ? 'Building and copying…' : 'Build and copy',
-      delivered ? 'Exit MTP (track 2), switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.'
+      delivered ? 'Switch off, hold COM while switching on, open the dev menu (track 3), write OS (track 5), wait for “firmware written ok!”, then power-cycle.'
         : 'Keep the XY in dev-menu MTP mode. Do not flash until every file is verified.',
       busy || delivered ? [] : [action('Try copy again', null, 'mtp-send')],
     ];
@@ -160,8 +160,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, onFirm
             ...(busy ? [] : [action('Copy them myself instead', null, 'mtp-manual')]), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])]] :
       [install ? 'Copy the ZIP’s files.' : 'Copy the OS file.', resumed ? stillInTransfer : 'Keep your device’s other content in place.', [action(install ? 'All files copied · Continue' : 'Files copied · Choose files', install ? 'restart-com' : 'files'), ...(resumed ? [action('Start from the beginning', 'boot', 'flow-restart')] : [])], transferSteps],
       'restart-com': ['Restart into the dev menu.', 'Writing the OS straight after file transfer can fail, especially if you have installed soundpacks. Restarting first avoids that.', [action('I’m in the dev menu', 'write-os')], [
-        'Once every file has finished copying, if “mtp mode active” is showing, press track 2 for “2. exit” to leave file transfer.',
-        'Switch your OP–XY off, then hold COM while switching it on.',
+        'Once every file has finished copying, switch your OP–XY off.',
+        'Hold COM while switching it on.',
         'Release COM when the te-boot menu appears.',
         'Press track 3 for “3. dev menu”. Your OP–XY calls this screen “factory menu”.',
       ]],

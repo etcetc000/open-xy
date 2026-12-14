@@ -183,9 +183,9 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
    To copy without backups or device readback, pass `--no-backup --no-verify`
    together. This replaces every supplied file and records each write, but
    cannot restore earlier files if interrupted.
-2. Press track 2 for "2. exit". Then switch the OP-XY off, hold COM while
-   switching it on, and press track 3 for "3. dev menu". Writing the OS straight
-   from file transfer can fail, especially once soundpacks are installed.
+2. Once copying finishes, switch the OP-XY off, hold COM while switching it on,
+   release COM at te-boot and press track 3 for "3. dev menu". Writing the OS
+   straight from file transfer can fail, especially once soundpacks are installed.
 3. Press track 5 for "5. write os to boot partition", keeping the OP-XY on power.
    When "firmware written ok!" appears, switch it off and on.
 
@@ -209,7 +209,7 @@ Each of these cost someone a round of installing:
   projects saved without a [companion](projects.md) open the wrong machines.
 - **Write the OS from a fresh boot menu.** A plain restart keeps the old OS,
   and writing straight from file transfer can fail once soundpacks are
-  installed. After copying, exit file transfer, hold COM while switching on,
+  installed. After copying, switch off, hold COM while switching on,
   then press track 3 and track 5, and switch off and on after "firmware written ok!".
 - **`producer_factory … not registered` is not proof.** The device's log in
   `/logs` shows it at every boot, even when every machine works. A machine
