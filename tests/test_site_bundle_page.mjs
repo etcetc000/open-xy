@@ -205,6 +205,7 @@ test('locked cards show in the side panel but cannot be selected; Select all tak
   assert.equal(page.$('detail-name').textContent, 'WISP');
   // One banner for the section, not one per card, saying which file unlocks it.
   assert.equal(page.ofClass(page.section('Bundle A'), 'unlock-banner').length, 1);
+  assert.deepEqual(page.ofClass(page.section('Bundle A'), 'unlock-disclaimer'), []);
   assert.match(page.ofClass(page.ofClass(page.section('Bundle A'), 'unlock-banner')[0], 'unlock-what')[0].textContent,
     /^Drop Bundle A file here/);
   await page.unlock('Bundle A', A().file);
@@ -644,6 +645,11 @@ test('a bundle with generated content unlocks from a folder, keeps what it made,
   await page.tick(() => page.locked().length);
   const input = page.ofClass(page.section('Bundle G'), 'unlock-file')[0];
   assert.equal(input.webkitdirectory, true);
+  // Under its heading, one line on whose files they must be; a bundle unlocked with a single file has none.
+  const disclaimer = 'Open-XY does not condone piracy. Use only files from a device you own.';
+  assert.deepEqual(page.ofClass(page.section('Bundle G'), 'unlock-disclaimer').map(p => p.textContent), [disclaimer]);
+  const children = page.section('Bundle G').children, at = children.findIndex(c => c.className === 'unlock-disclaimer');
+  assert.equal(children[at - 1].className, 'section-head');
   const read = [];
   const entry = (path, text) => ({name: path.split('/').at(-1), webkitRelativePath: path, size: text.length,
     arrayBuffer: async () => { read.push(path); return utf8.encode(text).buffer; }});

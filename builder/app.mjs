@@ -1002,6 +1002,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       return dropped ? unlockBundle(bundle, dropped) : undefined;
     };
   }
+  const PIRACY_NOTE = 'Open-XY does not condone piracy. Use only files from a device you own.';
   function unlockZone(bundle, variant, statuses = galleryStatus) {
     const label = bundle.listing.unlock.label, tag = Bundles.bundleTag(bundle);
     // A bundle with generated content asks for a folder: the chooser picks one, and only the files it needs are read.
@@ -1120,7 +1121,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
-    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle, true)); }
+    if (closed.length) {
+      acceptUnlockDrop(section, bundle);
+      // A bundle unlocked with files copied from a device says, under its heading, whose files they must be.
+      if (bundle.listing.unlock.folder !== undefined) section.append(node('p', PIRACY_NOTE, 'unlock-disclaimer'));
+      section.append(...unlockHelp(bundle, true));
+    }
     if (!open) return section;
     if (closed.length) section.append(unlockZone(bundle, 'banner'));
     const grid = node('div', undefined, 'machine-grid');
