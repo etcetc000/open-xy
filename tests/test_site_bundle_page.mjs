@@ -23,7 +23,7 @@ let focused = null;
 // A bundle sealed to `file` (bytes), and to each of `others` (other builds of it): its JSON bytes, a random content key
 // wrapped once for each. `plain`, when given, is sealed in place of its payload.
 async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fill(7), requires = REQUIRES, tag, help, plain,
-  generated}) {
+  generated, sealedMachine = {}}) {
   // Fixed bytes in place of random ones, so the same bundle seals to the same file (its SHA-256 is its ID).
   const contentKey = new Uint8Array(32).fill(5), wraps = [];
   for (const [n, each] of [file, ...others].entries()) {
@@ -35,7 +35,7 @@ async function seal({title, file, others = [], ids, salt = new Uint8Array(32).fi
     machines: ids.map(id => ({id, name: id.toUpperCase(), kind: 'synth', description: 'Bundle ' + id})),
     unlock: {kind: 'file-sha256', label: title + ' file', salt: b64(salt), wraps: wraps.sort(), ...(help === undefined ? {} : {help}),
       ...(generated === undefined ? {} : {folder: generated.key, ...(generated.version ? {version: generated.version} : {})})}};
-  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id})),
+  const payload = {machines: ids.map(id => ({...listing.machines.find(m => m.id === id), prefix: id, ...sealedMachine})),
     objects: ids.map(id => ({name: id + '/voice.o', owner: id, bytes: '', sha256: '0'.repeat(64)})), notices: '\n\n' + title};
   // Generated content (docs/catalog.md#generated-content): the first machine's artwork, made from a folder file.
   if (generated !== undefined) payload.generated = {generator: GENERATOR, data: [], previews: [],
@@ -78,7 +78,9 @@ const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(di
   put: async content => { for (const [d, v] of content) map.set(d, v); return true; }, remove: async digests => { for (const d of digests) map.delete(d); },
   retain: async keep => { const keeping = keep(); for (const d of [...map.keys()]) if (!keeping.has(d)) map.delete(d); }});
 
-async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store} = {}) {
+// `memory` stands in for the core's memory functions and link (the memory bar's tests): {profile, core}.
+async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store,
+  memory} = {}) {
   const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
@@ -134,7 +136,7 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
       ...(probeTitle === undefined ? {} : {title: probeTitle})}, ...others],
     objects: [{name: 'probe/voice.o', owner: 'probe'}, {name: 'sdk/startup.o', owner: null, sha256: STARTUP}],
     bundles: bundles.map(b => ({url: b.url, sha256: b.sha256, ...(b.listedTag === undefined ? {} : {tag: b.listedTag})})),
-    profile: {experimental_memory: {}}};
+    profile: {experimental_memory: {}, ...memory?.profile}};
   const machine = m => ({controls: [], identity: {}, origin: 'personal', ...m});
   const opened = [];
   const fakeCore = {...Core,
@@ -147,6 +149,7 @@ async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {
       throw Object.assign(new Error('The selected machines need more memory than is available'), {capacity: true});
     },
     recoverFirmware: async () => ({stock: Uint8Array.of(1)}),
+    ...memory?.core,
   };
   const wizard = {invalidate() {}, navigate() {}, previewLink: () => false, clearSourceBackup() {}, setFirmwareState() {},
     supportsQuickInstall: () => false};
@@ -431,7 +434,8 @@ test('a bundle whose site parts this release changed stays out', async t => {
 const released = {repository: 'https://github.com/someone/machines', tag: 'v1.0.0', commit: '0'.repeat(40), maintainer: 'someone'};
 const OTHERS = [
   {id: 'own', prefix: 'own', kind: 'synth', name: 'Own', description: '', origin: 'official', source: released},
-  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released}];
+  {id: 'shared', prefix: 'shared', kind: 'synth', name: 'Shared', description: '', origin: 'catalog', source: released,
+    cpu: {peak_percent: 9}}];
 
 test("a site's bundles are listed after its own machines and before the community's", async t => {
   const page = await bundlePage(t, {bundles: [A(), B()], others: OTHERS});
@@ -442,6 +446,47 @@ test("a site's bundles are listed after its own machines and before the communit
   // Unlocked, in the same place.
   await page.unlock('Bundle B', B().file);
   assert.deepEqual(page.sections(), ['Core', 'Bundle A', 'Bundle B', 'Community', 'Yours']);
+});
+
+test("a released machine's card links to its exact source, beside its face; sealed, locked and own ones do not", async t => {
+  // A bundle's machines link nowhere, even one that names a release.
+  const page = await bundlePage(t, {bundles: [{...A(), sealedMachine: {origin: 'official', source: released}}, B()], others: OTHERS});
+  await page.tick(() => page.locked().length === 3);
+  await page.unlock('Bundle A', A().file);
+  await page.tick(() => page.locked().length === 1);
+  const link = id => page.ofClass(page.card(id), 'card-source');
+  const room = id => page.ofClass(page.card(id), 'card-source-room');
+  for (const id of ['own', 'shared']) {
+    const [source] = link(id);
+    assert.equal(source.tagName, 'A', id);
+    assert.equal(source.href, 'https://github.com/someone/machines/tree/' + '0'.repeat(40));
+    assert.equal(source.target, '_blank');
+    assert.equal(source.rel, 'noopener noreferrer');
+    assert.equal(source['aria-label'], 'Source of ' + id[0].toUpperCase() + id.slice(1) + ' (opens in a new tab)');
+    // A sibling of the face's button, never inside it, right after it in the card; the face keeps room for it at the
+    // end of its tags, hidden from assistive technology.
+    const card = page.card(id), face = page.ofClass(card, 'card-open')[0];
+    assert.deepEqual(page.ofClass(face, 'card-source'), []);
+    assert.equal(card.children.indexOf(source), card.children.indexOf(face) + 1);
+    assert.equal(room(id).length, 1);
+    assert.equal(room(id)[0]['aria-hidden'], 'true');
+    assert.equal(page.ofClass(face, 'card-tags')[0].children.at(-1), room(id)[0]);
+    assert.equal(room(id)[0].textContent, source.textContent);
+    // The page gives it no handler of its own: following it leaves the selection and the side panel as they were.
+    // (This minimal DOM does not bubble clicks; that it is outside the face is what keeps it from the face's.)
+    const check = page.ofClass(card, 'card-check')[0], shown = page.$('detail-name').textContent;
+    assert.equal(source.onclick, undefined);
+    source.click();
+    assert.equal(check.checked, false);
+    assert.equal(face['aria-pressed'], 'false');
+    assert.equal(page.$('detail-name').textContent, shown);
+  }
+  // A CPU-high machine's badge is still its badge, with its spoken warning, before the room.
+  const badge = page.ofClass(page.card('shared'), 'card-cpu-high')[0];
+  assert.equal(badge.children[0], 'CPU-high');
+  assert.equal(page.ofClass(badge, 'sr-only').length, 1);
+  // An unlocked bundle's machine (wisp), a locked one (moss) and your own (probe).
+  for (const id of ['wisp', 'glint', 'moss', 'probe']) assert.deepEqual([link(id), room(id)], [[], []], id);
 });
 
 test('source chips toggle each on its own, sections fold, and the session keeps both', async t => {
@@ -801,4 +846,168 @@ test('parts another tab keeps while this visit is pruning stay: the lists are re
   opening.resolve();
   await page.tick(() => pruned);
   assert.deepEqual([...store.map.keys()], ['b'.repeat(64)]);
+});
+
+// The memory bar's link, in KiB: each selected machine's own share, then shared code, against the profile's module
+// memory; a selection that does not fit fails with its sizes, as core.linkKit's capacity error carries them.
+const KIB = 1024;
+function memoryLink(own, shared) {
+  const profile = {reserved_bytes: 2112 * KIB, table_bytes: 64 * KIB, experimental_memory: {}};
+  return {profile, own, core: {
+    moduleBytes: p => p.reserved_bytes - p.table_bytes, offersExpandedMemory: () => true,
+    memoryKit: (kit, expanded) => expanded ? {...kit, profile: {...kit.profile, reserved_bytes: 4096 * KIB}} : kit,
+    linkKit: (memory, selection) => {
+      const segments = [...selection.map(id => ({owner: id, size: own[id] * KIB})), {owner: null, size: shared.kib * KIB}];
+      const allocated = segments.reduce((n, s) => n + s.size, 0), limit = memory.profile.reserved_bytes - memory.profile.table_bytes - (shared.reserved ?? 0) * KIB;
+      if (allocated > limit) throw Object.assign(new Error(`These machines need more than the ${limit / KIB} KiB available`),
+        {capacity: true, segments, sizes: {allocated, limit, over: allocated - limit}});
+      return {segments, numbers: {}, sizes: {allocated, limit, available: limit - allocated, initialized: allocated, bss: 0}};
+    }}};
+}
+const machinesOf = ids => ids.map(id => ({id, prefix: id, kind: 'synth', name: id[0].toUpperCase() + id.slice(1), description: '',
+  origin: 'personal'}));
+
+async function memoryPage(t, own, shared) {
+  const memory = memoryLink(own, shared);
+  const page = await bundlePage(t, {others: machinesOf(Object.keys(own).filter(id => id !== 'probe')), memory});
+  page.steps[1].onclick();
+  await page.tick();
+  // Standard memory, as a saved selection keeps it; the larger one is offered.
+  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
+  const choose = (id, on = true) => { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = on; check.onchange(); };
+  const fixes = () => page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent);
+  const fix = text => page.ofClass(page.$('capacity-fixes'), 'capacity-fix').find(b => b.textContent.startsWith(text)).onclick();
+  const note = () => page.ofClass(page.$('capacity-fixes'), 'capacity-fixes-note').map(p => p.textContent);
+  const map = () => page.$('memory-map').children.map(c => [c.className, c.style.width, c.style.left ?? null, c.title]);
+  return {...page, choose, fixes, fix, note, map};
+}
+
+test('a selection that fits draws the memory bar as before: each machine, Shared, Available and System', async t => {
+  const page = await memoryPage(t, {probe: 900, alpha: 600}, {kib: 100});
+  page.choose('probe'); page.choose('alpha');
+  assert.equal(page.$('room-value').textContent, '1600.0 KiB of 2048.0 KiB used');
+  // Widths of the whole reserved memory, 2112 KiB, as before.
+  const width = kib => kib / 2112 * 100 + '%';
+  assert.deepEqual(page.map(), [['memory-segment', width(900), null, 'Probe: 900.0 KiB'], ['memory-segment', width(600), null, 'Alpha: 600.0 KiB'],
+    ['memory-segment', width(100), null, 'Shared: 100.0 KiB'], ['memory-segment', width(448), null, 'Available: 448.0 KiB'],
+    ['memory-segment', width(64), null, 'System: 64.0 KiB']]);
+  assert.equal(page.$('memory-map')['aria-label'],
+    'Probe: 900.0 KiB, Alpha: 600.0 KiB, Shared: 100.0 KiB, Available: 448.0 KiB, System: 64.0 KiB');
+  assert.equal(page.$('capacity-fixes').hidden, true);
+  assert.deepEqual(page.$('capacity-fixes').children, []);
+  assert.equal(page.$('selection-capacity').dataset.over, 'false');
+  assert.equal(page.$('selection-warning').textContent, '');
+});
+
+test('the bar counts reserved extension space as System even when the module alone fits', async t => {
+  const page = await memoryPage(t, {probe: 1900, alpha: 74}, {kib: 0, reserved: 76});
+  page.choose('probe');
+  page.choose('alpha', false);
+  assert.equal(page.$('room-value').textContent, '1900.0 KiB of 1972.0 KiB used');
+  assert.equal(page.map().at(-1)[3], 'System: 140.0 KiB');
+  page.choose('alpha');
+  assert.match(page.$('room-value').textContent, /1974.0 KiB of 1972.0 KiB .*2.0 KiB over/);
+  assert.match(page.$('capacity-foot').textContent, /^1972.0 KiB for machines/);
+  assert.equal(page.$('selection-capacity').dataset.over, 'true');
+});
+
+test('a selection over the limit keeps the bar, scaled to its total, with the limit marked and the overflow hatched', async t => {
+  // 1000 + 600 + 300 + 20 + 160 shared = 2080 KiB, 32 KiB over 2048.
+  const page = await memoryPage(t, {probe: 1000, alpha: 600, beta: 300, gamma: 20}, {kib: 160});
+  for (const id of ['probe', 'alpha', 'beta', 'gamma']) page.choose(id);
+  assert.equal(page.$('room-value').textContent, '2080.0 KiB of 2048.0 KiB · 32.0 KiB over (102%)');
+  assert.equal(page.$('selection-capacity').dataset.over, 'true');
+  // Scaled to what it needs plus System (2144 KiB): no Available; the limit at 2048 KiB, the 32 KiB past it hatched.
+  const width = kib => kib / 2144 * 100 + '%';
+  assert.deepEqual(page.map(), [['memory-segment', width(1000), null, 'Probe: 1000.0 KiB'],
+    ['memory-segment', width(600), null, 'Alpha: 600.0 KiB'], ['memory-segment', width(300), null, 'Beta: 300.0 KiB'],
+    ['memory-segment', width(20), null, 'Gamma: 20.0 KiB'], ['memory-segment', width(160), null, 'Shared: 160.0 KiB'],
+    ['memory-segment', width(64), null, 'System: 64.0 KiB'], ['memory-overflow', width(32), width(2048), 'Over by 32.0 KiB'],
+    ['memory-limit', undefined, width(2048), undefined]]);
+  assert.equal(page.$('memory-legend').children.at(-1).textContent, 'Over by 32.0 KiB');
+  assert.equal(page.$('memory-map')['aria-label'], 'Probe: 1000.0 KiB, Alpha: 600.0 KiB, Beta: 300.0 KiB, Gamma: 20.0 KiB, ' +
+    'Shared: 160.0 KiB, System: 64.0 KiB; over by 32.0 KiB past the 2048.0 KiB limit');
+  // Said beside the bar, not at the top; announced once. The expanded-memory button below stands in for the
+  // "Turn on …" hint, so the warning does not repeat it.
+  assert.equal(page.$('selection-warning').textContent, 'These machines need more than the 2048 KiB available.');
+  assert.equal(page.$('extension-memory').textContent, 'These machines need more than the 2048 KiB available.');
+  assert.equal(page.$('status').textContent, '');
+  assert.match(page.$('selection-announcement').textContent, /does not fit/);
+  // Machines that close the gap alone, largest first, at most three (Gamma frees too little), then the larger memory.
+  assert.equal(page.$('capacity-fixes').hidden, false);
+  assert.deepEqual(page.fixes(), ['Remove Probe (−1000.0 KiB)', 'Remove Alpha (−600.0 KiB)', 'Remove Beta (−300.0 KiB)',
+    'Use expanded memory (4 MiB, experimental)']);
+  assert.deepEqual(page.note(), []);
+  // A button acts: Beta goes, the selection fits, and the bar is the fitting one again.
+  page.fix('Remove Beta');
+  assert.equal(page.$('selection-count').textContent, '3 selected');
+  assert.equal(page.ofClass(page.card('beta'), 'card-check')[0].checked, false);
+  assert.equal(page.$('room-value').textContent, '1780.0 KiB of 2048.0 KiB used');
+  assert.equal(page.$('capacity-fixes').hidden, true);
+  assert.equal(page.$('selection-warning').textContent, '');
+  assert.equal(page.$('selection-announcement').textContent, 'Removed Beta. The selection fits now.');
+  // Focus goes to the memory heading, not the bar (whose focus opens its breakdown).
+  assert.equal(focused, page.$('room-value'));
+});
+
+test('when no single machine closes the gap, the bar says a combination is needed and offers the larger memory', async t => {
+  // 100 + 150 + 70 + 1900 shared = 2220 KiB, 172 KiB over: no machine alone frees that much.
+  const shared = {kib: 1900};
+  const page = await memoryPage(t, {probe: 100, beta: 150, gamma: 70}, shared);
+  for (const id of ['probe', 'beta', 'gamma']) page.choose(id);
+  assert.equal(page.$('room-value').textContent, '2220.0 KiB of 2048.0 KiB · 172.0 KiB over (108%)');
+  assert.deepEqual(page.fixes(), ['Use expanded memory (4 MiB, experimental)']);
+  assert.deepEqual(page.note(), ['No single machine frees enough: remove two or more.']);
+  // The larger memory's button turns it on, and the selection fits it.
+  page.fix('Use expanded memory');
+  assert.equal(page.$('expanded-memory').checked, true);
+  assert.equal(page.$('room-value').textContent, '2220.0 KiB of 4032.0 KiB used');
+  assert.equal(page.$('capacity-fixes').hidden, true);
+  assert.equal(page.$('selection-announcement').textContent, 'Turned on 4 MiB experimental memory. The selection fits now.');
+  // With it on, nothing to turn on; a selection over the larger memory too offers machines alone.
+  shared.kib = 3900;
+  page.choose('gamma', false);
+  assert.equal(page.$('room-value').textContent, '4150.0 KiB of 4032.0 KiB · 118.0 KiB over (103%)');
+  assert.deepEqual(page.fixes(), ['Remove Beta (−150.0 KiB)']);
+  assert.deepEqual(page.note(), []);
+});
+
+test('a machine is offered only when the selection without it links: its own size is not enough alone', async t => {
+  // Removing Alpha frees its 400 KiB, but here leaves 300 KiB more shared code: the link is tried, and it is not offered.
+  const shared = {kib: 1700};
+  const memory = memoryLink({probe: 100, alpha: 400}, shared), link = memory.core.linkKit;
+  memory.core.linkKit = (kit, selection) => link(kit, selection.includes('alpha') ? selection : [...selection, 'extra']);
+  memory.own.extra = 700;
+  const page = await bundlePage(t, {others: machinesOf(['alpha']), memory});
+  page.steps[1].onclick();
+  await page.tick();
+  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
+  for (const id of ['probe', 'alpha']) { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = true; check.onchange(); }
+  assert.equal(page.$('room-value').textContent, '2200.0 KiB of 2048.0 KiB · 152.0 KiB over (107%)');
+  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent), ['Use expanded memory (4 MiB, experimental)']);
+  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fixes-note').map(p => p.textContent),
+    ['No single machine frees enough: remove two or more.']);
+});
+
+test('a machine smaller than the gap is offered when its removal frees shared code only it needs, by what it frees', async t => {
+  // Alpha's own 50 KiB is less than the 202 KiB over, but only Alpha needs a 200 KiB service: without it, 2000 KiB.
+  const memory = memoryLink({probe: 100, alpha: 50}, {kib: 1900}), link = memory.core.linkKit;
+  memory.core.linkKit = (kit, selection) => link(kit, selection.includes('alpha') ? [...selection, 'service'] : selection);
+  memory.own.service = 200;
+  const page = await bundlePage(t, {others: machinesOf(['alpha']), memory});
+  page.steps[1].onclick();
+  await page.tick();
+  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
+  for (const id of ['probe', 'alpha']) { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = true; check.onchange(); }
+  assert.equal(page.$('room-value').textContent, '2250.0 KiB of 2048.0 KiB · 202.0 KiB over (110%)');
+  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent),
+    ['Remove Alpha (−250.0 KiB)', 'Use expanded memory (4 MiB, experimental)']);
+});
+
+test('a selection only just over says so in bytes and never reads as 100%', async t => {
+  // 1000 + 1000 + 48 KiB and 100 bytes of shared code: 100 bytes over.
+  const page = await memoryPage(t, {probe: 1000, alpha: 1000}, {kib: 48 + 100 / 1024});
+  page.choose('probe'); page.choose('alpha');
+  assert.equal(page.$('room-value').textContent, '2048.1 KiB of 2048.0 KiB · 100 bytes over (101%)');
+  assert.match(page.$('memory-map')['aria-label'], /; over by 100 bytes past the 2048\.0 KiB limit$/);
 });

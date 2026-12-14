@@ -555,6 +555,15 @@ test('Extensions graphics defaults to original designs without firmware extensio
   linkError = null;
   assert.equal($('extension-memory').textContent,
     'These machines need more than the 2032 KiB available. Turn on “Use 3.8 MiB for machines” (experimental) to make room.');
+  // With the failed link's sizes, as core.linkKit gives them, the button beside the bar offers it instead: the text
+  // there does not repeat it.
+  linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true,
+    segments:[], sizes:{allocated:4096, limit:2048, over:2048}});
+  memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
+  linkError = null;
+  assert.equal($('extension-memory').textContent, 'These machines need more than the 2032 KiB available.');
+  assert.equal($('selection-warning').textContent, 'These machines need more than the 2032 KiB available.');
+  assert.ok(below($('capacity-fixes')).some(b => b.textContent === 'Use expanded memory (3.8 MiB, experimental)'));
   // No hint when the selection would not fit the larger memory either.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true});
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();

@@ -492,6 +492,14 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
+  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
+  assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
+    over:big.sizes.allocated - moduleBytes(kit.profile)});
+  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
+  assert.equal(owned(refused.segments), owned(big.segments));
+  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
@@ -660,7 +668,7 @@ test('truncated sections, wrong architectures, merge flags, constructors and COM
 test('exact deterministic section placement and immutable input capsules', () => {
   const k=fixture(), linked=linkKit(k,['a']);
   assert.equal(linked.globals.get('entry'),k.profile.module_base);
-  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4});
+  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4,limit:moduleBytes(k.profile)});
   assert.deepEqual(linkKit(k,['a']).module,linked.module);
 });
 
@@ -1421,7 +1429,7 @@ test("the on-chip loader's kit data is read by own key, so a machine ID like con
   assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
 });
 
-test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+function audioFixture() {
   // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
   // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
   // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
@@ -1441,6 +1449,11 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
     {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
   relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
   k.objects = [cold, render];
+  return k;
+}
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  const k = audioFixture();
   k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
     settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
   k.switches = ['l2_loader'];
@@ -1463,6 +1476,33 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   }
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test('machine capacity includes the moved log ring and aligned Drumline copy before generation', () => {
+  const k = audioFixture();
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader']}];
+  k.hotCode = {regions: []};
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {a: 'no plan'}};
+  k.tailClaims = {l2_loader: [[0x8d4bc354, 0x8d4cc354]]};
+  const link = (kit, settings) => linkKit(kit, ['a'], null, ['cpu'], settings);
+  const state = {index: 1, name: '.bss', group: 'bss', type: 8, alignment: 4, size: 0, data: new Uint8Array()};
+  k.objects.push({name: 'state.o', owner: 'a', symbols: [], relocations: [], sections: [state]});
+  const limit = 0x8d4b9340 - k.profile.module_base;
+  state.size = limit - link(k).sizes.allocated;
+  assert.equal(link(k).sizes.available, 0);
+  for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
+    state.size += over;
+    assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
+      error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
+    state.size -= over;
+  }
+  state.size += 1928;
+  assert.ok(link(k, {hot_code: 0}).sizes.available > 0);
+  assert.ok(link(k, {l2_loader: 0}).sizes.available > 0);
+  assert.equal(linkKit(k, ['a']).sizes.limit, moduleBytes(k.profile));
+  const expanded = memoryKit(k, true);
+  assert.equal(link(expanded).sizes.limit, 0x8d4b9340 - expanded.profile.module_base);
 });
 
 test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {

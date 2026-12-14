@@ -183,7 +183,9 @@ prints its results as JSON, then the files to install from `<out>/candidate/`.
    To copy without backups or device readback, pass `--no-backup --no-verify`
    together. This replaces every supplied file and records each write, but
    cannot restore earlier files if interrupted.
-2. Press track 2 for "2. exit".
+2. Once copying finishes, switch the OP-XY off, hold COM while switching it on,
+   release COM at te-boot and press track 3 for "3. dev menu". Writing the OS
+   straight from file transfer can fail, especially once soundpacks are installed.
 3. Press track 5 for "5. write os to boot partition", keeping the OP-XY on power.
    When "firmware written ok!" appears, switch it off and on.
 
@@ -205,9 +207,10 @@ Each of these cost someone a round of installing:
   the OP-XY is running, which a builder install leaves at the device's root,
   not one from another build. Otherwise machines get other numbers, and
   projects saved without a [companion](projects.md) open the wrong machines.
-- **Write the OS from the boot menu.** A plain restart keeps the old OS. If
-  you have left file transfer, hold COM while switching on, then press track 3
-  and track 5, and switch off and on after "firmware written ok!".
+- **Write the OS from a fresh boot menu.** A plain restart keeps the old OS,
+  and writing straight from file transfer can fail once soundpacks are
+  installed. After copying, switch off, hold COM while switching on,
+  then press track 3 and track 5, and switch off and on after "firmware written ok!".
 - **`producer_factory … not registered` is not proof.** The device's log in
   `/logs` shows it at every boot, even when every machine works. A machine
   missing from the menu is what shows the old OS is still running.
@@ -362,7 +365,9 @@ A module is reused only when all of these match:
 - for a module that starts any program, which no trace can follow: the
   contents of every file in the checkout, ignored ones such as
   `local/toolchain` too, and git's view (HEAD's and the index's files, the base
-  tree, git's settings). Only the contents of `docs/` and of the Markdown files
+  tree, git's settings except other branches': every worktree of the
+  repository shares those, so a branch made anywhere would otherwise discard
+  the run). Only the contents of `docs/` and of the Markdown files
   at the root are left out: no program the tests start reads them
   (`tests/test_check_cache.py` guards this), and a module whose Python reads
   one is keyed on it.
