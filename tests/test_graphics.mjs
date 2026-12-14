@@ -852,7 +852,7 @@ test('Extensions graphics defaults to original designs without firmware extensio
   savedBrowserState.set('open-xy-selection', JSON.stringify({format:'opxy-selection/1', profile:currentFixture.kit.profile?.id,
     selected:['probe'], extensions:[], expandedMemory:true}));
   showPage(1); {
-    $('status').textContent = '';
+    $('status').textContent = 'Loading machines…';  // as the page starts
     linkError = Object.assign(new Error(overflow), {capacity:true, segments:[], sizes:{allocated:3920 * 1024 + 3072, limit:3920 * 1024, over:3072}});
     await builder.loadCollection(currentFixture.kit);
     assert.equal($('status').textContent, '');
@@ -872,6 +872,11 @@ test('Extensions graphics defaults to original designs without firmware extensio
     $('choose-extensions').onclick();
     assert.equal($('status').textContent, overflow);
     assert.equal($('status').dataset.error, 'true');
+    // Any other error still says itself at the top of the first page.
+    showPage(1);
+    linkError = new Error('Machine numbers overlap');
+    await builder.loadCollection(currentFixture.kit);
+    assert.equal($('status').textContent, 'Machine numbers overlap');
     linkError = null;
   }
   pages.forEach(p => { p.hidden = false; });
