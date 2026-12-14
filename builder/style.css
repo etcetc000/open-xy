@@ -709,6 +709,7 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .unlock-what { color:var(--ink); }
 .unlock-note,.unlock-status { font-size:12px; color:var(--muted); }
 .unlock-status:empty { display:none; }
+.unlock-disclaimer { margin:4px 0 8px; font-size:12px; line-height:1.4; color:#ffe083; }
 .unlock-status { color:#ffe083; }
 .unlock-icon { width:24px; flex:none; color:var(--ink); }
 .unlock-icon svg,.card-lock svg { display:block; width:100%; }
