@@ -383,6 +383,11 @@ test('loadableBudget loads synths A to Z until the next would cross the budget, 
   const few = Core.loadableBudget({loader: {heapBudget: 1e9, slots: 2}}, chosen);
   assert.deepEqual(few.off.map(({pkg, reason}) => [pkg.id, reason]),
     [['delta', 'no free slot'], ['gamma', 'no free slot'], ['zeta', 'no free slot']]);
+  // With the experimental larger memory, stock keeps a smaller heap: the meter counts against that layout's budget.
+  const profile = JSON.parse(readFileSync(new URL('../profiles/opxy-1.2.1.json', import.meta.url), 'utf8'));
+  const both = {profile, objects: [], loader: {heapBudget: 950, heapBudgetExpanded: 700, slots: 144}};
+  assert.equal(Core.loadableBudget(Core.memoryKit(both, false), chosen).budget, 950);
+  assert.deepEqual(Core.loadableBudget(Core.memoryKit(both, true), chosen).loaded.map(p => p.id), ['alpha']);
 });
 
 test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {
@@ -439,7 +444,7 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
     extensions: [],
     loader: {
       interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
-      slots: 144, heapBudget: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+      slots: 144, heapBudget: 3984588, heapBudgetExpanded: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
       genericPage: genericSvg, genericPageSha256: await Core.sha256(utf8.encode(genericSvg)),
       capabilities: ['memory.voices'], exports: [],
     },

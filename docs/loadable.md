@@ -163,7 +163,8 @@ stay until restart so stock can hold their voice objects as it does for built-in
 The heap is stock's, shared with sample analysis, heap voices and the machines stock creates
 (its aux machines and master FX among them), so the heap refusing a block is not the limit:
 stock fails later, when it allocates. Each role therefore counts every file it places against a
-**heap budget** (`loadable.HEAP_BUDGET`, 3.8 MiB, set at build with `--loadable-heap-budget`):
+**heap budget** (`loadable.HEAP_BUDGET`, 5.5 MiB; `HEAP_BUDGET_EXPANDED` with the builder's experimental
+larger memory, which leaves stock 1840 KiB less heap; development builds set both with `--loadable-heap-budget`):
 the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
 the blocks its `REQS` name for the audio role and its voice pool; `loadable.counted_bytes`).
 Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
@@ -172,7 +173,23 @@ the memory budget`, `heap-budget` in the status file), so which machines load de
 enabled list (`loadable.budget_plan`, which the builder shows). `status-audio.json` gives
 `heap_budget`, `budget_used` and each module's `counted` bytes. The GUI role's blocks (descriptor,
 GUI part, renderer; `memory.gui`) are not counted: the 72 catalog synths take 1.6 MiB there. The
-72 take 5.2 MiB of audio memory together; the largest, `troupe`, takes 0.98 MB.
+72 take 5.2 MiB of audio memory together; the largest, `troupe`, takes 0.98 MB. The runtime picks the
+budget by where its module region starts (`heap_budget()`: below `loadable.MODULE_BASE` is the larger
+layout), and the builder's meter counts against the same one (`memoryKit`).
+
+The figures come from the stress routine below. With standard memory, all 72 (5.2 MiB counted) passed
+it, and so did all 72 plus 2 MiB taken from the heap and held (7.6 MB); 6 MiB more hung the OS. The
+budget, 5.5 MiB, leaves about 2 MB of that. With the larger memory the same steps passed: 12 synths
+(3.7 MiB counted), 24 (4.5 MiB), and all 72 plus 2 MiB held (7.6 MB, each of the 72 heard alone), so its
+budget is the same 5.5 MiB. Nothing larger was tried there.
+
+Each processor has its own copy of stock's heap (18 MiB with standard memory, 16.2 MiB with the larger),
+and the two fill differently (stock's own heap statistics, read in a development build with the larger
+memory). On the audio processor stock holds about 0.25 MB, so the budget is what fills it: with 7.6 MB
+taken, 9.1 MB stayed free through the routine. On the GUI processor stock holds 7.4 MB at its peak with one
+small synth loaded, and each further synth adds about 0.11 MB, most of it stock's own and not the loader's
+blocks: with all 72 it peaked at 15.3 MB, which left 1.65 MB free (about 3.5 MB with standard memory).
+So the GUI processor's heap, which the budget does not count, is the one many synths come closest to filling.
 
 `tools/loadable_stress.py` checks a budget on the device: with the OS running a start, it puts every loaded
 engine on a track, seven at a time on tracks 2-8, plays each alone as it arrives and then the seven at full

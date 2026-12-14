@@ -1994,14 +1994,15 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
                        sweep=False, mix=False, loadable_root=loadable.DEFAULT_ROOT,
-                       loadable_preload=False, loadable_disagree=None, loadable_heap_budget=loadable.HEAP_BUDGET):
+                       loadable_preload=False, loadable_disagree=None, loadable_heap_budget=None):
     """Compile every machine and link those that fit (linked_machines), labelled with the
     release version; return the module bytes, report and patched profile. With `mix` the
     diagnostic runner ends with the mixed workload (tooling/benchmark.py mix_unit); without
     it the runner is compiled as before. With `loadable_preload` the GUI role places the loaded synths' audio
     parts too, and a profiling build measures them (docs/profiling.md). `loadable_disagree`: a loaded machine
     the GUI role reports wrong, so the processors disagree about it (development). `loadable_heap_budget`: the audio
-    heap the start's mods may take (loadable.HEAP_BUDGET; another only for a stress test, development)."""
+    heap the start's mods may take with either memory (None: the tested loadable.HEAP_BUDGET and HEAP_BUDGET_EXPANDED;
+    another only for a stress test, development)."""
     require(type(profiling) is bool and type(sweep) is bool and type(mix) is bool,
             'Profiling, sweep and mix must be booleans')
     require(profiling or not sweep, 'A control sweep needs a profiling build')
@@ -3660,7 +3661,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                                                            definitions, package_version(package), profiling, sweep,
                                                            mix, folder,
                                                            chosen.get('preload', False), chosen.get('disagree'),
-                                                           chosen.get('heap_budget', loadable.HEAP_BUDGET))
+                                                           chosen.get('heap_budget'))
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
@@ -3707,7 +3708,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
 
 def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layout=None, profiling=True, sweep=False,
           overwrite=False, memory=STANDARD, late=False, mix=False, loadable_ids=(), loadable_root=loadable.DEFAULT_ROOT,
-          loadable_preload=False, loadable_disagree=None, loader_base=False, loadable_heap_budget=loadable.HEAP_BUDGET):
+          loadable_preload=False, loadable_disagree=None, loader_base=False, loadable_heap_budget=None):
     """A firmware package. Its machines take their numbers from `layout` (by machine ID);
     the package's layout.json is that layout after this build, for the next one. `memory`
     is standard, or the builder's experimental larger memory, which the manifest and
@@ -3763,7 +3764,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
                                                                   **({'disagree': loadable_disagree}
                                                                      if loadable_disagree else {}),
                                                                   **({'heap_budget': loadable_heap_budget}
-                                                                     if loadable_heap_budget != loadable.HEAP_BUDGET
+                                                                     if loadable_heap_budget is not None
                                                                      else {}))}
                                                 if loadable_ids or loader_base else {}),
                                              files={name: sha(read(output / name)) for name in tracked}))
@@ -3844,9 +3845,10 @@ def main(argv=None, command=None):
             parser.add_argument('--loadable-disagree', metavar='ID',
                                 help='development: the GUI role reports this loaded machine wrong, so the two '
                                      'processors disagree and leave it off (docs/loadable.md)')
-            parser.add_argument('--loadable-heap-budget', type=int, default=loadable.HEAP_BUDGET, metavar='BYTES',
+            parser.add_argument('--loadable-heap-budget', type=int, default=None, metavar='BYTES',
                                 help='development: the audio heap the start\'s mods may take in all, instead of the '
-                                     f'tested {loadable.HEAP_BUDGET} (a stress test past it; docs/loadable.md)')
+                                     f'tested {loadable.HEAP_BUDGET} (standard memory) or {loadable.HEAP_BUDGET_EXPANDED} '
+                                     '(expanded) (a stress test past them; docs/loadable.md)')
     args = parser.parse_args(argv)
     # A failed command removes only the --out folder it created itself.
     created = command != 'verify' and not args.out.exists()

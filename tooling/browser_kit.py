@@ -474,6 +474,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
             os=loadable.OS,
             slots=loadable.SLOTS,
             heapBudget=loadable.HEAP_BUDGET,
+            heapBudgetExpanded=loadable.HEAP_BUDGET_EXPANDED,
             heapBudgetReason=loadable.HEAP_BUDGET_REASON,
             rowBytes=loadable.LOADER_ROW_BYTES,
             companionBytes=loadable.COMPANION_ROW_BYTES,

@@ -785,8 +785,10 @@ export const memoryKit = (kit, expanded) => {
   // where they count like any other state: the kit carries its units so built (kit.layoutObjects,
   // tooling/voice_heap.py), linked in place of the standard ones under the same names.
   const moved = new Map((kit.layoutObjects?.expanded ?? []).map(o => [o.name, o]));
-  // experimental marks the kit (not the profile, which matches the release check's) for linkKit.
+  // experimental marks the kit (not the profile, which matches the release check's) for linkKit. The loaded
+  // synths' heap budget is this layout's (loadable.cpp.in heap_budget: stock keeps a smaller heap here).
   return {...kit, profile: expandedProfile(kit.profile), experimental: true,
+    ...(kit.loader ? {loader: {...kit.loader, heapBudget: kit.loader.heapBudgetExpanded}} : {}),
     objects: kit.objects.map(o => moved.get(o.name) ?? o), moduleVoices: new Set([...moved.values()].map(o => o.owner))};
 };
 // The kit linked for the chosen machine graphics ({graphics, graphicsOverrides}, as buildAssets takes them): a machine
@@ -1058,7 +1060,7 @@ export async function openKit(kit) {
       Number.isInteger(loader.format) && loader.format === 4 &&
       loader.device === 'op-xy' && loader.os === '1.2.1' &&
       Number.isInteger(loader.slots) && loader.slots > 0 && loader.slots <= 254 &&
-      Number.isInteger(loader.heapBudget) && loader.heapBudget >= 0 && loader.heapBudget < 2 ** 32 &&
+      [loader.heapBudget, loader.heapBudgetExpanded].every(n => Number.isInteger(n) && n >= 0 && n < 2 ** 32) &&
       Number.isInteger(loader.heapBudgetReason) && loader.heapBudgetReason > 0 &&
       Number.isInteger(loader.rowBytes) && loader.rowBytes > 0 &&
       Number.isInteger(loader.companionBytes) && loader.companionBytes > 0 &&
@@ -1796,6 +1798,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     throw error;
   }
   Object.assign(definitions, dataSymbols(kit.profile, services));
+  // Where the module region starts, as the linker script defines it (the loader picks its heap budget by it).
+  definitions.__extensions_reserved_start = kit.profile.module_base;
   // l2_wide (docs/cpu-capabilities.md#l2_wide) only widens the on-chip loader's range: on without it, its edits would
   // change stock's page tables for nothing (tooling/native.py check_l2_services refuses that build too).
   const wide = services.has('l2_wide');

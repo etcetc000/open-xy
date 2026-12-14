@@ -194,8 +194,13 @@ SLOTS = 144
 # The audio heap a start's mods may take in all (loadable.cpp.in kHeapBudget), each its
 # audio part's code, data and working memory (counted_bytes, the manifest's memory.audio),
 # in slot order; the first one past it and every one after stay off (28, 'heap budget').
-# Tested safe on the device (stock takes more for aux tracks and master effects on demand).
-HEAP_BUDGET = 3_984_588  # 3.8 MiB
+# Tested on the device with tools/loadable_stress.py (stock takes more for aux tracks and master effects on demand).
+# The builder's experimental larger memory leaves stock a smaller heap, so its bases take
+# HEAP_BUDGET_EXPANDED instead: the runtime picks it when its module region starts below
+# MODULE_BASE, the standard layout's (profiles/opxy-1.2.1.json module_base).
+HEAP_BUDGET = 5_767_168  # 5.5 MiB: all 72 catalog synths (5,454,005) fit; 7.6 MB passed the stress routine
+HEAP_BUDGET_EXPANDED = 5_767_168  # the same: 7.6 MB passed there too, with 9.1 MB of the audio heap still free
+MODULE_BASE = 0x8d2d0380
 HEAP_BUDGET_REASON = 28
 ID = re.compile(r'[a-z][a-z0-9_]{0,14}')
 LINE = 32  # cache line: every part starts on one
@@ -493,7 +498,7 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
 
 
 def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=None, l2=False, services=(),
-             heap_budget=HEAP_BUDGET):
+             heap_budget=None):
     """loadable.cpp: the shared startup loader runtime (index, slots, loader, generic page and
     searched-table migration). Base-specific values (L2 flag, occupied engine/page bitmasks,
     export bindings, offered capabilities, and searched-table row budget/space) are linked
@@ -501,17 +506,20 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
     built-in machine and extension selections. `preload` (--loadable-preload) has the GUI role
     place every enabled machine's audio part as well, for the benchmark. `disagree`
     (--loadable-disagree, development) is a machine ID the GUI role reports with a wrong CRC.
-    `heap_budget` (--loadable-heap-budget, development: a stress test past the tested figure)
-    replaces HEAP_BUDGET."""
+    `heap_budget` (--loadable-heap-budget, development: a stress test past the tested figures)
+    replaces both HEAP_BUDGET and HEAP_BUDGET_EXPANDED."""
     require(type(preload) is bool and type(l2) is bool, 'Preload and l2 must be booleans')
-    require(type(heap_budget) is int and 0 <= heap_budget < 1 << 32, 'The heap budget must be a byte count')
+    require(heap_budget is None or type(heap_budget) is int and 0 <= heap_budget < 1 << 32,
+            'The heap budget must be a byte count')
+    standard, expanded = (HEAP_BUDGET, HEAP_BUDGET_EXPANDED) if heap_budget is None else (heap_budget, heap_budget)
     require(disagree is None or isinstance(disagree, str) and ID.fullmatch(disagree), 'Invalid machine ID to disagree on')
     folder = folder_of(root)
     engine_pool, page_pool, _taken_engines, _taken_pages = base_numbers(())
     words = lambda numbers: ', '.join(str(n) for n in numbers)
     values = dict(FOLDER=folder, ABI_MAJOR=ABI_MAJOR, ABI_MINOR=ABI_MINOR, EXPORT_COUNT=len(EXPORT_NAMES),
                   MACHINE_BYTES=MACHINE_BYTES, ENGINE_POOL=words(engine_pool), PAGE_POOL=words(page_pool),
-                  OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS, HEAP_BUDGET=f'{heap_budget}u',
+                  OS=OS, IMPORT=IMPORT, STOCK_OS=f'{STOCK_OS:#010x}', SLOTS=SLOTS, HEAP_BUDGET=f'{standard}u',
+                  HEAP_BUDGET_EXPANDED=f'{expanded}u', MODULE_BASE=f'{MODULE_BASE:#010x}u',
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OXL_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
                   ASSET=GENERIC_ASSET, MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),

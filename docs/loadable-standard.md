@@ -92,7 +92,7 @@ reset only. Device qualification of the crash capture and restart path is pendin
 Each `open-xy.status` record reports the processor, contract and package versions,
 provided imports and capabilities, how the input files read, whether modules are
 off for this start, the result of agreement, and each module's state and reason.
-It also gives the heap budget (`heap_budget`), the bytes counted against it
+It also gives the heap budget (`heap_budget`, which depends on the base's memory layout), the bytes counted against it
 (`budget_used`) and each module's `counted` bytes: the audio memory its manifest
 declares. Modules load in slot order until the next would cross the budget; it and
 every later module are refused with reason 28 (`heap-budget`).

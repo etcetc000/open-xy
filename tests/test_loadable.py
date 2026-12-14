@@ -1176,8 +1176,14 @@ class StandalonePackaging(unittest.TestCase):
         self.assertIn(f'#define OXL_EACH(f) {{&f<0>, &f<1>, ', text)
         self.assertIn(f'&f<{L.SLOTS - 1}>}}', text)
         self.assertEqual(text.count('OXL_ROW, ') + 1, L.SLOTS)
-        self.assertIn(f'kHeapBudget = {L.HEAP_BUDGET}u', text)
-        self.assertIn(f'kHeapBudget = {5 << 20}u', tested)
+        self.assertIn(f'kHeapBudget = {L.HEAP_BUDGET}u, kHeapBudgetExpanded = {L.HEAP_BUDGET_EXPANDED}u', text)
+        self.assertIn(f'kHeapBudget = {5 << 20}u, kHeapBudgetExpanded = {5 << 20}u', tested)
+        # The budget follows the base's memory: the larger layout moves the module region's start below the
+        # standard one, MODULE_BASE.
+        profile = json.loads((Path(__file__).resolve().parents[1] / 'profiles/opxy-1.2.1.json').read_text())
+        self.assertEqual(L.MODULE_BASE, profile['module_base'])
+        self.assertLess(profile['experimental_memory']['module_base'], L.MODULE_BASE)
+        self.assertIn(f'kStandardModuleBase = {L.MODULE_BASE:#010x}u', text)
         self.assertEqual(len(l2_hot.POOL_VTABLES[1]), L.SLOTS)  # every row's render word served from L2
         # Every slot's state is on the heap: no per-slot array in the base but the entry points' tables.
         self.assertNotIn('slots[kSlots]', text)
