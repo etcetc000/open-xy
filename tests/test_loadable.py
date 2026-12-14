@@ -1154,6 +1154,58 @@ class RuntimeMultiplyTests(unittest.TestCase):
                             if name != '___muldi3'))
 
 
+CONT_HARNESS = r'''
+#include <cstdio>
+typedef unsigned int u32;
+#include "cont.cpp"
+bool read_at(void* file, u32 at, unsigned char* to, u32 n) {
+    FILE* f = static_cast<FILE*>(file);
+    return !std::fseek(f, at, SEEK_SET) && std::fread(to, 1, n, f) == n;
+}
+int main(int, char** argv) {
+    FILE* f = std::fopen(argv[1], "rb");
+    cont::Walk w;
+    if (f && cont::start(w, f, &read_at))
+        while (cont::next(w)) std::printf("%s %u %u\n", w.name, w.data, w.size);
+    return 0;
+}
+'''
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimeContTests(unittest.TestCase):
+    def test_the_runtime_walks_cont_as_decode_cont_reads_it_and_stops_at_damage(self):
+        content = {'display/sift.svg': b'<svg/>', 'presets/sift/default.json': b'{"type": "Sift"}\n',
+                   'presets/sift/a.json': b'{}', 'aux_presets/sift/b.json': b'x' * 7, 'presets/sift/' + 'n' * 60 + '.json': b''}
+        data = L.with_content(synthetic_file(), content)
+        sections = {t: d for t, d, _w in L.unpack(data)['sections']}
+        cont_at = data.index(sections[b'CONT'])
+        bad_count = bytearray(data)
+        struct.pack_into('<I', bad_count, cont_at, 9)  # more entries than the section holds: the walk ends
+        bad_name = bytearray(data)
+        struct.pack_into('<H', bad_name, cont_at + 4, 0xfff)  # a path past the section
+        template = (L.ROOT / 'sdk/platform/opxy-1.2.1' / L.TEMPLATE).read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'cont.cpp').write_text(template.split('// BEGIN cont\n')[1].split('// END cont')[0], encoding='utf-8')
+            (root / 'h.cpp').write_text(CONT_HARNESS, encoding='utf-8')
+            program = root / 'h'
+            subprocess.run([HOST_CXX, '-O1', '-Wall', '-Werror', '-o', str(program), str(root / 'h.cpp')], check=True,
+                           capture_output=True)
+
+            def walk(blob):
+                (root / 'f.xymod').write_bytes(blob)
+                out = subprocess.run([str(program), str(root / 'f.xymod')], check=True, capture_output=True,
+                                     text=True).stdout.split('\n')[:-1]
+                return {name: bytes(blob[int(at):int(at) + int(size)]) for name, at, size in map(str.split, out)}
+
+            self.assertEqual(walk(data), L.decode_cont(sections[b'CONT']))
+            self.assertEqual(walk(bad_count), L.decode_cont(sections[b'CONT']))
+            self.assertEqual(walk(bad_name), {})
+            self.assertEqual(walk(data[:cont_at]), {})
+            self.assertEqual(walk(L.with_content(synthetic_file(), {})), {})
+
+
 class StandalonePackaging(unittest.TestCase):
     """Standalone per-synth `.xymod` packaging, CONT naming, metadata, index and >32-synth support."""
 
