@@ -6,8 +6,9 @@
  *   R3 = R1 & 0xf  the channel
  *   R1 = B[P1--]   the CC number, at [P1 + 1]
  * and the value is at [P1 + 2]. The stub does those loads, hands the CC number
- * and the value to C++, and then leaves R1 as the CC number, R3 as the channel
- * and R2 as 0xf, which is what stock's next instruction (CC = R1 == 0x1) reads.
+ * and the value to C++, and then leaves R0 as the record, R1 as the CC number,
+ * R3 as the channel and R2 as 0xf, which is what stock's next instruction
+ * (CC = R1 == 0x1) and its CC 1 and CC 64 handlers read.
  *
  * 8d5986c0 runs once per controller update, four instructions into stock's
  * controller update (8d5986b8): P5 and R7 take the controller, SP makes room for
@@ -31,6 +32,10 @@ sdk_pattern_cc_control_change_hook:
     HOOK_SAVE;
     CALL sdk_pattern_cc_control_change;
     HOOK_RESTORE;
+    /* Stock's own handlers take the message pointer in R0 (8d58e5a0 for sustain
+     * does P0 = R0 and reads B[P0 + 2]), so the two argument registers go back to
+     * what the handler expects: the record in R0, the CC number in R1. */
+    R0 = P1;
     R1 = B [P1 + 1] (Z);
     RTS;
 .size sdk_pattern_cc_control_change_hook, .-sdk_pattern_cc_control_change_hook
