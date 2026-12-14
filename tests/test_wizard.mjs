@@ -645,3 +645,19 @@ test('expert copy without WebUSB never builds or requests a device', async t => 
   await f.wizard.quickInstall(() => { throw new Error('Should not build'); });
   assert.equal(f.requests(), 0);
 });
+
+test('a direct send continues to the COM restart before the OS write', async t => {
+  const fake = fakeDevice(), files = {'os.ldr': Uint8Array.of(1, 2, 3)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  f.$('source-mac').onclick(); f.wizard.navigate(4);
+  f.$('route-mac').onclick({preventDefault() {}});
+  f.click('Connected and at te-boot'); f.click('menu-yes'); f.click('Dev menu is open');
+  f.click('I see "mtp mode active"'); f.click('field-kit-closed');
+  await f.click('mtp-send');
+  assert.deepEqual(fake.state.read('os.ldr'), files['os.ldr']);
+  f.click('Files sent · Continue');
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  assert.equal(f.$('flow-title').textContent, 'Restart into the dev menu.');
+  f.click('I’m in the dev menu');
+  assert.equal(f.$('device-flow').dataset.stage, 'write-os');
+});
