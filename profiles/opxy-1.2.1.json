@@ -376,6 +376,9 @@
     "aux_brain": [
       "aux_brain"
     ],
+    "pattern_cc": [
+      "pattern_cc"
+    ],
     "load_governor": [
       "load_governor"
     ],
@@ -2906,6 +2909,28 @@
       "symbol": "sdk_aux_brain_cut_hook",
       "call": true,
       "service": "aux_brain"
+    },
+    {
+      "kind": "hook",
+      "name": "A control change arrives: CC 60 to 75 queue a pattern launch",
+      "address": "0x8d58e712",
+      "file_offset": "0x1c596e",
+      "length": 8,
+      "before": "7a600998d1548998",
+      "symbol": "sdk_pattern_cc_control_change_hook",
+      "call": true,
+      "service": "pattern_cc"
+    },
+    {
+      "kind": "hook",
+      "name": "The controller update: paste a queued pattern launch",
+      "address": "0x8d5986c0",
+      "file_offset": "0x1cf91c",
+      "length": 8,
+      "before": "28323830866f4f32",
+      "symbol": "sdk_pattern_cc_controller_update_hook",
+      "call": true,
+      "service": "pattern_cc"
     },
     {
       "kind": "hook",
