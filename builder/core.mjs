@@ -1781,7 +1781,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   const control = hasLoader || kit.machines.some(m => selected.has(m.id) &&
     (m.features ?? []).some(f => f === 'trackControl' || f === 'hidePages'));
   const services = activeServices(kit.profile, [...kit.machines.filter(m => selected.has(m.id)),
-    ...(hasLoader ? [{kind: 'loadable'}, {kind: 'trackControl'}, {kind: 'auxTrack'}, {kind: 'synthShift'}] : []),
+    ...(hasLoader ? [{kind: 'loadable'}, {kind: 'trackControl'}, {kind: 'auxTrack'}, {kind: 'controlNotes'}, {kind: 'synthShift'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.linked !== false) ? [{kind: 'extension'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.motion) ? [{kind: 'motion'}] : []),
     ...(kit.extensions?.some(e => extensions.has(e.id) && e.actions.includes('monitor_input')) ? [{kind: 'inputMonitor'}] : []),

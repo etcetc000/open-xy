@@ -609,10 +609,10 @@ LATE_BLOCKS = 'late_blocks'
 LATE_BLOCKS_USER = 'lateBlocks'
 LATE_BLOCKS_DEFINE = '-DOPXY_LATE_BLOCKS=1'
 # Explicit startup-loader base mode: includes sdk/loadable.o, startup loader hooks, link-supplied
-# loader records, content/display/xymod.svg, and every base service a loadable catalog synth can
-# require (trackControl, auxTrack, synthShift) even when zero loadable synths are passed.
+# loader records, and every base service a loadable catalog synth can require (trackControl,
+# auxTrack, controlNotes, synthShift) even when zero loadable synths are passed.
 LOADABLE_BASE = 'loadable_base'
-LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'synthShift')
+LOADER_BASE_USERS = ('loadable', 'trackControl', 'auxTrack', 'controlNotes', 'synthShift')
 
 
 def is_loader_base(machines):

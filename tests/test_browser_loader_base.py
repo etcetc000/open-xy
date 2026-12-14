@@ -321,6 +321,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         self.assertFalse(info_empty['loader']['l2'])
         # Loader base automatically offers every service a loadable catalog synth can need.
         for cap in ('service.loadable', 'service.audio_tick', 'service.control', 'service.aux', 'service.aux_menu',
+                    'service.extensions', 'service.control_keys',
                     'service.drums', 'service.drum_locks', 'service.step_pass', 'service.synth_shift'):
             self.assertIn(cap, info_empty['loader']['capabilities'])
         # Single-file kit without packages keeps connect-src 'none'.
