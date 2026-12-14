@@ -1,7 +1,7 @@
 /* The pattern_cc capability's two sites (pattern_cc.cpp).
  *
  * 8d58e712 sits in stock's control-change handler (8d58e708), after the handler
- * saved its frame. Stock reads the CC number and the value here:
+ * saved its frame. Stock loads the status, the CC number and the value here:
  *   R1 = B[P1++]   the status
  *   R3 = R1 & 0xf  the channel
  *   R1 = B[P1--]   the CC number, at [P1 + 1]
@@ -12,7 +12,7 @@
  *
  * 8d5986c0 runs once per controller update, four instructions into stock's
  * controller update (8d5986b8): P5 and R7 take the controller, SP makes room for
- * the frame. R0 still holds the controller there, so the C++ drain gets it.
+ * the frame. R0 still holds the controller there, so the C++ update gets it.
  */
 .section .text
 .include "sdk/platform/opxy-1.2.1/hook.inc"

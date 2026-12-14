@@ -1297,7 +1297,7 @@ UNIT_SERVICES.update(dict.fromkeys(('dsp_block', 'dsp_block_hooks', 'output_slac
 UNIT_SERVICES[LATE_BLOCKS] = LATE_BLOCKS
 # The aux_brain capability (docs/extensions.md#aux-brain): stock's Brain on the MIDI and CV aux tracks' notes.
 UNIT_SERVICES.update(dict.fromkeys(('aux_brain', 'aux_brain_hooks'), 'aux_brain'))
-# The pattern_cc capability (docs/extensions.md#pattern-cc): a CC selects a pattern on a track.
+# The pattern_cc capability (docs/extensions.md#patterns-on-midi-cc): a CC selects a pattern on a track.
 UNIT_SERVICES.update(dict.fromkeys(('pattern_cc', 'pattern_cc_hooks'), 'pattern_cc'))
 # The device identity (SDK 1.30, device_identity.cpp): the GUI's read and send, the audio
 # processor's receive, and opxy_device_identity, linked only with a machine declaring it.

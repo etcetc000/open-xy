@@ -8,7 +8,7 @@
 namespace opxy { namespace platform { namespace pattern_cc {
 
 // CC 108 is track 1 and CC 123 is track 16; value 1 is pattern 1 and 16 is
-// pattern 16. Stock's own handler covers 1 to 107, so it leaves these alone.
+// pattern 16. Stock acts on no CC above 107, so it leaves these alone.
 const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
 
 // What a message asks for: a track from 0 to 15 and a pattern from 0 to 15.

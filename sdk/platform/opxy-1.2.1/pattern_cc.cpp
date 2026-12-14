@@ -1,14 +1,14 @@
-// The pattern_cc capability (docs/extensions.md#pattern-cc): a MIDI control
-// change selects a pattern on a track, so any controller that can send a CC can
-// call any existing pattern.
+// The pattern_cc capability (docs/extensions.md#patterns-on-midi-cc): a MIDI
+// control change selects a pattern on a track, so any controller that can send a
+// CC can call any existing pattern.
 //
-// The handler runs on the MIDI task, and stock's paste is a project edit, so the
-// handler only leaves one request behind and the paste runs from the controller
-// update, where the checkpoint already calls the same paste.
+// The hook runs on the MIDI task, and stock's paste is a project edit, so the hook
+// only leaves one request behind and the paste runs from the controller update,
+// where stock runs the same paste.
 //
-// The paste is one 33-byte scene record: byte `track` is that track's pattern.
-// Measured on the device, 13 Dec 2026: the record changes, stock's current
-// pattern follows it, and the screen does not move.
+// The paste is one 33-byte scene record: byte `track` is that track's pattern. On
+// the device the record changes, stock's current pattern follows it, and the
+// screen does not move.
 #include "pattern_cc.hpp"
 #include "stock.hpp"
 
@@ -28,8 +28,8 @@ const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
 
 // One request is enough: a controller repeats a press, and a second request
-// would only paste the same pattern twice. The MIDI task writes this and the
-// controller path clears it; one word, so no read is torn.
+// would only paste the same pattern twice. The MIDI task sets this flag last and
+// the controller path clears it first, so a request is never read half written.
 volatile bool waiting;
 u32 pending_track, pending_index;
 

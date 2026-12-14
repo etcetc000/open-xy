@@ -1181,12 +1181,12 @@ R1) before `HOOK_SAVE`, and before `RTS` it puts back the record in R0 and the C
 and CC 64 handlers take the record in R0: `8d58e5a0`, the sustain handler, does `P0 = R0` and reads
 `B[P0 + 2]`, so the CC number must not stay in R0.
 
-The MIDI task only writes a request; the paste runs on the controller path, where the checkpoint already
-calls the same paste. A request is taken when its value is 1 to 16 and the track's count
-(`+0xd7c + track*0x53f44 + 0x53f40`) holds that pattern. A value above the count is refused there, because
-the paste clamps it to the last pattern instead (measured on the device). The paste then sets the track's
-byte in the live record, calls `8d585b90(record)`, `8d587668(track)` and `8d597730(controller, track)`, and
-leaves the screen and the transport alone.
+The MIDI task only writes a request; the paste runs on the controller path, where stock runs the same
+paste. A request is taken when its value is 1 to 16 and the track holds that pattern: the track's count,
+the word at `+0xd7c + track*0x53f44 + 0x53f40`, must be above the index. A value at or above the count is
+refused here, because the paste clamps it to the last pattern instead (measured on the device). The paste
+then sets the track's byte in the live record, calls `8d585b90(record)`, `8d587668(track)` and
+`8d597730(controller, track)`, and leaves the screen and the transport alone.
 
 ## Sample engines
 
