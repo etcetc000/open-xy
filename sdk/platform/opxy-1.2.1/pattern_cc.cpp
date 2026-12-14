@@ -26,9 +26,10 @@ const u32 kProject = 0x840a0524;
 const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
 const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
 const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
-// CC 60 to 75, values 1 to 16. Stock's own handler dispatches 1, 7, 9, 10, 12 to
-// 47, 64 and 80 to 107, so it does nothing with these numbers.
-const u32 kFirstCc = 60, kTracks = 16, kPatterns = 16;
+// CC 108 to 123, values 1 to 16. Stock's own handler dispatches 1, 7, 9, 10, 12
+// to 47, 64 and 80 to 107, so it does nothing with these numbers: a track CC is
+// never also a stock CC, and a launch cannot change sustain or a parameter.
+const u32 kFirstCc = 108, kTracks = 16, kPatterns = 16;
 
 // One request is enough: a controller repeats a press, and a second request
 // would only paste the same pattern twice. The MIDI task writes this and the
