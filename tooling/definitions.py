@@ -145,20 +145,115 @@ TRACK_STAGE_OPTIONS = ('audio',)
 # asked for on its own, for a kit without padMix: padVolume, each key's level, -30..+20 dB,
 # on Shift's third encoder (with modelGroups in place of the choke group); padRandom, each
 # key's random, which moves its controls on every hit, on Shift's fourth; ampEnvelope, M2's
-# start, attack, hold and decay kept per key and played by the adapter.
-DRUM_KIT_CONTROLS = ('padVolume', 'padRandom', 'ampEnvelope')
+# start, attack, hold and decay kept per key and played by the adapter; trackEnvelope (SDK 1.44,
+# TRACK_ENVELOPE_SDK; not with ampEnvelope), M2 as the synth ADSR page, the track's amp envelope
+# on every voice.
+DRUM_KIT_CONTROLS = ('padVolume', 'padRandom', 'ampEnvelope', 'trackEnvelope')
 # The SDK of the drum-kit controls and of a kit screen's selected key. A renumber changes
 # this line, the 1.23 line of SDK_VERSION's history (tooling/machines.py) and the "1.23" text in the
 # docs and fixtures.
 KIT_CONTROLS_SDK = (1, 23)
-# SDK 1.25: a note player's Controls.instrument (the kind of instrument its track holds), for
-# a player declaring it; and modelEdit, 0 or 1, for a drum kit whose value editor
+# SDK 1.44: trackEnvelope, the drum-kit control added after the others (above). A renumber
+# changes this line, the 1.44 line of SDK_VERSION's history (tooling/machines.py) and the
+# "SDK 1.44" text of its docs (docs/api.md) and tests (tests/test_drum_kit_controls.py).
+TRACK_ENVELOPE_SDK = (1, 44)
+# SDK 1.25: a note player's Controls.instrument (the kind of instrument its track holds); and
+# modelEdit, 0 or 1, for a drum kit whose value editor
 # (edit_model_parameter) may move the key to another model, as one dial over every model.
 # A renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the
 # "1.25" text in the docs and fixtures.
 SDK_1_25 = (1, 25)
+# SDK 1.31: trackInstrument, 0 or 1, for a note player that reads Controls.instrument, which
+# exists only for a player declaring it. A renumber changes this line, SDK_VERSION and its
+# history (tooling/machines.py) and the "1.31" text in the docs and fixtures.
+TRACK_INSTRUMENT_SDK = (1, 31)
+# SDK 1.38: a note player's lifecycle options, each 0 or 1 (the player_lifecycle service,
+# docs/api.md#a-players-lifecycle-sdk-138): controlUpdates, update() reads control changes
+# with nothing held; lifecycle, all-notes-off clears the chord records, an optional running()
+# and State kept per track across a switch to another player and back (menu or pattern); saveShift, the shift row saved with
+# the pattern in parameter words 4..7 (a one-page player). A renumber changes this line,
+# SDK_VERSION and its history (tooling/machines.py) and the "1.38" text in the docs and tests.
+PLAYER_LIFECYCLE_SDK = (1, 38)
+PLAYER_LIFECYCLE_OPTIONS = ('controlUpdates', 'lifecycle', 'saveShift')
+# SDK 1.39: shiftButtons, the buttons a note player takes while Shift is held, by name, in
+# opxy::player's button order (minus_button, plus_button): their presses on its page count in
+# Controls.shift_presses and never reach stock (the player_buttons service,
+# docs/api.md#a-players-shift-buttons-sdk-139). A renumber changes this line, SDK_VERSION and its
+# history (tooling/machines.py) and the "1.39" text in the docs, the headers and tests.
+PLAYER_BUTTONS_SDK = (1, 39)
+SHIFT_BUTTONS = ('minus', 'plus')
+# SDK 1.41: projectState, 0 or 1, for a note player declaring lifecycle that keeps its own bytes
+# with the project (its save and load, opxy/player.hpp; the player_project service,
+# docs/api.md#a-players-project-state-sdk-141). 1.40 is unused: the numbering skips it. A
+# renumber changes this line, SDK_VERSION and its history (tooling/machines.py) and the "1.41"
+# text in the docs, the headers and tests.
+PLAYER_PROJECT_STATE_SDK = (1, 41)
+# SDK 1.42: a note player declaring lifecycle may define void step(State&) in its State's
+# namespace, run once per sequencer step (opxy/player.hpp; tooling/native.py own_unit_defines
+# compiles its adapter with OPXY_PLAYER_TIMED_STEP). From this version a player names nothing
+# else step at namespace scope, and one without lifecycle defines none (tooling/machines.py
+# player_steps). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py)
+# and the "1.42" text in the docs, the headers and tests.
+PLAYER_TIMED_STEP_SDK = (1, 42)
+# SDK 1.44: patternLoop, 0 or 1, for a note player declaring lifecycle that defines
+# void loop(State&) in its State's namespace: run on the sequencer before the first sequenced
+# note of each new pass through its track's pattern, and of each transport start (the
+# player_loops service, docs/api.md#a-players-pattern-loop-sdk-144). A renumber changes this
+# line, SDK_VERSION and its history (tooling/machines.py) and the "1.44" text in the docs,
+# the headers and tests.
+PLAYER_LOOP_SDK = (1, 44)
+# SDK 1.44 too: globalState, 0 or 1, for a note player declaring projectState that keeps
+# device-wide bytes in user storage (its save_global and load_global, opxy/player.hpp; the
+# player_global service, docs/api.md#a-players-global-state-sdk-144).
+# SDK 1.44 too: runAfterReset, 0 or 1, for a note player declaring lifecycle that defines
+# running(): stock's reset and all-notes-off do not stop it stepping while it stays on its
+# track (docs/api.md#a-players-lifecycle-sdk-138).
+# SDK 1.44 too: encoderTurns, 0 or 1, for a note player that reads Controls.turns, the wrapping
+# detent sums of its page's turns without Shift, which never stop at a control's ends
+# (docs/api.md#a-players-encoder-turns-sdk-144).
+PLAYER_TURNS_SDK = (1, 44)
+# SDK 1.44 too: projectStateBytes, for a note player declaring projectState: the most its save
+# may write, 1 to PROJECT_STATE_MOST, in place of the default opxy::player::project_state_bytes
+# (1024). Only that player's capacity and the player_project service of a build with it change
+# (tooling/native.py project_state_sizes); every other player gets 1024 as before
+# (docs/api.md#a-players-project-state-sdk-141).
+PROJECT_STATE_DEFAULT = 1024
+PROJECT_STATE_MOST = 4096
+# SDK 1.46: noteSource, 0 or 1, for a note player whose press reads where its note came from
+# (Controls.note_source: the track's pattern, the OP-XY's keyboard, MIDI in or other; the
+# player_source service, docs/api.md#a-players-note-source-sdk-146); and tonePitch, 0 or 1, for a
+# note player whose plans move a tone's sound by a number of semitones while the instrument
+# still chooses the sound by the tone's pitch (Plan.offset; the tone_pitch service,
+# docs/api.md#a-players-tone-pitch-sdk-146). A renumber changes these lines, SDK_VERSION and its
+# history (tooling/machines.py) and the "1.46" text in the docs, the headers and tests. A drum kit
+# may declare tonePitch too (SDK 1.46): it reads each voice's offset (opxy/tone.hpp) for the rates
+# it computes from its key; without a declaring player in the build it reads 0 (native.service_fallbacks).
+NOTE_SOURCE_SDK = (1, 46)
+TONE_PITCH_SDK = (1, 46)
+# SDK 1.44 too: stateExtraBytes, 1 to STATE_EXTRA_MOST, for a note player declaring projectState
+# whose State cannot hold all it keeps: the SDK keeps that many more bytes for it on each
+# instrument track, beside State, which opxy::player::state_extra(&state) gives (player.hpp). They
+# go where State goes: the player's save on the SDK's copy of State sees the copy's, a kept copy's
+# and a restored State's are the track's (docs/api.md#extra-state).
+STATE_EXTRA_MOST = 4096
+# What a project load stages each track's kept copies in (player_lifecycle.cpp kPoolOffset to the
+# slot's end, held there by a static_assert), and what each copy takes besides its bytes
+# (player_project.cpp KeptRecord; the bytes rounded to 4). machines.check_kept_room holds every
+# collection's projectState players at rooms up to the default, at their rooms, within it; a
+# player with more stages its own in its own memory.
+KEPT_POOL_BYTES = 5024
+KEPT_RECORD_BYTES = 44
+# The project companion (project_companion.cpp): the .oxy every reader takes at most, and the
+# players' part (song@players.oxy) that holds open-xy.players when it does not fit beside open-xy.locks
+# (kCompanionLimit, kPartLimit). machines.check_players_part and native.check_companion_room hold
+# a collection's worst case within them, so a save never leaves anything out.
+COMPANION_LIMIT = 64 * 1024
+PLAYERS_PART_LIMIT = 256 * 1024
+PLAYER_OPTIONS = ('trackInstrument', *PLAYER_LIFECYCLE_OPTIONS, 'shiftButtons', 'projectState', 'patternLoop',
+                  'globalState', 'runAfterReset', 'encoderTurns', 'projectStateBytes', 'stateExtraBytes',
+                  'noteSource', 'tonePitch')
 DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'parameterEdit', 'modelEdit',
-                *DRUM_KIT_CONTROLS)
+                *DRUM_KIT_CONTROLS, 'tonePitch')
 # SDK 1.30: deviceIdentity, 0 or 1, for a machine of any kind that reads the device identity
 # (opxy/device_identity.hpp, the device_identity service). A renumber changes this line,
 # SDK_VERSION and its history (tooling/machines.py) and the "1.30" text in the docs,
@@ -166,13 +261,20 @@ DRUM_OPTIONS = ('modelGroups', 'chokeSameKey', 'padMix', 'padControls', 'paramet
 # tooling/native.py, the fixture (machine.json), tests/test_device_identity.py and
 # tests/machine_fixtures.py.
 DEVICE_IDENTITY_SDK = (1, 30)
+# SDK 1.34: romFloat, 0 or 1, for a machine of any kind whose own single-precision float
+# operations and maths functions run in the chip's boot ROM (tooling/rom_float.py, the rom_float
+# service). A renumber changes this line, SDK_VERSION and its history (tooling/machines.py), the
+# "1.34" text in the docs, the first lines of rom_float.s, rom_float.py, opxy/rom_float.hpp and
+# sdk/host/float_maths.cpp, preview.py's float_maths comment, tests/test_rom_float.py and the probefloat fixture's
+# machine.json.
+ROM_FLOAT_SDK = (1, 34)
 # Pad controls share 9 bits of stock's pad word +0x14; its sends take 6 more (drum_storage.hpp).
 PAD_CONTROL_FIELDS, PAD_CONTROL_BITS = 2, 9
 EFFECT_BUFFER_LIMIT = 524288
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
 # The aux tracks (1-based) a machine may take over: those whose stock role the
 # SDK can keep silent (sdk/platform/opxy-1.2.1/aux_tracks.cpp).
 AUX_TRACKS = (12,)
@@ -247,15 +349,58 @@ def validate_definition(value, kind):
     label(value['name'])
     resources = value['resources']
     options = {'sample': SAMPLE_OPTIONS, 'effect': EFFECT_OPTIONS, 'drum': DRUM_OPTIONS,
-               'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display',)}.get(kind, ())
+               'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
     if kind != 'master':
-        options = (*options, 'deviceIdentity')
+        options = (*options, 'deviceIdentity', 'romFloat')
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
     keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
-                                                                   'tailFrames', 'trackStage')),
+                                                                   'tailFrames', 'trackStage', 'shiftButtons')),
             'Numeric resource requirements must be integers')
+    if kind == 'player':
+        require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
+        for flag in PLAYER_LIFECYCLE_OPTIONS:
+            require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
+        require(resources.get('projectState', 0) in (0, 1), 'projectState must be 0 or 1')
+        require(not resources.get('projectState') or resources.get('lifecycle') == 1,
+                'projectState needs lifecycle: the project\'s bytes reach the player when it is built for the project')
+        if 'projectStateBytes' in resources:
+            require(1 <= resources['projectStateBytes'] <= PROJECT_STATE_MOST,
+                    'projectStateBytes must be 1 to %d' % PROJECT_STATE_MOST)
+            require(resources.get('projectState') == 1,
+                    'projectStateBytes needs projectState: it is the room of the bytes save writes')
+        if 'stateExtraBytes' in resources:
+            require(1 <= resources['stateExtraBytes'] <= STATE_EXTRA_MOST,
+                    'stateExtraBytes must be 1 to %d' % STATE_EXTRA_MOST)
+            require(resources.get('projectState') == 1,
+                    'stateExtraBytes needs projectState: the extra bytes are saved through save and load')
+            # save_global and load_global run on a State outside any track's slot, where
+            # state_extra gives the save's copy of other bytes, not that State's.
+            require(not resources.get('globalState'),
+                    'stateExtraBytes cannot be declared with globalState: save_global would see '
+                    'another State\'s extra bytes')
+        require(resources.get('patternLoop', 0) in (0, 1), 'patternLoop must be 0 or 1')
+        require(resources.get('runAfterReset', 0) in (0, 1), 'runAfterReset must be 0 or 1')
+        require(not resources.get('runAfterReset') or resources.get('lifecycle') == 1,
+                'runAfterReset needs lifecycle: running() decides whether the player keeps stepping')
+        require(resources.get('globalState', 0) in (0, 1), 'globalState must be 0 or 1')
+        require(resources.get('encoderTurns', 0) in (0, 1), 'encoderTurns must be 0 or 1')
+        require(resources.get('noteSource', 0) in (0, 1), 'noteSource must be 0 or 1')
+        require(resources.get('tonePitch', 0) in (0, 1), 'tonePitch must be 0 or 1')
+        require(not resources.get('globalState') or resources.get('projectState') == 1,
+                'globalState needs projectState: the device-wide bytes are copied as the project\'s are')
+        require(not resources.get('patternLoop') or resources.get('lifecycle') == 1,
+                'patternLoop needs lifecycle: loop() changes State as a press does')
+        if resources.get('saveShift'):
+            require(value.get('shift') and not paged(value),
+                    'saveShift needs a shift row ("shift") on a one-page player: it keeps the row in parameter words 4..7')
+        if 'shiftButtons' in resources:
+            buttons = resources['shiftButtons']
+            require(isinstance(buttons, list) and buttons and all(b in SHIFT_BUTTONS for b in buttons) and
+                    len(set(buttons)) == len(buttons),
+                    'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
+    require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
     if kind == 'synth':
         for flag in ('stereoOutput', 'releaseCallback'):
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
@@ -309,6 +454,7 @@ def validate_definition(value, kind):
     if kind == 'drum':
         require(2 <= resources['modelCount'] <= 64, 'A drum kit has 2..64 models')
         require(resources.get('chokeSameKey', 0) in (0, 1), 'chokeSameKey must be 0 or 1')
+        require(resources.get('tonePitch', 0) in (0, 1), 'tonePitch must be 0 or 1')
         require(resources.get('padMix', 0) in (0, 1), 'padMix must be 0 or 1')
         if 'padControls' in resources:
             fields = resources['padControls']
@@ -338,7 +484,10 @@ def validate_definition(value, kind):
         # padMix's Shift row already holds each key's level and its pad word the kit's pad
         # controls and sends: the drum-kit controls are for a kit without it.
         require(not (resources.get('padMix', 0) and any(resources.get(k, 0) for k in DRUM_KIT_CONTROLS)),
-                'padVolume, padRandom and ampEnvelope are for a kit without padMix')
+                'padVolume, padRandom, ampEnvelope and trackEnvelope are for a kit without padMix')
+        # Both are M2: the drum page's per-key values or the synth page's track envelope.
+        require(not (resources.get('ampEnvelope', 0) and resources.get('trackEnvelope', 0)),
+                'ampEnvelope and trackEnvelope are both M2: declare one')
         if 'modelGroups' in resources:
             groups = resources['modelGroups']
             require(isinstance(groups, list) and 2 <= len(groups) <= 16, 'modelGroups lists 2..16 groups')
@@ -563,6 +712,7 @@ def validate_synth_resources(resources, kind='synth'):
                 f'Track control saves 1 to {SAVED_CAPACITY} bytes with a project')
         require(type(control.get('unique', False)) is bool, 'Track control unique must be true or false')
         require(type(control.get('sharedLfo', False)) is bool, 'Track control sharedLfo must be true or false')
+        require(type(control.get('inputNotes', False)) is bool, 'Track control inputNotes must be true or false')
         require('savedBytes' not in control or control.get('unique') is True,
                 'A track control machine that keeps data with projects must be unique')
         # Track control runs on aux tracks only, so a machine that steers other

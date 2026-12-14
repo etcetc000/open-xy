@@ -5,6 +5,8 @@ no machines of its own; these are small, valid folders, not copies of published 
 - probesources: a synth with an extra translation unit and include folder, and a
   display without paths.
 - probefx: an effect with a Dry control (dryParameter) and controls of each mapping.
+- probefxpage: an effect declaring every option (bufferBytes, transport, busShift, a shift row, an
+  extended page with audio snapshots); its browser preview wrapper's fixture; not in NAMES.
 - probesample: a drum-page (page 7) sample engine declaring every optional service.
 - probekit16, probekit21: probesynth as a two-model drawn drum kit, alike but for the digits
   of their id and name and the SDK they declare (1.16, 1.21); image-size measurements of the
@@ -13,8 +15,13 @@ no machines of its own; these are small, valid folders, not copies of published 
   ampEnvelope, with chokeSameKey); its screen reads the selected key and the Shift choices.
 - probekit25: probekit21 as a three-model kit declaring SDK 1.25 and modelEdit: its first
   control runs through every model (edit_model_parameter).
-- probepads: a note player declaring SDK 1.25 that reads Controls.instrument: one fixed pad
+- probepads: a note player declaring SDK 1.31 and trackInstrument that reads Controls.instrument: one fixed pad
   on a drum track, its notes snapped to a scale elsewhere.
+- probekittone: probekit23 declaring SDK 1.46 and tonePitch: it runs at its own rate, ignoring `pitch`,
+  moved by the tone offset its voice's note took (opxy/tone.hpp); not in NAMES.
+- probetones: a note player declaring SDK 1.46, noteSource and tonePitch: while latched it takes the
+  OP-XY's own keys without sounding (Controls.note_source) and plays every other note moved by its
+  Offset control's semitones (Plan.offset); not in NAMES.
 - probekitcanvas: probekit23 declaring SDK 1.28 with an extended whole-screen display, whose
   header shows only while Shift is held; not in NAMES.
 - probeplayer: a note player whose own page uses extended drawing (SDK 1.28) and reads
@@ -25,6 +32,8 @@ no machines of its own; these are small, valid folders, not copies of published 
   delay; not in NAMES.
 - probeident: a saw that sounds once the audio processor has the device identity (SDK 1.30),
   whose screen shows the GUI's copy in hex: the device check; not in NAMES.
+- probefloat: a saw whose screen draws with float operations and the maths functions, which
+  run in the chip's boot ROM (romFloat, SDK 1.34); not in NAMES.
 """
 from pathlib import Path
 import os

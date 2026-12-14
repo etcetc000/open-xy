@@ -12,10 +12,11 @@ import copy
 import json
 import math
 from pathlib import Path
+from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -23,7 +24,7 @@ from .definitions import (KIT_CONTROLS_SDK, SDK_1_25, extended_display, ROOT, ST
 SHIFT_SLOT = 8
 from .formats import require
 from .stock_tables import REGISTRATION as RELOCATED
-from .voice_heap import on_heap, placement
+from .voice_heap import STANDARD, on_heap, placement
 from . import track_stage
 
 TEMPLATES = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -38,6 +39,42 @@ def expand(template, values, destination, root=TEMPLATES):
     for key, value in values.items():
         source = source.replace('@' + key + '@', str(value))
     require('@' not in source, 'Unexpanded template ' + template)
+    destination = Path(destination)
+    destination.write_text(source, encoding='utf-8', newline='\n')
+    return destination
+
+class Row(NamedTuple):
+    """A machine's row in one of the SDK's shared tables, which startup builds from the selected
+    machines' records (machine_tables.cpp, tooling/records.py): the C++ it needs first
+    (declarations and static data, inside extern "C"), the row's initializer, and any function
+    it names (outside extern "C")."""
+    declarations: tuple
+    value: str
+    definitions: str = ''
+
+
+def host_tables(destination, headers, tables, machines, usings=()):
+    """For host checks: tables as startup builds them from these machines' records, in their
+    order, as one source defining each table and its count as machine_tables.cpp does. Each
+    table is (C++ type, symbol, count symbol or None for a table that ends with an empty row,
+    row function)."""
+    declarations, definitions, body = [], [], []
+    for type_name, symbol, count, row in tables:
+        rows = [r for r in map(row, machines) if r is not None]
+        for r in rows:
+            declarations += [d for d in r.declarations if d not in declarations]
+            if r.definitions:
+                definitions.append(r.definitions)
+        body.append(f'static const {type_name} {symbol}_rows[] = {{\n' + ''.join(f'    {r.value},\n' for r in rows) +
+                     '    {}\n};')
+        body.append(f'const {type_name}* {symbol} = {symbol}_rows;')
+        if count:
+            body.append(f'opxy::u32 {count} = {len(rows)};')
+    source = ('// Generated for host checks: tables as startup builds them from these machines\' records\n'
+              '// (machine_tables.cpp).\n' + ''.join(f'#include "{h}"\n' for h in headers) +
+              'extern "C" {\n' + ''.join(d + '\n' for d in declarations) + '}\n' +
+              ''.join(f'using {u};\n' for u in usings) + ''.join(d + '\n' for d in definitions) +
+              '\n'.join(body) + '\n')
     destination = Path(destination)
     destination.write_text(source, encoding='utf-8', newline='\n')
     return destination
@@ -77,10 +114,11 @@ def idle_values(m, drum, idle, output_frames='opxy::block_frames', voice_of_held
             .replace('@VOICE_OF_HELD@', voice_of_held).replace('@SETTLES@', settles) for key, text in pieces.items()}
 
 
-def generate_voice(directory, m, sweep=False, idle=False):
+def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     """The native machine object, method table and voice pool for a synth. In a sweep
     build (benchmark.cpp.in) its voices render with the swept controls while a sweep run
-    of this machine is active; other builds' voices never look."""
+    of this machine is active; other builds' voices never look. `memory` is the module
+    memory layout, which places a large voice pool (voice_heap.py)."""
     if sweep:
         declarations = ('// A profiling build\'s control sweep (benchmark.cpp.in): while set for this machine\'s\n'
                         '// engine, its voices render with these controls instead of their track\'s.\n'
@@ -108,16 +146,18 @@ def generate_voice(directory, m, sweep=False, idle=False):
     values.pop('PEAK')
     values.pop('RELEASE_CALLBACK')
     # Where a synth's voices live: module memory, or a heap arena for a large pool (voice_heap.py).
-    values.update(placement(m))
+    values.update(placement(m, memory))
     # A synth's track stage (track_stage.py): nothing for a synth without one.
     values.update(track_stage.adapter_values(m, bool(synth_shift(m.definition))))
     release = m.definition['resources'].get('releaseCallback', 0)
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
                   RELEASE_FUNCTION=f'''int {m.prefix}_release(void* self) {{
     Handle* handle = static_cast<Handle*>(self);
+    // Remembered either way: a note that waits, or whose voice is freed while stock still
+    // renders it, gets its release when it takes a voice (begin).
     if (Slot* slot = held(handle))
         {m.definition['id']}::release({values['VOICE_OF_HELD']}, shared, slot->owner);
-    else if (pending(handle) || handle->wants) handle->released = 1;
+    handle->released = 1;
     return 0;
 }}
 ''' if release else '')
@@ -142,7 +182,7 @@ def generate_voice(directory, m, sweep=False, idle=False):
         values['PAD_SIGNS'] = sum(1 << i for i, f in enumerate(pads) if f.get('signed'))
         values['TRANSPORT'] = 'true' if drum_transport(m) else 'false'
         values['PARAMETER_EDIT'] = m.definition['resources'].get('parameterEdit', 0)
-        # A modelEdit kit's editor (SDK 1.25), which drum_callbacks.cpp's model-edit table names;
+        # A modelEdit kit's editor (SDK 1.25), which its record's model-edit row names;
         # nothing for any other kit, whose adapter stays as it was.
         values['MODEL_EDIT'] = (
             f'opxy::u32 {m.prefix}_drum_edit_model(opxy::u32, opxy::u32, opxy::u32, opxy::i32, opxy::u32) '
@@ -347,11 +387,13 @@ def played_pad(m):
 
 def kit_controls(m):
     """A drum kit's drum-kit controls (SDK 1.23) as drum_kit_controls.hpp's bits: padVolume 1,
-    padRandom 2, ampEnvelope 4; 0 for a kit declaring none, whose generated code is as before."""
+    padRandom 2, ampEnvelope 4, trackEnvelope 8; 0 for a kit declaring none, whose generated code is
+    as before."""
     if getattr(m, 'kind', 'synth') != 'drum':
         return 0
     resources = m.definition['resources']
-    return sum(bit for bit, key in ((1, 'padVolume'), (2, 'padRandom'), (4, 'ampEnvelope')) if resources.get(key, 0))
+    return sum(bit for bit, key in ((1, 'padVolume'), (2, 'padRandom'), (4, 'ampEnvelope'), (8, 'trackEnvelope'))
+               if resources.get(key, 0))
 
 
 def kit_amp_defaults(m):
@@ -364,9 +406,65 @@ def kit_amp_defaults(m):
 
 
 def player_instrument(m):
-    """Whether a note player reads Controls.instrument: one declaring SDK 1.25 or later. A build
-    with one compiles its SDK units and its players with OPXY_PLAYER_INSTRUMENT (native.py)."""
-    return getattr(m, 'kind', 'synth') == 'player' and getattr(m, 'sdk', (1, 0)) >= SDK_1_25
+    """Whether a note player reads Controls.instrument: one declaring resources.trackInstrument
+    (SDK 1.31), or any player declaring SDK 1.25 to 1.30, which had it without declaring it. Its
+    own units compile with OPXY_PLAYER_INSTRUMENT and its build links the track_instrument
+    service (native.py); no other unit of its build changes."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return False
+    sdk = getattr(m, 'sdk', (1, 0))
+    if sdk < TRACK_INSTRUMENT_SDK:
+        return sdk >= SDK_1_25
+    return bool(m.definition['resources'].get('trackInstrument', 0))
+
+
+def player_lifecycle(m):
+    """A note player's lifecycle options (SDK 1.38) that it declares, in PLAYER_LIFECYCLE_OPTIONS order:
+    its own units compile with their defines and its build links the player_lifecycle service
+    (native.py); a player declaring none, and every other kind, has none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return ()
+    resources = m.definition['resources']
+    return tuple(k for k in PLAYER_LIFECYCLE_OPTIONS if resources.get(k, 0))
+
+
+def player_buttons(m):
+    """The buttons a note player takes with Shift (resources.shiftButtons, SDK 1.39), as a mask by
+    opxy::player's button index (SHIFT_BUTTONS order): its own units compile with
+    OPXY_PLAYER_BUTTONS and its build links the player_buttons service (native.py). 0 for a player
+    declaring none, and for every other kind."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return sum(1 << SHIFT_BUTTONS.index(b) for b in m.definition['resources'].get('shiftButtons', ()))
+
+
+def player_note_source(m):
+    """Whether a note player's press reads where its note came from (resources.noteSource, SDK 1.46):
+    its own units compile with OPXY_PLAYER_NOTE_SOURCE and its build links the player_source
+    service (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('noteSource', 0))
+
+
+def kit_tone_pitch(m):
+    """Whether a drum kit reads its voices' tone offsets (resources.tonePitch, SDK 1.46,
+    opxy/tone.hpp): the kit's own code calls sdk_tone_voice_offset, the tone_voices service's when
+    a player declaring tonePitch is linked, else kit_absent (native.service_fallbacks, the kit_tone
+    service). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'drum' and bool(m.definition['resources'].get('tonePitch', 0))
+
+
+def player_tone_pitch(m):
+    """Whether a note player gives its tones offsets in semitones (resources.tonePitch, SDK 1.46): its
+    own units compile with OPXY_PLAYER_TONE_PITCH and its build links the tone_pitch service
+    (native.py). False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('tonePitch', 0))
+
+
+def player_turns(m):
+    """Whether a note player reads Controls.turns (resources.encoderTurns, SDK 1.44): its own units
+    compile with OPXY_PLAYER_TURNS (native.py). players.cpp counts the turns for every player, so
+    no service is linked and no other unit of its build changes. False for every other kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('encoderTurns', 0))
 
 
 def model_edit(m):
@@ -375,18 +473,16 @@ def model_edit(m):
     return getattr(m, 'kind', 'synth') == 'drum' and bool(m.definition['resources'].get('modelEdit', 0))
 
 
-def model_edit_table(machines):
-    """drum_callbacks.cpp's table of modelEdit kits' editors (drum_model_edit.hpp), or nothing for a
-    build without such a kit, whose shared units never name it (native.py OPXY_MODEL_EDIT)."""
-    kits = [m for m in machines if model_edit(m)]
-    if not kits:
-        return ''
-    declarations = [f'extern "C" opxy::u32 {m.prefix}_drum_edit_model(opxy::u32, opxy::u32, opxy::u32, opxy::i32, '
-                    f'opxy::u32) __asm__("{m.prefix}_drum_edit_model");' for m in kits]
-    rows = [f'    {{{m.prefix}_engine_id, {m.prefix}_drum_edit_model}},' for m in kits]
-    return ('#include "drum_model_edit.hpp"\n' + '\n'.join(declarations) +
-            '\nconst opxy::platform::DrumModelEdit sdk_drum_model_edits[] = {\n' + '\n'.join(rows) + '\n};\n'
-            f'const opxy::u32 sdk_drum_model_edit_count = {len(kits)};\n')
+def model_edit_row(m):
+    """A modelEdit kit's row in the kits' editors (drum_model_edit.hpp), or None. Only a build with
+    such a kit compiles the shared editor's call (native.py OPXY_MODEL_EDIT)."""
+    if not model_edit(m):
+        return None
+    p = m.prefix
+    return Row((f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
+                f'opxy::u32 {p}_drum_edit_model(opxy::u32, opxy::u32, opxy::u32, opxy::i32, opxy::u32) '
+                f'__asm__("{p}_drum_edit_model");'),
+               f'{{{p}_engine_id, {p}_drum_edit_model}}')
 
 
 def selected_key(m):
@@ -406,73 +502,75 @@ def sends_per_key(m):
     return m.kind == 'drum' and bool(m.definition['resources'].get('padMix', 0))
 
 
-def kit_table(machines):
-    """drum_callbacks.cpp's table of kits declaring the drum-kit controls (drum_kit_controls.hpp
-    sdk_drum_kits); empty for a build without one, whose source is then as before."""
-    kits = [m for m in machines if kit_controls(m)]
-    if not kits:
-        return ''
-    declarations, rows = [], []
-    for m in kits:
-        amp = kit_controls(m) & 4
-        if amp:
-            declarations.append(f'static const opxy::i32 {m.prefix}_amp[] = {{{", ".join(f"{w:#x}" for w in kit_amp_defaults(m))}}};')
-        rows.append(f'    {{{m.prefix}_engine_id, {kit_controls(m)}, {m.prefix + "_amp" if amp else "nullptr"}}},')
-    return ('#include "drum_kit_controls.hpp"\n' + ''.join(d + '\n' for d in declarations) +
-            'const opxy::platform::DrumKit sdk_drum_kits[] = {\n' + '\n'.join(rows) + '\n};\n'
-            f'const opxy::u32 sdk_drum_kit_count = {len(kits)};\n')
+def kit_row(m):
+    """A kit's row in the drum-kit controls' table (drum_kit_controls.hpp sdk_drum_kits), or None
+    for a kit declaring none of them."""
+    if not kit_controls(m):
+        return None
+    p, amp = m.prefix, kit_controls(m) & 4
+    declarations = [f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");']
+    if amp:
+        declarations.append(f'static const opxy::i32 {p}_amp[] = {{{", ".join(f"{w:#x}" for w in kit_amp_defaults(m))}}};')
+    return Row(tuple(declarations), f'{{{p}_engine_id, {kit_controls(m)}, {p + "_amp" if amp else "nullptr"}}}')
+
+
+def drum_row(m):
+    """A kit's row in the drum table (drum_machines.hpp), or None for another kind."""
+    if m.kind != 'drum':
+        return None
+    p = m.prefix
+    declarations = [f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
+                    f'int {p}_record_ready() __asm__("{p}_record_ready");',
+                    f'void {p}_drum_defaults(opxy::u32, opxy::u8*, opxy::u8*) __asm__("{p}_drum_defaults");',
+                    f'const char* {p}_drum_label(opxy::u32, opxy::u32) __asm__("{p}_drum_label");',
+                    f'const char* {p}_drum_model_name(opxy::u32) __asm__("{p}_drum_model_name");',
+                    f'opxy::u32 {p}_drum_count(opxy::u32) __asm__("{p}_drum_count");',
+                    f'void {p}_drum_scramble_range(opxy::u32, opxy::u32, opxy::u8*, opxy::u8*) __asm__("{p}_drum_scramble_range");']
+    groups = m.definition['resources'].get('modelGroups', [])
+    pads = m.definition['resources'].get('padControls', [])
+    if pads:
+        declarations += [f'bool {p}_drum_pad_text(opxy::u32, opxy::i32, char*) __asm__("{p}_drum_pad_text");',
+                         f'static const opxy::u8 {p}_pad_bits[] = {{{", ".join(str(f["bits"]) for f in pads)}}};',
+                         f'static const char* const {p}_pad_labels[] = {{{", ".join(json.dumps(f["label"]) for f in pads)}}};']
+    edit = m.definition['resources'].get('parameterEdit', 0)
+    if edit:
+        declarations.append(f'opxy::u32 {p}_drum_edit_value(opxy::u32, opxy::u32, opxy::u32, opxy::i32, opxy::u32) '
+                            f'__asm__("{p}_drum_edit_value");')
+    if groups:
+        declarations += [f'static const opxy::u8 {p}_group_sizes[] = {{{", ".join(str(g["count"]) for g in groups)}}};',
+                         f'static const char* const {p}_group_names[] = {{{", ".join(json.dumps(g["label"]) for g in groups)}}};']
+    # Audio classification must not require a screen constructed on the GUI role.
+    return Row(tuple(declarations),
+               f'{{{p}_engine_id, {p}_record_ready, {m.definition["resources"]["modelCount"]}, '
+               f'{p}_drum_defaults, {p}_drum_label, {p}_drum_model_name, {p}_drum_count, {len(groups)}, '
+               f'{p + "_group_sizes" if groups else "nullptr"}, {p + "_group_names" if groups else "nullptr"}, '
+               f'{1 if m.definition["resources"].get("padMix", 0) else 0}, {len(pads)}, '
+               f'{p + "_pad_bits" if pads else "nullptr"}, {sum(1 << i for i, f in enumerate(pads) if f.get("signed"))}, '
+               f'{p + "_pad_labels" if pads else "nullptr"}, {p + "_drum_pad_text" if pads else "nullptr"}, '
+               f'{p}_drum_scramble_range, '
+               f'{p + "_drum_edit_value" if edit else "nullptr"}}}')
+
+
+def send_row(m):
+    """A padMix kit's row in the send kits (drum_send.hpp): the mixer's send hooks (drum_send.cpp)
+    know its voices by their method table. None for any other machine."""
+    if not sends_per_key(m):
+        return None
+    p = m.prefix
+    return Row((f'extern const void* const {p}_vtable[];', f'opxy::u32 {p}_drum_send(const void*) __asm__("{p}_drum_send");'),
+               f'{{{p}_vtable, {p}_drum_send}}')
 
 
 def generate_drum_callbacks(directory, machines):
-    declarations, rows, sends = [], [], []
-    for m in machines:
-        if m.kind != 'drum':
-            continue
-        p = m.prefix
-        declarations += [f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
-                         f'int {p}_record_ready() __asm__("{p}_record_ready");',
-                         f'void {p}_drum_defaults(opxy::u32, opxy::u8*, opxy::u8*) __asm__("{p}_drum_defaults");',
-                         f'const char* {p}_drum_label(opxy::u32, opxy::u32) __asm__("{p}_drum_label");',
-                         f'const char* {p}_drum_model_name(opxy::u32) __asm__("{p}_drum_model_name");',
-                         f'opxy::u32 {p}_drum_count(opxy::u32) __asm__("{p}_drum_count");',
-                         f'void {p}_drum_scramble_range(opxy::u32, opxy::u32, opxy::u8*, opxy::u8*) __asm__("{p}_drum_scramble_range");']
-        groups = m.definition['resources'].get('modelGroups', [])
-        pads = m.definition['resources'].get('padControls', [])
-        if pads:
-            declarations += [f'bool {p}_drum_pad_text(opxy::u32, opxy::i32, char*) __asm__("{p}_drum_pad_text");',
-                             f'static const opxy::u8 {p}_pad_bits[] = {{{", ".join(str(f["bits"]) for f in pads)}}};',
-                             f'static const char* const {p}_pad_labels[] = {{{", ".join(json.dumps(f["label"]) for f in pads)}}};']
-        edit = m.definition['resources'].get('parameterEdit', 0)
-        if edit:
-            declarations.append(f'opxy::u32 {p}_drum_edit_value(opxy::u32, opxy::u32, opxy::u32, opxy::i32, opxy::u32) '
-                                f'__asm__("{p}_drum_edit_value");')
-        if groups:
-            declarations += [f'static const opxy::u8 {p}_group_sizes[] = {{{", ".join(str(g["count"]) for g in groups)}}};',
-                             f'static const char* const {p}_group_names[] = {{{", ".join(json.dumps(g["label"]) for g in groups)}}};']
-        # Audio classification must not require a screen constructed on the GUI role.
-        rows.append(f'    {{{p}_engine_id, {p}_record_ready, {m.definition["resources"]["modelCount"]}, '
-                    f'{p}_drum_defaults, {p}_drum_label, {p}_drum_model_name, {p}_drum_count, {len(groups)}, '
-                    f'{p + "_group_sizes" if groups else "nullptr"}, {p + "_group_names" if groups else "nullptr"}, '
-                    f'{1 if m.definition["resources"].get("padMix", 0) else 0}, {len(pads)}, '
-                    f'{p + "_pad_bits" if pads else "nullptr"}, {sum(1 << i for i, f in enumerate(pads) if f.get("signed"))}, '
-                    f'{p + "_pad_labels" if pads else "nullptr"}, {p + "_drum_pad_text" if pads else "nullptr"}, '
-                    f'{p}_drum_scramble_range, '
-                    f'{p + "_drum_edit_value" if edit else "nullptr"}}},')
-        if sends_per_key(m):
-            # The mixer's send hooks (drum_send.cpp) know a kit's voices by its method table.
-            declarations += [f'extern const void* const {p}_vtable[];',
-                             f'opxy::u32 {p}_drum_send(const void*) __asm__("{p}_drum_send");']
-            sends.append(f'    {{{p}_vtable, {p}_drum_send}},')
-    source = '#include "drum_machines.hpp"\n#include "drum_send.hpp"\nextern "C" {\n' + '\n'.join(declarations) + '\n}\n'
-    source += 'const opxy::platform::DrumMachine sdk_drum_machines[] = {\n' + ('\n'.join(rows) or '    {},') + '\n};\n'
-    source += f'const opxy::u32 sdk_drum_machine_count = {len(rows)};\n'
-    source += model_edit_table(machines)
-    source += kit_table(machines)
-    source += 'const opxy::platform::DrumSendKit sdk_drum_send_kits[] = {\n' + ('\n'.join(sends) or '    {},') + '\n};\n'
-    source += f'const opxy::u32 sdk_drum_send_kit_count = {len(sends)};\n'
-    destination = Path(directory) / 'drum_callbacks.cpp'
-    destination.write_text(source, encoding='utf-8', newline='\n')
-    return destination
+    """For host checks: the drum tables these machines' records build (drum_row, model_edit_row,
+    kit_row, send_row)."""
+    return host_tables(Path(directory) / 'drum_callbacks.cpp',
+                       ('drum_machines.hpp', 'drum_model_edit.hpp', 'drum_kit_controls.hpp', 'drum_send.hpp'),
+                       [('opxy::platform::DrumMachine', 'sdk_drum_machines', 'sdk_drum_machine_count', drum_row),
+                        ('opxy::platform::DrumModelEdit', 'sdk_drum_model_edits', 'sdk_drum_model_edit_count', model_edit_row),
+                        ('opxy::platform::DrumKit', 'sdk_drum_kits', 'sdk_drum_kit_count', kit_row),
+                        ('opxy::platform::DrumSendKit', 'sdk_drum_send_kits', 'sdk_drum_send_kit_count', send_row)],
+                       machines)
 
 
 # A drum kit's keys and names, as the device's adapter reads them (drum_voice.cpp.in),
@@ -578,6 +676,75 @@ def generate_voice_preview(directory, definition, *, kind='synth'):
     values['DRUM_KEYS'] = DRUM_KEYS.replace('@NAMESPACE@', values['NAMESPACE']) if kind == 'drum' else ''
     values.update(audio_preview_values(definition, kind))
     return expand('voice_preview.cpp.in', values, Path(directory) / 'voice_preview.cpp', ROOT / 'sdk/host')
+
+
+EFFECT_PREVIEW_BUFFER = '''// Stock's scratch memory, as it is when this effect takes the send: other words, never zero.
+opxy::i32 fx_buffer[{words}];
+'''
+EFFECT_PREVIEW_FILL = '''    for (opxy::u32 i = 0; i < {words}u; ++i) fx_buffer[i] = static_cast<opxy::i32>((i * 2654435761u) | 1u);
+'''
+EFFECT_PREVIEW_TRANSPORT = '''// The audio clock as the device reads it: ticks advance 96 per quarter note while there is a tempo.
+opxy::u32 fx_ticks96, fx_tick_remainder;
+'''
+EFFECT_PREVIEW_TICKS = '''    // 64 frames at bpm_x10 / 10 beats per minute, in 96ths of a quarter note, at 44.1 kHz.
+    fx_tick_remainder += 64u * 96u * bpm_x10;
+    fx_ticks96 += fx_tick_remainder / (600u * 44100u);
+    fx_tick_remainder %= 600u * 44100u;
+    const opxy::Transport transport = {bpm_x10, fx_ticks96, bpm_x10 != 0};
+'''
+
+
+def effect_preview_audio(definition):
+    """An effect's audio snapshots in its browser preview: its words on track 14 (the first send),
+    taken by the host as a synth's track are. Empty for an effect without them."""
+    values = dict(AUDIO_STORAGE='', AUDIO_CONTEXT='', AUDIO_ARGUMENT='', AUDIO_EXPORTS='')
+    if not audio_telemetry.enabled(definition):
+        return values
+    count, capacity, reset = audio_telemetry.words(definition), audio_telemetry.capacity(definition), \
+        bool(audio_telemetry.display(definition).get('audioReset'))
+    values['AUDIO_STORAGE'] = (f'#include <opxy/audio_transport.hpp>\n'
+                               f'static opxy::HostTelemetryBank<{audio_telemetry.shape(definition)}> sdk_audio;\n')
+    # The bank serves tracks 0..7; the effect's words are its send's, so its context names track 14.
+    reset_words = ', sdk_audio.requested, sdk_audio.applied, sdk_audio.targets' if reset else ''
+    values['AUDIO_ARGUMENT'] = ', audio_context'
+    values['AUDIO_EXPORTS'] = f'''opxy::u32 opxy_audio_words() {{ return {count}; }}
+opxy::u32 opxy_audio_capacity() {{ return {capacity}; }}
+// The effect has one set of words: the host's track argument is ignored.
+opxy::u32 opxy_take_audio(opxy::u32, opxy::u32* out) {{ return sdk_audio.take(0, out, {capacity}); }}
+opxy::u32 opxy_audio_sequence(opxy::u32) {{ return sdk_audio.sequence(0); }}
+'''
+    values['AUDIO_CONTEXT'] = (f'    const opxy::AudioContext audio_context(14, sdk_audio.words[0], {count}{reset_words});\n')
+    return values
+
+
+def generate_effect_preview(directory, m):
+    """A send effect's browser preview wrapper: one instance, its block, parameter words, buffer and
+    tempo, exported as opxy_effect_* for the workbench, processed as the device adapter does."""
+    definition = validate_definition(m.definition, 'effect')
+    resources = definition['resources']
+    shift, buffer_bytes = shift_parameters(definition), resources.get('bufferBytes')
+    values = effect_bus_values(m)
+    bus = resources.get('busShift', 0)
+    values.update(NAMESPACE=definition['id'], PARAMETER_COUNT=12 if shift else 8, BUS_SHIFT=bus,
+                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/send_bus.hpp").as_posix()}"\n' if bus else ''),
+                  STATE_LIMIT='opxy::effect_buffered_state_bytes' if buffer_bytes is not None else 'opxy::effect_state_bytes',
+                  BUFFER_WORDS=buffer_bytes // 4 if buffer_bytes is not None else 0,
+                  HAS_TRANSPORT=int(bool(resources.get('transport'))),
+                  DRY_KIND=2 if m.dry_parameter is not None else 1 if m.dry_level is not None else 0,
+                  DRY_VALUE=m.dry_parameter if m.dry_parameter is not None else m.dry_level or 0)
+    if shift:
+        values['STATE_LIMIT'] += ' - 4'
+    words = values['BUFFER_WORDS']
+    values.update(BUFFER_STORAGE=EFFECT_PREVIEW_BUFFER.format(words=words) if words else '',
+                  BUFFER_FILL=EFFECT_PREVIEW_FILL.format(words=words) if words else '',
+                  BUFFER=f'opxy::Buffer{{fx_buffer, {words}u}}, ' if words else '')
+    if resources.get('transport'):
+        values.update(TRANSPORT_STORAGE=EFFECT_PREVIEW_TRANSPORT, TRANSPORT='transport, ', TRANSPORT_BLOCK=EFFECT_PREVIEW_TICKS,
+                      TRANSPORT_RESET='    fx_ticks96 = fx_tick_remainder = 0;\n')
+    else:
+        values.update(TRANSPORT_STORAGE='', TRANSPORT='', TRANSPORT_BLOCK='', TRANSPORT_RESET='')
+    values.update(effect_preview_audio(definition))
+    return expand('effect_preview.cpp.in', values, Path(directory) / 'effect_preview.cpp', ROOT / 'sdk/host')
 
 
 def drawing_layout(display):
@@ -882,8 +1049,9 @@ namespace opxy { namespace binding { inline void snapshot_levels(DisplayInput&) 
 '''
 
 
-def generate_registration(directory, m):
-    """A machine's stock record (and own screen) for the SDK's checked registration."""
+def generate_registration(directory, m, memory=STANDARD):
+    """A machine's stock record (and own screen) for the SDK's checked registration, in the
+    module memory layout `memory` (a synth with heap voices reserves them as it registers)."""
     p, effect = m.prefix, m.kind == 'effect'
     name = m.native_name.encode('ascii')
     require(1 <= len(name) <= 15 and b'\0' not in name, 'Unsupported inline engine name')
@@ -916,7 +1084,7 @@ def generate_registration(directory, m):
         entries[p + '_ready()'] = f'sdk_effect_ready(&record, {screen})'
     else:
         entries[p + '_register()'] = 'sdk_register_engine(&record)'
-        if on_heap(m):
+        if on_heap(m, memory):
             # A synth with heap voices reserves their arena as it first registers on the audio
             # role at boot (voice_heap.hpp); an unselected synth in a browser kit never reserves.
             declarations.append(f'opxy::u32 {p}_voice_heap_reserve() __asm__("{p}_voice_heap_reserve");')
@@ -938,9 +1106,13 @@ def generate_registration_stock(directory):
     return expand('registration_stock.cpp.in', RELOCATED, Path(directory) / 'registration_stock.cpp')
 
 
-def generate_screen_order(directory):
+def generate_screen_order(directory, *, input_overlay=False):
     """The compositor traversal over the relocated screen slots."""
-    return expand('screen_order.cpp.in', RELOCATED, Path(directory) / 'screen_order.cpp')
+    values = dict(RELOCATED, INPUT_FRAME_DECLARATION='', INPUT_FRAME_CALL='')
+    if input_overlay:
+        values['INPUT_FRAME_DECLARATION'] = 'void sdk_input_monitor_frame(opxy::u32, opxy::u32) __asm__("sdk_input_monitor_frame");\n'
+        values['INPUT_FRAME_CALL'] = '    if (cursor->page == 0 || (cursor->page == 63 && selected == 63)) sdk_input_monitor_frame(cursor->page, selected);\n'
+    return expand('screen_order.cpp.in', values, Path(directory) / 'screen_order.cpp')
 
 
 def generate_screen(directory, m):
@@ -1061,28 +1233,31 @@ def generate_sample_voice(directory, m, benchmark=False):
     return append_callback(path, m) if benchmark else path
 
 
+def sample_row(m):
+    """A sample machine's row in the sample table (sample_machines.hpp), or None for another kind."""
+    if m.kind != 'sample':
+        return None
+    p, resources = m.prefix, m.definition['resources']
+    declarations = [f'int {p}_ready() __asm__("{p}_ready");',
+                    # The engine ID is an absolute symbol the linker supplies; the stock page is the machine's own.
+                    f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");']
+    values = [p + '_engine_id', str(m.sample_page), p + '_ready']
+    for flag, entries in SAMPLE_SERVICES:
+        declared = bool(resources.get(flag, 0))
+        if flag == 'sampleAnalysis':
+            values.append(f'{resources.get(flag, 0)}u')
+        for suffix, result, arguments in entries:
+            if declared:
+                declarations.append(f'{result} {p}{suffix}({arguments}) __asm__("{p}{suffix}");')
+            values.append(p + suffix if declared else 'nullptr')
+    return Row(tuple(declarations), '{' + ', '.join(values) + '}')
+
+
 def generate_sample_callbacks(directory, machines):
-    """The collection's sample machines as one table (sample_machines.hpp) and the stock-page bridge."""
-    declarations, rows = [], []
-    for m in machines:
-        if m.kind != 'sample':
-            continue
-        p, resources = m.prefix, m.definition['resources']
-        declarations.append(f'int {p}_ready() __asm__("{p}_ready");')
-        # The engine ID is an absolute symbol the linker supplies; the stock page is the machine's own.
-        declarations.append(f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");')
-        fields = [p + '_engine_id', str(m.sample_page), p + '_ready']
-        for flag, entries in SAMPLE_SERVICES:
-            declared = bool(resources.get(flag, 0))
-            if flag == 'sampleAnalysis':
-                fields.append(f'{resources.get(flag, 0)}u')
-            for suffix, result, arguments in entries:
-                if declared:
-                    declarations.append(f'{result} {p}{suffix}({arguments}) __asm__("{p}{suffix}");')
-                fields.append(p + suffix if declared else 'nullptr')
-        rows.append('    {' + ', '.join(fields) + '},')
-    return expand('sample_callbacks.cpp.in', dict(CALLBACK_DECLS='\n'.join(declarations), MACHINES='\n'.join(rows)),
-                  Path(directory) / 'sample_callbacks.cpp')
+    """For host checks: the sample table these machines' records build (sample_row)."""
+    return host_tables(Path(directory) / 'sample_table.cpp', ('sample_machines.hpp',),
+                       [('opxy::platform::SampleMachine', 'sdk_sample_machines', 'sdk_sample_machine_count', sample_row)],
+                       machines)
 
 
 def control_cycles(definition):
@@ -1107,116 +1282,150 @@ def enum_steps(parameter):
     return len(labels) if len(labels) < 256 else 0
 
 
-def generate_synth_controls(directory, machines):
-    """Synth ownership, alternate selection and continuous fine controls."""
-    declarations, rows, formatters, lfo_rows = [], [], [], []
-    for m in machines:
-        if m.kind in ('synth', 'drum', 'sample'):
-            declarations.append(f'int {m.prefix}_record_ready() __asm__("{m.prefix}_record_ready");')
-            declarations.append(f'extern const char {m.prefix}_engine_id[] __asm__("{m.prefix}_engine_id");')
-            controls = ', '.join(str((i if position is None else position) % 4) for i, position in enumerate(control_positions(m.definition)))
-            lfo_rows.append(f'    {{{m.prefix}_engine_id, {m.prefix}_record_ready, {len(m.definition["parameters"])}, {{{controls}}}}},')
-        # A sample engine with its own screen pages its eight controls as a paged synth does.
-        own_screen = m.kind == 'sample' and m.display != 'stock'
-        if m.kind not in ('synth', 'drum', 'effect') and not own_screen:
-            continue
-        effect = m.kind == 'effect'
-        count = len(m.definition['parameters'])
-        if own_screen:
-            following = [(i + 4) % 8 if count > 4 and (i + 4) % 8 < count else i for i in range(8)]
-        else:
-            following = control_cycles(m.definition) or list(range(8))
-        continuous = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p['mapping']['kind'] != 'enum' and not p.get('absent'))
-        absent = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p.get('absent'))
-        steps = [enum_steps(p) for p in m.definition['parameters']]
-        steps += [0] * (8 - len(steps))
-        declarations.append(f'int {m.prefix}_ready() __asm__("{m.prefix}_ready");')
-        # The engine or effect ID is an absolute symbol the linker supplies.
-        id_symbol = m.prefix + ('_fx_id' if effect else '_engine_id')
-        if effect:
-            declarations.append(f'extern const char {id_symbol}[] __asm__("{id_symbol}");')
-        body = [f'static bool {m.prefix}_format(opxy::u32 slot, opxy::i32 value, char* text) {{', '    switch (slot) {']
-        # An effect's shift-row controls caption as slots 8..11.
-        captioned = list(enumerate(m.definition['parameters']))
-        captioned += [(SHIFT_SLOT + i, p) for i, p in enumerate(shift_parameters(m.definition) or synth_shift(m.definition))]
-        for i, p in captioned:
-            mapping = p['mapping']
-            if p.get('absent'):
-                continue
-            # The selected choice's label, on synth and send pages alike.
-            if mapping['kind'] == 'enum':
-                labels = ', '.join(json.dumps(label) for label in mapping['labels'])
-                body.extend([f'    case {i}: {{', f'        static const char* const labels[] = {{{labels}}};',
-                             f'        control_label(text, value, labels, {len(mapping["labels"])});',
-                             '        return true;', '    }'])
-                continue
-            # Stock delay's note-length names. Send pages keep stock captions
-            # for every other control.
-            if p['display'] == 'division':
-                body.extend([f'    case {i}:', '        control_division(text, value);', '        return true;'])
-                continue
-            if effect:
-                continue
-            # Compact native ratio captions; unusual/signed ranges retain the
-            # stock normalized display, with an extra decimal place.
-            if p['display'] == 'ratio' and mapping['kind'] == 'anchors' and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000:
-                anchors = ', '.join(str(math.floor(v * 10 + 0.5)) for v in mapping['values'])
-                body.extend([f'    case {i}: {{', f'        static const opxy::u32 anchors[] = {{{anchors}}};',
-                             f'        control_tenths(text, control_ratio(value, anchors, {len(mapping["values"])}), ":1");',
-                             '        return true;', '    }'])
-            else:
-                body.extend([f'    case {i}:', '        control_tenths(text, value < 0 ? 0 : ((static_cast<opxy::u32>(value) >> 10) * 1000 + (1u << 20)) >> 21, "");',
-                             '        return true;'])
-        body.extend(['    default: return false;', '    }', '}'])
-        formatters.append('\n'.join(body))
-        # A drum kit's press pages its whole row, on a key that has a second row
-        # (synth_controls.cpp second_row).
-        page = m.kind == 'drum' or own_screen and count > 4 or paged(m.definition)
-        # An effect's shift row: its choice counts and titles; other rows leave the fields zero.
-        extra = ''
-        shift = shift_parameters(m.definition)
-        if shift:
-            titles = ', '.join(json.dumps(p['label'].lower()) for p in shift)
-            declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
-            choices = [len(p['mapping']['labels']) for p in shift] + [1] * (SYNTH_POSITIONS - len(shift))
-            extra = f", {len(shift)}, {{{', '.join(map(str, choices))}}}, {m.prefix}_shift_titles"
-        elif synth_shift(m.definition):
-            # A synth's Shift row (SDK 1.13, synth_controls.hpp SynthShift).
-            tables = shift_row_tables(m.definition)
-            titles = ', '.join(json.dumps('' if p.get('absent') else p['label'].lower()) for p in synth_shift(m.definition))
-            declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
-            declarations.append(f'static const opxy::platform::SynthShift {m.prefix}_shift_row = '
-                                f"{{{tables['count']}, {{{tables['choices']}}}, {{{tables['defaults']}}}, {m.prefix}_shift_titles}};")
-            extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{0, 0, 0, 0}}, &{m.prefix}_shift_row'
-        elif own_screen and 'stockShift' in m.definition['resources']:
-            # Shift gives these encoders to the stock sampler page (drum_controls_stock.cpp).
-            codes = ', '.join(map(str, stock_shift_codes(m.definition)))
-            extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{{codes}}}'
-        rows.append(f"    {{{id_symbol}, {m.prefix}_ready, {{{', '.join(map(str, following))}}}, {continuous}, "
-                    f"{{{', '.join(map(str, steps))}}}, {m.prefix}_format, "
-                    f"{'true' if effect else 'false'}, {'true' if page else 'false'}, {hidden_pages(m.definition)}, {absent}{extra}}},")
-    return expand('synth_control_table.cpp.in', dict(READY_DECLS='\n'.join(declarations), MACHINES='\n'.join(rows), FORMATTERS='\n'.join(formatters), LFO_MACHINES='\n'.join(lfo_rows)),
-                  Path(directory) / 'synth_control_table.cpp')
+def lfo_row(m):
+    """An instrument's row in the LFO table (lfo.hpp), or None for an effect or a player."""
+    if m.kind not in ('synth', 'drum', 'sample'):
+        return None
+    controls = ', '.join(str((i if position is None else position) % 4) for i, position in enumerate(control_positions(m.definition)))
+    return Row((f'int {m.prefix}_record_ready() __asm__("{m.prefix}_record_ready");',
+                f'extern const char {m.prefix}_engine_id[] __asm__("{m.prefix}_engine_id");'),
+               f'{{{m.prefix}_engine_id, {m.prefix}_record_ready, {len(m.definition["parameters"])}, {{{controls}}}}}')
 
+
+# What a format function's cases call (synth_controls.hpp).
+CONTROL_USINGS = ('opxy::platform::control_tenths', 'opxy::platform::control_ratio', 'opxy::platform::control_division',
+                  'opxy::platform::control_label')
+
+
+def synth_control_row(m):
+    """Synth ownership, alternate selection and continuous fine controls: a synth's, kit's, effect's
+    or own-screen sample engine's row in the controls table (synth_controls.hpp) with its format
+    function, or None."""
+    declarations = []
+    # A sample engine with its own screen pages its eight controls as a paged synth does.
+    own_screen = m.kind == 'sample' and m.display != 'stock'
+    if m.kind not in ('synth', 'drum', 'effect') and not own_screen:
+        return None
+    effect = m.kind == 'effect'
+    count = len(m.definition['parameters'])
+    if own_screen:
+        following = [(i + 4) % 8 if count > 4 and (i + 4) % 8 < count else i for i in range(8)]
+    else:
+        following = control_cycles(m.definition) or list(range(8))
+    continuous = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p['mapping']['kind'] != 'enum' and not p.get('absent'))
+    absent = sum(1 << i for i, p in enumerate(m.definition['parameters']) if p.get('absent'))
+    steps = [enum_steps(p) for p in m.definition['parameters']]
+    steps += [0] * (8 - len(steps))
+    declarations.append(f'int {m.prefix}_ready() __asm__("{m.prefix}_ready");')
+    # The engine or effect ID is an absolute symbol the linker supplies.
+    id_symbol = m.prefix + ('_fx_id' if effect else '_engine_id')
+    declarations.append(f'extern const char {id_symbol}[] __asm__("{id_symbol}");')
+    body = [f'static bool {m.prefix}_format(opxy::u32 slot, opxy::i32 value, char* text) {{', '    switch (slot) {']
+    # An effect's shift-row controls caption as slots 8..11.
+    captioned = list(enumerate(m.definition['parameters']))
+    captioned += [(SHIFT_SLOT + i, p) for i, p in enumerate(shift_parameters(m.definition) or synth_shift(m.definition))]
+    for i, p in captioned:
+        mapping = p['mapping']
+        if p.get('absent'):
+            continue
+        # The selected choice's label, on synth and send pages alike.
+        if mapping['kind'] == 'enum':
+            labels = ', '.join(json.dumps(label) for label in mapping['labels'])
+            body.extend([f'    case {i}: {{', f'        static const char* const labels[] = {{{labels}}};',
+                         f'        control_label(text, value, labels, {len(mapping["labels"])});',
+                         '        return true;', '    }'])
+            continue
+        # Stock delay's note-length names. Send pages keep stock captions
+        # for every other control.
+        if p['display'] == 'division':
+            body.extend([f'    case {i}:', '        control_division(text, value);', '        return true;'])
+            continue
+        if effect:
+            continue
+        # Compact native ratio captions; unusual/signed ranges retain the
+        # stock normalized display, with an extra decimal place.
+        if p['display'] == 'ratio' and mapping['kind'] == 'anchors' and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000:
+            anchors = ', '.join(str(math.floor(v * 10 + 0.5)) for v in mapping['values'])
+            body.extend([f'    case {i}: {{', f'        static const opxy::u32 anchors[] = {{{anchors}}};',
+                         f'        control_tenths(text, control_ratio(value, anchors, {len(mapping["values"])}), ":1");',
+                         '        return true;', '    }'])
+        else:
+            body.extend([f'    case {i}:', '        control_tenths(text, value < 0 ? 0 : ((static_cast<opxy::u32>(value) >> 10) * 1000 + (1u << 20)) >> 21, "");',
+                         '        return true;'])
+    body.extend(['    default: return false;', '    }', '}'])
+    # A drum kit's press pages its whole row, on a key that has a second row
+    # (synth_controls.cpp second_row).
+    page = m.kind == 'drum' or own_screen and count > 4 or paged(m.definition)
+    # An effect's shift row: its choice counts and titles; other rows leave them zero.
+    extra = ''
+    shift = shift_parameters(m.definition)
+    if shift:
+        titles = ', '.join(json.dumps(p['label'].lower()) for p in shift)
+        declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
+        choices = [len(p['mapping']['labels']) for p in shift] + [1] * (SYNTH_POSITIONS - len(shift))
+        extra = f", {len(shift)}, {{{', '.join(map(str, choices))}}}, {m.prefix}_shift_titles"
+    elif synth_shift(m.definition):
+        # A synth's Shift row (SDK 1.13, synth_controls.hpp SynthShift).
+        tables = shift_row_tables(m.definition)
+        titles = ', '.join(json.dumps('' if p.get('absent') else p['label'].lower()) for p in synth_shift(m.definition))
+        declarations.append(f'static const char* const {m.prefix}_shift_titles[] = {{{titles}}};')
+        declarations.append(f'static const opxy::platform::SynthShift {m.prefix}_shift_row = '
+                            f"{{{tables['count']}, {{{tables['choices']}}}, {{{tables['defaults']}}}, {m.prefix}_shift_titles}};")
+        extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{0, 0, 0, 0}}, &{m.prefix}_shift_row'
+    elif own_screen and 'stockShift' in m.definition['resources']:
+        # Shift gives these encoders to the stock sampler page (drum_controls_stock.cpp).
+        codes = ', '.join(map(str, stock_shift_codes(m.definition)))
+        extra = f', 0, {{1, 1, 1, 1}}, nullptr, {{{codes}}}'
+    return Row(tuple(declarations),
+               f"{{{id_symbol}, {m.prefix}_ready, {{{', '.join(map(str, following))}}}, {continuous}, "
+               f"{{{', '.join(map(str, steps))}}}, {m.prefix}_format, "
+               f"{'true' if effect else 'false'}, {'true' if page else 'false'}, {hidden_pages(m.definition)}, {absent}{extra}}}",
+               '\n'.join(body))
+
+
+def generate_synth_controls(directory, machines):
+    """For host checks: the controls and LFO tables these machines' records build (synth_control_row,
+    lfo_row)."""
+    return host_tables(Path(directory) / 'synth_control_table.cpp', ('synth_controls.hpp', 'lfo.hpp'),
+                       [('opxy::platform::SynthControls', 'sdk_synth_controls', 'sdk_synth_control_count', synth_control_row),
+                        ('opxy::platform::LfoMachine', 'sdk_lfo_machines', 'sdk_lfo_machine_count', lfo_row)],
+                       machines, CONTROL_USINGS)
+
+
+
+def companion_row(m):
+    """A machine's ID and its number symbols for project companions (docs/projects.md), or None
+    for a player. Numbers are link-time symbols."""
+    if m.kind == 'player':
+        return None
+    number, page = (m.prefix + '_fx_id', m.prefix + '_fx_page_id') if m.kind == 'effect' else \
+        (m.prefix + '_engine_id', m.prefix + '_page_id')
+    return Row(tuple(f'extern const char {name}[] __asm__("{name}");' for name in (number, page)),
+               f'{{"{m.id}", {number}, {page}, {"true" if m.kind == "effect" else "false"}}}')
 
 
 def generate_project_companion_table(directory, machines):
-    """Each machine's ID and its number symbols, sorted by ID as a companion lists them
-    (docs/projects.md). Numbers are link-time symbols; a kit's unselected machines are 0."""
-    declarations, rows = [], []
-    for m in sorted((m for m in machines if m.kind != 'player'), key=lambda m: m.id):
-        number, page = (m.prefix + '_fx_id', m.prefix + '_fx_page_id') if m.kind == 'effect' else \
-            (m.prefix + '_engine_id', m.prefix + '_page_id')
-        declarations += [f'extern const char {name}[] __asm__("{name}");' for name in (number, page)]
-        rows.append(f'    {{"{m.id}", {number}, {page}, {"true" if m.kind == "effect" else "false"}}},')
-    return expand('project_companion_table.cpp.in', dict(DECLARATIONS='\n'.join(declarations), MACHINES='\n'.join(rows)),
-                  Path(directory) / 'project_companion_table.cpp')
+    """For host checks: the companion table these machines' records build, sorted by ID as a
+    companion lists them and ending with an empty row (companion_row)."""
+    return host_tables(Path(directory) / 'project_companion_table.cpp', ('project_companion.hpp',),
+                       [('opxy::platform::CompanionMachine', 'sdk_companion_machines', None, companion_row)],
+                       sorted(machines, key=lambda m: m.id))
 
 # A send slot's stock scratch memory: scratch(slot, bytes) (0x8d50e048), as stock
 # delay and reverb use it, only for the two send slots (docs/abi-1.2.1.md).
 FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay and reverb use the same way.
     object->buffer = slot == 14 || slot == 15
         ? opxy::platform::stock<opxy::i32*(opxy::u32, opxy::u32)>(0x8d50e048)(slot, {bytes}u) : nullptr;'''
+
+# With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
+# lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
+FX_BUFFER_INIT_L2 = '''    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
+    // stock's per-send scratch memory, which stock delay and reverb use (l2_loader.cpp sdk_l2_data_buffer).
+    object->buffer = slot == 14 || slot == 15
+        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;'''
+FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
+extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
+'''
 
 
 def track_control(m):
@@ -1270,10 +1479,9 @@ def control_callbacks(m):
     return [m.prefix + suffix for suffix in suffixes]
 
 
-def generate_track_controls(directory, machines):
-    """The collection's synths with track control, as one table (track_control.hpp)."""
-    # Shift + M1 on an aux track lists its stock role and every machine that may take
-    # it over (aux_tracks.cpp, kChoices): refuse a build whose list would not fit.
+def check_track_controls(machines):
+    """Shift + M1 on an aux track lists its stock role and every machine that may take it over
+    (aux_tracks.cpp, kChoices): refuse a collection whose list would not fit."""
     for m in machines:
         require(not track_control(m).get('aux') or m.id not in AUX_ROLES.values(),
                 f'A machine that takes over aux tracks is not named as a stock role ({m.id})')
@@ -1281,37 +1489,48 @@ def generate_track_controls(directory, machines):
         holders = [m.id for m in machines if track_control(m) and track in track_control(m).get('aux', ())]
         require(len(holders) <= AUX_CHOICES - 1,
                 f'At most {AUX_CHOICES - 1} machines may take over aux track {track} in one build, not {len(holders)}')
-    declarations, rows = [], []
-    for m in machines:
-        if not track_control(m):
-            continue
-        p, saved = m.prefix, track_control(m).get('savedBytes', 0)
-        declarations += [f'int {p}_ready() __asm__("{p}_ready");',
-                         f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
-                         f'void {p}_control_reset(opxy::u32) __asm__("{p}_control_reset");',
-                         f'void {p}_control(opxy::u32, const opxy::control::Input*, opxy::control::Overlay*) '
-                         f'__asm__("{p}_control");']
-        if saved:
-            declarations += [f'opxy::u32 {p}_control_save(opxy::u8*) __asm__("{p}_control_save");',
-                             f'void {p}_control_load(const opxy::u8*, opxy::u32) __asm__("{p}_control_load");']
-        callbacks = f'{p}_control_save, {p}_control_load' if saved else 'nullptr, nullptr'
-        unique = 'true' if track_control(m).get('unique') else 'false'
-        shared_lfo = 'true' if track_control(m).get('sharedLfo') else 'false'
-        # The aux tracks it may take over, by index; there it shows its own page
-        # and starts from its defaults, as stock applies them on tracks 1-8.
-        aux = sum(1 << (t - 1) for t in track_control(m).get('aux', ()))
-        require(not aux or m.display != 'stock', 'A machine that takes over aux tracks needs its own display')
-        page = f'{p}_page_id' if m.display != 'stock' else 'nullptr'
-        if m.display != 'stock':
-            declarations.append(f'extern const char {p}_page_id[] __asm__("{p}_page_id");')
-        defaults = ', '.join(str(d << 16) for d in catalog_defaults(m.definition))
-        # Its presets become files in content/aux_presets (aux_preset_files), named by them.
-        require(not aux or all(len(name) <= 15 for name in m.definition['presets']),
-                'A machine that takes over aux tracks names its presets in at most 15 characters')
-        rows.append(f'    {{{p}_engine_id, {p}_ready, {p}_control_reset, {p}_control, "{m.id}", {saved}, {callbacks}, '
-                    f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}}},')
-    return expand('track_control_table.cpp.in', dict(CONTROL_DECLS='\n'.join(declarations), MACHINES='\n'.join(rows)),
-                  Path(directory) / 'track_control_table.cpp')
+
+
+def track_control_row(m):
+    """A synth's row in the track control table (track_control.hpp), or None for one without."""
+    if not track_control(m):
+        return None
+    p, saved = m.prefix, track_control(m).get('savedBytes', 0)
+    declarations = [f'int {p}_ready() __asm__("{p}_ready");',
+                    f'extern const char {p}_engine_id[] __asm__("{p}_engine_id");',
+                    f'void {p}_control_reset(opxy::u32) __asm__("{p}_control_reset");',
+                    f'void {p}_control(opxy::u32, const opxy::control::Input*, opxy::control::Overlay*) '
+                    f'__asm__("{p}_control");']
+    if saved:
+        declarations += [f'opxy::u32 {p}_control_save(opxy::u8*) __asm__("{p}_control_save");',
+                         f'void {p}_control_load(const opxy::u8*, opxy::u32) __asm__("{p}_control_load");']
+    callbacks = f'{p}_control_save, {p}_control_load' if saved else 'nullptr, nullptr'
+    unique = 'true' if track_control(m).get('unique') else 'false'
+    shared_lfo = 'true' if track_control(m).get('sharedLfo') else 'false'
+    input_notes = 'true' if track_control(m).get('inputNotes') else 'false'
+    # The aux tracks it may take over, by index; there it shows its own page
+    # and starts from its defaults, as stock applies them on tracks 1-8.
+    aux = sum(1 << (t - 1) for t in track_control(m).get('aux', ()))
+    require(not aux or m.display != 'stock', 'A machine that takes over aux tracks needs its own display')
+    page = f'{p}_page_id' if m.display != 'stock' else 'nullptr'
+    if m.display != 'stock':
+        declarations.append(f'extern const char {p}_page_id[] __asm__("{p}_page_id");')
+    defaults = ', '.join(str(d << 16) for d in catalog_defaults(m.definition))
+    # Its presets become files in content/aux_presets (aux_preset_files), named by them.
+    require(not aux or all(len(name) <= 15 for name in m.definition['presets']),
+            'A machine that takes over aux tracks names its presets in at most 15 characters')
+    return Row(tuple(declarations),
+               f'{{{p}_engine_id, {p}_ready, {p}_control_reset, {p}_control, "{m.id}", {saved}, {callbacks}, '
+               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}, {input_notes}}}')
+
+
+def generate_track_controls(directory, machines):
+    """For host checks: the track control table these machines' records build (track_control_row),
+    for a collection check_track_controls admits."""
+    check_track_controls(machines)
+    return host_tables(Path(directory) / 'track_control_table.cpp', ('track_control.hpp',),
+                       [('opxy::platform::ControlMachine', 'sdk_control_machines', 'sdk_control_machine_count',
+                         track_control_row)], machines)
 
 
 # An effect's shift row (SDK 1.7): its choices, packed into the send track's
@@ -1331,7 +1550,7 @@ SHIFT_PRELUDE = '''    opxy::i32 words[12];
     shift_words(object->slot, parameters, words);'''
 
 
-def generate_fx_object(directory, m, benchmark=False, idle=False):
+def generate_fx_object(directory, m, benchmark=False, idle=False, l2_data=False):
     resources = m.definition['resources']
     bytes_ = resources.get('bufferBytes')
     if bytes_ is None:
@@ -1345,6 +1564,9 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
                       INIT=FX_BUFFER_INIT.format(bytes=bytes_),
                       BUFFER=f'opxy::Buffer{{object->buffer, object->buffer ? {bytes_ // 4}u : 0u}}, ',
                       RESET='    object->buffer = nullptr;')
+        if l2_data:
+            values['OBJECT'] = FX_BUFFER_DECLS_L2.format(prefix=m.prefix) + values['OBJECT']
+            values['INIT'] = FX_BUFFER_INIT_L2.format(prefix=m.prefix, bytes=bytes_)
     # A tempo-aware effect reads the audio clock's transport once per block.
     values['TRANSPORT'] = 'opxy::platform::audio_transport(), ' if resources.get('transport') else ''
     values.update(SHIFT_DECLS='', SHIFT_PRELUDE='', PARAMETERS='parameters')
@@ -1366,12 +1588,23 @@ def generate_fx_object(directory, m, benchmark=False, idle=False):
     values.update(effect_audio_values(m, shift))
     if resources.get('busShift') or idle:
         values['OBJECT'] = '#include "send_bus.hpp"\n' + values['OBJECT']
+    if m.dry_parameter is not None or m.dry_level is not None:
+        values['OBJECT'] = '#include "send_fade.hpp"\n' + values['OBJECT']
     path = expand('fx_object.cpp.in', dict(values, PREFIX=m.prefix, NAMESPACE=m.definition['id'],
-                                           NAME=m.native_name, LABELS=stock_labels(m),
-                                           DRY_LEVEL=f'parameters[{m.dry_parameter}]' if m.dry_parameter is not None
-                                           else f'{m.dry_level:#x}' if m.dry_level is not None else '0x7fffffff'),
+                                           NAME=m.native_name, LABELS=stock_labels(m), DRY_LEVEL=dry_level(m)),
                   Path(directory) / f'fx_object_{m.prefix}.cpp')
     return append_callback(path, m) if benchmark else path
+
+
+def dry_level(m):
+    """The effect's answer to stock's dry-level query: its declared Dry control or fixed
+    dryLevel, faded with the send's return on an effect change (send_fade.hpp), or unity
+    when it declares neither (no fade needed: the faded answer starts and ends at unity)."""
+    if m.dry_parameter is not None:
+        return f'opxy::platform::send_fade::dry(self, parameters[{m.dry_parameter}])'
+    if m.dry_level is not None:
+        return f'opxy::platform::send_fade::dry(self, {m.dry_level:#x})'
+    return '0x7fffffff'
 
 
 def effect_audio_values(m, shift=()):
@@ -1395,7 +1628,7 @@ def effect_audio_values(m, shift=()):
         '    sdk_audio.begin(audio_bank);',
         AUDIO_ARGUMENT=', audio_context',
         AUDIO_END='\n    sdk_audio.end(audio_bank);',
-        AUDIO_BANK=f'''// The transport's bank for a send (audio_telemetry.generate_registry): only while the
+        AUDIO_BANK=f'''// The transport's bank for a send (audio_telemetry.owner_row): only while the
 // send's slot holds this effect.
 extern "C" opxy::platform::telemetry::wire::Bank* {p}_audio_bank(opxy::u32) __asm__("{p}_audio_bank");
 extern "C" opxy::platform::telemetry::wire::Bank* {p}_audio_bank(opxy::u32 send) {{
@@ -1500,8 +1733,13 @@ def aux_preset_files(m):
 
 
 def catalog_defaults(definition):
-    """Eight Q15 stock parameter defaults from normalized definition defaults."""
+    """Eight Q15 stock parameter defaults from normalized definition defaults. A note player
+    declaring saveShift (SDK 1.38) keeps its shift row in words 4..7: their defaults are the
+    row's, so selecting the player stores them as it stores the four controls'."""
     defaults = [math.floor(p['default'] * 32767 + 0.5) for p in definition['parameters']]
+    if definition['resources'].get('saveShift'):
+        defaults += [0] * (4 - len(defaults))
+        defaults += [math.floor(p['default'] * 32767 + 0.5) for p in shift_parameters(definition)]
     return defaults + [0] * (8 - len(defaults))
 
 
@@ -1532,6 +1770,16 @@ def generate_player_object(directory, m):
     steps = [1 if p.get('absent') else enum_steps(p) for p in m.definition['parameters']]
     values['STEPS'] = ', '.join(map(str, steps + [1] * (8 - len(steps))))
     values.update(player_shift_values(m))
+    # Its Shift buttons (SDK 1.39), in the record's padding before the shift row: written only
+    # where the row follows or the player declares some, so any other player's source stays as it was.
+    buttons = player_buttons(m)
+    values['BUTTONS'] = ', %d' % buttons if buttons or values['SHIFT'] else ''
+    if buttons and not values['SHIFT']:
+        values['SHIFT'] = ', nullptr'
+    values.update(player_saved_values(m, values))
+    values.update(player_loop_values(m, values))
+    values.update(player_global_values(m, values))
+    values.update(player_turns_values(m, values))
     if m.display in ('player', 'drawing'):
         p = m.prefix
         titles = [json.dumps(parameter['label'].lower()) for parameter in m.definition['parameters']]
@@ -1599,13 +1847,142 @@ def player_shift_values(m):
     return dict(SHIFT_TABLE=table, SHIFT=', &player_shift')
 
 
+def player_project_state(m):
+    """Whether a note player keeps its own bytes with the project (resources.projectState, SDK 1.41):
+    its Player then names its save and load (player_project.cpp) and its build links the
+    player_project service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('projectState', 0))
+
+
+def player_project_bytes(m):
+    """The most a note player's save may write (resources.projectStateBytes, SDK 1.44): its declared
+    room, else the default (definitions.PROJECT_STATE_DEFAULT, opxy::player::project_state_bytes);
+    0 for a player without projectState and every other kind."""
+    from .definitions import PROJECT_STATE_DEFAULT
+    if not player_project_state(m):
+        return 0
+    return m.definition['resources'].get('projectStateBytes', PROJECT_STATE_DEFAULT)
+
+
+def player_state_extra(m):
+    """The extra bytes the SDK keeps for a note player on each track beside State
+    (resources.stateExtraBytes, SDK 1.44), 0 for none."""
+    if getattr(m, 'kind', 'synth') != 'player':
+        return 0
+    return m.definition['resources'].get('stateExtraBytes', 0)
+
+
+def player_pattern_loop(m):
+    """Whether a note player is told of each new pass through its pattern (resources.patternLoop,
+    SDK 1.44): its Player then names its loop call (player_loops.cpp) and its build links the
+    player_loops service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('patternLoop', 0))
+
+
+def player_run_after_reset(m):
+    """Whether a note player keeps stepping after stock's reset or all-notes-off while it stays
+    on its track (resources.runAfterReset, SDK 1.44). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('runAfterReset', 0))
+
+
+def player_global_state(m):
+    """Whether a note player keeps device-wide bytes in user storage (resources.globalState, SDK
+    1.44): its Player then names its save_global and load_global (player_global.cpp) and its build
+    links the player_global service (native.py). False for every other player and kind."""
+    return getattr(m, 'kind', 'synth') == 'player' and bool(m.definition['resources'].get('globalState', 0))
+
+
+def player_global_values(m, values):
+    """A player's device-wide state calls (SDK 1.44) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_global_state(m):
+        return dict(GLOBAL_TABLE='', GLOBAL='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 global_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save_global(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static void global_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    {namespace}::load_global(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerGlobal player_global = {{"{m.id}", &global_save, &global_load}};\n')
+    return dict(GLOBAL_TABLE=table, GLOBAL=', &player_global', LOOP=values['LOOP'] or ', nullptr',
+                SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_turns_values(m, values):
+    """A player's encoder turns (SDK 1.44): its Player's last member calls its optional
+    turns_only(const State&, const Controls&) or turns_only(const State&) (the first where it has
+    both), the encoders whose turns the turn entry only counts (0 without one), with the Controls
+    its next tick will read, or nothing, which leaves the generated source of a player without encoderTurns as it
+    was. The members before it are written out where they were left to their defaults."""
+    if not player_turns(m):
+        return dict(TURNS_TABLE='', TURNS='')
+    # Found through State's namespace (as running() is), so a player without one compiles.
+    table = ('template<class S, class C> auto turns_only_of(const S& s, const C& c, int)\n'
+             '    -> decltype(opxy::u32(turns_only(s, c))) { return turns_only(s, c); }\n'
+             'template<class S, class C> auto turns_only_of(const S& s, const C&, long)\n'
+             '    -> decltype(opxy::u32(turns_only(s))) { return turns_only(s); }\n'
+             'template<class S, class C> opxy::u32 turns_only_of(const S&, const C&, ...) { return 0; }\n'
+             '// The controls as its next tick will read them: a Shift-row turn the tick has not yet\n'
+             '// applied to State is in them already.\n'
+             'static opxy::u32 turns_only_player(void* object) {\n'
+             '    const auto controls = OPXY_PLAYER_CONTROLS(object);\n'
+             '    return turns_only_of(static_cast<const State&>(state(object)), controls, 0);\n}\n')
+    return dict(TURNS_TABLE=table, TURNS=', &turns_only_player', GLOBAL=values['GLOBAL'] or ', nullptr',
+                LOOP=values['LOOP'] or ', nullptr', SAVED=values['SAVED'] or ', nullptr',
+                BUTTONS=values['BUTTONS'] or ', 0', SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_loop_values(m, values):
+    """A player's loop call (SDK 1.44) as its Player's last member, or nothing, which leaves the
+    generated source of a player without it as it was. The members before it are written out
+    where they were left to their defaults."""
+    if not player_pattern_loop(m):
+        return dict(LOOP='')
+    return dict(LOOP=', &loop_player', SAVED=values['SAVED'] or ', nullptr', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_saved_values(m, values):
+    """A player's project state calls (SDK 1.41) as its Player's last member, or nothing, which
+    leaves the generated source of a player without them as it was. The members before it are
+    written out where they were left to their defaults."""
+    if not player_project_state(m):
+        return dict(SAVED_TABLE='', SAVED='')
+    namespace = m.definition['id']
+    table = ('static opxy::u32 saved_save(const void* s, opxy::u8* out, opxy::u32 capacity) {\n'
+             f'    return {namespace}::save(*static_cast<const State*>(s), out, capacity);\n}}\n'
+             'static bool saved_load(void* s, const opxy::u8* in, opxy::u32 size) {\n'
+             f'    return {namespace}::load(*static_cast<State*>(s), in, size);\n}}\n'
+             f'static const opxy::platform::PlayerSaved player_saved = {{"{m.id}", &saved_save, &saved_load}};\n')
+    from .definitions import PROJECT_STATE_DEFAULT
+    big, extra = player_project_bytes(m) > PROJECT_STATE_DEFAULT, player_state_extra(m)
+    if big or extra:
+        # SDK 1.44: a room above the default or extra state: the service's buffers and the banks
+        # (players.hpp PlayerSavedMore), from the adapter's own (player_object.cpp.in).
+        table = table.replace('static const opxy::platform::PlayerSaved player_saved = {',
+                              'static const opxy::platform::PlayerSavedMore player_saved = {{', 1)
+        table = table.replace('&saved_load};\n', '&saved_load}, %s, %s};\n' % (
+            'project_room' if big else 'nullptr', '&state_extra_bank' if extra else 'nullptr'), 1)
+        return dict(SAVED_TABLE=table, SAVED=', &player_saved.saved', BUTTONS=values['BUTTONS'] or ', 0',
+                    SHIFT=values['SHIFT'] or ', nullptr')
+    return dict(SAVED_TABLE=table, SAVED=', &player_saved', BUTTONS=values['BUTTONS'] or ', 0',
+                SHIFT=values['SHIFT'] or ', nullptr')
+
+
+def player_row(m):
+    """A note player's row in the player table (players.hpp), which the stock player hooks look up;
+    None for another kind."""
+    if m.kind != 'player':
+        return None
+    return Row((f'const opxy::platform::Player* {m.prefix}_player() __asm__("{m.prefix}_player");',),
+               f'{{{m.prefix}_player}}')
+
+
 def generate_player_table(directory, machines):
-    """The collection's players, which the stock player hooks look up."""
-    players = [m for m in machines if m.kind == 'player']
-    declarations = [f'const opxy::platform::Player* {m.prefix}_player() __asm__("{m.prefix}_player");' for m in players]
-    rows = [f'    {{{m.prefix}_player}},' for m in players]
-    return expand('player_table.cpp.in', dict(DECLS='\n'.join(declarations), ROWS='\n'.join(rows)),
-                  Path(directory) / 'player_table.cpp')
+    """For host checks: the player table these machines' records build (player_row)."""
+    return host_tables(Path(directory) / 'player_table.cpp', ('players.hpp',),
+                       [('opxy::platform::PlayerEntry', 'sdk_players', 'sdk_player_count', player_row)], machines)
 
 
 # Stock lists Arpeggio, Hold and Maestro (types 2..4) with catalog IDs 6..8.

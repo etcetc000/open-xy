@@ -1,0 +1,29 @@
+{
+  "schema": 1,
+  "id": "probefxpage",
+  "name": "Probe FX Page",
+  "parameters": [
+    {"id": "mix", "label": "Mix", "default": 0.5,
+     "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "display": "percent"},
+    {"id": "time", "label": "Time", "default": 0.25,
+     "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "display": "percent"},
+    {"id": "feedback", "label": "Feedback", "default": 0.3,
+     "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "display": "percent"},
+    {"id": "dry", "label": "Dry", "default": 1,
+     "mapping": {"kind": "linear", "minimum": 0, "maximum": 1}, "display": "percent"}
+  ],
+  "shift": [
+    {"id": "mode", "label": "Mode", "default": 0, "display": "enum",
+     "mapping": {"kind": "enum", "labels": ["A", "B", "C"]}}
+  ],
+  "presets": {},
+  "resources": {
+    "bufferBytes": 4096,
+    "transport": 1,
+    "busShift": 9,
+    "display": {
+      "stateBytes": 4, "stateAlignment": 4, "paths": 1, "points": 2, "nodes": 1, "texts": 0, "palette": 0,
+      "affine": 1, "audioTransport": 1, "audioWords": 1, "audioMode": 0
+    }
+  }
+}

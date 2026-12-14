@@ -5,6 +5,7 @@
 #include <opxy/sample_engine.hpp>
 #include "barrier.hpp"
 #include "drum_machines.hpp"
+#include "file_delete.hpp"
 #include "retained_drawing.hpp"
 #include "stock.hpp"
 #include "stock_sample.hpp"
@@ -93,7 +94,7 @@ u32 file_write(const void* from, u32 size, u32 count, File* file) {
 }
 void file_close(File* file) { stock<int(File*)>(0x8fed00ae)(file); }
 bool rename_file(const char* from, const char* to) { return stock<u32(const char*, const char*)>(0x8c040bd8)(from, to) != 0; }
-void remove_file(const char* path) { stock<u32(const char*)>(0x8c040c24)(path); }
+bool remove_file(const char* path) { return opxy::platform::delete_file(path); }
 void make_folder(const char* path) { stock<i32(const char*, u32)>(0x8c0bd5bc)(path, 0); }
 bool file_exists(const char* path) {
     File* file = file_open(path, "rb");

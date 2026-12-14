@@ -3,11 +3,14 @@ import contextlib
 import copy
 import io
 import json
+import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -242,6 +245,193 @@ class Fetching(unittest.TestCase):
         listing.write_text(json.dumps(document(dict(listed, commit='1' * 40))), encoding='utf-8')
         self.assertFalse(catalog.pinned(m, catalog.load(listing)))
 
+    def test_a_pinned_machine_is_dated_by_its_release_commit(self):
+        # The committer's own day, not UTC's: the same for every build of that commit.
+        (self.repository / 'engine.cpp').write_text('// v2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'v2'],
+                       cwd=self.repository, check=True, capture_output=True, creationflags=catalog.NO_WINDOW,
+                       env=dict(os.environ, GIT_COMMITTER_DATE='2026-03-04T23:30:00-08:00'))
+        commit = catalog.git('rev-parse', 'HEAD', cwd=self.repository).strip()
+        m = catalog.fetch(dict(self.entry, commit=commit), self.cache)
+        self.assertEqual(catalog.commit_date(m), '2026-03-04')
+
+
+class KeptRepositories(Fetching):
+    """--repositories: each repository kept between fetches; the network is read only for a commit it lacks."""
+    def setUp(self):
+        super().setUp()
+        waiting = mock.patch.object(catalog, 'NETWORK_WAIT', 0)
+        waiting.start()
+        self.addCleanup(waiting.stop)
+
+    def test_a_kept_commit_is_fetched_once_and_checked(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        # A later release kept too, whose commit a wrong pin will name below.
+        (self.repository / 'engine.cpp').write_text('// v2\n', encoding='utf-8')
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-am', 'v2'],
+                       cwd=self.repository, check=True, capture_output=True, creationflags=catalog.NO_WINDOW)
+        later = catalog.git('rev-parse', 'HEAD', cwd=self.repository).strip()
+        catalog.fetch(dict(self.entry, commit=later), self.cache, kept)
+        m = catalog.fetch(self.entry, self.cache, kept)
+        self.assertEqual(catalog.head(m.root), self.entry['commit'])
+        folder = catalog.repository_folder(kept, self.entry['repository'])
+        self.assertTrue(catalog.kept(folder, self.entry['commit']))
+        # Another cache (another checkout) takes the commit from the kept repository, with the original gone.
+        moved = self.repository.with_name('moved')
+        self.repository.rename(moved)
+        other = catalog.fetch(self.entry, Path(self.temporary.name) / 'other', kept)
+        self.assertEqual(catalog.head(other.root), self.entry['commit'])
+        self.assertTrue(catalog.untouched(other.root))
+        # Without it the fetch needs the network repository.
+        with self.assertRaisesRegex(ValueError, 'git fetch'):
+            catalog.fetch(self.entry, Path(self.temporary.name) / 'third')
+        # A pin that names another commit is not taken as the commit: it is fetched again (here the address is gone).
+        catalog.git('update-ref', f"refs/pinned/{self.entry['commit']}", later, cwd=folder)
+        self.assertFalse(catalog.kept(folder, self.entry['commit']))
+        with self.assertRaisesRegex(ValueError, 'git fetch'):
+            catalog.fetch(self.entry, Path(self.temporary.name) / 'fourth', kept)
+
+    def test_another_fetchs_lock_is_waited_out(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        folder = catalog.kept_folder(kept, self.entry['repository'])
+        calls = []
+        real = catalog.git
+        def git(*arguments, cwd=None, timeout=None):
+            if 'fetch' in arguments:
+                calls.append(arguments)
+                if len(calls) < 3:
+                    raise ValueError("git fetch failed: fatal: Unable to create 'x/shallow.lock': File exists.")
+            return real(*arguments, cwd=cwd)
+        with mock.patch.object(catalog, 'git', git), mock.patch.object(catalog, 'pause') as sleep:
+            self.assertEqual(catalog.kept_commit(kept, self.entry['repository'], self.entry['commit']), folder)
+        self.assertEqual(len(calls), 3)  # a lock is not also retried as a network failure
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
+        self.assertTrue(all(c[0] == f'--git-dir={folder}' for c in calls))
+        # A commit another process brought in meanwhile is not fetched again.
+        with mock.patch.object(catalog, 'git', mock.Mock(side_effect=AssertionError('no git fetch'))) as none:
+            with mock.patch.object(catalog, 'kept', lambda folder, commit: True):
+                catalog.kept_commit(kept, self.entry['repository'], self.entry['commit'])
+        # A lock that never clears names itself.
+        locked = mock.Mock(side_effect=ValueError("git fetch failed: Unable to create 'x/shallow.lock'"))
+        with mock.patch.object(catalog, 'over_network', locked), mock.patch.object(catalog, 'pause'), \
+                mock.patch.object(catalog, 'kept', lambda folder, commit: False):
+            with self.assertRaisesRegex(ValueError, 'stayed locked'):
+                catalog.kept_commit(kept, self.entry['repository'], '1' * 40)
+        self.assertEqual(locked.call_count, catalog.LOCK_WAITS + 1)
+
+    def test_a_kept_folder_that_is_no_repository_is_replaced_not_its_parent(self):
+        kept = Path(self.temporary.name) / 'repositories'
+        folder = catalog.repository_folder(kept, self.entry['repository'])
+        folder.mkdir(parents=True)  # emptied: git run inside it would find an enclosing repository
+        catalog.git('init', '-q', str(kept))  # the enclosing repository
+        catalog.kept_commit(kept, self.entry['repository'], self.entry['commit'])
+        self.assertTrue((folder / 'HEAD').is_file())
+        self.assertEqual(catalog.git('for-each-ref', 'refs/pinned', cwd=kept).strip(), '')
+        self.assertFalse((kept / '.git' / 'shallow').exists())
+
+    def test_a_dropped_connection_is_tried_again(self):
+        answers = [ValueError('git ls-remote failed: Empty reply from server'), 'abc\trefs/tags/v1\n']
+        def git(*arguments, cwd=None, timeout=None):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with mock.patch.object(catalog, 'git', git):
+            self.assertEqual(catalog.tag_commits('https://github.com/a/b', ['v1']), {'v1': 'abc'})
+        failing = mock.Mock(side_effect=ValueError('git ls-remote failed: Empty reply from server'))
+        with mock.patch.object(catalog, 'git', failing), self.assertRaisesRegex(ValueError, 'Empty reply'):
+            catalog.tag_commits('https://github.com/a/b', ['v1'])
+        self.assertEqual(failing.call_count, catalog.NETWORK_RETRIES + 1)
+
+    def test_a_silent_host_times_out_and_the_fetch_has_a_deadline(self):
+        # git that never answers and leaves a helper holding its output, as a stalled transport helper would.
+        script = ('import subprocess, sys, time; '
+                  'subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"]); time.sleep(120)')
+        real = subprocess.Popen
+        # Only git is replaced: stopping it (taskkill) goes through Popen too.
+        silent = lambda argv, **options: real([sys.executable, '-c', script] if argv[0] == 'git' else argv, **options)
+        started = time.monotonic()
+        with mock.patch.object(catalog.subprocess, 'Popen', silent), mock.patch.object(catalog, 'NETWORK_TIMEOUT', 2), \
+                mock.patch.object(catalog, 'pause') as slept, \
+                self.assertRaisesRegex(catalog.Timeout, r'git ls-remote .*no answer within 2 s'):
+            catalog.tag_commits('https://github.com/a/b', ['v1'])
+        self.assertLess(time.monotonic() - started, 60)
+        slept.assert_not_called()  # a timeout is not tried again
+        self.assertIn('http.lowSpeedTime=30', catalog.GIT_SETTINGS)
+        # Every git command, local ones too, fits in what is left of the deadline, and none starts after it.
+        calls = []
+        def answer(argv, **options):
+            calls.append(argv)
+            return real([sys.executable, '-c', 'pass'] if argv[0] == 'git' else argv, **options)
+        with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': '1'}), \
+                mock.patch.object(catalog.subprocess, 'Popen', answer):
+            with catalog.fetch_deadline():
+                catalog.git('status')
+                time.sleep(1.1)
+                with self.assertRaisesRegex(catalog.Timeout, 'ran past its 1 s deadline'):
+                    catalog.git('status')
+            self.assertIsNone(catalog.time_left())
+        self.assertEqual(len(calls), 1)
+        for value in ('0', 'soon'):
+            with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': value}), \
+                    self.assertRaisesRegex(ValueError, 'OPXY_CATALOG_FETCH_DEADLINE'):
+                catalog.deadline_seconds()
+
+    def test_a_stale_lock_is_removed_and_a_live_one_kept(self):
+        repositories = Path(self.temporary.name) / 'kept-stale'
+        folder = catalog.kept_folder(repositories, self.entry['repository'])
+        stale, live = folder / 'shallow.lock', folder / 'refs' / 'live.lock'
+        stale.write_text('')
+        live.write_text('')
+        os.utime(stale, (time.time() - 3600,) * 2)
+        catalog.remove_stale_locks(folder)
+        self.assertFalse(stale.exists())
+        self.assertTrue(live.exists())  # another fetch may hold it
+
+    def test_addresses_get_their_own_folders(self):
+        a = catalog.repository_folder('kept', 'https://github.com/a/opxy-x')
+        self.assertEqual(a.parent, Path('kept'))
+        self.assertTrue(a.name.startswith('github.com_a_opxy-x-') and a.name.endswith('.git'))
+        self.assertNotEqual(a, catalog.repository_folder('kept', 'https://github.com/a/opxy-x.git'))
+
+
+class FetchingAll(unittest.TestCase):
+    """fetch_all: one tag listing per repository, repositories side by side, results and failures in entry order."""
+    ENTRIES = [dict(PUBLISHED, id=name, repository=f'https://github.com/someone/{repo}', tag=tag, commit=commit)
+               for name, repo, tag, commit in (('a', 'one', 'v1', 'a' * 40), ('b', 'two', 'v2', 'b' * 40),
+                                               ('c', 'one', 'v1', 'a' * 40), ('d', 'two', 'v3', 'd' * 40))]
+
+    def test_tags_are_listed_once_per_repository(self):
+        listed = []
+        def tag_commits(repository, tags):
+            listed.append((repository, tags))
+            return {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'd' * 40}
+        fetched = lambda entry, cache, repositories: SimpleNamespace(id=entry['id'], via=repositories)
+        with mock.patch.object(catalog, 'tag_commits', tag_commits), mock.patch.object(catalog, 'fetch', fetched):
+            found = catalog.fetch_all(self.ENTRIES, 'cache', 'kept', tags=True)
+        self.assertEqual([m.id for m in found], ['a', 'b', 'c', 'd'])
+        self.assertEqual({m.via for m in found}, {'kept'})
+        self.assertEqual(sorted(listed), [('https://github.com/someone/one', ['v1']),
+                                          ('https://github.com/someone/two', ['v2', 'v3'])])
+
+    def test_the_first_failure_in_entry_order_is_raised(self):
+        moved = {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'e' * 40}
+        def fetched(entry, cache, repositories):
+            if entry['id'] == 'c':
+                raise ValueError('c: the fetched commit differs')
+            return SimpleNamespace(id=entry['id'])
+        with mock.patch.object(catalog, 'tag_commits', lambda repository, tags: moved), \
+                mock.patch.object(catalog, 'fetch', fetched):
+            with self.assertRaisesRegex(ValueError, 'c: the fetched commit differs'):
+                catalog.fetch_all(self.ENTRIES, 'cache', tags=True)
+            with self.assertRaisesRegex(ValueError, 'd: tag v3 no longer names'):
+                catalog.fetch_all([e for e in self.ENTRIES if e['id'] != 'c'], 'cache', tags=True)
+        # A listing that fails stops its repository's entries, as a failed tag would.
+        with mock.patch.object(catalog, 'tag_commits', mock.Mock(side_effect=ValueError('git ls-remote failed'))), \
+                mock.patch.object(catalog, 'fetch', fetched):
+            with self.assertRaisesRegex(ValueError, 'ls-remote'):
+                catalog.fetch_all(self.ENTRIES, 'cache', tags=True)
+
 
 class KeywordOnlyChanges(unittest.TestCase):
     """`check --base` and `test --changed-from` pass over an entry whose keywords alone
@@ -263,7 +453,8 @@ class KeywordOnlyChanges(unittest.TestCase):
                         mock.patch.object(catalog, 'release_controls', lambda *args: []),
                         mock.patch.object(catalog, 'stage_records', lambda *args: None),
                         mock.patch.object(catalog, 'fetch',
-                                          lambda entry, cache: SimpleNamespace(id=entry['id'], root=self.cache / entry['id']))]
+                                          lambda entry, cache, repositories=None:
+                                          SimpleNamespace(id=entry['id'], root=self.cache / entry['id']))]
         for patcher in self.patches:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -373,6 +564,33 @@ class Controls(unittest.TestCase):
         # Without a moved release, check --base needs no network or flag.
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(catalog.main(['check', '--base', 'HEAD', '--cache', str(self.cache)]), 0)
+
+
+class FetchedCollection(unittest.TestCase):
+    def test_the_fetched_collection_names_the_sdks_hot_code_plan(self):
+        from tooling import hot_code
+        from tooling.machines import read_collection
+        with tempfile.TemporaryDirectory() as temp:
+            cache = Path(temp) / 'catalog'
+            folder = cache / 'probe-0123456789ab'
+            folder.mkdir(parents=True)
+            path = catalog.write_collection(cache, [folder], [])
+            self.assertEqual(json.loads(path.read_text(encoding='utf-8'))['machines'], [{'path': 'probe-0123456789ab'}])
+            self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(path))
+            without = catalog.write_collection(cache, [folder], [], plan=None)
+            self.assertNotIn('hot_code', json.loads(without.read_text(encoding='utf-8')))
+            # A plan on another drive than the cache (Windows: no relative path between them) is named absolutely.
+            def other_drive(path, start):
+                raise ValueError("path is on mount 'D:', start on mount 'C:'")
+            with mock.patch('tooling.catalog.os.path.relpath', other_drive):
+                apart = catalog.write_collection(cache, [folder], [])
+            self.assertEqual(json.loads(apart.read_text(encoding='utf-8'))['hot_code'],
+                             catalog.HOT_CODE_PLAN.resolve().as_posix())
+            self.assertIn({'hot_code': str(catalog.HOT_CODE_PLAN.resolve())}, read_collection(apart))
+            self.assertIn({'path': str(folder.resolve())}, read_collection(apart))
+        # The plan is the SDK's firmware's, in the shape the step reads.
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])
 
 
 if __name__ == '__main__':

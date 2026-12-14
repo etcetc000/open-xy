@@ -2,7 +2,7 @@
 import struct
 from .formats import header, ldr, mapped_offset, require, sha
 from .pipeline import check_patch_boundaries
-from . import startup_label
+from . import data_moves, startup_label
 
 
 def active_services(profile, uses):
@@ -143,14 +143,22 @@ def assemble(stock, module, profile, original_profile, edits, services, profilin
                 'Patch preimage mismatch')
         patched[offset:offset + len(after)] = after
     at = final['offset']
-    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + bytes(patched[at:])
+    # Each data move zero-fills its new range (tooling/data_moves.py) after the module, before FINAL,
+    # in a build with the moves' service (the fast_memory capability).
+    moves = data_moves.build_fills(original_profile, services)
+    fills = b''.join(header(data_moves.FILL_FLAGS, target, count, 0) for target, count in moves)
+    candidate = bytes(patched[:at]) + header(4, low, len(module), 0) + module + fills + bytes(patched[at:])
     candidate = header(0x5004, first['target'], 0, len(candidate) - 16) + candidate[16:]
     result = ldr(candidate)
-    require(len(result) == len(blocks) + 1 and result[0]['target'] == first['target'], 'Entry/record count changed')
+    require(len(result) == len(blocks) + 1 + len(moves) and result[0]['target'] == first['target'],
+            'Entry/record count changed')
     require(candidate[-16:] == stock[-16:], 'FINAL entry changed')
+    for record, (target, count) in zip(result[len(blocks):-1], moves):
+        require(record['fill'] and record['argument'] == 0 and (record['target'], record['count']) == (target, count),
+                'Data-move zero fill changed')
     # Recover the original image from candidate using only the known edits,
-    # the new module record and FIRST length/checksum, then compare every byte.
-    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module):])
+    # the new module and fill records and FIRST length/checksum, then compare every byte.
+    restored = bytearray(candidate[:at] + candidate[at + 16 + len(module) + len(fills):])
     restored[:16] = stock[:16]
     for patch in profile['patches']:
         offset = int(patch['file_offset'], 16)

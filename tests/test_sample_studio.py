@@ -48,6 +48,7 @@ def code(path):
 
 class Studio:
     sample_studio, master_processor, drumline_page, capabilities, linked = True, None, None, (), True
+    actions, motion, live_input = (), False, False
     id, root = 'studio_test', None
 
 
@@ -164,7 +165,7 @@ class Sites(unittest.TestCase):
         shared = code(PLATFORM / 'master_bus.cpp')
         process = re.search(r'\nvoid sdk_master_process\(void\* object, i32\* left, i32\* right\) \{(.*?)\n\}', shared, re.S).group(1)
         self.assertLess(process.index('sdk_processor_process(object, left, right)'), process.index('sdk_studio_master(left, right)'))
-        self.assertLess(process.index('kStockEq'), process.index('sdk_studio_master'))   # no processor: stock's EQ
+        self.assertLess(process.index('0x11a02c10'), process.index('sdk_studio_master'))   # no processor: stock's EQ
         receive = re.search(r'\nvoid sdk_master_receive\(u32 base, u32 id, i32 value\) \{(.*?)\n\}', shared, re.S).group(1)
         self.assertLess(receive.index('if (sdk_studio_receive(id, value)) return;'), receive.index('sdk_processor_receive(base, id, value)'))
         self.assertIn('kStockSet', receive)

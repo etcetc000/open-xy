@@ -62,7 +62,9 @@ class LockHandles(unittest.TestCase):
         address, symbol, before, target = STEP_HOOK
         patch = next(p for p in PROFILE['patches'] if p.get('symbol') == symbol)
         self.assertEqual((patch['kind'], patch['address'], patch['before'], patch['call'], patch['length'],
-                          patch['service']), ('hook', address, before, True, 4, 'drum_locks'))
+                          patch['service']), ('hook', address, before, True, 4, 'step_pass'))
+        # A site shared with players' pattern loops (SDK 1.44): the handles' entry with them linked.
+        self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
         source = (PLATFORM / 'lock_handles.cpp').read_text(encoding='utf-8')
         self.assertIn('(0x%08x)' % target, source)
@@ -74,7 +76,7 @@ class LockHandles(unittest.TestCase):
         self.assertIn('lock_handles', native.SDK_UNITS)
 
     def test_startup_reaches_the_handles_only_when_linked(self):
-        linked, plain = render(['probe'], locks=True), render(['probe'])
+        linked, plain = render(locks=True), render()
         for name in ('size', 'write', 'begin', 'byte', 'loaded'):
             self.assertIn(f'sdk_step_locks_{name}(', linked)
             self.assertNotIn(f'sdk_step_locks_{name}', plain)

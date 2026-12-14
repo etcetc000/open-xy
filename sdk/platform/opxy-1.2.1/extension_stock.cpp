@@ -1,10 +1,15 @@
 // Exact 1.2.1 call replacements. Each forwards the original C ABI unchanged.
 // Recovery calls the pattern editor, never the live/audio note dispatcher.
 #include "../extension_runtime.hpp"
+#include "../extension_controls.hpp"
 #include "note_container.hpp"
 #include "stock.hpp"
+#include "synth_controls.hpp"
 
 extern "C" {
+#ifndef OPXY_PLAIN_EXTENSIONS
+void sdk_live_input_gui_tick() __asm__("sdk_live_input_gui_tick");
+#endif
 void sdk_extensions_controller_update(opxy::u32, opxy::u32) __asm__("sdk_extensions_controller_update");
 void sdk_extensions_key(const opxy::u32*) __asm__("sdk_extensions_key");
 opxy::u32 sdk_extensions_key_queue(const opxy::u32*) __asm__("sdk_extensions_key_queue");
@@ -25,6 +30,9 @@ const u32 kRecorder = 0x860c072c;
 const u32 kProject = 0x840a0524;
 const u32 kRecordHeld = kPlaying + 3;  // byte: Record held
 const u32 kInputEnabled = 0x08023c48;
+#ifndef OPXY_PLAIN_EXTENSIONS
+const u32 kMotion = 0x08037ba0;
+#endif
 using Wide = __UINT64_TYPE__;
 // Only the normal live-input call establishes this scope. Sequencer playback
 // calls the broad dispatcher directly and cannot become a history event.
@@ -43,6 +51,17 @@ bool unmodified(u32 key) {
 }
 }
 
+#ifndef OPXY_PLAIN_EXTENSIONS
+extensions::Motion extension_motion() {
+    extensions::Motion motion = {};
+    const volatile i16* axes = at<const volatile i16>(kMotion);
+    motion.x = axes[0]; motion.y = axes[1]; motion.z = axes[2];
+    stock<void(extensions::Time*)>(0x8d5be3a0)(&motion.time);
+    motion.valid = motion.x || motion.y || motion.z;
+    return motion;
+}
+
+#endif
 TrackPattern extension_pattern(u32 track) {
     TrackPattern p = {};
     if (!word(kProject) || track >= 8) return p;
@@ -128,7 +147,12 @@ using namespace opxy::platform;
 void sdk_extensions_controller_update(u32 controller, u32 elapsed) {
     extensions_sync();
     stock<void(u32, u32)>(0x8d5986b8)(controller, elapsed);
+#ifdef OPXY_PLAIN_EXTENSIONS
     extensions_sync();
+#else
+    extensions_motion();
+    sdk_live_input_gui_tick();
+#endif
 }
 void sdk_extensions_recorder_tick(u32 state, u32 delta) {
     extensions_recording_tick(delta);
@@ -143,7 +167,8 @@ void sdk_extensions_stop(u32 controller) {
 void sdk_extensions_live_note_on(u32 controller, u32 track, u32 note, u32 a3, u32 a4,
                         u32 velocity, u32 a6, u32 a7, u32 low, u32 high, u32 flags,
                         const void* event) {
-    extensions_input_activity();
+    if (sdk_control_activity) sdk_control_activity(track, note, velocity, true);
+    extensions_input_activity(track, note, velocity, true);
     const LiveInput previous = live_input;
     live_input = {track, note, velocity, flags, true};
     stock<void(u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,u32,const void*)>(0x8d595738)
@@ -160,10 +185,13 @@ void sdk_extensions_note_accepted(u32 track, u32 note) {
 }
 void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u32 flags,
                          const void* event) {
+    if (sdk_control_activity) sdk_control_activity(track, note, 0, false);
     extensions_selected_note_off(track, note);
     stock<void(u32,u32,u32,u32,u32,const void*)>(0x8d595420)(controller,track,note,a3,flags,event);
 }
-void sdk_extensions_key(const u32* event) {
+namespace {
+ControlRouter control_router;
+void forward_control(const u32* event) {
     extensions_sync();
     extensions::Control control = {event[0], event[1] != 0, false, unmodified(event[0]), 0};
     const bool was_held = extension_record_held();
@@ -175,6 +203,23 @@ void sdk_extensions_key(const u32* event) {
     control.accepted = enabled && (control.key != extensions::keys::record ||
         (control.pressed ? extension_record_held() : was_held && !extension_record_held()));
     extensions_queued_control(control);
+}
+void claimed_control(const u32* event, u32 modifier, bool enabled) {
+    extensions_sync();
+    extensions::Control control(event[0], event[1] != 0, enabled, false, 0, modifier);
+    stock<void(extensions::Time*)>(0x8d5be3a0)(&control.time);
+    extensions_queued_control(control);
+}
+bool normal_controls() {
+    switch (word(kScreen)) {
+        case 0: case 1: case 5: case 7: case 13: case 40: case 41: return true;
+        default: return false;
+    }
+}
+}
+void sdk_extensions_key(const u32* event) {
+    const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
+    control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }
 u32 sdk_extensions_key_queue(const u32* event) {
     sdk_extensions_key(event);

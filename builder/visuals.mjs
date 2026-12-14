@@ -163,7 +163,7 @@ export function guide(stage, {install, computer, files, disabling = false, recov
   }
   if (stage === 'close-field-kit') return bootGuide('mtp', null, 'Your OP–XY stays in file transfer mode.');
   if (stage === 'transfer') return bootGuide('mtp', null, 'Keep file transfer open until copying finishes.');
-  if (stage === 'exit-transfer') return press('mtp', 2);
+  if (stage === 'restart-com') return bootGuide('boot', 3, 'After switching on with COM held, press track 3.');
   if (stage === 'write-os') return press('factory', 5);
   if (stage === 'write-result') return bootGuide('written', null, 'Once “firmware written ok!” appears, it’s safe to power cycle.', {highlight: 'firmware written ok!'});
   if (stage === 'write-help') return bootGuide('writing', null, '“looking for /os.ldr” alone doesn’t confirm a completed write.', {highlight: 'looking for /os.ldr'});

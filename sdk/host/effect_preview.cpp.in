@@ -1,0 +1,47 @@
+// SDK preview wrapper for a send effect, compiled for the browser's workbench. Never linked into firmware.
+// It holds one effect instance, its 64-frame stereo block, its parameter words and, when declared, its
+// buffer, and runs process as the device's adapter does (fx_object.cpp.in), without stock's addresses.
+#include "fx.cpp"
+@BUS_INCLUDE@@AUDIO_STORAGE@namespace {
+using State = @NAMESPACE@::State;
+static_assert(sizeof(State) <= @STATE_LIMIT@, "Effect state exceeds the stock FX slot");
+static_assert(alignof(State) <= opxy::effect_state_alignment, "Effect state alignment exceeds the FX object header");
+State fx_state;
+opxy::i32 fx_left[64], fx_right[64];
+// Eight parameter words; with a shift row four more, already encoded by the host (shift_row.hpp midpoint).
+opxy::i32 fx_parameters[12];
+@BUFFER_STORAGE@@TRANSPORT_STORAGE@}
+extern "C" {
+void opxy_effect_reset();
+opxy::u32 opxy_effect_abi() { return 1; }
+opxy::u32 opxy_effect_state_bytes() { return sizeof(State); }
+opxy::u32 opxy_effect_state_alignment() { return alignof(State); }
+opxy::u32 opxy_effect_parameter_count() { return @PARAMETER_COUNT@; }
+opxy::u32 opxy_effect_block_frames() { return 64; }
+opxy::u32 opxy_effect_sample_rate() { return 44100; }
+opxy::u32 opxy_effect_buffer_words() { return @BUFFER_WORDS@; }
+opxy::u32 opxy_effect_bus_shift() { return @BUS_SHIFT@; }
+opxy::u32 opxy_effect_transport() { return @HAS_TRANSPORT@; }
+// How the send's dry level is answered: 0 unity, 1 a fixed Q31 level, 2 a control's own word.
+opxy::u32 opxy_effect_dry_kind() { return @DRY_KIND@; }
+opxy::u32 opxy_effect_dry_value() { return @DRY_VALUE@; }
+opxy::i32* opxy_effect_left() { return fx_left; }
+opxy::i32* opxy_effect_right() { return fx_right; }
+opxy::i32* opxy_effect_parameters() { return fx_parameters; }
+// A new instance: the buffer holds stock's leftovers (a fixed non-zero pattern, never cleared), state is zeroed.
+void opxy_effect_load() {
+@BUFFER_FILL@    opxy_effect_reset();
+}
+// An engine reset: state zeroed and initialize again. The buffer is stock's and stays as it was.
+void opxy_effect_reset() {
+    fx_state = State();
+@TRANSPORT_RESET@    @NAMESPACE@::initialize(fx_state);
+}
+// One block, processed in place, as the device adapter does it.
+void opxy_effect_process(opxy::u32 bpm_x10) {
+    (void)bpm_x10;
+    opxy::i32* const left = fx_left;
+    opxy::i32* const right = fx_right;
+@TRANSPORT_BLOCK@@AUDIO_CONTEXT@@BUS_RAISE@    @NAMESPACE@::process(fx_state, @BUFFER@@TRANSPORT@left, right, fx_parameters@AUDIO_ARGUMENT@);@BUS_LOWER@
+}
+@AUDIO_EXPORTS@}

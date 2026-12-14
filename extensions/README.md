@@ -1,9 +1,10 @@
 # Settings extensions of this SDK
 
-`cpu` ("CPU (experimental)") names six CPU capabilities
-([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)): `boot_log_fix`,
-`block_trims`, `output_slack`, `load_governor`, `pitch_constants` and `fast_helpers`,
-the last one off (setting 0). It is experimental, always.
+`cpu` ("CPU (experimental)") names nine CPU capabilities
+([docs/cpu-capabilities.md](../docs/cpu-capabilities.md)):
+`block_trims`, `output_slack`, `load_governor`, `pitch_constants`, `fast_helpers`,
+`hot_code`, `l2_loader`, `l2_wide` and `fast_memory`, every one on. It has no
+settings: selecting it is the one switch. It is experimental, always.
 Like every settings extension it holds only `extension.json`: the SDK owns every
 patch site, and the extension only names capabilities. Add it to a collection's
 `extensions` (`{"path": ".../extensions/cpu"}`) and build with `sdk.py build`, or
@@ -26,12 +27,17 @@ capability it is chosen when the firmware is built, by `sdk.py build` or the bui
 loads its two constants ready-made (about 600 cycles less a call in the simulator, one
 call a synth voice start, with every result equal to stock's).
 
-`fast_helpers` has a setting: 0, off (the extension's value and the default),
-or 1, which links hand-written fill, copy and divide routines in place of the
+`fast_helpers` links hand-written fill, copy and divide routines in place of the
 plain ones. Every native machine calls them; their results are checked against C
 in an instruction model, not on silicon (docs/cpu-capabilities.md lists the risks).
-A collection that wants them sets `"fast_helpers": 1` in its own copy of this
-extension.
+
+With `cpu`, `hot_code` always runs with the SDK's shipped plan for the firmware
+(a plan the collection names is ignored), so `cpu` is always fully on; if hot
+code cannot be applied, the build stops.
+
+No build capability has a setting. A copy of an older `extension.json` with
+`"settings"` (such as `"hot_code": 0`) still loads; `sdk.py build` warns and ignores
+the values, so every capability it declares is on.
 
 A collection that wants only some of the capabilities selects them with a settings
 extension of its own that names just those, in place of `cpu`.

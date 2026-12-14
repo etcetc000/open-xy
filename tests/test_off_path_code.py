@@ -6,19 +6,22 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from off_path_code import compare, cpu_capabilities, object_record, toolchain, without_capabilities
+from off_path_code import (OUTSIDE_CPU_EXTENSION, compare, cpu_capabilities, object_record, removed_capabilities, toolchain,
+                           without_capabilities)
 from tooling import native
 from tooling.pipeline import ROOT, document
 
 
 class WithoutCapabilities(unittest.TestCase):
     def test_the_copy_has_none_of_them_and_the_rest_unchanged(self):
-        names = set(cpu_capabilities(ROOT))
+        names = set(removed_capabilities(ROOT))
+        self.assertTrue(set(cpu_capabilities(ROOT)) | {'aux_brain'} <= names)
         extension = ROOT / 'extensions/cpu/extension.json'
         if extension.is_file():
-            # idle is deprecated and out of cpu; its code is still the SDK's, so the copy removes it too.
-            self.assertEqual([c for c in cpu_capabilities(ROOT) if c != 'idle'], document(extension)['capabilities'])
-            self.assertIn('idle', names)
+            # idle is deprecated and out of cpu: its code is still the SDK's, so the copy removes it too.
+            self.assertEqual([c for c in cpu_capabilities(ROOT) if c not in OUTSIDE_CPU_EXTENSION],
+                             document(extension)['capabilities'])
+            self.assertTrue(set(OUTSIDE_CPU_EXTENSION) <= names)
         with tempfile.TemporaryDirectory() as work:
             bare = without_capabilities(ROOT, Path(work) / 'bare')
             registry = document(bare / 'profiles/extensions.json')['capabilities']
@@ -26,6 +29,8 @@ class WithoutCapabilities(unittest.TestCase):
             self.assertFalse(names & set(registry))
             self.assertFalse(names & set(profile['services']))
             self.assertFalse([p for p in profile['patches'] if p.get('service') in names])
+            self.assertFalse([p for p in profile['patches'] if names & set(p.get('symbols', {}))])
+            self.assertEqual(profile['services']['audio_tick'], ['audioTransport'])
             self.assertEqual(len(profile['patches']),
                              len([p for p in document(ROOT / 'profiles/opxy-1.2.1.json')['patches']
                                   if p.get('service') not in names]))

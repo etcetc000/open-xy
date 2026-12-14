@@ -1,8 +1,9 @@
 # Firmware extensions
 
 Extensions change how the OP-XY itself behaves: recording, controls, the
-sequencer. Machines make sound and draw; extensions observe the firmware's
-events and act through stock. Like machines, extensions live in repositories of
+sequencer. Extensions observe firmware events and act through stock. Dedicated
+audio adapters can also process monitored input or the master mix. Like
+machines, extensions live in repositories of
 their own and reach builds through the catalog
 ([`catalog/extensions.json`](../catalog/extensions.json)). Capture is the first,
 in [open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture), and the worked example for the next.
@@ -34,7 +35,7 @@ Three layers, kept apart:
 
 | Stage | Happens when | Event |
 | --- | --- | --- |
-| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, but without the note) |
+| Input | A key or MIDI note arrives, before recording and the sequencer | `recordable_note_on` and `selected_note_off` (selected track only); `input_activity` (any track, optionally with note details) |
 | Sequencer | A pattern step plays | Not exposed |
 | Track | Live and sequenced notes reach a track, before its instrument | Not exposed |
 | Voice | The instrument starts a voice | A machine's voice callbacks |
@@ -57,7 +58,7 @@ of its own beside it.
 | --- | --- | --- |
 | Observe | Read-only; every subscriber, in collection order | Every event |
 | Transform | One ordered chain that may change or drop the event | None yet |
-| Claim | One owner per build; a second claimant fails the build | `record_double_tap` |
+| Claim | One owner per build; a second claimant fails the build | `record_double_tap`; the `monitor_input` action also has one owner |
 
 ### Thread and host
 
@@ -71,7 +72,7 @@ filters to that track for it.
 | Kind | What | Here |
 | --- | --- | --- |
 | Events | Something happened | The `Hooks` callbacks |
-| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::notify` |
+| Actions | Change something through stock | `Actions::insert_notes`, `Actions::replace_notes`, `Actions::checkpoint`, `Actions::notify`, `Actions::monitor_input` |
 | Surfaces | Add to the screen | None for extensions yet: menu rows, pages, overlays |
 | Saved state | Data kept with a project | None for extensions yet |
 
@@ -93,8 +94,9 @@ only for the callback. The SDK does not sandbox native code.
 | `recordable_note_on` | A live onset stock accepted for recording, on the selected recordable instrument track, while playing; with stock's pickup position and collision radius | Live onset, accepted-note bookkeeping |
 | `selected_note_off` | A live release on the selected track, playing or not; may have no preceding onset | Live release |
 | `recording_tick` | The selected track's scaled Q8 recording time, while playing and recordable; a discontinuity asks the subscriber to discard timing | Recorder tick |
-| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures | Live onset |
-| `queued_control` | A queued key (Record and the other queued controls; not keyboard keys 26–49) after stock handled it, with a microsecond time. `accepted`: stock took it as input (for Record, stock registered the press or release); `unmodified`: no other key or Shift held. Key numbers are in `keys` | Key queue |
+| `input_activity` | Any live note input, accepted or not, on any track; for cancelling gestures. A detailed subscriber receives track, integer note number, velocity and press/release, including while stopped | Live onset and release |
+| `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
+| `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
@@ -102,6 +104,14 @@ scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
 pattern zero. Quantization belongs to stock playback; subscribers must not
 invent a second grid conversion. Sequenced notes and step entry are not live
 onsets.
+
+`with_input_activity` accepts either the existing `void()` callback or
+`void(const InputActivity&)`. The detailed form reports the note identifier
+passed into the stock live-input path; release velocity is zero. It does not
+read a pitch-wheel value or report the sounding frequency, and does not promise
+that an earlier stock input stage has not transformed the note. It observes
+input even when stock later rejects it. It cannot suppress or reroute the note.
+Passing `nullptr` clears both input-activity callbacks.
 
 ## USB host drivers
 
@@ -125,6 +135,27 @@ device answers; a copy of the `Device` that `probe` received stays usable with t
 task, until `remove` runs for it. How the stack works is in
 [the firmware contract](abi-1.2.1.md#usb-host-drivers).
 
+
+### Subscribe to motion
+
+Set `"motion": true` in `extension.json` and export a separate
+`extern constexpr MotionHooks motion_hooks = {observe, nullptr};` in
+`opxy::extensions::<id>`. Keep the ordinary `hooks` export, even if it has no
+other subscriptions. The SDK calls the motion observer after each stock
+controller update, including while stopped.
+
+```cpp
+void observe(const Motion& sample, const InputMonitor& monitor,
+             const MotionActions& actions);
+```
+
+The sample contains three signed channels, a monotonic timestamp in
+microseconds, and a validity flag. Motion alone selects no audio processor or
+monitor hooks. A motion observer can ignore the monitor status and actions.
+An extension that declares the exclusive `monitor_input` action can supply
+its monitor text as the second member of `MotionHooks`. The motion action table
+has no note-edit or popup actions.
+
 ## Claims and actions
 
 [`profiles/extensions.json`](../profiles/extensions.json) holds the registry: the
@@ -137,6 +168,14 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
   [`DoubleTap`](../sdk/include/opxy/double_tap.hpp) helper handles taps, holds,
   repeats and timeouts on any key without delaying stock controls.
   `record_double_tap` is capture's.
+  A claim may declare `chords`, the queued keys used with its `key` as a
+  modifier. The SDK defers that modifier's press on normal performance screens.
+  A matching chord bypasses stock and reports its modifier in `Control`;
+  repeats are suppressed and releases stay balanced in either order. An unused
+  modifier tap replays on release; another combination replays the modifier
+  before its next key. Shift, extra held controls and modal screens keep stock
+  dispatch. With no owner selected, there is no deferral. The
+  `metronome_checkpoint` claim owns Metronome + plus/minus/Record.
 - **An action** is permission to change stock state. The runtime grants an
   extension's actions inside its `queued_control` callback for a key it claims,
   once stock accepted the event; an action's `requires` limits that to one
@@ -150,11 +189,91 @@ SDK's claims and actions. Each extension's `extension.json` lists those it uses.
     once. Replacing is refused, changing nothing, while stock is still
     recording a held note there.
   - `notify` unlocks `Actions::notify`: one short popup per callback.
+  - `checkpoint` allows one extension to call `Actions::checkpoint` from an
+    accepted queued control event that it claims. The claim defines the shortcut:
+    `CheckpointCommand::store`, `restore` or `undo`. It stores one temporary
+    scene checkpoint, recalls it or recovers the state before the last recall.
+    The action returns a `CheckpointResult`; a refusal changes no live pattern.
 
-  Calls outside the callback, with a stale context, or a second write or
+- **An event action** declares its callback with `event` in the registry;
+  it does not need a key claim. `monitor_input` declares `event: "motion"` and
+  `exclusive: true`: only one extension in a build may request it, and that
+  extension must subscribe to `motion`. Motion callbacks cannot edit notes or
+  post popups, including when the same extension also owns a key claim.
+
+  `MotionActions::monitor_input(true)` requests temporary internal-mic monitoring;
+  `false` starts a 200 ms fade-out and releases it after the fade. Renew the
+  request in each motion callback: omitting a renewal starts the same release. A second call in one callback is refused.
+  The SDK requires the internal mic already selected on the external-audio
+  track, no sample workflow or project load, enabled input and stock permission
+  to monitor. The user must also opt in: on the external-audio Aux track,
+  hold **Shift** on its input page to reveal the monitor owner's control. Turn
+  the dark encoder counterclockwise to disable it or clockwise to enable it.
+  The extension supplies the row and status captions. Changes save separately
+  from projects in `user/<extension-id>.cfg`; failed saves retain the previous choice.
+  Off is the default. **Shift + M1** also opens the stock selector; cancelling
+  that selector leaves the preference unchanged.
+  The Aux input track shows short native live/idle confirmations as automatic
+  monitoring changes; the normal manual-monitor control remains available.
+  It never changes the selected source, gain, routing or project
+  parameters. `InputMonitor.active` reports stock monitoring;
+  `owned` distinguishes monitoring the SDK enabled; `available` reports the
+  current eligibility. Existing manual monitoring is never acquired or stopped.
+  A manual monitoring stop or an eligibility/project change cancels an owned
+  request; release it before trying again. Lowering before rearming is the
+  subscriber's responsibility. Automatic monitoring fades in over 50 ms and
+  out over 200 ms before the input reaches the dry mix and FX sends. Manual
+  monitoring bypasses this envelope. Safety/manual cancellations release
+  immediately; switching Auto off never switches off manually owned monitoring.
+
+  `Motion.valid` rejects zero/uninitialized channels and disabled input. Channels
+  are signed stock units before LFO smoothing; the interface does not claim a
+  physical scale or infer face proximity. Observe timestamps to reject controller
+  gaps. The event samples the existing controller stage and installs no nearby
+  sensor hook.
+
+  Calls outside their callback scope, with a stale context, or a second write or
   popup in one callback are refused.
 
 Observers cannot transform notes or suppress stock input.
+
+### Scene checkpoints
+
+The SDK captures the scene's active instrument/aux patterns, linked sound-source
+patterns, assignments and mute flags, plus SDK control-machine saved data and
+the captured aux patterns' kept stock-role controls. Full pattern records include
+notes, locks, components, length/scale, sound/sample assignments and per-pattern
+mix parameters. Shared patterns and linked sources also affect other scenes
+that use them. Tempo, song arrangement, global mixer/master settings, sample
+files and transient voices/DSP state are outside the checkpoint.
+
+A checkpoint is RAM-only, bound to its project generation and scene. Track and
+page changes preserve it; visiting another scene preserves it but cannot recall
+it there. Project replacement, including reloading the same project, clears it
+and releases retained samples. Changed pattern counts refuse recall. A store
+failure preserves the previous checkpoint. Normal saves/autosaves do not move
+the checkpoint and still save the working project normally.
+
+Restore validates the complete state before changing any pattern, preserves a
+recovery state including displaced original targets, then refreshes all tracks
+through stock's pattern-paste path at the current clock position. It discards
+stock's stale single-track undo identities; `undo` recovers the complete
+pre-recall state once, without redo. A redundant recall preserves that recovery.
+Recording/held recording notes refuse the action. Stock paste can release voices;
+device timing must be tested on the exact image.
+
+Checkpoint allocates a bounded 640 KiB pool on the first store. It releases
+the pool when both snapshots are discarded. A successful file load discards
+the old snapshots before the loaded project is published. Recovery stores
+differences from the checkpoint where they are smaller
+than a full compressed pattern. Each snapshot can use up to 384 KiB for patterns
+and 64 KiB for SDK saved data, subject to the free space in the pool. A replacement
+capture also has to fit alongside both committed snapshots until it succeeds.
+Failure preserves both the previous checkpoint and its undo state. SDK
+saved data uses its actual serialized size, and only builds with control support
+reserve the 8 KiB serialization scratch buffer. Capacity exhaustion refuses the
+operation before live edits. Sample files must already be resident when captured.
+The SDK retains their cache references without copying PCM or reading files.
 
 ## Add an extension
 
@@ -186,8 +305,9 @@ A build's collection lists its extensions after its machines; that order is the
 callback order. Native builds include the whole collection. The site's Extensions step follows
 Machines, starts with none selected, saves choices with the layout and omits
 unselected extensions entirely. The SDK's extension hooks form the profile's
-`extensions` service: a build with no extension selected links none of the
-runtime and leaves every one of its stock call sites unchanged.
+`extensions` service: a build with no extension selected and no track-control
+machine subscribing to input notes links none of the runtime and leaves every
+one of its stock call sites unchanged.
 
 ## Settings extensions
 
@@ -207,8 +327,10 @@ runtime out. An extension with code may declare capabilities too.
 
 A capability may have one whole-number **setting** (a label, unit, range and
 default in the registry). An extension chooses its value with
-`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows a
-slider for it beside the extension's description and writes the chosen value.
+`"settings": {"<capability>": <value>}` in `extension.json`; the builder shows no
+slider for it and writes the extension's own value (`sdk.py settings apply --set`
+can change it in an image). Only `release_floor` has a setting; a build capability
+has none (a value given for one is ignored with a warning).
 Each value has its own reviewed bytes in the profile edit's `choices`, so the
 builder reads a setting back from an image exactly. Two extensions in one build
 may not declare the same capability that has a setting, whether or not they write a
@@ -219,7 +341,10 @@ value (one without a value chooses the default); a capability without a setting,
 | --- | --- | --- |
 | `long_samples` | | A file loads up to 1,048,575 frames (2^20 - 1, 23.78 s at 44.1 kHz), the most a stock sample object holds, instead of stock's 882,000 (20 s). Recording still stops at 20 s. |
 | `release_floor` | Idle threshold, -66..-20 dB (default -48) | A released note stops, and frees its voice, once its amplitude envelope falls below the threshold, fading over one block; stock stops at -66 dB. The level is the envelope's own, before velocity, filter and track volume. Held notes, stolen-voice fades and drum kits are unchanged; the filter envelope's release stops at the same level. It works on its own. With [`idle`](cpu-capabilities.md#idle) (deprecated, not in `cpu`) the idle cut also stops voices at this threshold. |
-| `fast_helpers` | Fast helpers, 0 off or 1 on (default 0) | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): at 1 the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `hot_code` | | Copies the stock code regions of the collection's plan into L1 code memory and links each machine's audio code first ([CPU capabilities](cpu-capabilities.md#hot_code)). Experimental, never measured on a device; a build capability: `sdk.py build` and the builder (with the SDK's shipped plan for `cpu`, otherwise the collection's plan or the shipped one; a build that cannot apply it stops), never `settings apply`. |
+| `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
+| `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
+| `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -231,9 +356,11 @@ A **build capability** (`"build": true` in the registry) is switched the same wa
 by a settings extension naming it, but only when the firmware is built
 (`sdk.py build` or the builder): its edits are hooks into SDK code its service links (or, for
 `load_governor` and `pitch_constants`, fixed bytes the firmware profile marks as
-the build's; every fixed-byte edit of a build capability carries that mark), or,
+the build's; every limit edit of a build capability carries that mark; for
+`fast_memory`, data moves, an edit kind only a build capability has), or,
 for `fast_helpers`,
-it has no edit and its setting chooses which source two SDK units compile from.
+it has no edit and, on, chooses which source two SDK units compile from. A build
+capability has no setting: declared by a selected extension, it is on.
 So it cannot be written into an existing image (`settings apply` refuses it;
 `settings show` reports whether an image was built with it, except for
 `fast_helpers`, which no image site shows). The builder offers every build
@@ -250,12 +377,83 @@ addresses for, in
 [CPU capabilities](cpu-capabilities.md). Selecting a capability that has no sites
 in the build's firmware profile fails the build with a message naming it.
 
+## Aux Brain
+
+The `aux_brain` build capability gives the MIDI aux track and the CV aux track the
+Brain that stock gives the eight instrument tracks. Every note that starts on either
+aux track, a sequenced step, a key, MIDI in or a preview, goes through stock's own Brain
+map before stock's project transpose, as stock's remap of the instrument tracks' notes
+orders them: the Brain's key transposes it, then its chord or scale snaps it. With no
+Brain set, notes pass unchanged. There is no per-track switch: selecting an extension
+that names it turns it on for both aux tracks.
+
+A note keeps the pitch it started with. Its release, and stock's cut of it when the same
+key starts again, send the pitch its start sent, so a chord change while a note is held
+never leaves a MIDI or CV note on; held notes do not follow the new chord, as stock's
+MIDI instrument's do not. The SDK keeps one byte per aux track and source pitch (256
+bytes) for this. If two notes of the same source pitch overlap on one aux track and the
+chord changed between their starts, the first one's release sends the second one's pitch.
+
+A settings extension turns it on:
+
+```json
+{"id": "aux_brain", "name": "Aux Brain",
+ "description": "The Brain also transposes and snaps notes on the MIDI and CV aux tracks.",
+ "claims": [], "actions": [], "capabilities": ["aux_brain"]}
+```
+
+Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
+are not linked. The sites, and why each is where it is, are in
+[the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
+
 ## Master processor
 
 A [master-processor extension](master-filter.md) supplies a stereo audio transform
 and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
 It uses the stock selector and the project companion service; it does not
 intercept the controller recording events listed above.
+
+## Live input processor
+
+Declare `"live_input": true` to process the built-in mic, headset mic and
+3.5 mm line input monitored on Aux 5. A collection may include one live input
+processor. Selecting it in the builder or adding it with `--extension` enables
+it whenever stock Aux 5 monitoring renders one of those sources.
+
+Export `hooks` as usual (an empty `Hooks()` is valid) and supply these two
+functions in `opxy::extensions::<id>`:
+
+- `void reset_input()` discards retained audio. It runs before the first block
+  and after a source change or a skipped block, immediately before processing resumes.
+- `void process_input(i32* stereo)` transforms `opxy::block_frames` interleaved
+  stereo Q31 frames at 44.1 kHz in place. Even indices are left. The buffer is
+  borrowed for the callback.
+
+To expose controls, declare `"live_input": {"controls": true}`, include
+`<opxy/live_input.hpp>`, and export `extern constexpr live_input::Controls
+input_controls`. On Aux 5 M1, hold Shift to reach the first three rows on
+encoders 2–4. The first encoder remains available to the monitor extension.
+The last four rows are optional and use encoders 1–4 on a second page.
+Shift + M1 switches pages when the second has a row, and releasing Shift
+returns to the first page.
+
+Each row declares its caption, choice captions, number of choices, and initial
+index. Empty rows have no caption or choices. At least one row is required on
+the first page. There are at most 32 choices per row and at most 18 total bits
+of choice information (each row uses the smallest number of bits that fits
+its declared count). The SDK checks defaults, storage, and the 31-byte
+combined caption limit at build time. Choices last for the current session.
+
+Supply `void prepare_input(const live_input::Parameters& parameters)`. It
+receives the chosen indices in declaration order and the current Brain
+pitch-class mask when available, with C in bit 0. The SDK does not interpret
+choice indices; the extension decides what the controls and Brain mask mean.
+
+The DSP callbacks run on the audio role. Use preallocated state and bounded work.
+The callback runs before the monitored input is mixed into the dry and send
+buses. Stock controls source selection, monitoring, feedback protection and
+routing. This capability covers the Aux 5 monitoring path. The raw sampler
+input uses its own path.
 
 ## Drumline page
 
@@ -306,7 +504,7 @@ Extensions name their callbacks, so adding one changes none of them. Renaming
 or widening one updates every extension in the same pull request.
 
 **Add a claim** with one registry entry in [`profiles/extensions.json`](../profiles/extensions.json): its
-`label` and `key`. Nothing else changes; the runtime reads claims from the
+`label`, `key` and optional `chords` (queued keys only). Nothing else changes; the runtime reads claims from the
 generated registry. Never add a per-claim field to the collection or a
 per-claim branch to the runtime.
 
@@ -343,7 +541,9 @@ An extension's tests are its `tests/*.cpp`: each is a host program that returns
 on the include path. Drive the callbacks as the runtime does, with a fake
 `Actions` table for the writes (capture's
 [`gesture.cpp`](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture/tests/gesture.cpp) does). `sdk.py test --extension`
-and `sdk.py catalog test` run them.
+and `sdk.py catalog test` run them. When constructing `Control` or `Actions` in a
+host test, use their constructors. Designated initializers are unavailable
+because these types have constructors.
 
 For SDK changes, run `python sdk.py check`, then the full
 [native release verification](build.md#release-verification). The SDK's own

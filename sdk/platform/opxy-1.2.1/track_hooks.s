@@ -42,9 +42,9 @@
 
 /* dst[k] = sat(dst[k] + g * buf[k] (T)), k = 0..127, two instruction groups a
  * word as stock's loops. Uses R0, R1, P0, P2, I1; P3 holds 127. */
-.macro MIX g, dh, dl
+.macro MIX g, d
     P0.L = 0x3600; P0.H = 0x1190;
-    P2.L = \dl; P2.H = \dh;
+    P2.L = \d; P2.H = \d;
     I1 = P2;
     R1 = [P0++];
     R1 = \g * R1 (T);
@@ -117,7 +117,7 @@ sdk_track_mix:
     IF !CC JUMP .Ltape_done;
     CC = R6 == 0;
     IF CC JUMP .Ltape_done;
-    MIX R6, 0x84ca, 0xa740
+    MIX R6, stock_mix_buses+0xb9c  /* 84caa740 */
 .Ltape_done:
     /* FX I: g0 = sat([FP-0xc] + [FP-8]), then + [FP-0xc] per word. */
     R6 = [FP - 0xc];
@@ -129,12 +129,12 @@ sdk_track_mix:
     IF !CC JUMP .Lfx1_done;
     CC = R2 == 0;
     IF CC JUMP .Lfx1_done;
-    MIX R2, 0x84ca, 0xa140
+    MIX R2, stock_mix_buses+0x59c  /* 84caa140 */
     JUMP .Lfx1_done;
 .Lfx1_ramp:
     /* Never seen (stock stores 0 there), run as stock does, silent or not. */
     P0.L = 0x3600; P0.H = 0x1190;
-    P1.L = 0xa140; P1.H = 0x84ca;
+    P1.L = stock_mix_buses + 0x59c; P1.H = stock_mix_buses + 0x59c;  /* 84caa140 */
     P2 = P1;
     R1 = [P0++];
     R3 = R2 * R1 (T);
@@ -157,7 +157,7 @@ sdk_track_mix:
     IF !CC JUMP .Lfx2_done;
     CC = R7 == 0;
     IF CC JUMP .Lfx2_done;
-    MIX R7, 0x84ca, 0xa340
+    MIX R7, stock_mix_buses+0x79c  /* 84caa340 */
 .Lfx2_done:
 
     /* Master: stock's ramp step, word for word. */

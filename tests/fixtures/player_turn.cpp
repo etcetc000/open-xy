@@ -10,9 +10,10 @@ int fake_register=1;
 volatile i32 sdk_track_octaves[8]={};
 namespace {
 u32 selected=6, writes=0, continuous=0, edited=99;
-// The stock object, State at 0x800 and the GUI-written input after it: a build
-// writes the input, so a smaller slot would let it run into the variables after.
-alignas(void*) char slot[0x800+player::state_bytes+sizeof(platform::PlayerInput)];
+// The stock object, State at 0x800, the GUI-written input after it and (SDK 1.44) the
+// turn counts after that: a build writes them all, and every turn of an owned player
+// counts its detents there, so a smaller slot would let them run into the variables after.
+alignas(void*) char slot[0x1100];
 i32 values[8]={0,0,0x40000000,0};
 u32 selected_type() { return selected; }
 const i32* parameters(u32 track) { require(track==fake_track); return values; }
@@ -46,8 +47,9 @@ const platform::Player* pages() {
 void* build(u32 track,u32 type,u32 flag) { require(track==fake_track && type==4 && !flag); return slot; }
 }
 extern "C" {
-const platform::PlayerEntry sdk_players[]={{enums},{linear},{absent},{pages}};
-const u32 sdk_player_count=4;
+static const platform::PlayerEntry sdk_players_rows[]={{enums},{linear},{absent},{pages}};
+const platform::PlayerEntry* sdk_players = sdk_players_rows;
+u32 sdk_player_count =4;
 u32 (*sdk_screen_substitute)(u32)=nullptr;
 void (*sdk_player_press)(u32)=nullptr;
 }
@@ -58,9 +60,13 @@ const void* stock_address(u32 address) {
     if(address==0x8d57ee6c) return reinterpret_cast<const void*>(&build);
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
+// Stock's table of each track's player object (read here, not at its OS 1.2.1 address, by
+// the test's copy of players.cpp): track 0 holds the slot.
+void* fixture_player_object(u32 track) { return track==0 ? static_cast<void*>(slot) : nullptr; }
 int main() {
+    const volatile platform::PlayerTurns* counted=platform::player_turns(slot);
     const i32 one[3]={0x7fffffff,1,100}; // huge continuous/acceleration words must not skip enum choices
-    require(sdk_player_turn(2,one)==1 && edited==2);
+    require(sdk_player_turn(2,one)==1 && edited==2 && counted->turns[2]==1 && counted->events==1);
     require(((static_cast<u32>(values[2])>>16)*13>>15)==7);
     require(sdk_player_turn(3,one)==1 && edited==3 && values[3]>0x40000000);
     // Strum is not an enum. With Spread on it must still be handled, so the
@@ -140,3 +146,11 @@ int main() {
     for(u32 i=0;i<8;++i) require(delivered.value[i]==values[i]);
     std::puts("owned player controls bypass stock hold mode; enum detents and stock fallback passed");
 }
+
+// The machine tables are this fixture's own (above); startup would build them on the device.
+extern "C" void sdk_machine_tables() __asm__("sdk_machine_tables");
+void sdk_machine_tables() {}
+
+// players.cpp calls the device-wide state service once a GUI frame (player_global.cpp).
+extern "C" void sdk_player_global_frame() {}
+extern "C" void sdk_project_notice_frame() {}

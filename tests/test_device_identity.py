@@ -26,6 +26,7 @@ from tooling.firmware import active_services, decode_branch, hook_symbol, patch_
 from tooling.machines import SDK_VERSION, machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, NAMES, fixture
+from test_site_bundle import site_kit_controls
 from test_sample_services import HOST_CXX
 from test_service_links import TOOLS, run, symbols
 
@@ -223,11 +224,13 @@ class Plan(unittest.TestCase):
         # The fallback belongs to the master bus, so a selection with Sample Studio's receiver (also
         # sdk_master_receive) keeps its own and doesn't alias it.
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity'])),
-                         {'master_bus': {'sdk_master_receive': 'kit_absent'}})
+                         {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         self.assertNotIn('master_bus', native.service_fallbacks(active_services(profile, ['synth', 'master_filter'])))
         # With both, the fallback is declared for selections that leave the master processor out.
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity', 'master_filter'])),
-                         {'master_bus': {'sdk_master_receive': 'kit_absent'}})
+                         {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         unit = (PLATFORM / 'device_identity.cpp').read_text(encoding='utf-8')
         self.assertIn('if (reinterpret_cast<Address>(master) == absent) stock<Receiver>(kStockSet)(base, id, value);', unit)
         self.assertIn('int kit_absent() __asm__("kit_absent");', (PLATFORM / 'startup.cpp.in').read_text(encoding='utf-8'))

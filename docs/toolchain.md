@@ -72,7 +72,10 @@ helpers. The SDK selects only the required arithmetic members and their
 dependencies from the hash-checked `lib/gcc/bfin-elf/8.0.0/libgcc.a`; it
 keeps the SDK's existing integer division implementations. Browser kits
 select the same helpers for each chosen collection. Builds that need no
-helpers gain no runtime objects.
+helpers gain no runtime objects. A machine declaring
+[`romFloat`](api.md#rom-float) takes its single-precision operations from the
+chip's boot ROM instead; everything else, such as its comparisons and any
+`double` or 64-bit arithmetic, still needs these members.
 
 The Windows compiler profile includes this archive. The current macOS
 profile does not, so a native build needing these helpers fails with

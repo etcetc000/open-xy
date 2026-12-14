@@ -68,7 +68,10 @@ class PackageVerification(unittest.TestCase):
         cls.module = read(cls.package / 'analysis/module.bin')
         cls.report = document(cls.package / 'analysis/compile-report.json')
         cls.elf = read(cls.package / 'analysis/module.elf')
-        cls.patch_profile, cls.machines, _definitions = native.configuration(native.package_collection(cls.package))
+        # A hardware-profiling package's late-block counter, as its manifest records it (native.verification).
+        late = document(cls.package / 'manifest.json').get('late_blocks', False)
+        cls.patch_profile, cls.machines, _definitions = native.configuration(native.package_collection(cls.package),
+                                                                             late=late)
         # A collection larger than the module links only what fits (native.linked_machines).
         cls.linked = native.linked_in(cls.machines, cls.report)
         cls.patch_profile['patches'] = cls.report['patches']
@@ -79,7 +82,7 @@ class PackageVerification(unittest.TestCase):
         self.copy = Path(self.temporary.name) / 'package'
         shutil.copytree(self.package, self.copy)
 
-    def fresh_compile(self, directory, *_args):
+    def fresh_compile(self, directory, *_args, **_options):
         (directory / 'module.elf').write_bytes(self.elf)
         return self.module, copy.deepcopy(self.report), copy.deepcopy(self.patch_profile)
 
@@ -142,6 +145,12 @@ class PackageVerification(unittest.TestCase):
         # MACHINE_CAPABILITIES (idle); no other service is added to a machine's uses.
         chosen = machine_capability_uses(native.extensions_of(self.machines))
         uses = {m.id: set(native.service_users([m])) | chosen for m in self.machines}
+        # A linked extension's own object (sdk/extension_<id>.o, no machine owner) uses what that extension adds to
+        # the build's users: 'extension' and the capabilities it declares (sampleStudio, master_filter, ...).
+        alone = set(native.service_users(native.subset(self.machines, list(self.machines), [])))
+        extension_uses = {f'sdk/extension_{e.id}.o':
+                          set(native.service_users(native.subset(self.machines, list(self.machines), [e]))) - alone
+                          for e in native.linked_extensions(self.machines)}
         owner_of, needs = {}, {}
         for name, owner in self.report['objects'].items():
             defined, undefined = object_symbols(read(self.package / 'analysis' / name))
@@ -163,12 +172,16 @@ class PackageVerification(unittest.TestCase):
         for name, (owner, undefined) in needs.items():
             for symbol in undefined:
                 service = services.get(owner_of.get(symbol))
+                if (name, symbol, service) == ('sdk/screen_order.o', 'sdk_input_monitor_frame', 'input_overlay'):
+                    # Screen order is shared. Selections without the overlay link its no-op fallback.
+                    self.assertEqual(native.service_fallbacks({service})[service][symbol], 'kit_absent')
+                    continue
                 if service and name not in services:
                     if owner is None and (service, symbol) in fallbacks:
                         continue
                     # The startup, generated per selection, starts a service it links.
                     user = (set(native.service_users(self.machines)) if name == 'sdk/startup.o' else
-                            uses.get(owner, set()))
+                            extension_uses[name] if name in extension_uses else uses.get(owner, set()))
                     self.assertTrue(user & set(users[service]), (name, symbol))
 
     def test_only_curated_engines_are_linked_and_added_to_stock_content(self):
@@ -195,8 +208,10 @@ class PackageVerification(unittest.TestCase):
         presets |= {path for m in self.linked for path in aux_preset_files(m)}
         # A sample engine's own samples (SDK 1.10), as its collection folder declares them; nothing else.
         samples = {sample_path(m.id, name) for m in self.linked for name in (m.samples or {})}
+        # A Sample Studio extension's screen artwork (native.prepare_assets).
+        studio = {native.SAMPLE_STUDIO_ASSET} if any(e.sample_studio for e in native.extensions_of(self.linked)) else set()
         self.assertEqual(files, {'os.ldr', 'content/op1_factory.json'} | {f'content/display/{n}.svg' for n in displays} |
-                         presets | samples)
+                         presets | samples | studio)
 
     def test_changed_os_elf_module_and_asset_fail_even_with_new_hash(self):
         names = ['candidate/os.ldr', 'analysis/module.elf', 'analysis/module.bin', 'candidate/content/op1_factory.json',
@@ -204,6 +219,8 @@ class PackageVerification(unittest.TestCase):
         names += ['candidate/content/display/' + Path(e.master_filter['artwork']).name
                   for e in native.extensions_of(self.linked) if e.master_filter]
         names += [f'candidate/{path}' for m in self.linked for path in preset_files(m)]
+        if any(e.sample_studio for e in native.extensions_of(self.linked)):
+            names.append('candidate/' + native.SAMPLE_STUDIO_ASSET)
         for name in names:
             with self.subTest(name=name):
                 path = self.copy / name

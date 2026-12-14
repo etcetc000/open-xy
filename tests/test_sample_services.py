@@ -1,4 +1,5 @@
 """Native qualification executes the real SDK services with host boundary doubles."""
+import json
 import os
 import shutil
 from pathlib import Path
@@ -7,6 +8,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from tooling.adapters import generate_sample_callbacks, generate_screen_order
+from tooling.firmware import absolute_call
 from tooling.startup import generate as generate_startup
 from machine_fixtures import fixture
 
@@ -30,13 +32,26 @@ def host_compiler():
 HOST_CXX = host_compiler()
 
 
+class SlicerEntrySites(unittest.TestCase):
+    def test_controller_calls_and_sample_service(self):
+        patches = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text())['patches']
+        sites = {p['address']: p for p in patches}
+        for site, original, symbol in (
+                ('0x8c0a5944', 0x8d58f5b0, 'sdk_sample_slice_octave'),
+                ('0x8c0a5950', 0x8d4d6c98, 'sdk_sample_slice_key')):
+            with self.subTest(site=site):
+                p = sites[site]
+                self.assertEqual((p['kind'], p['service'], p['symbol'], p['call'], p['length'], p['before']),
+                                 ('hook', 'samples', symbol, True, 8, absolute_call(original).hex()))
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class SampleServices(unittest.TestCase):
     def run_fixture(self, name, extra=(), defines=()):
         with tempfile.TemporaryDirectory(prefix='sample-services-') as folder:
             binary = Path(folder) / (name + ('.exe' if os.name == 'nt' else ''))
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            if name in ('sample_callbacks', 'benchmark', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'drum_trigger'):
+            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'drum_trigger'):
                 probe = replace(fixture('probesample'), id='probe', identity=dict(engine=46, page=7))
                 if name == 'sample_callbacks':
                     probe = replace(probe, definition=dict(probe.definition,
@@ -45,21 +60,25 @@ class SampleServices(unittest.TestCase):
                     plain = fixture('probesample')
                     sampler = replace(plain, id='sampler', identity=dict(engine=47, page=2),
                                       definition=dict(plain.definition, resources=dict(voiceCapacity=256)))
+                    # The table startup builds from their records, and the bridge beside the host stock.hpp.
                     generate_sample_callbacks(folder, [probe, sampler])
+                    shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample_callbacks.cpp', Path(folder))
                 elif name in ('drum_controls', 'sample_slice_clock'):
                     source = ROOT / 'sdk/platform/opxy-1.2.1' / (
                         'drum_controls_stock.cpp' if name == 'drum_controls' else 'sample_slice_clock.cpp')
+                    if name == 'drum_controls':
+                        shutil.copy(source.with_name('sample_slice_entry.cpp'), folder)
                     (Path(folder) / source.name).write_text(source.read_text())
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/keyboard_octaves.cpp', Path(folder))
                 elif name == 'keyboard_octaves':
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/keyboard_octaves.cpp', Path(folder))
+                elif name in ('benchmark', 'benchmark_mix'):  # beside the host stock.hpp, which its quoted include then finds
+                    for unit in ('benchmark.cpp', 'benchmark_mix.hpp'):
+                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder))
                 elif name == 'drum_trigger':
                     for unit in ('drum_values.hpp', 'drum_trigger.cpp'):
                         shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder) / unit)
-                elif name == 'benchmark':
-                    from tooling.benchmark import generate
-                    generate(folder, [replace(fixture('probesynth'), id='unfamiliar', identity=dict(engine=46, page=91))])
-            if name in ('sample_callbacks', 'benchmark', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
+            if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
                 stock = (ROOT / 'sdk/platform/opxy-1.2.1/stock.hpp').read_text()
@@ -89,8 +108,7 @@ class SampleServices(unittest.TestCase):
                 (Path(folder) / 'amp_envelope.hpp').write_bytes(
                     (ROOT / 'tests/fixtures/amp_envelope_host.hpp').read_bytes())
             if name == 'startup':
-                generate_startup(folder, ['first', 'second', 'sampled', 'drawn'], ['effect'], ['sampled', 'drawn'], ['drawn'],
-                                 effect_screens=['effect'], player_pages=['player'], control=True)
+                generate_startup(folder, control=True)
             # A fixture that includes barrier.hpp supplies host_barrier for the Blackfin SSYNC.
             command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
                        *('-D' + define for define in defines), '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
@@ -100,6 +118,7 @@ class SampleServices(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return result.stdout
 
     def test_refused_voice_index_gets_an_inert_object(self):
         from tooling.adapters import sample_refusal
@@ -178,3 +197,17 @@ class SampleServices(unittest.TestCase):
 
     def test_benchmark_forwards_stock_and_only_owned_arbitrary_synths(self):
         self.run_fixture('benchmark')
+
+    def test_benchmark_mix_loads_each_group_through_the_loader_once_per_placement(self):
+        self.run_fixture('benchmark_mix', defines=('OPXY_BENCHMARK_L2=1',))
+
+    def test_benchmark_mix_renders_each_group_together_and_lists_the_hosts_groups(self):
+        from tooling.benchmark import MIX_SYNTHS, mix_groups
+        printed = self.run_fixture('benchmark_mix')
+        listed = {}
+        for line in printed.splitlines():
+            count, groups = line.split(':', 1)
+            listed[int(count)] = [tuple(int(p) for p in g.split(',')) for g in groups.strip().split(';') if g.strip()]
+        self.assertEqual(sorted(listed), list(range(31)))
+        for count, groups in listed.items():
+            self.assertEqual(groups, mix_groups(min(count, MIX_SYNTHS)), count)

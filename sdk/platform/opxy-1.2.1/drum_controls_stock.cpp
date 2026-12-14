@@ -233,7 +233,7 @@ u32 sdk_sample_slice_send(u32 track, u32 key, u32 packed, u32 manual, u32 fifth)
     payload[6] = static_cast<unsigned char>(manual);
     payload[7] = static_cast<unsigned char>(fifth);
     encode_source(payload + 8, slice_source);
-    return stock<u32(u32, u32, const void*, u32, u32, u32, u32)>(0x11a00ec0)(
+    return stock_whole<u32(u32, u32, const void*, u32, u32, u32, u32), 0x11a00ec0>()(
         0x841460b4u, 0x98u, payload, kSlicePayload, 0, 255, 255);
 }
 

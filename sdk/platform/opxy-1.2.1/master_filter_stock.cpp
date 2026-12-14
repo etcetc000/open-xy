@@ -210,13 +210,13 @@ void sdk_master_process(void* object,i32* left,i32* right) {
         }
     }
     if(!audio_processor) {
-        stock<void(void*,i32*,i32*)>(0x11a02c10)(object,left,right);return;
+        stock_whole<void(void*,i32*,i32*),0x11a02c10>()(object,left,right);return;
     }
     if(!fading_out)active_state=audio_state;
     const bool run_stock=fading_out || selection_remaining || selection<32768;
     if(run_stock) {
         for(u32 i=0;i<block_frames;++i){eq_left[i]=left[i];eq_right[i]=right[i];}
-        stock<void(void*,i32*,i32*)>(0x11a02c10)(object,eq_left,eq_right);
+        stock_whole<void(void*,i32*,i32*),0x11a02c10>()(object,eq_left,eq_right);
     }
     audio_processor->prepare(active_state.values);
     audio_processor->process(left,right);

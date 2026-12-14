@@ -14,6 +14,9 @@ effect and page numbers are not the catalog's: each firmware's layout gives them
 (tooling.machines.assign_numbers).
 """
 import argparse
+import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -22,6 +25,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 
 from .definitions import stock_name
 from . import cpu_measurement, stock_content, track_stage
@@ -54,8 +60,9 @@ MAINTAINER = r'[A-Za-z0-9-]{1,39}'
 # Catalog machines that are Open-XY's own rather than community ones, by
 # ID. Maintainers keep this list; a catalog entry has no field to claim it, and
 # who hosts the repository does not decide it.
-OFFICIAL = ('fm2op', 'macroosc', 'karplus', 'timestretch', 'ringmod', 'pingpong', 'chords')
-OFFICIAL_EXTENSIONS = ('capture', 'long_samples')
+OFFICIAL = ('fm2op', 'macroosc', 'karplus', 'timestretch', 'ringmod', 'pingpong', 'chords', 'resonator', 'additive',
+            'barcode', 'ether', 'twist', 'gem')
+OFFICIAL_EXTENSIONS = ('capture', 'long_samples', 'aux_brain')
 
 
 def official(entry):
@@ -161,7 +168,7 @@ def changes(before, after, allow_carried_cpu=False):
     current = {e['id']: e for e in after}
     previous = {e['id']: e for e in before}
     for entry in after:
-        # Extensions and players run on the controller path, not in audio: they carry no cpu record.
+        # The machine CPU schema applies to audio-rendering machine kinds.
         if entry['kind'] not in ('extension', 'player'):
             audio_changes(entry, previous.get(entry['id']), allow_carried_cpu)
         # A machine submitted for the builder is listed there under at least one keyword; entries
@@ -270,26 +277,281 @@ def load_extensions(path=EXTENSION_CATALOG):
 # Remote machine repositories are public: never ask for credentials, which would
 # wait invisibly for input, and check files out exactly as committed on every host.
 GIT_ENVIRONMENT = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never')
-GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf')
+# No automatic gc either: a kept repository (--repositories) is read by other fetches at the same time.
+GIT_SETTINGS = ('-c', 'credential.helper=', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'gc.auto=0',
+                '-c', 'maintenance.auto=false', '-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=30')
 
 
-def git(*arguments, cwd=None):
-    result = subprocess.run(['git', *GIT_SETTINGS, *arguments], cwd=cwd, capture_output=True, text=True,
-                            timeout=600, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW)
-    require(result.returncode == 0, 'git ' + ' '.join(arguments[:2]) + ' failed: ' + result.stderr.strip())
-    return result.stdout
+class Timeout(ValueError):
+    """A git command that gave no answer in time: it and every process it started were stopped."""
+
+
+def stop_tree(process):
+    """Stops `process` and every process it started (git's transport helpers, index-pack, ssh)."""
+    if os.name == 'nt':
+        try:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
+                           creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    else:
+        try:
+            os.killpg(process.pid, 9)
+        except OSError:
+            pass
+    process.kill()
+
+
+def git(*arguments, cwd=None, timeout=600):
+    """git with the catalog's settings, its output read from files (so a helper process left holding a pipe can never
+    keep it waiting); within `timeout` seconds and what is left of a fetch's deadline (fetch_deadline), else it and
+    its processes are stopped (Timeout)."""
+    named = [str(a) for a in arguments if not str(a).startswith('--git-dir=')]
+    left, limit = time_left(), f'no answer within {timeout:.0f} s'
+    if left is not None:
+        if left <= 0:
+            raise Timeout(f'the catalog fetch ran past its {deadline_seconds()} s deadline (OPXY_CATALOG_FETCH_DEADLINE)')
+        if left < timeout:
+            timeout, limit = left, f'the catalog fetch reached its {deadline_seconds()} s deadline'
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        process = subprocess.Popen(['git', *GIT_SETTINGS, *arguments], cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
+                                   stderr=err, env=GIT_ENVIRONMENT, creationflags=NO_WINDOW | NEW_GROUP,
+                                   start_new_session=os.name != 'nt')
+        try:
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                stop_tree(process)
+                process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                pass
+            raise Timeout('git ' + ' '.join(named[:2]) + f' failed: {limit}') from None
+        except BaseException:  # interrupted: git and its helpers go too
+            stop_tree(process)
+            raise
+        out.seek(0)
+        err.seek(0)
+        stdout, stderr = (f.read().decode('utf-8', 'replace').replace('\r\n', '\n') for f in (out, err))
+    require(process.returncode == 0, 'git ' + ' '.join(named[:2]) + ' failed: ' + stderr.strip())
+    return stdout
+
+
+# A command that reads a repository over the network is tried this many times more after any failure, waiting
+# NETWORK_WAIT, then twice that, so a host that drops one connection (an empty reply, a reset) does not fail the fetch.
+# A failure that is another process's git lock is not retried here: kept_commit waits it out.
+NETWORK_RETRIES = 2
+NETWORK_WAIT = 2.0
+
+
+def pause(seconds):
+    """The waits between tries; tests replace this, not time.sleep, which subprocess's own waits use."""
+    time.sleep(seconds)
+# What git says when another process is writing the same repository.
+LOCKED = re.compile(r"Unable to create '[^']*\.lock'|cannot lock ref|shallow file has changed")
+
+
+# Each network command must finish within NETWORK_TIMEOUT (git also drops a transfer slower than 1 KB/s for 30 s,
+# GIT_SETTINGS), and a whole fetch_all within FETCH_DEADLINE (OPXY_CATALOG_FETCH_DEADLINE, seconds): a host that stops
+# answering fails the fetch in minutes, never hangs it.
+NETWORK_TIMEOUT = 180
+FETCH_DEADLINE = 1200
+NEW_GROUP = getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+_deadline, _depth, _deadline_lock = None, 0, threading.Lock()
+
+
+def deadline_seconds():
+    value = os.environ.get('OPXY_CATALOG_FETCH_DEADLINE')
+    if value is None:
+        return FETCH_DEADLINE
+    require(value.isascii() and value.isdigit() and int(value) >= 1,
+            'OPXY_CATALOG_FETCH_DEADLINE is a whole number of seconds, 1 or more')
+    return int(value)
+
+
+def time_left():
+    deadline = _deadline
+    return None if deadline is None else deadline - time.monotonic()
+
+
+@contextlib.contextmanager
+def fetch_deadline():
+    """Every git command inside, from any thread, finishes by deadline_seconds() from the outermost entry."""
+    global _deadline, _depth
+    seconds = deadline_seconds()
+    with _deadline_lock:
+        if _depth == 0:
+            _deadline = time.monotonic() + seconds
+        _depth += 1
+    try:
+        yield
+    finally:
+        with _deadline_lock:
+            _depth -= 1
+            if _depth == 0:
+                _deadline = None
+
+
+def over_network(*arguments, cwd=None):
+    """git for a command that reads a remote repository, tried again after a quick failure (NETWORK_RETRIES), each
+    try within NETWORK_TIMEOUT and the fetch's deadline. A try that timed out is not repeated: a silent host fails
+    once."""
+    for attempt in range(NETWORK_RETRIES + 1):
+        try:
+            return git(*arguments, cwd=cwd, timeout=NETWORK_TIMEOUT)
+        except Timeout:
+            raise
+        except ValueError as error:
+            if attempt == NETWORK_RETRIES or LOCKED.search(str(error)):
+                raise
+            pause(NETWORK_WAIT * 2 ** attempt)
+
+
+def tag_commits(repository, tags):
+    """The commit each of a repository's remote tags names, peeled through an annotated tag (None for a tag it lacks),
+    from one ls-remote for them all."""
+    patterns = [p for tag in tags for p in (f'refs/tags/{tag}', f'refs/tags/{tag}^{{}}')]
+    lines = over_network('ls-remote', '--tags', repository, *patterns).split('\n')
+    found = dict(line.split('\t')[::-1] for line in lines if '\t' in line)
+    return {tag: found.get(f'refs/tags/{tag}^{{}}') or found.get(f'refs/tags/{tag}') for tag in tags}
 
 
 def tag_commit(repository, tag):
     """The commit a remote tag names, peeled through an annotated tag."""
-    lines = git('ls-remote', '--tags', repository, f'refs/tags/{tag}', f'refs/tags/{tag}^{{}}').split('\n')
-    found = dict(line.split('\t')[::-1] for line in lines if '\t' in line)
-    return found.get(f'refs/tags/{tag}^{{}}') or found.get(f'refs/tags/{tag}')
+    return tag_commits(repository, [tag])[tag]
 
 
-def fetch(entry, cache=CACHE):
+# The SDK's hot-code plan for its firmware (docs/cpu-capabilities.md#hot_code). Every fetched collection names it,
+# so a build or kit of the catalog offers hot_code, as the site does.
+HOT_CODE_PLAN = ROOT / 'profiles/opxy-1.2.1-hot-code.json'
+
+
+def from_collection(path, cache):
+    """A path as the collection file names it: relative to the file's folder, or absolute when it is on another
+    drive (Windows has no relative path between drives); tooling.machines.read_collection resolves both."""
+    try:
+        return os.path.relpath(path, cache)
+    except ValueError:
+        return str(Path(path).resolve())
+
+
+def write_collection(cache, machines, extensions, plan=HOT_CODE_PLAN):
+    """The collection file of fetched machine and extension folders, in catalog order, naming the hot-code plan
+    relative to the file (as tooling.machines.read_collection resolves it)."""
+    cache = Path(cache).resolve()
+    relative = lambda folders: [{'path': from_collection(f, cache)} for f in folders]
+    value = {'schema': 1, 'machines': relative(machines), 'extensions': relative(extensions)}
+    if plan is not None:
+        value['hot_code'] = Path(from_collection(plan, cache)).as_posix()
+    collection = cache / 'collection.json'
+    collection.parent.mkdir(parents=True, exist_ok=True)
+    collection.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+    return collection
+
+
+# Repositories kept between fetches (--repositories, or the OPXY_CATALOG_REPOSITORIES folder): one bare repository per
+# catalog repository, holding each commit a fetch pinned under refs/pinned/<commit>. A commit is taken over the network
+# only when its repository there lacks it; every fetched folder is then made from it locally. The folders hold only
+# what a fetch without them would: the commit, checked out and checked against its entry.
+REPOSITORIES_VARIABLE = 'OPXY_CATALOG_REPOSITORIES'
+# Repositories read at once (each repository's entries one after another, so no two fetches share one).
+FETCH_JOBS = 8
+# Another fetch writing the same kept repository holds git's lock files: wait for it, this many times, doubling.
+LOCK_WAITS = 6
+
+
+def repository_folder(repositories, repository):
+    """The bare repository under `repositories` that keeps `repository`: its name for reading, its address's hash
+    for uniqueness."""
+    name = re.sub(r'[^A-Za-z0-9._-]+', '_', repository.split('://', 1)[-1]).strip('_.')[-60:]
+    return Path(repositories) / f"{name}-{hashlib.sha256(repository.encode('utf-8')).hexdigest()[:12]}.git"
+
+
+def kept_git(folder, *arguments):
+    """git on a kept repository by its own folder (--git-dir), never one that encloses it."""
+    return f'--git-dir={folder}', *arguments
+
+
+def kept(folder, commit):
+    """Whether a kept repository holds `commit` under its pin."""
+    try:
+        return git(*kept_git(folder, 'rev-parse', '--verify', '--quiet', f'refs/pinned/{commit}^{{commit}}')).strip() == commit
+    except ValueError:
+        return False
+
+
+def kept_folder(repositories, repository):
+    """The kept repository of `repository`, made when absent; a folder there that is no repository is replaced."""
+    folder = repository_folder(repositories, repository)
+    if folder.exists() and not (folder / 'HEAD').is_file():
+        remove_tree(folder)  # a damaged or emptied one
+    if not (folder / 'HEAD').is_file():
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        # A stopped fetch's leftovers (an hour old) go first.
+        for stale in folder.parent.glob(folder.name + '.partial-*'):
+            try:
+                if time.time() - stale.stat().st_mtime > 3600:
+                    remove_tree(stale)
+            except OSError:
+                pass
+        partial = folder.with_name(f'{folder.name}.partial-{os.getpid()}-{threading.get_ident()}')
+        if partial.exists():
+            remove_tree(partial)
+        git('init', '--quiet', '--bare', str(partial))
+        try:
+            partial.rename(folder)
+        except OSError:
+            remove_tree(partial)
+            # Another fetch made it first, or the rename was refused (such as a scanner holding a new file).
+            require((folder / 'HEAD').is_file(), f'{repository}: could not make its kept repository {folder}')
+    return folder
+
+
+def remove_stale_locks(folder, now=None):
+    """Lock files in kept repository `folder` older than any git command of a fetch can live (NETWORK_TIMEOUT, then
+    stopped): left by one that was stopped or died, so they no longer keep every later fetch out."""
+    now = time.time() if now is None else now
+    for path in folder.rglob('*.lock'):
+        try:
+            if path.is_file() and path.stat().st_mtime < now - NETWORK_TIMEOUT - 60:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def kept_commit(repositories, repository, commit):
+    """The kept repository of `repository`, holding `commit`: fetched over the network only when absent. Another
+    process writing the same repository is waited out (LOCK_WAITS), and the commit is not fetched again if it
+    brought it meanwhile."""
+    folder = kept_folder(repositories, repository)
+    for attempt in range(LOCK_WAITS + 1):
+        if kept(folder, commit):
+            break
+        try:
+            over_network(*kept_git(folder, 'fetch', '--quiet', '--no-write-fetch-head', '--depth', '1', repository,
+                                   f'+{commit}:refs/pinned/{commit}'))
+            break
+        except Timeout:
+            raise
+        except ValueError as error:
+            if not LOCKED.search(str(error)):
+                raise
+            remove_stale_locks(folder)
+            if attempt == LOCK_WAITS:
+                raise ValueError(f'{error}\n{folder} stayed locked; if no other fetch is running, delete its .lock file')
+            pause(0.5 * 2 ** attempt)
+    require(kept(folder, commit), f'{repository}: the fetched commit is not {commit}')
+    return folder
+
+
+def fetch(entry, cache=CACHE, repositories=None):
     """One published machine's or extension's folder at exactly its catalog commit,
-    checked against its entry."""
+    checked against its entry. With `repositories` (REPOSITORIES_VARIABLE), the commit comes
+    from the repository kept there, fetched into it first when it lacks it."""
+    with fetch_deadline():
+        return fetched(entry, cache, repositories)
+
+
+def fetched(entry, cache, repositories):
     extension = entry['kind'] == 'extension'
     folder = Path(cache) / f"{'extension-' if extension else ''}{entry['id']}-{entry['commit'][:12]}"
     if folder.exists() and not head(folder):
@@ -299,7 +561,12 @@ def fetch(entry, cache=CACHE):
         shutil.rmtree(partial, ignore_errors=True)
         partial.mkdir(parents=True)
         git('init', '--quiet', cwd=partial)
-        git('fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
+        if repositories is None:
+            over_network('fetch', '--quiet', '--depth', '1', entry['repository'], entry['commit'], cwd=partial)
+        else:
+            source = kept_commit(repositories, entry['repository'], entry['commit'])
+            git('fetch', '--quiet', '--depth', '1', source.resolve().as_uri(), f"refs/pinned/{entry['commit']}",
+                cwd=partial)
         git('-c', 'advice.detachedHead=false', 'checkout', '--quiet', 'FETCH_HEAD', cwd=partial)
         partial.rename(folder)
     require(head(folder) == entry['commit'], f"{entry['id']}: the fetched commit differs from the catalog's")
@@ -313,6 +580,39 @@ def fetch(entry, cache=CACHE):
     require(m.id == entry['id'] and m.kind == entry['kind'],
             f"{entry['id']}: the machine at the pinned commit differs from its catalog entry")
     return m
+
+
+def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS):
+    """fetch() of each entry, in their order; with `tags`, first confirms each release tag still names its commit
+    (one ls-remote per repository). Repositories are read side by side, each one's entries one after another;
+    the first failure in entry order is raised once all have run, so the message does not depend on timing."""
+    groups = {}
+    for index, entry in enumerate(entries):
+        groups.setdefault(entry['repository'], []).append(index)
+
+    def repository(indexes):
+        results, i = {}, indexes[0]
+        try:
+            if tags:
+                named = tag_commits(entries[i]['repository'], sorted({entries[j]['tag'] for j in indexes}))
+            for i in indexes:
+                entry = entries[i]
+                if tags:
+                    require(named[entry['tag']] == entry['commit'],
+                            f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
+                results[i] = fetch(entry, cache, repositories)
+        except Exception as error:  # every failure, so the first in entry order is the one raised
+            results[i] = error
+        return results
+
+    found = {}
+    with fetch_deadline(), ThreadPoolExecutor(max_workers=max(1, min(jobs, len(groups) or 1))) as pool:
+        for results in pool.map(repository, groups.values()):
+            found.update(results)
+    failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
+    if failed:
+        raise failed[0]
+    return [found[i] for i in range(len(entries))]
 
 
 def remove_tree(folder):
@@ -364,6 +664,17 @@ def pinned(m, entries):
         return False
 
 
+def commit_date(m):
+    """The day (YYYY-MM-DD, in the committer's time zone) the commit a pinned machine's folder holds was committed:
+    when its release was made. The same for every build of that commit."""
+    root = m.root
+    while root != root.parent and not (root / '.git').exists():
+        root = root.parent
+    day = git('log', '-1', '--format=%cs', 'HEAD', cwd=root).strip()
+    require(re.fullmatch(r'\d{4}-\d{2}-\d{2}', day) is not None, f'{m.id}: no commit date at its pinned commit')
+    return day
+
+
 def base_entries(base, listed, path):
     """A catalog file's entries at a git revision; a revision without the file held none."""
     name = path.relative_to(ROOT).as_posix()
@@ -396,6 +707,9 @@ def main(argv=None):
         sub.add_argument('--tags', action='store_true', help='also confirm each release tag still names its commit')
         sub.add_argument('--prune', action='store_true',
                          help='then delete fetched folders the catalog no longer pins, such as earlier releases')
+        sub.add_argument('--repositories', type=Path, default=os.environ.get(REPOSITORIES_VARIABLE) or None,
+                         help='keep each catalog repository in this folder between fetches and take a pinned commit '
+                              f'over the network only when it lacks it (default: ${REPOSITORIES_VARIABLE}, else none)')
     testing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth previews')
     testing.add_argument('--host-cxx', default='c++', help="host C++11 compiler for each machine's tests")
     testing.add_argument('--changed-from', metavar='REVISION',
@@ -435,23 +749,15 @@ def main(argv=None):
             found[listed], tested[listed] = [], []
             earlier = ({e['id']: e for e in base_entries(args.changed_from, listed, path)}
                        if getattr(args, 'changed_from', None) else {})
-            for entry in (e for e in entries if e['status'] == 'published'):
-                if args.tags:
-                    require(tag_commit(entry['repository'], entry['tag']) == entry['commit'],
-                            f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
-                fetched = fetch(entry, args.cache)
+            published = [e for e in entries if e['status'] == 'published']
+            for entry, fetched in zip(published, fetch_all(published, args.cache, args.repositories, args.tags)):
                 found[listed].append(fetched.root)
                 # An entry whose keywords alone changed builds as before, so it needs no test of its own.
                 if not earlier or release_fields(earlier.get(entry['id'])) != release_fields(entry):
                     tested[listed].append(fetched.root)
                 print(f"Fetched {fetched.id} {entry['tag']} ({entry['commit'][:12]}): {fetched.root}")
         # Every published machine and extension, in catalog order: a collection for any build command.
-        collection = Path(args.cache) / 'collection.json'
-        relative = lambda folders: [{'path': os.path.relpath(f, Path(args.cache).resolve())} for f in folders]
-        collection.parent.mkdir(parents=True, exist_ok=True)
-        collection.write_text(json.dumps({'schema': 1, 'machines': relative(found['machines']),
-                                          'extensions': relative(found['extensions'])}, indent=2) + '\n',
-                              encoding='utf-8')
+        collection = write_collection(args.cache, found['machines'], found['extensions'])
         print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
         if args.prune:
             for name in prune(args.cache, [f for folders in found.values() for f in folders]):

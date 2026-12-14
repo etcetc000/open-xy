@@ -20,15 +20,17 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 
-from tooling import native, track_stage
+from tooling import native, records, track_stage
 from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from tooling.firmware import active_services, decode_branch, hook_symbol, patch_active
 from tooling.machines import machine_at
 from tooling.pipeline import ROOT, check_patch_boundaries, config
 from machine_fixtures import FOLDER, fixture
+from test_site_bundle import site_kit_controls
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
+import test_floor_hooks
 import test_service_links
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -143,12 +145,19 @@ class TrackCall(unittest.TestCase):
                 self.assertEqual(patch_active(patch, services, False), symbol is not None)
                 if symbol:
                     self.assertEqual(hook_symbol(patch, services), symbol)
-        # Every other hook enters its own symbol, whatever is linked, but for the global
-        # parameter receiver's call, which the device identity shares (test_device_identity.py).
-        everything = set(profile['services'])
+        # Every other hook enters its own symbol, whatever is linked, but the compositor's loop
+        # advance, which the track instrument's entry replaces (tests/test_players.py), and the
+        # global parameter receiver's call, which the device identity shares (test_device_identity.py), and the
+        # background service's tick, which the on-chip loader shares (test_l2_loader.py), and the player
+        # factory and turn hooks, which the player lifecycle's entries replace (test_players.py), and the
+        # queued key dispatch, which players' Shift buttons share with the extensions (test_players.py).
+        everything = set(profile['services']) - {'track_instrument', 'player_lifecycle', 'player_buttons'}
+        lifecycle = ('extensions_player_build', 'extensions_player_turn', 'sdk_extensions_key_queue')
         for p in profile['patches']:
-            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e'):
-                self.assertNotIn('symbols', p)
+            # The sequencer's lock pass, which players' pattern loops share with the step-lock handles.
+            if p['kind'] == 'hook' and p['address'] not in (SITE, '0x8d5b145e', '0x8c0ba4f4', '0x8d5939aa'):
+                if p['symbol'] != 'sdk_screen_advance' and p['symbol'] not in lifecycle:
+                    self.assertTrue(all(symbol == p['symbol'] for symbol in p.get('symbols', {}).values()))
                 self.assertEqual(hook_symbol(p, everything), p['symbol'])
 
     def test_a_shared_hook_names_declared_services(self):
@@ -182,6 +191,37 @@ class TrackCall(unittest.TestCase):
                                 capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [True] + [False] * len(bad))
 
+    def test_a_hook_every_build_applies_names_handlers_that_replace_its_own(self):
+        # The compositor's loop advance (no service): its `symbols` replace its own symbol in a
+        # build with one of their services, so its own symbol is none of them; the same in the
+        # browser (builder/core.mjs validSharedHook) and for the browser's whole profile.
+        profile = config()
+        find = lambda p: next(e for e in p['patches'] if e.get('symbol') == 'sdk_screen_advance')
+        bad = []
+        for change in (lambda e: e['symbols'].update(players='sdk_screen_advance'),
+                       lambda e: e['symbols'].update(nothing='sdk_instrument_advance'),
+                       lambda e: e['symbols'].update(track_instrument=''),
+                       lambda e: e.update(profiling=False), lambda e: e.update(symbols={})):
+            changed = copy.deepcopy(profile)
+            change(find(changed))
+            with self.assertRaises(ValueError):
+                check_patch_boundaries(changed, len(changed['patches']))
+            bad.append(find(changed))
+        check_patch_boundaries(profile, len(profile['patches']))
+        script = ('import {validSharedHook} from %s;\nconst [services, edits] = JSON.parse(process.argv[1]);\n'
+                  'process.stdout.write(JSON.stringify(edits.map(e => validSharedHook(e, services))));'
+                  % json.dumps((ROOT / 'builder/core.mjs').as_uri()))
+        edits = [p for p in profile['patches'] if 'symbols' in p]
+        result = subprocess.run(['node', '--input-type=module', '-e', script,
+                                 json.dumps([profile['services'], [*edits, *bad]])],
+                                capture_output=True, text=True, cwd=ROOT, timeout=60, check=True)
+        self.assertEqual(json.loads(result.stdout), [True] * len(edits) + [False] * len(bad))
+        # The track call, the compositor's loop advance, the global parameter receiver's call, the background
+        # service's tick, the two shared aux menu hooks, the player factory and turn hooks and the queued key
+        # dispatch (extensions and players' Shift buttons), and the sequencer's lock pass (step-lock
+        # handles and players' pattern loops).
+        self.assertEqual(len(edits), 10)
+
     def test_the_browser_enters_the_same_handler(self):
         profile = config()
         patch = track_call(profile)
@@ -199,32 +239,32 @@ class TrackCall(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_only_a_build_with_a_stage_links_its_units(self):
-        self.assertEqual({u: native.UNIT_SERVICES[u] for u in ('track_call', 'track_stage', 'track_stage_table')},
-                         dict.fromkeys(('track_call', 'track_stage', 'track_stage_table'), 'track_stage'))
+        self.assertEqual({u: native.UNIT_SERVICES[u] for u in ('track_call', 'track_stage')},
+                         dict.fromkeys(('track_call', 'track_stage'), 'track_stage'))
         units = lambda machines: [step for _name, m, step in native.plan(machines) if m is None]
         plain = units([fixture('probesynth')])
         staged = units([fixture('probesynth'), fixture('probestage')])
-        self.assertFalse({'track_call', 'track_stage', 'track_stage_table'} & set(plain))
-        self.assertEqual([u for u in staged if u not in plain], ['track_call', 'track_stage', 'track_stage_table'])
+        self.assertFalse({'track_call', 'track_stage'} & set(plain))
+        self.assertEqual([u for u in staged if u not in plain], ['track_call', 'track_stage'])
         self.assertIn('trackStage', native.service_users([fixture('probestage')]))
         self.assertNotIn('trackStage', native.service_users([fixture('probesynth')]))
 
     def test_without_per_key_sends_the_handler_resets_nothing(self):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
-                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}})
+                         {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 
-    def test_an_unselected_stage_declines(self):
-        absent = native.absent_symbols(fixture('probestage'))
-        self.assertEqual({k: absent[k] for k in ('probestage_track_reset', 'probestage_track_process',
-                                                 'probestage_record_ready')}, dict.fromkeys(
-                         ('probestage_track_reset', 'probestage_track_process', 'probestage_record_ready'), 'kit_absent'))
-        self.assertFalse([k for k in native.absent_symbols(fixture('probesynth')) if 'track_' in k])
-        # Nor is its diagnostic run, which the benchmark table names.
-        self.assertEqual(absent['probestage_stage_benchmark'], 'kit_absent')
-        self.assertNotIn('probesynth_stage_benchmark', native.absent_symbols(fixture('probesynth')))
+    def test_only_the_stage_synths_record_names_its_stage(self):
+        record = records.render(fixture('probestage'))
+        for symbol in ('probestage_track_reset', 'probestage_track_process', 'probestage_record_ready',
+                       'probestage_stage_benchmark'):
+            self.assertIn(symbol, record)
+        self.assertIn('&stage_row', record)
+        self.assertNotIn('track_', records.render(fixture('probesynth')))
+        self.assertNotIn('stage_benchmark', records.render(fixture('probesynth')))
 
 
 class Adapter(unittest.TestCase):
@@ -274,7 +314,7 @@ class Adapter(unittest.TestCase):
                                 'probestage_track_process, 72u',
                                 'endless_engine_id, endless_record_ready, endless_track_reset, endless_track_process, '
                                 '4294967295u'])
-        self.assertIn('const opxy::u32 sdk_track_stage_count = 2;', text)
+        self.assertIn('opxy::u32 sdk_track_stage_count = 2;', text)
         self.assertNotIn('probesynth', text)
 
 
@@ -408,6 +448,7 @@ int main() {
                              ['1500', '100', '100', '150000', '1', '1'])
 
 
+@unittest.skipIf(test_floor_hooks.cces_unlicensed(), test_floor_hooks.SIMULATOR_UNLICENSED)
 @unittest.skipUnless(blackfin_compiler() and (CCES / 'System/chipfactory.exe').is_file(),
                      'Needs the Blackfin compiler and CCES')
 class Simulator(unittest.TestCase):
@@ -518,7 +559,9 @@ class NativeLink(unittest.TestCase):
             self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['after'])),
                              (report['hooks']['sdk_track_call'], True))
             self.assertIn('probestage', report['audio_stack_bytes'])
-            self.assertIn('sdk/track_stage_table.o', report['objects'])
+            self.assertIn('probestage/record.o', report['objects'])
+            self.assertIn('sdk/machine_tables.o', report['objects'])
+            self.assertNotIn('sdk/track_stage_table.o', report['objects'])
 
     def test_a_stage_beside_a_pad_mix_kit_runs_both_from_the_shared_handler(self):
         with tempfile.TemporaryDirectory(prefix='stage-mix-') as folder:
