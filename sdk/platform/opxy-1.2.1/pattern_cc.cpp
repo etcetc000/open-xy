@@ -54,16 +54,6 @@ void launch(u32 controller, u32 project, u32 track, u32 index) {
 }
 }
 
-// 8d58e712, stock's control-change handler: the CC number and its value.
-void sdk_pattern_cc_control_change(u32 number, u32 value) {
-    control_change(number, value);
-}
-
-// 8d5986c0, stock's controller update: one paste a frame, if a launch waits.
-void sdk_pattern_cc_controller_update(u32 controller) {
-    controller_update(controller);
-}
-
 void control_change(u32 number, u32 value) {
     if (number < kFirstCc || number >= kFirstCc + kTracks) return;
     if (!value || value > kPatterns) return;
@@ -87,3 +77,13 @@ void controller_update(u32 controller) {
 }
 
 }}}
+
+// 8d58e712, stock's control-change handler: the CC number and its value.
+void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value) {
+    opxy::platform::pattern_cc::control_change(number, value);
+}
+
+// 8d5986c0, stock's controller update: one paste a frame, if a launch waits.
+void sdk_pattern_cc_controller_update(opxy::u32 controller) {
+    opxy::platform::pattern_cc::controller_update(controller);
+}
