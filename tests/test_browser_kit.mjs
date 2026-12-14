@@ -1491,7 +1491,7 @@ test('machine capacity includes the moved log ring and aligned Drumline copy bef
   const limit = 0x8d4b9340 - k.profile.module_base;
   state.size = limit - link(k).sizes.allocated;
   assert.equal(link(k).sizes.available, 0);
-  for (const over of [1, 1928]) {
+  for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
     state.size += over;
     assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
       error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
