@@ -41,7 +41,7 @@ firmware reserves from its heap, minus 16 KiB of relocated stock tables (3920 Ki
 with the builder's [experimental 3.84 MiB option](builder.md#capacity-and-machine-numbers), which
 `sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
-share, and `sdk.py compile` and the builder's memory meter report the same
+share (the builder draws the shares in its memory bar and says only how far over), and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
 `voiceBytes × (min(voiceCapacity, 27) + 1)`: stock never sounds more than 27
 notes, and one spare voice serves a note that ended as another starts. The SDK

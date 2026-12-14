@@ -833,11 +833,8 @@ async function memoryPage(t, own, shared) {
   // Standard memory, as a saved selection keeps it; the larger one is offered.
   page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
   const choose = (id, on = true) => { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = on; check.onchange(); };
-  const fixes = () => page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent);
-  const fix = text => page.ofClass(page.$('capacity-fixes'), 'capacity-fix').find(b => b.textContent.startsWith(text)).onclick();
-  const note = () => page.ofClass(page.$('capacity-fixes'), 'capacity-fixes-note').map(p => p.textContent);
   const map = () => page.$('memory-map').children.map(c => [c.className, c.style.width, c.style.left ?? null, c.title]);
-  return {...page, choose, fixes, fix, note, map};
+  return {...page, choose, map};
 }
 
 test('a selection that fits draws the memory bar as before: each machine, Shared, Available and System', async t => {
@@ -851,8 +848,6 @@ test('a selection that fits draws the memory bar as before: each machine, Shared
     ['memory-segment', width(64), null, 'System: 64.0 KiB']]);
   assert.equal(page.$('memory-map')['aria-label'],
     'Probe: 900.0 KiB, Alpha: 600.0 KiB, Shared: 100.0 KiB, Available: 448.0 KiB, System: 64.0 KiB');
-  assert.equal(page.$('capacity-fixes').hidden, true);
-  assert.deepEqual(page.$('capacity-fixes').children, []);
   assert.equal(page.$('selection-capacity').dataset.over, 'false');
   assert.equal(page.$('selection-warning').textContent, '');
 });
@@ -885,81 +880,27 @@ test('a selection over the limit keeps the bar, scaled to its total, with the li
   assert.equal(page.$('memory-legend').children.at(-1).textContent, 'Over by 32.0 KiB');
   assert.equal(page.$('memory-map')['aria-label'], 'Probe: 1000.0 KiB, Alpha: 600.0 KiB, Beta: 300.0 KiB, Gamma: 20.0 KiB, ' +
     'Shared: 160.0 KiB, System: 64.0 KiB; over by 32.0 KiB past the 2048.0 KiB limit');
-  // Said beside the bar, not at the top; announced once. The expanded-memory button below stands in for the
-  // "Turn on …" hint, so the warning does not repeat it.
-  assert.equal(page.$('selection-warning').textContent, 'These machines need more than the 2048 KiB available.');
-  assert.equal(page.$('extension-memory').textContent, 'These machines need more than the 2048 KiB available.');
+  // Said beside the bar in one short line, not at the top, and announced once: how far over, and the larger memory
+  // when it would make room. No machine is listed with its size, and nothing is suggested for removal.
+  const short = 'Over by 32.0 KiB. Turn on “Use 4 MiB for machines” (experimental) to make room.';
+  assert.equal(page.$('selection-warning').textContent, short);
+  assert.equal(page.$('extension-memory').textContent, short);
   assert.equal(page.$('status').textContent, '');
-  assert.match(page.$('selection-announcement').textContent, /does not fit/);
-  // Machines that close the gap alone, largest first, at most three (Gamma frees too little), then the larger memory.
-  assert.equal(page.$('capacity-fixes').hidden, false);
-  assert.deepEqual(page.fixes(), ['Remove Probe (−1000.0 KiB)', 'Remove Alpha (−600.0 KiB)', 'Remove Beta (−300.0 KiB)',
-    'Use expanded memory (4 MiB, experimental)']);
-  assert.deepEqual(page.note(), []);
-  // A button acts: Beta goes, the selection fits, and the bar is the fitting one again.
-  page.fix('Remove Beta');
-  assert.equal(page.$('selection-count').textContent, '3 selected');
-  assert.equal(page.ofClass(page.card('beta'), 'card-check')[0].checked, false);
-  assert.equal(page.$('room-value').textContent, '1780.0 KiB of 2048.0 KiB used');
-  assert.equal(page.$('capacity-fixes').hidden, true);
-  assert.equal(page.$('selection-warning').textContent, '');
-  assert.equal(page.$('selection-announcement').textContent, 'Removed Beta. The selection fits now.');
-  // Focus goes to the memory heading, not the bar (whose focus opens its breakdown).
-  assert.equal(focused, page.$('room-value'));
+  assert.match(page.$('selection-announcement').textContent, /does not fit in memory; how far over is shown beside the memory bar\.$/);
+  // On the extensions page the top says the same short line.
+  page.steps[2].onclick();
+  await page.tick();
+  page.choose('gamma', false); page.choose('gamma');
+  assert.equal(page.$('status').textContent, short);
 });
 
-test('when no single machine closes the gap, the bar says a combination is needed and offers the larger memory', async t => {
-  // 100 + 150 + 70 + 1900 shared = 2220 KiB, 172 KiB over: no machine alone frees that much.
-  const shared = {kib: 1900};
-  const page = await memoryPage(t, {probe: 100, beta: 150, gamma: 70}, shared);
-  for (const id of ['probe', 'beta', 'gamma']) page.choose(id);
-  assert.equal(page.$('room-value').textContent, '2220.0 KiB of 2048.0 KiB · 172.0 KiB over (108%)');
-  assert.deepEqual(page.fixes(), ['Use expanded memory (4 MiB, experimental)']);
-  assert.deepEqual(page.note(), ['No single machine frees enough: remove two or more.']);
-  // The larger memory's button turns it on, and the selection fits it.
-  page.fix('Use expanded memory');
-  assert.equal(page.$('expanded-memory').checked, true);
-  assert.equal(page.$('room-value').textContent, '2220.0 KiB of 4032.0 KiB used');
-  assert.equal(page.$('capacity-fixes').hidden, true);
-  assert.equal(page.$('selection-announcement').textContent, 'Turned on 4 MiB experimental memory. The selection fits now.');
-  // With it on, nothing to turn on; a selection over the larger memory too offers machines alone.
-  shared.kib = 3900;
-  page.choose('gamma', false);
+test('a selection over the larger memory too says only how far over', async t => {
+  // 100 + 150 + 3900 shared = 4150 KiB, 118 KiB over 4032 KiB: nothing to turn on.
+  const page = await memoryPage(t, {probe: 100, beta: 150}, {kib: 3900});
+  page.$('expanded-memory').checked = true; page.$('expanded-memory').onchange();
+  for (const id of ['probe', 'beta']) page.choose(id);
   assert.equal(page.$('room-value').textContent, '4150.0 KiB of 4032.0 KiB · 118.0 KiB over (103%)');
-  assert.deepEqual(page.fixes(), ['Remove Beta (−150.0 KiB)']);
-  assert.deepEqual(page.note(), []);
-});
-
-test('a machine is offered only when the selection without it links: its own size is not enough alone', async t => {
-  // Removing Alpha frees its 400 KiB, but here leaves 300 KiB more shared code: the link is tried, and it is not offered.
-  const shared = {kib: 1700};
-  const memory = memoryLink({probe: 100, alpha: 400}, shared), link = memory.core.linkKit;
-  memory.core.linkKit = (kit, selection) => link(kit, selection.includes('alpha') ? selection : [...selection, 'extra']);
-  memory.own.extra = 700;
-  const page = await bundlePage(t, {others: machinesOf(['alpha']), memory});
-  page.steps[1].onclick();
-  await page.tick();
-  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
-  for (const id of ['probe', 'alpha']) { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = true; check.onchange(); }
-  assert.equal(page.$('room-value').textContent, '2200.0 KiB of 2048.0 KiB · 152.0 KiB over (107%)');
-  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent), ['Use expanded memory (4 MiB, experimental)']);
-  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fixes-note').map(p => p.textContent),
-    ['No single machine frees enough: remove two or more.']);
-});
-
-test('a machine smaller than the gap is offered when its removal frees shared code only it needs, by what it frees', async t => {
-  // Alpha's own 50 KiB is less than the 202 KiB over, but only Alpha needs a 200 KiB service: without it, 2000 KiB.
-  const memory = memoryLink({probe: 100, alpha: 50}, {kib: 1900}), link = memory.core.linkKit;
-  memory.core.linkKit = (kit, selection) => link(kit, selection.includes('alpha') ? [...selection, 'service'] : selection);
-  memory.own.service = 200;
-  const page = await bundlePage(t, {others: machinesOf(['alpha']), memory});
-  page.steps[1].onclick();
-  await page.tick();
-  page.$('expanded-memory').checked = false; page.$('expanded-memory').onchange();
-  for (const id of ['probe', 'alpha']) { const check = page.ofClass(page.card(id), 'card-check')[0]; check.checked = true; check.onchange(); }
-  assert.equal(page.$('room-value').textContent, '2250.0 KiB of 2048.0 KiB · 202.0 KiB over (110%)');
-  assert.deepEqual(page.ofClass(page.$('capacity-fixes'), 'capacity-fix').map(b => b.textContent),
-    ['Remove Alpha (−250.0 KiB)', 'Use expanded memory (4 MiB, experimental)']);
+  assert.equal(page.$('selection-warning').textContent, 'Over by 118.0 KiB.');
 });
 
 test('a selection only just over says so in bytes and never reads as 100%', async t => {

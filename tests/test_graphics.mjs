@@ -555,15 +555,15 @@ test('Extensions graphics defaults to original designs without firmware extensio
   linkError = null;
   assert.equal($('extension-memory').textContent,
     'These machines need more than the 2032 KiB available. Turn on “Use 3.84 MiB for machines” (experimental) to make room.');
-  // With the failed link's sizes, as core.linkKit gives them, the button beside the bar offers it instead: the text
-  // there does not repeat it.
+  // With the failed link's sizes, as core.linkKit gives them, it is one short line: how far over, and the hint. Not
+  // core.linkKit's own message, which names every machine's size.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true, standardOnly:true,
     segments:[], sizes:{allocated:4096, limit:2048, over:2048}});
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
   linkError = null;
-  assert.equal($('extension-memory').textContent, 'These machines need more than the 2032 KiB available.');
-  assert.equal($('selection-warning').textContent, 'These machines need more than the 2032 KiB available.');
-  assert.ok(below($('capacity-fixes')).some(b => b.textContent === 'Use expanded memory (3.84 MiB, experimental)'));
+  const shortHint = 'Over by 2.0 KiB. Turn on “Use 3.84 MiB for machines” (experimental) to make room.';
+  assert.equal($('extension-memory').textContent, shortHint);
+  assert.equal($('selection-warning').textContent, shortHint);
   // No hint when the selection would not fit the larger memory either.
   linkError = Object.assign(new Error('These machines need more than the 2032 KiB available'), {capacity:true});
   memoryInput.checked = true; memoryInput.onchange(); memoryInput.checked = false; memoryInput.onchange();
@@ -856,21 +856,21 @@ test('Extensions graphics defaults to original designs without firmware extensio
     linkError = Object.assign(new Error(overflow), {capacity:true, segments:[], sizes:{allocated:3920 * 1024 + 3072, limit:3920 * 1024, over:3072}});
     await builder.loadCollection(currentFixture.kit);
     assert.equal($('status').textContent, '');
-    assert.equal($('selection-warning').textContent, overflow + '.');
+    assert.equal($('selection-warning').textContent, 'Over by 3.0 KiB.');
     assert.equal(await loadOs(), true);
     assert.equal($('status').textContent, '');
     assert.equal($('build').disabled, true);
-    assert.equal($('build-reason').textContent, 'This selection cannot be built. ' + overflow + '.');
-    // On the machines page it is said in context: beside the bar, with its overflow and what would make room.
+    assert.doesNotMatch($('expert-summary').children.map(e => e.textContent).join(' '), /need more than/);
+    assert.equal($('build-reason').textContent, 'This selection cannot be built. Over by 3.0 KiB.');
+    // On the machines page it is said in context, beside the bar with its overflow.
     $('choose').onclick();
     assert.equal(pages[1].hidden, false);
     assert.equal($('status').textContent, '');
-    assert.equal($('selection-warning').textContent, overflow + '.');
+    assert.equal($('selection-warning').textContent, 'Over by 3.0 KiB.');
     assert.equal($('selection-capacity').dataset.over, 'true');
-    assert.equal($('capacity-fixes').hidden, false);
-    // On the extensions page, as before, the top says it too.
+    // On the extensions page, as before, the top says it too, in the same short form.
     $('choose-extensions').onclick();
-    assert.equal($('status').textContent, overflow);
+    assert.equal($('status').textContent, 'Over by 3.0 KiB.');
     assert.equal($('status').dataset.error, 'true');
     // Any other error still says itself at the top of the first page.
     showPage(1);

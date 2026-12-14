@@ -299,20 +299,12 @@ details input { max-width:100%; }
 .memory-legend { display:flex; flex-wrap:wrap; gap:8px 18px; color:var(--muted); font-size:11px; margin-top:12px; }
 .memory-legend span::before { content:''; display:inline-block; width:7px; height:7px; background:var(--swatch); margin-right:7px; }
 /* A selection that does not fit: the same bar scaled to what it needs, a marker at the limit, and the bytes past it
-   hatched in the site's greys (app.mjs drawMemory), with what would make room below. */
+   hatched in the site's greys (app.mjs drawMemory). */
 .memory-map { position:relative; }
 .memory-overflow { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(135deg,var(--ink) 0 2px,var(--paper) 2px 5px); }
 .memory-limit { position:absolute; top:0; bottom:0; width:2px; margin-left:-1px; background:var(--ink); box-shadow:0 0 0 1px var(--paper); }
 .memory-legend .memory-over { color:var(--ink); }
 .capacity[data-over=true] #room-value { color:#ffe083; }
-.capacity-fixes { margin-top:10px; }
-.capacity-fixes[hidden] { display:none; }
-.capacity-fixes-title { margin:0 0 6px; font-size:12px; color:var(--ink); }
-.capacity-fix-buttons { display:flex; flex-wrap:wrap; gap:6px 8px; }
-.capacity-fix { min-height:36px; padding:6px 12px; font:inherit; font-size:12px; color:var(--ink); background:transparent; border:1px solid var(--line); border-radius:6px; cursor:pointer; }
-.capacity-fix:hover { background:var(--soft); border-color:var(--muted); }
-.capacity-fix:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.capacity-fixes-note { margin:6px 0 0; font-size:12px; line-height:1.4; color:var(--muted); }
 .capacity-foot { display:flex; flex-wrap:wrap; gap:12px 24px; color:var(--muted); font-size:12px; margin-top:18px; }
 .capacity details { margin-bottom:0; }
 .memory-expand { display:grid; grid-template-columns:auto minmax(0,1fr); gap:10px; align-items:start; margin-top:16px; font-size:13px; }
@@ -808,15 +800,6 @@ main:has([data-page="2"]:not([hidden])) .main-stage { min-height:calc(100dvh - 3
 .machine-tray .capacity-heading h2 { font-size:12px; color:var(--muted); }
 .machine-tray .memory-expand { margin-top:6px; font-size:12px; }
 .machine-tray .memory-expand-note { font-size:11px; margin-top:2px; }
-.machine-tray .capacity-fixes { margin-top:6px; }
-.machine-tray .capacity-fixes-title { margin-bottom:4px; font-size:11px; }
-.machine-tray .capacity-fix { min-height:32px; padding:4px 10px; font-size:11px; }
-/* On a phone the sticky tray stays short: the suggestions are one row that scrolls sideways. */
-@media(max-width:560px) {
-  .machine-tray .capacity-fixes-title { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap; }
-  .machine-tray .capacity-fix-buttons { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; padding-bottom:2px; }
-  .machine-tray .capacity-fix { flex:none; white-space:nowrap; }
-}
 .selection-warning { margin:4px 0 0; font-size:12px; line-height:1.4; color:#ffe083; }
 .selection-warning:empty { display:none; }
 .tray-actions { display:flex; align-items:center; gap:8px; margin-left:auto; }
