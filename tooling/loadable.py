@@ -461,13 +461,53 @@ def base_numbers(machines, *, rules=None, fixed=None, reserved=None):
     return engine_pool, page_pool, engines, pages
 
 
+def machine_gui_bytes(m):
+    """Estimated GUI heap bytes stock keeps for a built-in machine's parsed display SVG."""
+    if loaded(m):
+        return 0
+    explicit = getattr(m, 'gui_page_bytes', None)
+    if explicit is not None:
+        return int(explicit)
+    if getattr(m, 'display', 'stock') == 'stock' or not getattr(m, 'root', None):
+        return 0
+    from . import native, screen
+    svg = screen.compose(
+        native.page_artwork(m),
+        full_canvas=bool(m.definition['resources'].get('display', {}).get('fullCanvas')),
+        kit=m.kind == 'drum')
+    return artwork_bytes(svg)
+
+
+def extension_gui_bytes(e):
+    """Estimated GUI heap bytes stock keeps for an extension's display SVG(s)."""
+    explicit = getattr(e, 'gui_page_bytes', None)
+    if explicit is not None:
+        return int(explicit)
+    from . import extensions
+    total = 0
+    if getattr(e, 'master_processor', None) is not None:
+        total += artwork_bytes(extensions.validate_master_artwork(e.root / e.master_processor['artwork']))
+    if getattr(e, 'sample_studio', False):
+        total += artwork_bytes((e.root / extensions.SAMPLE_STUDIO_ARTWORK).read_bytes())
+    return total
+
+
+def built_in_gui_bytes(machines):
+    """Estimated GUI heap bytes stock keeps for all compiled-in machines' and extensions' SVGs."""
+    from . import native
+    return (sum(machine_gui_bytes(m) for m in machines) +
+            sum(extension_gui_bytes(e) for e in native.extensions_of(machines)))
+
+
 def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None, reserved=None):
     """loadable_records.s: the base-specific loader records (L2 flag, occupied engine/page
-    bitmasks, the built-in machines' searched-table rows and their bytes, export bindings, and
-    offered capability strings). builder/core.mjs loaderRecordsObject writes the exact same ELF32 object."""
+    bitmasks, the built-in machines' searched-table rows and their bytes, built-in GUI SVG
+    heap bytes, export bindings, and offered capability strings). builder/core.mjs
+    loaderRecordsObject writes the exact same ELF32 object."""
     require(type(l2) is bool, 'l2 must be a boolean')
     built = sum(1 for m in machines if not loaded(m))
     rows, space = records_space_bytes(built)
+    built_gui = built_in_gui_bytes(machines)
     _ep, _pp, taken_engines, taken_pages = base_numbers(machines, rules=rules, fixed=fixed, reserved=reserved)
     exports = export_symbols(services)
     offers = offered_capabilities(services)
@@ -496,6 +536,9 @@ def records_assembly(machines, *, services=(), l2=False, rules=None, fixed=None,
         '.global sdk_loader_capability_count',
         'sdk_loader_capability_count:',
         f'    .long {len(offers)}',
+        '.global sdk_loader_built_in_gui_bytes',
+        'sdk_loader_built_in_gui_bytes:',
+        f'    .long {built_gui}',
         '.global sdk_loader_exports',
         'sdk_loader_exports:',
         *(f'    .long {symbol}' for symbol in exports),

@@ -85,6 +85,7 @@ extern const opxy::u32 kTakenPages[8] __asm__("sdk_loader_taken_pages");
 extern const opxy::u32 sdk_loader_table_rows __asm__("sdk_loader_table_rows");
 extern const opxy::u32 sdk_loader_table_space_bytes __asm__("sdk_loader_table_space_bytes");
 extern const opxy::u32 sdk_loader_capability_count __asm__("sdk_loader_capability_count");
+extern const opxy::u32 sdk_loader_built_in_gui_bytes __asm__("sdk_loader_built_in_gui_bytes");
 extern const char* const sdk_loader_capabilities[] __asm__("sdk_loader_capabilities");
 // Where the module region starts (the linker script's ORIGIN(MODULE); the builder defines it too).
 extern const char extensions_reserved_start[] __asm__("__extensions_reserved_start");
@@ -295,7 +296,10 @@ const u32 kAudioHeap = 1, kGuiHeap = 2;
 const char* const kHeapNames[] = {"", "audio", "gui"};
 bool expanded_memory() { return reinterpret_cast<u32>(extensions_reserved_start) < kStandardModuleBase; }
 u32 heap_budget() { return expanded_memory() ? kHeapBudgetExpanded : kHeapBudget; }
-u32 gui_budget() { return expanded_memory() ? kGuiBudgetExpanded : kGuiBudget; }
+u32 gui_budget() {
+    const u32 total = expanded_memory() ? kGuiBudgetExpanded : kGuiBudget;
+    return sdk_loader_built_in_gui_bytes < total ? total - sdk_loader_built_in_gui_bytes : 0;
+}
 
 // A placed part: where it is, its entries (addresses), its blocks' addresses and purposes.
 struct Part { u32 at, end, image, imports, fixups, veneers, entries[8], block_at[4], purposes[4], blocks; };

@@ -157,6 +157,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
             if m.grayscale_include:
                 entry['grayscaleCode'] = True
         entry['asset'] = m.native_name + '.svg'
+        entry['guiPageBytes'] = loadable.machine_gui_bytes(m)
         # A whole-screen canvas: its display file has no stock header (core.mjs buildAssets).
         if m.definition['resources'].get('display', {}).get('fullCanvas'):
             entry['fullCanvas'] = 1

@@ -395,6 +395,13 @@ test('loadableBudget loads synths A to Z until the next would cross either heap 
   assert.equal(Core.loadableBudget(Core.memoryKit(both, false), chosen).budget, 950);
   assert.deepEqual(Core.loadableBudget(Core.memoryKit(both, true), chosen).loaded.map(p => p.id), ['alpha']);
   assert.equal(Core.loadableBudget(Core.memoryKit(both, true), chosen).guiBudget, 10);
+  // Built-in machines' and extensions' parsed SVGs subtract from the screen runtime budget.
+  const withBuiltIn = Core.loadableBudget(kit, chosen, 75);
+  assert.equal(withBuiltIn.guiBudget, 25);
+  assert.deepEqual([withBuiltIn.loaded.map(p => p.id), withBuiltIn.over], [['alpha'], 'gui']);
+  const clamped = Core.loadableBudget(kit, chosen, 200);
+  assert.equal(clamped.guiBudget, 0);
+  assert.deepEqual(clamped.loaded, []);
 });
 
 test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on demand, and rejects corrupt downloads', async t => {

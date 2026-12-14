@@ -195,7 +195,8 @@ console.log(JSON.stringify(out));
              {'probefx': {'effect': 25, 'page': 120}, 'probepads': {'player': 5, 'page': 121}},
              ['audio_tick', 'loadable', 'octaves', 'players'], False),
             ('mixed-with-l2-and-control',
-             [SimpleNamespace(id='probefx', prefix='probefx', kind='effect', identity={'effect': 25, 'page': 120}, loadable=False)],
+             [SimpleNamespace(id='probefx', prefix='probefx', kind='effect', identity={'effect': 25, 'page': 120},
+                              loadable=False, gui_page_bytes=123456)],
              {'probefx': {'effect': 25, 'page': 120}},
              ['audio_tick', 'control', 'l2_loader', 'loadable'], True),
         ]
@@ -213,7 +214,8 @@ console.log(JSON.stringify(out));
                 subprocess.run([str(as_bin), '-mcpu=bf707', '-o', str(obj), str(src)], check=True)
                 self.assertEqual(native.normalize_object(obj.read_bytes()), obj.read_bytes())
                 checks.append(dict(name=name, path=obj.as_posix(),
-                                   machines=[dict(id=m.id, prefix=m.prefix, kind=m.kind) for m in machines],
+                                   machines=[dict(id=m.id, prefix=m.prefix, kind=m.kind,
+                                                  guiPageBytes=getattr(m, 'gui_page_bytes', 0)) for m in machines],
                                    numbers=numbers, services=services))
             spec = folder / 'spec.json'
             spec.write_text(json.dumps(dict(kit=kit, empty=empty_o.as_posix(), checks=checks)), encoding='utf-8')

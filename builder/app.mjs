@@ -1418,9 +1418,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // The loaded synths' share of the OP–XY's working memory, against the base's tested-safe budgets
   // (core.loadableBudget): the bar is the tighter of the two processors' budgets, each synth's memory there as a
   // segment; the details give both, and which selected synths stay off, and why.
-  function runtimeMeter(memory, packages) {
+  function runtimeMeter(memory, packages, builtInGui = 0) {
     if (!memory.loader || !packages.length) return;
-    const both = core.loadableBudget(memory, packages);
+    const both = core.loadableBudget(memory, packages, builtInGui);
     // The screen's side is the bar when it has less room left for its budget than the audio side.
     const screen = both.over ? both.over === 'gui' : both.gui * both.budget > both.used * both.guiBudget;
     const plan = screen ? {...both, budget: both.guiBudget, used: both.gui} : both;
@@ -1428,18 +1428,19 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('runtime-capacity').hidden = false;
     const segments = plan.loaded.map((pkg, i) => ({name: pkg.name ?? pkg.id, size: bytes(pkg),
       color: colors[i % colors.length]}));
-    segments.push({name: 'Available', size: plan.budget - plan.used, color: 'var(--paper)'});
+    segments.push({name: 'Available', size: Math.max(0, plan.budget - plan.used), color: 'var(--paper)'});
     const map = $('runtime-map'), legend = $('runtime-legend');
     map.replaceChildren(); legend.replaceChildren();
     for (const a of segments) {
-      const segment = node('div', undefined, 'memory-segment'); segment.style.width = a.size / plan.budget * 100 + '%';
+      const segment = node('div', undefined, 'memory-segment'); segment.style.width = (plan.budget ? a.size / plan.budget * 100 : 0) + '%';
       segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); map.append(segment);
       const entry = node('span', a.name + ' ' + kib(a.size)); entry.style.setProperty('--swatch', a.color); legend.append(entry);
     }
     map.setAttribute('aria-label', segments.map(a => a.name + ': ' + kib(a.size)).join(', '));
     $('runtime-value').textContent = mib(plan.used) + ' of ' + mib(plan.budget) + ' used (' + (screen ? 'screen' : 'audio') + ')';
     facts($('runtime-details'), {'Loaded synths': both.loaded.length + ' of ' + packages.length,
-      'Audio': kib(both.used) + ' of ' + kib(both.budget), 'Screen': kib(both.gui) + ' of ' + kib(both.guiBudget)});
+      'Audio': kib(both.used) + ' of ' + kib(both.budget),
+      'Screen': kib(both.gui) + ' of ' + kib(both.guiBudget) + (builtInGui ? ' (' + kib(builtInGui) + ' built-in)' : '')});
     const why = reason => reason === 'heap budget' ? 'over the ' + (both.over === 'gui' ? 'screen' : 'audio') + ' memory budget'
       : 'no free slot';
     $('runtime-off').textContent = plan.off.length ? 'Will stay off: ' + plan.off.map(({pkg, reason}) =>
@@ -1462,7 +1463,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       const baseLinked = core.linkKit(memory, builtIn, numbers, selectedExtensions);
       const checked = core.checkLoadableSelection(memory, baseLinked, loadable);
       linked = baseLinked;
-      runtimeMeter(memory, checked.packages);
+      runtimeMeter(memory, checked.packages, baseLinked.loader?.builtInGuiBytes ?? 0);
       setMachineLimit(linked.sizes.limit ?? machineLimit);
       drawMemory(memory, linked.segments, linked.sizes.allocated);
       $('room-value').textContent = kib(linked.sizes.allocated) + ' of ' + kib(machineLimit) + ' used';

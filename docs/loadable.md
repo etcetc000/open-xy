@@ -167,7 +167,10 @@ larger memory, which leaves stock 1840 KiB less heap; development builds set bot
 the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
 the blocks its `REQS` name for the audio role and its voice pool; `loadable.counted_bytes`).
 The GUI processor's heap has a budget of its own (`loadable.GUI_BUDGET`, 8.5 MiB; `GUI_BUDGET_EXPANDED`,
-6.75 MiB), counted from the same file at the same time: the page (`memory.gui` code, data, working and
+6.75 MiB), less the estimated GUI heap of the base's own compiled-in machines' and extensions' display
+SVGs (`sdk_loader_built_in_gui_bytes`, computed with the same `loadable.artwork_bytes` formula so a base
+carrying built-in drums, effects, players, or sample engines keeps the same safety buffer), counted from
+the same file at the same time: the page (`memory.gui` code, data, working and
 `page`; `loadable.counted_gui_bytes`), which is the descriptor, the GUI part's image, bss and blocks, the
 renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
 artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the

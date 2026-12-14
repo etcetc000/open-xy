@@ -1314,19 +1314,21 @@ function loaderTakenBitmasks(kit, builtInMachines, numbers) {
 // Base-specific startup loader records object, byte for byte as the pinned assembler writes
 // tooling/loadable.py records_assembly (L2 flag, occupied engine/page bitmasks, the built-in machines'
 // searched-table rows and their bytes, export bindings, and offered capability strings).
-export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
+export function loaderRecordsObject(kit, builtInMachines, numbers, services, selectedExtensions = []) {
   const loader = kit.loader;
   check(loader && typeof loader === 'object', 'Missing startup loader metadata');
   const l2 = services.has('l2_loader') ? 1 : 0;
   const {takenEngines, takenPages} = loaderTakenBitmasks(kit, builtInMachines, numbers);
   const rows = builtInMachines.length + 1;  // the runtime adds a row per slot on its heap
   const space = rows * loader.rowBytes + loader.companionBytes;
+  const builtInGuiBytes = builtInMachines.reduce((n, m) => n + (m.guiPageBytes ?? 0), 0) +
+    selectedExtensions.reduce((n, e) => n + (e.guiPageBytes ?? 0), 0);
   const exportSymbols = loader.exports.map(e => e.service && !services.has(e.service) ? 'kit_absent' : e.symbol);
   const uniqueExports = [];
   for (const sym of exportSymbols) if (!uniqueExports.includes(sym)) uniqueExports.push(sym);
   const capabilities = [...loader.capabilities, ...[...services].sort().map(s => 'service.' + s)];
   const encodedCaps = capabilities.map(c => utf8.encode(c + '\0'));
-  const exportsAt = 0x50, capsAt = exportsAt + 4 * exportSymbols.length;
+  const exportsAt = 0x54, capsAt = exportsAt + 4 * exportSymbols.length;
   const capStringsAt = capsAt + 4 * capabilities.length;
   const capOffsets = [];
   let cursor = capStringsAt;
@@ -1335,6 +1337,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   const names = [
     'sdk_loader_l2', 'sdk_loader_taken_engines', 'sdk_loader_taken_pages',
     'sdk_loader_table_rows', 'sdk_loader_table_space_bytes', 'sdk_loader_capability_count',
+    'sdk_loader_built_in_gui_bytes',
     'sdk_loader_exports', ...uniqueExports, 'sdk_loader_capabilities',
   ];
   const {strings, at} = stringTable(names);
@@ -1354,6 +1357,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   w32(52 + 0x44, rows);
   w32(52 + 0x48, space);
   w32(52 + 0x4c, capabilities.length);
+  w32(52 + 0x50, builtInGuiBytes);
   capOffsets.forEach((off, i) => w32(52 + capsAt + 4 * i, off));
   encodedCaps.forEach((buf, i) => bytes.set(buf, 52 + capOffsets[i]));
   // .symtab
@@ -1361,15 +1365,16 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
     w32(symtab + 16 * i, name); w32(symtab + 16 * i + 4, value); bytes[symtab + 16 * i + 12] = info; w16(symtab + 16 * i + 14, section);
   };
   for (let s = 1; s <= 4; s++) symbol(s, 0, 0, 3, s);
-  const fixedOffsets = [0x00, 0x04, 0x24, 0x44, 0x48, 0x4c, exportsAt];
+  const fixedOffsets = [0x00, 0x04, 0x24, 0x44, 0x48, 0x4c, 0x50, exportsAt];
   fixedOffsets.forEach((off, i) => symbol(5 + i, at[i], off, 0x10, 4));
-  uniqueExports.forEach((_sym, i) => symbol(12 + i, at[7 + i], 0, 0x10, 0));
-  const capsSym = 12 + uniqueExports.length;
-  symbol(capsSym, at[7 + uniqueExports.length], capsAt, 0x10, 4);
+  const exportSymBase = 5 + fixedOffsets.length;
+  uniqueExports.forEach((_sym, i) => symbol(exportSymBase + i, at[fixedOffsets.length + i], 0, 0x10, 0));
+  const capsSym = exportSymBase + uniqueExports.length;
+  symbol(capsSym, at[fixedOffsets.length + uniqueExports.length], capsAt, 0x10, 4);
   // .rela.rodata
   let r = 0;
   for (let i = 0; i < exportSymbols.length; i++, r++) {
-    const symIdx = 12 + uniqueExports.indexOf(exportSymbols[i]);
+    const symIdx = exportSymBase + uniqueExports.indexOf(exportSymbols[i]);
     w32(rela + 12 * r, exportsAt + 4 * i);
     w32(rela + 12 * r + 4, (symIdx << 8) | 18);
     w32(rela + 12 * r + 8, 0);
@@ -1389,7 +1394,7 @@ export function loaderRecordsObject(kit, builtInMachines, numbers, services) {
   section(6, [0x01, 2, 0, 0, symtab, 16 * symbols, 7, 5, 4, 16]);
   section(7, [0x09, 3, 0, 0, strtab, strings.length, 0, 0, 1, 0]);
   section(8, [0x11, 3, 0, 0, shstrtab, sectionNames.length, 0, 0, 1, 0]);
-  return {elf: bytes, meta: {l2: Boolean(l2), takenEngines, takenPages, rows, space, capabilities, exports: exportSymbols}};
+  return {elf: bytes, meta: {l2: Boolean(l2), takenEngines, takenPages, rows, space, builtInGuiBytes, capabilities, exports: exportSymbols}};
 }
 
 // The data symbols SDK code names stock data through (tooling/native.py data_symbols): every link
@@ -1826,7 +1831,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   }
   let loaderMeta = null;
   if (hasLoader && services.has('loadable')) {
-    const {elf: loaderRecords, meta} = loaderRecordsObject(kit, selectedMachines, numbers, services);
+    const selectedExtensionObjects = (kit.extensions ?? []).filter(e => extensions.has(e.id));
+    const {elf: loaderRecords, meta} = loaderRecordsObject(kit, selectedMachines, numbers, services, selectedExtensionObjects);
     loaderMeta = meta;
     objects.push({name:LOADER_RECORDS_OBJECT, owner:null, elf:loaderRecords, ...readObject(loaderRecords)});
   }
@@ -1992,8 +1998,10 @@ export const packageGuiBytes = pkg => {
 // GUI budget; it and every later one stay off ('heap budget'; `over` names the heap the first one crossed).
 // Beyond the base's slots, the rest stay off too ('no free slot').
 // Returns {budget, used, guiBudget, gui, over, loaded: [pkg], off: [{pkg, reason}]}.
-export function loadableBudget(kit, packages = []) {
-  const budget = kit?.loader?.heapBudget ?? 0, guiBudget = kit?.loader?.guiBudget ?? 0, slots = kit?.loader?.slots ?? 0;
+export function loadableBudget(kit, packages = [], builtInGui = 0) {
+  const budget = kit?.loader?.heapBudget ?? 0, rawGuiBudget = kit?.loader?.guiBudget ?? 0;
+  const guiBudget = Math.max(0, rawGuiBudget - builtInGui);
+  const slots = kit?.loader?.slots ?? 0;
   const ordered = [...packages].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const loaded = [], off = [];
   let used = 0, gui = 0, over = null;
