@@ -4,6 +4,7 @@ import importlib.util
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -104,6 +105,25 @@ class LoadableStress(unittest.TestCase):
         again = Routine()
         stress.play_engines(again, engines[:2], 1.0, 0, 'again')
         self.assertEqual([c for c in again.calls if c[0] == 'play'], [('play', 'again m0,m1', 1.0, (1, 2))])
+
+    def test_projects_load_first_one_after_another_before_any_note(self):
+        sent, slept = [], []
+
+        class Device:
+            def send(self, data):
+                sent.append(bytes(data))
+
+            def ping(self):
+                sent.append(b'ping')
+
+        with mock.patch.object(stress.time, 'sleep', slept.append):
+            stress.run(Device(), [('m0', 100)], 0, 0, 0, 'KTrack1', 'KTrack1', [], ['heavy.xy', 'other.xy'], lambda line: None,
+                       stress.time.monotonic())
+        first_note = next(i for i, data in enumerate(sent) if data[:1] == b'\x90')
+        commands = [list(frames(bytearray(unpack(data[len(HEAD):-1])))) for data in sent[:first_note] if data[:1] == b'\xf0']
+        self.assertEqual([(kind, payload) for [(_route, _seq, kind, payload)] in commands],
+                         [(stress.LOAD_PROJECT, b'heavy.xy'), (stress.LOAD_PROJECT, b'other.xy')])
+        self.assertEqual(slept.count(stress.PROJECT_SECONDS), 2)
 
 
 if __name__ == '__main__':

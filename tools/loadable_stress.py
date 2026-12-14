@@ -1,10 +1,12 @@
 """Stress a running loader base the way someone who enabled every synth would use it, over USB MIDI.
 
-Every loaded engine goes on an instrument track, seven at a time on tracks 2-8: each plays a chord alone as it
+Projects load first (--project, once or more: a heavy one, and a switch to another). Nothing reports that a
+load finished, so each gets PROJECT_SECONDS, and they come before any note: sent after notes had played, a
+LOAD_PROJECT often changed nothing. Then
+every loaded engine goes on an instrument track, seven at a time on tracks 2-8: each plays a chord alone as it
 arrives, then the seven play at once at full polyphony; every master effect goes on both FX tracks (FX I and II)
 under a held chord; each aux track's page is visited; the transport starts and every track steps through its
-patterns; and a project loads, which builds every track's engine again. The OP-XY's USB audio is recorded
-throughout. It fails when the OS stops answering pings (it crashed or hung), a played step is silent (an engine
+patterns; and every engine plays again. The OP-XY's USB audio is recorded throughout. It fails when the OS stops answering pings (it crashed or hung), a played step is silent (an engine
 alone: that engine is), or the recording does not cover a step. The device's own records say the rest: read
 status-audio.json (`startup`, `budget_used`) and crash.json after it, from the menu
 (docs/loadable.md#loading-at-start).
@@ -48,6 +50,7 @@ KEYS = {name: number for number, name in enumerate(
 CHORD = (48, 52, 55, 59, 62, 65, 69, 72)  # eight voices a track, on all eight tracks
 ENGINE_TRACKS = (1, 2, 3, 4, 5, 6, 7)  # track indices that take a loaded engine (tracks 2-8; see the top)
 RATE = 48000
+PROJECT_SECONDS = 20.0  # for a project load: the largest stock project's engines had changed well within it
 _sequence = itertools.count(int(time.monotonic() * 1000))
 
 
@@ -180,9 +183,16 @@ def play_engines(r, engines, play, alone, label):
         r.play(label + ' ' + ','.join(m for m, _ in group), play, tracks)
 
 
-def run(device, engines, fx_count, settle, play, aux, back, patterns, project, log, origin):
+def run(device, engines, fx_count, settle, play, aux, back, patterns, projects, log, origin):
     r = Routine(device, settle, log, origin)
     device.ping()
+    # The projects first, one after another, before any note (see the top).
+    for project in projects:
+        r.command(LOAD_PROJECT, project.encode('ascii'))
+        time.sleep(PROJECT_SECONDS)
+        device.ping()
+    if projects:
+        r.play('project ' + projects[-1], play)
     play_engines(r, engines, play, play / 2, 'engines')
     # Every master effect on FX I and FX II.
     for index in range(fx_count):
@@ -204,10 +214,7 @@ def run(device, engines, fx_count, settle, play, aux, back, patterns, project, l
         r.keys(chord)
         r.play('pattern ' + chord, play / 2)
     r.keys('KStop')
-    if project:
-        r.command(LOAD_PROJECT, project.encode('ascii'))
-        r.play('after project ' + project, play)
-    # Every engine again after the project load: what a user does next.
+    # Every engine again, after all of that.
     play_engines(r, engines, play / 2, 0, 'again')
     device.ping()
     return r.windows
@@ -266,7 +273,9 @@ def main(argv=None):
                    "'A,B' in turn")
     p.add_argument('--back', default='KTrack1,KSound1', help='keys selecting instrument track 1 again')
     p.add_argument('--pattern', action='append', default=None, help='key chord changing pattern (repeatable)')
-    p.add_argument('--project', help='a project to load (LOAD_PROJECT) after the effects')
+    p.add_argument('--project', action='append', default=[],
+                   help='a project to load first (LOAD_PROJECT, a name under content/projects/); give it again '
+                        'to switch to another: the routine runs on the last')
     p.add_argument('--record', help='write the USB audio (48 kHz s16le stereo) here')
     p.add_argument('--audio-device', default='OP-XY', help='the avfoundation audio input')
     p.add_argument('--floor', type=float, default=-60.0, help='dBFS a played step must reach')
