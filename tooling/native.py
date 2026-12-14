@@ -3402,7 +3402,7 @@ def main(argv=None, command=None):
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,
-                            help='module memory: standard (2 MiB), or expanded, the experimental 3.8 MiB the browser '
+                            help='module memory: standard (2 MiB), or expanded, the experimental 3.84 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use (default: what --layout records, else standard)')
     args = parser.parse_args(argv)
