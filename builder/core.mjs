@@ -1647,7 +1647,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
     const named = o => o.sections.some(s => hot.has(s));
     objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
   }
-  const place = (all, budget = limit) => placeObjects(kit, all, definitions, extensions, services, budget, selected, hot);
+  const place = (all, budget = limit) => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot, budget);
   const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
@@ -1680,7 +1680,7 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
 }
 
 // One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
-function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot) {
+function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot, budget) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1696,7 +1696,8 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     if (group === 'data') initializedEnd = cursor;
   }
   const allocated = cursor - kit.profile.module_base;
-  if (allocated > limit) {
+  // The temporary link can use more space, but every refusal reports the final machine limit.
+  if (allocated > budget) {
     // One pool for every machine's code, data and state: say who uses it.
     const used = new Map();
     for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
