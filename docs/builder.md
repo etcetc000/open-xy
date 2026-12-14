@@ -187,7 +187,10 @@ directing you to format.
    overrides; machine sources and saved sound parameters are unchanged.
 5. Build the firmware, then follow the installation guide using the remembered computer choice. Mac
    browsers with WebUSB send the files directly; Windows downloads a ZIP to
-   copy with File Explorer. The OS write step on the device is still manual.
+   copy with File Explorer. The OS write step on the device is still manual. After
+   copying, the guide has you restart into the dev menu with COM held before
+   writing the OS: writing straight from file transfer can fail once soundpacks
+   are installed.
 
 The ZIP contains:
 
@@ -320,7 +323,7 @@ The extension picker has a direct preview at `#preview/extensions`, with no OS
 file required. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
-`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/exit-transfer`
+`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/restart-com`
 and `#preview/mac/write-os`. The original-OS flow uses
 `#preview/source/mac/close-field-kit` and `#preview/source/mac/transfer`.
 Use `#preview/source/mac/missing-os` to preview the recovery side path.
