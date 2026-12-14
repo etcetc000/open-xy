@@ -494,8 +494,8 @@ class Glue(unittest.TestCase):
                 self.assertNotIn(text, loaded)
 
     def test_stock_edits_for_loading(self):
-        # Every machine loads at start (trappar/open-xy#23): the loadable service edits stock only
-        # for the processors' agreement: the board receiver's default case, which takes its
+        # Every machine loads at start (trappar/open-xy#23): the loadable service edits stock for the
+        # content it serves and for the processors' agreement: the board receiver's default case, which takes its
         # message, and the audio role's background tick, which it shares with the audio transport
         # and the L2 loader, its handler running theirs too. Builds without a machine file are unchanged.
         from tooling import native
@@ -503,7 +503,15 @@ class Glue(unittest.TestCase):
         from tooling.pipeline import config
         profile = config()
         own = [p for p in profile['patches'] if p.get('service') == 'loadable']
-        self.assertEqual([(p['address'], p['symbol'], p['call']) for p in own], [('0x8d5b18c4', 'sdk_loader_board', True)])
+        self.assertEqual([(p['address'], p['symbol']) for p in own], [
+            ('0x8d5b18c4', 'sdk_loader_board'),
+            # The content a mod's .xymod carries (docs/loadable.md "Content"): artwork, the engine chooser's
+            # entries, presets read through FileManager::read_file, the preset scan's folders.
+            ('0x8d56d6b6', 'sdk_loader_svg'), ('0x8d4e06e4', 'sdk_loader_factory_json'),
+            ('0x8c0414a0', 'sdk_loader_file_size_hook'), ('0x8c0414fc', 'sdk_loader_file_open'),
+            ('0x8c041554', 'sdk_loader_file_read'), ('0x8d4eb948', 'sdk_loader_dir_open'),
+            ('0x8d4eb97c', 'sdk_loader_dir_next'), ('0x8d4ebbf4', 'sdk_loader_dir_close')])
+        self.assertTrue(all(p['call'] for p in own))
         tick = next(p for p in profile['patches'] if p['address'] == '0x8c0ba4f4')
         self.assertIn('loadable', profile['services']['audio_tick'])
         for services, symbol in (({'loadable'}, 'sdk_loader_tick_hook'), ({'loadable', 'l2_loader'}, 'sdk_loader_tick_hook'),
@@ -1277,28 +1285,24 @@ class StandalonePackaging(unittest.TestCase):
             L.check_machines(many)
         L.check_machines(many, limit=None)
 
-    def test_loadable_files_includes_svg_by_native_name(self):
+    def test_loadable_files_carry_the_synths_own_content_and_prepare_none_below_content(self):
+        from unittest import mock
         from tooling import contract, native
         m = SimpleNamespace(id='alpha', prefix='alpha', native_name='alpha_screen', kind='synth', loadable=1,
                             definition={'parameters': [], 'resources': {'outputPeakQ31': 1}})
-        with tempfile.TemporaryDirectory() as temp:
+        content = {'display/alpha_screen.svg': b'<svg id="screen"/>', 'presets/alpha/default.json': b'{}\n'}
+        with tempfile.TemporaryDirectory() as temp, mock.patch.object(native, 'synth_content', lambda *a: content):
             root = Path(temp)
             (root / 'alpha.xymod').write_bytes(synthetic_file(id='alpha', name='alpha_screen'))
             (root / contract.SETTINGS).write_bytes(b'{}')
             (root / contract.STATE).write_bytes(b'{}')
-            prepared = {
-                'content/display/alpha_screen.svg': b'<svg id="screen"/>',
-                'content/display/alpha.svg': b'<svg id="wrong"/>',
-                'content/presets/alpha/default.json': b'{}\n',
-            }
             report = {'loadable': {'folder': '/yaffs2/open-xy', 'machines': {'alpha': {}}}}
-            files = native.loadable_files(root, [m], report, prepared)
+            files = native.loadable_files(root, [m], report, {})
             pkg = files['open-xy/modules/alpha.xymod']
             sections = {tag: body for tag, body, _word in L.unpack(pkg)['sections']}
-            self.assertEqual(L.decode_cont(sections[b'CONT']), {
-                'display/alpha_screen.svg': b'<svg id="screen"/>',
-                'presets/alpha/default.json': b'{}\n',
-            })
+            self.assertEqual(L.decode_cont(sections[b'CONT']), content)
+            self.assertEqual(L.unpack(pkg)['manifest']['needs'][-3:], ['content.artwork', 'content.presets', 'content.catalog'])
+            self.assertFalse([name for name in files if name.startswith('content/')])
 
     def test_manifest_authoring_fields_and_licence_detection(self):
         with tempfile.TemporaryDirectory() as temp:

@@ -15,7 +15,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tooling.formats import elf32, ldr, mapped_offset, require, sha
-from tooling import extensions, hot_code, loadable, screen, startup_label
+from tooling import extensions, hot_code, screen, startup_label
 from tooling.adapters import aux_preset_files, catalog_defaults
 from tooling.firmware import active_services, assemble, hook_instruction, hook_symbol, patch_active
 from tooling.machines import number_layout
@@ -338,11 +338,6 @@ def check_selection(context, result):
             require((prefix / name).read_bytes() == art, 'Browser artwork differs')
             expected_files[name] = art
     expected_files.update(extension_files(prefix, result['extensions'], extension_sources))
-    if kit.get('loader'):
-        name = 'content/display/' + loadable.GENERIC_ASSET
-        generic = loadable.generic_page()
-        require((prefix / name).read_bytes() == generic, 'Loader generic page differs')
-        expected_files[name] = generic
     check_zip(prefix, expected_files)
 
 

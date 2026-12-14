@@ -557,7 +557,8 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal(lastWizardFiles, null);
 
-  // Valid download fetches packages/additive.xymod on demand, extracts CONT, extends op1_factory.json, and caches!
+  // Valid download fetches packages/additive.xymod on demand and caches it; its content stays in it: nothing of it
+  // below content/, and stock's catalog unchanged (the base serves them from the .xymod).
   serveCorrupt = false;
   fetchedUrls = [];
   await $('build').onclick();
@@ -565,13 +566,10 @@ test('builder UI displays kit.packages, flags unmet needs, fetches .xymod on dem
   wizardInst.capture();
   assert.equal($('status').textContent, '');
   assert.ok(lastWizardFiles['os.ldr']);
-  assert.ok(lastWizardFiles['content/display/xymod.svg']);
-  assert.ok(lastWizardFiles['content/display/additive.svg']);
-  assert.ok(lastWizardFiles['content/presets/additive/default.json']);
-  assert.ok(lastWizardFiles['content/presets/additive/warm.json']);
+  assert.deepEqual(Object.keys(lastWizardFiles).filter(path => path.startsWith('content/')), ['content/op1_factory.json']);
   assert.deepEqual(lastWizardFiles['open-xy/modules/additive.xymod'], additive.bytes);
   assert.deepEqual(lastWizardMeta, {loadableIds: ['additive'], hasLoader: true});
   const factory = JSON.parse(dec.decode(lastWizardFiles['content/op1_factory.json']));
-  assert.deepEqual(factory.engine_types, [{type: 'prism'}, {type: 'Additive', default_params: [11, 22, 33, 44, 55, 66, 77, 88]}]);
+  assert.deepEqual(factory.engine_types, [{type: 'prism'}]);
   assert.deepEqual(factory.fx_types, [{type: 'delay'}, {type: 'fx', id: 25, default_params: [0, 0, 0, 0, 0, 0, 0, 0]}]);
 });

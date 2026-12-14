@@ -1515,6 +1515,10 @@ KIT_CONTROLS_CALLS = ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit
 PLAYER_PROJECT_FALLBACKS = dict.fromkeys(('sdk_player_project_' + call[1] for call in PLAYER_CALLS), 'kit_absent')
 
 
+LOADER_CONTENT_CALLS = ('sdk_loader_preset_type', 'sdk_loader_dir_open', 'sdk_loader_dir_next', 'sdk_loader_dir_close',
+                        'sdk_loader_content_read')
+
+
 def service_fallbacks(services, shared=False):
     """What a selection that does not use a service gets for the service's entry points
     that shared objects (startup's included) import: kit_absent, which answers 0. Track
@@ -1559,6 +1563,9 @@ def service_fallbacks(services, shared=False):
         fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
+    # Every build: the preset scan (presets.cpp) and the aux track browser (aux_tracks.cpp) ask the machine loader for
+    # the content a loaded synth's .xymod carries; a build without it answers 0 (aux_tracks.cpp checks which).
+    fallbacks['loadable'] = dict.fromkeys(LOADER_CONTENT_CALLS, 'kit_absent')
     if 'checkpoint' in services:
         fallbacks['checkpoint'] = dict.fromkeys(('sdk_checkpoint_backend', 'sdk_checkpoint_discard'), 'kit_absent')
     if 'checkpoint_control' in services:
@@ -3335,7 +3342,12 @@ def extend_catalog(catalog, profile, machines):
 
 
 def prepare_assets(catalog, profile, machines):
+    """The files below content/ a build installs: stock's catalog with the compiled-in machines' entries, and their
+    artwork and presets. A machine loaded at run time adds none: its .xymod carries them (loadable_files), and the
+    base serves them from there (loadable.cpp.in), the generic page's artwork included."""
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
+    loader = has_loader(machines)
+    machines = subset(machines, [m for m in machines if not loadable.loaded(m)])
     outputs = {'content/op1_factory.json': extend_catalog(catalog, profile, machines)}
     owners = {}  # every file a machine or extension adds, by who adds it
     for m in machines:
@@ -3364,11 +3376,8 @@ def prepare_assets(catalog, profile, machines):
             require(SAMPLE_STUDIO_ASSET not in outputs, 'Display asset collision: ' + SAMPLE_STUDIO_ASSET)
             outputs[SAMPLE_STUDIO_ASSET] = read(e.root / extensions.SAMPLE_STUDIO_ARTWORK)
             owners[SAMPLE_STUDIO_ASSET] = 'Extension ' + e.id
-    if has_loader(machines):  # the runtime's generic page (loadable.cpp.in), needed even with 0 packaged synths
-        name = 'content/display/' + loadable.GENERIC_ASSET
-        require(name not in outputs, 'Display asset collision: ' + name)
-        outputs[name] = loadable.generic_page()
-        owners[name] = 'Open-XY runtime'
+    if loader:  # the runtime's generic page is the base's own (loadable.cpp.in kGenericPage): a stock-named file would hide it
+        require('content/display/' + loadable.GENERIC_ASSET not in outputs, 'Display asset collision: ' + loadable.GENERIC_ASSET)
     # Stock's own content is never replaced (tooling.stock_content). The menu file is the
     # one stock file a build writes: stock's, extended.
     for path, owner in owners.items():
@@ -3461,8 +3470,8 @@ def synth_content(m, profile=None):
     return outputs
 
 
-def loadable_files(directory, machines, report, prepared):
-    """Each loadable machine's package (its content from `prepared` carried in CONT) at
+def loadable_files(directory, machines, report, prepared, profile=None):
+    """Each loadable machine's package (its content, synth_content, carried in CONT) at
     modules/<id>.xymod, and the build's settings.json and state.json, at their device paths
     below the device root, as sdk.py device push writes them (merging the two JSON files with
     the device's: tooling/device.py)."""
@@ -3470,10 +3479,7 @@ def loadable_files(directory, machines, report, prepared):
     files = {}
     for m in machines:
         if m.id in chosen.get('machines', {}):
-            aux = set(aux_preset_files(m)) if getattr(m, 'definition', None) else set()
-            content = {name.removeprefix('content/'): data for name, data in prepared.items()
-                       if name == f'content/display/{m.native_name}.svg' or
-                       name.startswith(f'content/presets/{m.id}/') or name in aux}
+            content = synth_content(m, profile) if getattr(m, 'definition', None) else {}
             data = loadable.with_content(read(Path(directory) / f'{m.id}{loadable.EXTENSION}'), content)
             files[f"{chosen['folder']}/{contract.MODULES}/{m.id}{loadable.EXTENSION}".split('/', 2)[2]] = data
     if files:
@@ -3669,7 +3675,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         # The plan the package pinned, from the package: the collection's file may have moved or changed since.
         expected_assets['os.ldr'], hot_files = hot_code_step(temporary, stock, expected_assets['os.ldr'], profile,
                                                              patch_profile, machines, child(package, HOT_CODE_PLAN))
-        expected_assets.update(loadable_files(temporary, machines, report, expected_assets))
+        expected_assets.update(loadable_files(temporary, machines, report, expected_assets, profile))
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
         if report.get('runtime'):
@@ -3739,7 +3745,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
     prepared['os.ldr'], hot_files = hot_code_step(analysis, stock, prepared['os.ldr'], profile, patch_profile, machines)
-    prepared.update(loadable_files(analysis, machines, report, prepared))
+    prepared.update(loadable_files(analysis, machines, report, prepared, profile))
     for name, data in prepared.items():
         path = child(output / 'candidate', name)
         path.parent.mkdir(parents=True, exist_ok=True)

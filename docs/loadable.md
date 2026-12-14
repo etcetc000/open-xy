@@ -19,8 +19,9 @@ python sdk.py build --machine <fm2op> --machine <sift> --machine <karplus> --loa
 
 The package's `candidate/` holds `open-xy/modules/<id>.xymod`,
 `open-xy/settings.json` and `open-xy/state.json`, beside `os.ldr` and `content/`.
-The module also carries its display artwork and presets in `CONT`. The default
-device root is `/yaffs2`.
+The module carries its display artwork, presets and aux presets in `CONT`; the base
+serves them directly from the package ([Content](#content)), so nothing of a loaded
+synth is written below `content/`. The default device root is `/yaffs2`.
 
 ### Standalone catalog packages
 
@@ -102,7 +103,8 @@ way with the ID as name and no parameters. Each `gui slot` line ends with the pa
 got: `display=part reason=ok at=<part> gui-bytes=<part, state, renderer, frame> part=<image
 and bss> imports=<n>`, or `display=generic reason=<why>` (`DISPLAY_REASONS`: `no-part` no
 readable `GUIP`, `no-display` no display record, `budget` beyond the SDK's limits,
-`no-state` no display-state request, `bad-part`, `bad-fixup`, `reach`, `needs-export` an
+`no-state` no display-state request, `no-artwork` missing `display/<asset>` in `CONT`,
+`bad-part`, `bad-fixup`, `reach`, `needs-export` an
 export this runtime lacks, `no-room`, `failed` the machine did not load). A later screen initializer re-registers the slots
 without reading again.
 
@@ -111,8 +113,8 @@ when built in. After the descriptor, the GUI role places the part (the same `pla
 the audio role, its own fix-ups and imports), its display state (`REQS` GUI block, zeroed)
 and the run-time renderer: per node its leaf, per text slot its leaf and applied characters,
 per palette entry its IDs, per path its geometry and key, then the frame (`draw::Frame` of
-the record's budget). The page's asset is the record's artwork (`content/display/<name>.svg`,
-installed from `CONT`); each frame it fills `draw::Input` as `screen_drawing.hpp` does for a
+the record's budget). The page's asset is the record's artwork (`display/<name>.svg`,
+read directly from `CONT`); each frame it fills `draw::Input` as `screen_drawing.hpp` does for a
 synth, calls `display_render`, and when `display_valid` accepts the frame applies it to the
 artwork and the header values. Until the audio role's answer ([agreement](#agreement)) the
 slot shows the generic page; at the start of the frame after the answer, an active slot's
@@ -123,8 +125,8 @@ Cost on the GUI role (test 10's six): 4-12 KB per machine, part plus renderer.
 **The generic page** (no usable `GUIP`): stock's four-control header
 (titles and values, as on every synth page), then the machine's name, a status line, and
 one row per parameter, `<label> <value>` (an enum shows its choice, any other control
-tenths of a percent), in two columns. The artwork in `CONT` is installed as before but
-not drawn.
+tenths of a percent), in two columns. Its artwork (`xymod.svg`) is embedded in the
+base and never installed below `content/`. Any artwork in `CONT` is not drawn.
 
 **A machine that did not load** keeps its numbers, its record (silent on the audio
 role) and its page, is admitted to the menu when the menu file names it, and its page's
@@ -249,6 +251,29 @@ answer 20 s after its results, the GUI role does the same. The GUI waits longer,
 role has always decided first, and neither frees a machine the other runs.
 `--loadable-disagree ID` (development) makes the GUI role report that machine's CRC wrong, to
 test this.
+
+## Content
+
+A loaded synth's artwork, presets, aux presets and engine-chooser entry stay inside its
+`.xymod` (`CONT`): managers install nothing below `content/` for loaded synths, and the
+loader keeps no content bytes resident in RAM. Packages carrying those entries declare
+`content.artwork`, `content.presets` and `content.catalog` in `needs`, which the base
+offers so an older base refuses them instead of missing their content.
+
+- **Artwork:** `sdk_loader_svg` (at `svg_loader`'s file read, `0x8d56d6b6`) parses the
+  embedded generic page for `xymod.svg` and reads `display/<asset>` from the slot's
+  `.xymod` (re-checking the CRC taken at placement) when `show_part` loads a part page.
+  A missing `display/<asset>` falls back to the generic page (`display=generic reason=no-artwork`).
+- **Engine chooser:** `sdk_loader_factory_json` (at `0x8d4e06e4`) splices each listed
+  slot's `engine_types` entry into stock's `content/op1_factory.json` text while `db2`
+  reads it, taking the name and `default_params` from `presets/<id>/default.json` in `CONT`.
+- **Presets and aux presets:** `sdk_loader_dir_open`, `sdk_loader_dir_next` and
+  `sdk_loader_dir_close` overlay each enabled slot's `presets/<id>/` and `aux_presets/`
+  after any real folders on disk (real files win). `sdk_loader_preset_type` types a
+  `CONT` preset from its slot without reading it (enforced by `verify`), and
+  `FileManager::read_file`'s hooks (`sdk_loader_file_size_hook`, `sdk_loader_file_open`,
+  `sdk_loader_file_read`) and `sdk_loader_content_read` (for `aux_tracks.cpp`) read
+  selected presets directly from the `.xymod`.
 
 ## L2
 
@@ -418,7 +443,8 @@ ram-l2-full | ram-no-blob | ram-no-l2-loader`; checked about every 170 ms).
 page= ms= name= bytes= read-us= check-us= place-us= sync-us= parameters=`, then `display=part
 reason=ok at=<part> heap= part= imports= veneers=` or `display=generic reason=<why>`
 (`DISPLAY_REASONS`: `no-part` no readable `GUIP`, `no-display` no display record, `budget`
-beyond the SDK's limits, `no-state` no display-state request, `bad-part`, `bad-fixup`, `reach`,
+beyond the SDK's limits, `no-state` no display-state request, `no-artwork` missing artwork in `CONT`,
+`bad-part`, `bad-fixup`, `reach`,
 `needs-export` an export this runtime lacks, `no-room`, `failed` the machine did not load), in a
 preloading build `audio-at= audio-bytes=` (the audio part's place, which the CPU comparison
 reads), then `screen= registered=`; or `... failed reason=<n> shows=<id>: <message>`), `gui heap

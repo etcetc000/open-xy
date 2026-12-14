@@ -1739,7 +1739,7 @@ test('recovery says a mix of more than four design machines\' looks could not be
   assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
 });
 
-test('loader base links empty and built-in selections, emits xymod.svg, and validates loadable synth plans', async () => {
+test('loader base links empty and built-in selections, installs nothing below content/ for the loader, and validates loadable synth plans', async () => {
   const {kit, stock} = await profilingFixture();
   const room = 16384;
   new DataView(stock.buffer).setUint32(64 + 8, room, true);
@@ -1799,7 +1799,8 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
     imports: {'open-xy': '0.2'},
     packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgPlayers.pkg],
   };
-  // Empty loader base (0 built-ins) links loadable + catalog synth services, emits content/display/xymod.svg, and recovers.
+  // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
+  // content/ (the generic page's artwork is the base's own), and recovers.
   const empty = linkKit(kit, []);
   for (const s of ['loadable', 'audio_tick', 'control', 'aux', 'aux_menu', 'drums', 'drum_locks', 'step_pass', 'synth_shift']) {
     assert.ok(empty.services.has(s), `missing loader-base service ${s}`);
@@ -1807,7 +1808,8 @@ test('loader base links empty and built-in selections, emits xymod.svg, and vali
   assert.ok(empty.objects.some(o => o.name === LOADER_RECORDS_OBJECT));
   assert.deepEqual(empty.loader.exports, ['_memset', '_sdk_control_display', '_opxy_synth_shift']);
   const emptyAssets = await buildAssets(kit, [], catalog, empty.numbers);
-  assert.equal(new TextDecoder().decode(emptyAssets['content/display/xymod.svg']), genericSvg);
+  assert.deepEqual(Object.keys(emptyAssets), ['content/op1_factory.json']);
+  assert.deepEqual(emptyAssets['content/op1_factory.json'], catalog);
   const emptyOs = await patchFirmware(kit, empty, stock);
   assert.deepEqual((await recoverFirmware(kit, emptyOs)).selected, []);
 

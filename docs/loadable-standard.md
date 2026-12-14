@@ -153,7 +153,8 @@ The manifest is UTF-8 JSON of schema `open-xy.module`, version `1`. It includes
 `needs`, `memory`, `content` and authoring metadata. The runtime reads synth
 packages targeting `op-xy` and stock `1.2.1`. `name` is 1–15 printable ASCII
 characters without quotes or backslashes. `needs` lists up to 16 capabilities,
-such as `service.control` or `memory.shared`. The memory record describes
+such as `service.control`, `memory.shared`, or `content.artwork`, `content.presets` and
+`content.catalog` when the base serves `CONT` directly from the package. The memory record describes
 per-processor costs including temporary space. Heap allocation determines
 whether a module fits at startup.
 

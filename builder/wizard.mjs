@@ -200,12 +200,8 @@ export function createWizard({getKit, getSelected, hasDownload, getFiles, getBui
       if (install) kit?.machines.filter(m => getSelected().includes(m.id) && m.artwork).forEach(m => files.push('content/display/' + m.asset));
       if (install) kit?.machines.filter(m => getSelected().includes(m.id)).forEach(m => files.push(...Object.keys(presetFiles(m))));
       if (install && kit?.loader) {
-        files.push('content/display/' + kit.loader.asset);
         const sel = new Set(getSelected());
-        for (const pkg of (kit.packages?.packages ?? []).filter(p => sel.has(p.id))) {
-          files.push('open-xy/modules/' + pkg.file);
-          for (const entry of pkg.content ?? []) files.push('content/' + entry.path);
-        }
+        for (const pkg of (kit.packages?.packages ?? []).filter(p => sel.has(p.id))) files.push('open-xy/modules/' + pkg.file);
         files.push('open-xy/settings.json');
       }
     }

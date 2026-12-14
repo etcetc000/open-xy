@@ -9,7 +9,8 @@ Verifies:
     1. empty loader base (0 built-ins, no L2),
     2. mixed non-synth loader base WITH L2 extension,
     3. mixed non-synth loader base WITHOUT L2 extension.
-- Always emitting content/display/xymod.svg even with 0 packaged synths.
+- Never installing anything below content/ for the loader or its synths (the base serves the generic page and
+  each .xymod's content itself): stock's catalog stays stock's.
 - Synth-selection invariance (0 synths vs two disjoint .xymod selections produce byte-identical
   os.ldr) and clean rejection of missing artifacts, unmet service needs, and interface mismatches.
 """
@@ -105,13 +106,11 @@ console.log(JSON.stringify(result));
 
 
 class LoaderRecordsParity(unittest.TestCase):
-    def test_prepare_assets_emits_xymod_svg_for_zero_synth_loader_base(self):
+    def test_prepare_assets_installs_only_stocks_catalog_for_a_zero_synth_loader_base(self):
         profile = config()
         catalog = (native.STOCK_CONTENT / 'op1_factory.json').read_bytes()
         machines = native.Collection([], (), {native.LOADABLE_BASE: True})
-        assets = native.prepare_assets(catalog, profile, machines)
-        self.assertIn('content/display/xymod.svg', assets)
-        self.assertEqual(assets['content/display/xymod.svg'], loadable.generic_page())
+        self.assertEqual(native.prepare_assets(catalog, profile, machines), {'content/op1_factory.json': catalog})
 
     def test_js_settings_merge_agrees_with_python_contract(self):
         from tooling import contract
@@ -310,12 +309,11 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
         # 1. Empty loader base (0 built-ins, no L2): native vs browser os.ldr exact byte parity.
         native_empty = self.build_loader(profiling='off')
         kit_empty = self.export_loader()
-        self.assertTrue((native_empty / 'candidate/content/display/xymod.svg').is_file())
+        self.assertFalse((native_empty / 'candidate/content/display').exists())
         info_empty, mod_empty, ldr_empty = self.run_browser(kit_empty, [], layout_file=native_empty / 'layout.json')
         self.assertEqual(mod_empty, (native_empty / 'analysis/module.bin').read_bytes())
         self.assertEqual(ldr_empty, (native_empty / 'candidate/os.ldr').read_bytes())
-        self.assertTrue(info_empty['has_xymod_svg'])
-        self.assertEqual(info_empty['xymod_svg_sha256'], sha(loadable.generic_page()))
+        self.assertFalse(info_empty['has_xymod_svg'])
         empty_report = json.loads((native_empty / 'analysis/compile-report.json').read_text(encoding='utf-8'))['loadable']
         self.assertEqual(info_empty['loader']['takenEngines'], empty_report['taken_engines'])
         self.assertEqual(info_empty['loader']['takenPages'], empty_report['taken_pages'])
@@ -342,7 +340,7 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 exts = [l2_ext] if with_l2 else []
                 ext_ids = ['l2_only'] if with_l2 else []
                 built = self.build_loader(*non_synths, extensions=exts, profiling='off')
-                self.assertTrue((built / 'candidate/content/display/xymod.svg').is_file())
+                self.assertFalse((built / 'candidate/content/display/xymod.svg').exists())
                 report = json.loads((built / 'analysis/compile-report.json').read_text(encoding='utf-8'))['loadable']
 
                 # 0 synths vs two disjoint synth selections -> byte-identical os.ldr!
@@ -364,18 +362,18 @@ class BrowserLoaderBaseParity(KitExport, unittest.TestCase):
                 self.assertEqual(mod0, mod_b)
                 self.assertEqual(info_a['packages'], sel_a)
                 self.assertEqual(info_b['packages'], sel_b)
-                # Real compiled .xymod CONT assets and op1_factory.json entries extracted by JS match native.
-                self.assertIn(f'content/presets/{sel_a[0]}/default.json', info_a['asset_paths'])
-                self.assertIn(f'content/presets/{sel_b[0]}/default.json', info_b['asset_paths'])
-                self.assertNotIn(f'content/presets/{sel_b[0]}/default.json', info_a['asset_paths'])
-                self.assertNotEqual(info0['op1_factory_sha256'], info_a['op1_factory_sha256'])
-                self.assertNotEqual(info_a['op1_factory_sha256'], info_b['op1_factory_sha256'])
+                # A .xymod's content stays in it: the same files below content/ and the same catalog with
+                # or without loaded synths.
+                self.assertEqual(info_a['asset_paths'], info0['asset_paths'])
+                self.assertEqual(info_b['asset_paths'], info0['asset_paths'])
+                self.assertEqual(info_a['op1_factory_sha256'], info0['op1_factory_sha256'])
+                self.assertEqual(info_b['op1_factory_sha256'], info0['op1_factory_sha256'])
                 self.assertEqual(info0['loader']['l2'], with_l2)
                 self.assertEqual(info0['loader']['takenEngines'], report['taken_engines'])
                 self.assertEqual(info0['loader']['takenPages'], report['taken_pages'])
                 self.assertEqual(info0['loader']['capabilities'], report['capabilities'])
                 self.assertEqual(info0['exports'], report['exports'])
-                self.assertTrue(info0['has_xymod_svg'])
+                self.assertFalse(info0['has_xymod_svg'])
                 # Verify the linked Blackfin binary encodes the exact taken bitmask words in module.bin
                 # and leaves fresh numbers available for loadable synths on a fresh device (state=missing).
                 from tooling import contract

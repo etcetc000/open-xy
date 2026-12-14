@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '850e8c728e16f33ce9cad6e2b8fa8b66d1657822e4aa823793e068e4848980f4';
+export const PROFILE_SHA256 = '0746716f818bd69a2506b7c3b26598fdf457745b7f708d48ebc28e05ef0aa917';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -2798,7 +2798,6 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
   const groups = {
     engine_types: [
       ...listed.filter(m => ['synth', 'drum', 'sample'].includes(m.kind)).map(m => catalogEntry(m, numbers)),
-      ...loadablePackages.filter(p => p.catalogEntry).map(p => p.catalogEntry),
     ],
     fx_types: listed.filter(m => m.kind === 'effect').map(m => catalogEntry(m, numbers)),
     seq_types: listed.filter(m => m.kind === 'player').map(m => catalogEntry(m, numbers)),
@@ -2857,27 +2856,13 @@ export async function buildAssets(kit, selection, catalog, numbers, options = {}
       owners['content/display/' + m.asset] = 'Machine ' + machineLabel(m);
     }
   }
-  if (kit.loader) {
-    const generic = utf8.encode(kit.loader.genericPage);
-    check(await sha256(generic) === kit.loader.genericPageSha256, 'Loader generic page differs');
-    const path = 'content/display/' + kit.loader.asset;
-    check(files[path] === undefined, 'Display asset collision: ' + kit.loader.asset);
-    files[path] = generic;
-    owners[path] = 'Open-XY runtime';
-  }
-  // Extract CONT display artwork and presets directly from each verified .xymod package (no duplicate downloads).
-  for (const pkg of loadablePackages) {
-    for (const [relPath, bytes] of Object.entries(pkg.content ?? {})) {
-      const fullPath = 'content/' + relPath;
-      const sharedAuxInit = fullPath.startsWith('content/aux_presets/') && files[fullPath] !== undefined && equal(files[fullPath], bytes);
-      check(files[fullPath] === undefined || sharedAuxInit, 'Content asset collision: ' + fullPath);
-      files[fullPath] = bytes;
-      owners[fullPath] ??= 'Machine ' + pkg.id;
-    }
-  }
-  // The device lists at most 64 aux presets, every aux machine's and the roles' inits together
-  // (tooling.adapters.AUX_PRESETS).
-  const auxPaths = Object.keys(files).filter(path => path.startsWith('content/aux_presets/'));
+  // A loaded synth's artwork, presets and engine entry stay in its .xymod: the base serves them from there
+  // (loadable.cpp.in), its generic page's artwork included, so nothing of it is written below content/.
+  check(!kit.loader || files['content/display/' + kit.loader.asset] === undefined, 'Display asset collision: ' + kit.loader?.asset);
+  // The device lists at most 64 aux presets, every aux machine's and the roles' inits together, the loaded
+  // synths' too (tooling.adapters.AUX_PRESETS).
+  const auxPaths = [...new Set([...Object.keys(files), ...loadablePackages.flatMap(pkg => Object.keys(pkg.content ?? {})
+    .map(path => 'content/' + path))])].filter(path => path.startsWith('content/aux_presets/'));
   check(auxPaths.length <= 64, `The chosen aux machines have ${auxPaths.length} presets together; the OP-XY lists 64. Choose fewer.`);
   const auxFolders = new Set(auxPaths.map(path => path.split('/')[2])).size;
   check(auxFolders <= 16, `The chosen aux machines have ${auxFolders} preset folders together; the OP-XY lists 16. Choose fewer.`);

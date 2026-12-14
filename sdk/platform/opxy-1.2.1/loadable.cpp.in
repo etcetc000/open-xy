@@ -60,6 +60,18 @@ u32 sdk_voice_ticks() __asm__("sdk_voice_ticks");
 u32 sdk_screen_activation(u32 page, u32 track) __asm__("sdk_screen_activation");
 u32 sdk_loader_board(void* board, const unsigned char* message) __asm__("sdk_loader_board");
 void sdk_loader_tick() __asm__("sdk_loader_tick");
+// Content served from the .xymod (stock call sites: profiles/opxy-1.2.1.json; the SDK's presets.cpp, aux_tracks.cpp).
+const void* sdk_loader_svg(const char* path) __asm__("sdk_loader_svg");
+u32 sdk_loader_factory_json(const char* path, void* out) __asm__("sdk_loader_factory_json");
+int sdk_loader_file_size(const char* path) __asm__("sdk_loader_file_size");
+void* sdk_loader_file_open(const char* path, const char* mode) __asm__("sdk_loader_file_open");
+u32 sdk_loader_file_read(void* to, u32 size, u32 count, void* file) __asm__("sdk_loader_file_read");
+void* sdk_loader_dir_open(const char* path) __asm__("sdk_loader_dir_open");
+const unsigned char* sdk_loader_dir_next(void* folder) __asm__("sdk_loader_dir_next");
+int sdk_loader_dir_close(void* folder) __asm__("sdk_loader_dir_close");
+int sdk_loader_preset_type(opxy::platform::registry::StockString* type, const opxy::platform::registry::StockString* path)
+    __asm__("sdk_loader_preset_type");
+u32 sdk_loader_content_read(const char* path, unsigned char* to, u32 room) __asm__("sdk_loader_content_read");
 // The on-chip loader's run-time blobs (l2_loader.cpp): ll::kAdded, else why not; 0 in a build without it.
 u32 sdk_l2_add(const opxy::platform::l2_loader::Blob* blob) __asm__("sdk_l2_add");
 u32 sdk_l2_where(u32 number, u32 cls) __asm__("sdk_l2_where");
@@ -100,6 +112,8 @@ unsigned long long sdk_muldi3(unsigned long long a, unsigned long long b) {
 // R0 = first byte, R1 = end: write back every data cache line of the range, then
 // invalidate its instruction cache lines (32-byte lines), so fetches see the copy.
 // sdk_loader_cycles: the core's cycle counter, for the load's stage times.
+// sdk_loader_file_size_hook: FileManager::read_file's size call (8c0414a0, `CALL 8c0409d4; R5 = R0;
+// CC = R5 <= 0`): sdk_loader_file_size, then the two instructions it replaces.
 // sdk_loader_tick_hook: the audio role's background service tick (stock's call at 8c0ba4f4,
 // the audio_tick site the audio transport and the L2 loader share): stock's service, through
 // the audio transport's handler when the build links it, then the L2 loader's tick when the
@@ -180,6 +194,19 @@ sdk_loader_tick_hook:
     UNLINK;
     RTS;
     .size sdk_loader_tick_hook, .-sdk_loader_tick_hook
+    .extern sdk_loader_file_size
+    .global sdk_loader_file_size_hook
+    .type sdk_loader_file_size_hook, STT_FUNC
+sdk_loader_file_size_hook:
+    LINK 0;
+    SP += -12;
+    CALL sdk_loader_file_size;
+    SP += 12;
+    UNLINK;
+    R5 = R0;
+    CC = R5 <= 0;
+    RTS;
+    .size sdk_loader_file_size_hook, .-sdk_loader_file_size_hook
     .popsection
 )");
 
@@ -292,6 +319,11 @@ struct Slot {
     u32 l2, l2_why;                // the on-chip loader's blob (an ll::Blob in a block it holds), or why none (l2_prepare)
     u32 l2_added;                  // sdk_l2_add's answer at activation (ll::kAdded: the loader serves it)
     u32 counted, counted_gui;      // the heap it counts against each processor's budget (place_file), once checked
+    // Its content, served from CONT (content_scan): scanned once; its presets/<id>/ files, whether it has
+    // aux_presets/, its catalog entry's default parameters (listed: presets/<id>/default.json read); its
+    // page's artwork (place_file): file offset, bytes and CRC-32.
+    u32 scanned, presets, aux, listed, params[8];
+    u32 art_at, art_bytes, art_crc;
 };
 // Every slot's state on this role is in one heap block taken once the start's plan is known
 // (slots_take), slot_count of each: a start with more machines takes more heap, never a
@@ -1315,6 +1347,27 @@ inline bool next(Walk& w) {
 }
 }  // namespace cont
 // END cont
+// cont::ReadAt over a file (newlib's fseek, 0x8fed06cc, as stock's FileManager seeks) and over a copy in memory.
+bool file_read_at(void* file, u32 at, unsigned char* to, u32 n) {
+    return !stock<int(File*, u32, u32)>(0x8fed06cc)(file, at, 0) && file_read(to, 1, n, file) == n;
+}
+struct Memory { const unsigned char* data; u32 bytes; };
+bool memory_read_at(void* memory, u32 at, unsigned char* to, u32 n) {
+    const Memory& m = *static_cast<const Memory*>(memory);
+    if (at > m.bytes || n > m.bytes - at) return false;
+    copy(to, m.data + at, n);
+    return true;
+}
+// `name` starts with `prefix`: what follows, else null.
+const char* after(const char* name, const char* prefix) {
+    while (*prefix)
+        if (*name++ != *prefix++) return nullptr;
+    return name;
+}
+bool same_text(const char* a, const char* b) {
+    while (*a && *a == *b) ++a, ++b;
+    return *a == *b;
+}
 
 // ---- Crashes (#26 section 8): a record in SDRAM, crash.json at the next start ----
 // Stock's crash reporter (0x8c0cf644, which logs to its RAM ring and parks the processor) is
@@ -2146,6 +2199,24 @@ u32 place_file(Slot& s, unsigned char* f, u32 size, Placed& o) {
         o.end = at + bytes[kDesc];
         o.display = display_record(at_address(at), bytes[kDesc], o.record);
         if (!section[kGuip]) o.display = 1;
+        // Its artwork, display/<asset> in CONT, read from the file when the page shows (sdk_loader_svg); a page
+        // without it is the generic page (5).
+        if (!o.display) {
+            Memory m = {f, size};
+            cont::Walk w;
+            char path[48] = "display/";
+            for (u32 i = 0; i < 32 && o.record->asset[i]; ++i) path[8 + i] = o.record->asset[i], path[9 + i] = 0;
+            s.art_bytes = 0;
+            if (cont::start(w, &m, &memory_read_at))
+                while (cont::next(w))
+                    if (same_text(w.name, path) && w.size) {
+                        s.art_at = w.data;
+                        s.art_bytes = w.size;
+                        s.art_crc = crc32(0, f + w.data, w.size);
+                        break;
+                    }
+            if (!s.art_bytes) o.display = 5;
+        }
         u32 state = 0;
         for (u32 k = 0; k < blocks[1]; ++k) state += purposes[1][k] == kDisplayState;
         if (!o.display && !state) o.display = 4;
@@ -3260,6 +3331,7 @@ void gui_load_all() {
 // constructor asserts on the occupied slot) and given its page back, its identity
 // (screens[k]) following; then its artwork loaded and bound as a standalone panel's is
 // (master_processor_panel.hpp).
+u32 art_slot = ~0u;  // the slot whose part page's artwork stock is loading (sdk_loader_svg)
 void show_part(u32 k) {
     displays[k].record = kept[k];
     screens[k].vtable = static_cast<const char*>(vtable_of(k));
@@ -3272,7 +3344,9 @@ void show_part(u32 k) {
     opxy::screen::base_construct(&o->base, 0, asset_of(k));
     o->base.vtable = vtable_of(k);
     o->base.page = slots[k].page;
+    art_slot = k;  // its artwork from its .xymod (sdk_loader_svg)
     stock<void(opxy::screen::Base*)>(0x8d520ce0)(&o->base);  // load the artwork
+    art_slot = ~0u;
     if (o->base.svg) PartPage::init(o);
 }
 void follow_audio() {
@@ -3488,6 +3562,277 @@ int benchmark_slot(u32 k, const char** id, u32* engine, void* (**factory)(u32)) 
     if (factory) *factory = kFactories[k];
     return 1;
 }
+
+// ---- Content served from the .xymod (docs/loadable.md "Content") ----
+// A mod's artwork, presets, aux presets and engine chooser entry stay in its package's CONT: the
+// hooks below give stock each file when it asks for it, so nothing is unpacked into content/ and
+// the loader keeps no content bytes. Stock's own files win: a real file at the same path is read.
+bool content_slots() {
+    if (!contract_read) {
+        start_log();
+        read_contract();
+    }
+    return slot_count != 0;
+}
+// The slot of a mod id (`n` characters of `id`), or slot_count.
+u32 slot_of(const char* id, u32 n) {
+    for (u32 k = 0; k < slot_count; ++k) {
+        u32 i = 0;
+        while (i < n && i < 16 && slots[k].id[i] == id[i]) ++i;
+        if (i == n && (n == 16 || !slots[k].id[n])) return k;
+    }
+    return slot_count;
+}
+File* module_open(u32 k) {
+    Path path;
+    module_path(slots[k].id, path);
+    return file_open(path, "rb");
+}
+// "presets/<id>/" into `out` (32 bytes).
+void presets_prefix(u32 k, char* out) {
+    u32 n = 0;
+    for (const char* c = "presets/"; *c;) out[n++] = *c++;
+    for (u32 i = 0; i < 16 && slots[k].id[i]; ++i) out[n++] = slots[k].id[i];
+    out[n++] = '/';
+    out[n] = 0;
+}
+// A slot's content, read once (any role, at its first need): which presets/<id>/ files and aux presets its CONT
+// holds, and from presets/<id>/default.json its name ("type", the manifest's name: tooling/loadable.py verify)
+// and its catalog entry's default parameters ("engine" "params"). A mod turned off has none.
+const u32 kPresetLimit = 4096;
+void content_scan(u32 k) {
+    Slot& s = slots[k];
+    if (s.scanned) return;
+    s.scanned = 1;
+    for (u32 i = 0; i < 8; ++i) s.params[i] = 16384;
+    if (s.off) return;
+    File* const file = module_open(k);
+    if (!file) return;
+    char prefix[32];
+    presets_prefix(k, prefix);
+    u32 at = 0, bytes = 0;
+    cont::Walk w;
+    if (cont::start(w, file, &file_read_at))
+        while (cont::next(w)) {
+            if (const char* rest = after(w.name, prefix)) {
+                ++s.presets;
+                if (same_text(rest, "default.json")) at = w.data, bytes = w.size;
+            } else if (after(w.name, "aux_presets/")) {
+                s.aux = 1;
+            }
+        }
+    unsigned char* const text = bytes && bytes <= kPresetLimit ? static_cast<unsigned char*>(
+        heap_take(align_up(bytes, 4) + contract::kTokens * sizeof(contract::Token))) : nullptr;
+    contract::Json j;
+    if (text && file_read_at(file, at, text, bytes) &&
+        contract::parse(j, text, bytes, reinterpret_cast<contract::Token*>(text + align_up(bytes, 4))) &&
+        j.tokens[0].type == contract::kObject) {
+        const u32 t = contract::member(j, 0, "type");
+        const contract::Token& name = j.tokens[t];
+        bool plain = t && name.type == contract::kString && name.end > name.start && name.end - name.start < 16;
+        for (u32 i = name.start; plain && i < name.end; ++i)
+            plain = text[i] >= ' ' && text[i] < 127 && text[i] != '"' && text[i] != '\\';
+        if (plain) {
+            for (u32 i = 0; i < 16; ++i) s.name[i] = i < name.end - name.start ? static_cast<char>(text[name.start + i]) : 0;
+            s.listed = 1;
+            const u32 engine = contract::member(j, 0, "engine"), params = engine ? contract::member(j, engine, "params") : 0;
+            u32 v[8], n = 0;
+            if (params && j.tokens[params].type == contract::kArray)
+                for (u32 e = params + 1; e < j.tokens[params].next && n < 9; e = j.tokens[e].next, ++n)
+                    if (n == 8 || !contract::integer(j, e, v[n]) || v[n] > 32767) n = 9;
+            if (n == 8)
+                for (u32 i = 0; i < 8; ++i) s.params[i] = v[i];
+        }
+    }
+    if (text) heap_give(text);
+    file_close(file);
+    emit(put(put(put(put(put(put(0, "content slot ", k), " "), s.id), " presets=", s.presets), " aux=", s.aux),
+             s.listed ? " listed" : " unlisted"));
+}
+
+// The artwork: stock's SVG reader (8d5f2400, which aborts on a missing file) for every page but
+// the loader's. The generic page's artwork is the base's own copy (xymod.svg); a part page's
+// (show_part sets art_slot) is display/<asset> from its .xymod, checked against the CRC taken when
+// it was placed (a file replaced since shows the generic artwork). Stock parses the text and keeps
+// only the document (8d5f2160, which writes into the text: a temporary copy).
+const unsigned char kGenericPage[] = {@GENERIC_PAGE@};
+const void* parse_svg(u32 k) {
+    unsigned char* text = nullptr;
+    u32 n = 0;
+    if (k < slot_count && slots[k].art_bytes) {
+        const Slot& s = slots[k];
+        text = static_cast<unsigned char*>(heap_take(s.art_bytes + 1));
+        File* const file = text ? module_open(k) : nullptr;
+        const bool read = file && file_read_at(file, s.art_at, text, s.art_bytes);
+        if (file) file_close(file);
+        const bool good = read && crc32(0, text, s.art_bytes) == s.art_crc;
+        emit(put(put(put(put(put(0, "artwork slot ", k), " "), s.id), " bytes=", s.art_bytes),
+                 good ? " crc=ok" : " unreadable: generic"));
+        if (good) n = s.art_bytes;
+        else if (text) heap_give(text), text = nullptr;
+    }
+    if (!n) {
+        n = sizeof kGenericPage;
+        text = static_cast<unsigned char*>(heap_take(n + 1));
+        if (!text) return nullptr;
+        copy(text, kGenericPage, n);
+    }
+    text[n] = 0;
+    const void* const document = stock<const void*(unsigned char*)>(0x8d5f2160)(text);
+    heap_give(text);
+    return document;
+}
+
+// The engine chooser: stock reads content/op1_factory.json once at boot (db2, 8d4e06e4) and keeps the
+// parsed tree. While that read runs (sdk_loader_factory_json), the size and read hooks give it the file
+// with each listed slot's entry added at the end of "engine_types", as the managers' extended file had it:
+// `,{"type":"<name>","default_params":[...]}`. An aux-only mod (no presets/<id>/default.json) has none.
+const char* catalog_text;
+u32 catalog_bytes;
+File* catalog_file;
+bool catalog_on, catalog_spliced;
+// Inserts the entries before the `]` that closes "engine_types" in to[0, n), the text after it moved up;
+// when there is none, they are left out and spaces keep the length.
+void catalog_splice(char* to, u32 n) {
+    const char* const key = "\"engine_types\"";
+    u32 at = 0, depth = 0;
+    bool found = false, quoted = false;
+    for (u32 i = 0; i < n && !found; ++i) {
+        u32 k = 0;
+        while (key[k] && i + k < n && to[i + k] == key[k]) ++k;
+        if (key[k]) continue;
+        for (at = i + k; at < n; ++at) {
+            const char c = to[at];
+            if (quoted) {
+                if (c == '\\') ++at;
+                else if (c == '"') quoted = false;
+            } else if (c == '"') {
+                quoted = true;
+            } else if (c == '[') {
+                ++depth;
+            } else if (c == ']' && depth && !--depth) {
+                found = true;
+                break;
+            }
+        }
+        break;
+    }
+    catalog_spliced = found;
+    if (!found) {
+        for (u32 i = 0; i < catalog_bytes; ++i) to[n + i] = ' ';
+        return;
+    }
+    for (u32 i = n; i-- > at;) to[i + catalog_bytes] = to[i];
+    for (u32 i = 0; i < catalog_bytes; ++i) to[at + i] = catalog_text[i];
+}
+
+// The preset overlay. Stock lists content/presets (db2's preset scan, 8d4eb928) and the SDK's aux track
+// browser lists content/aux_presets through these: after a root's real folders come the slots' folders that
+// only CONT holds (presets/<id>/, aux_presets/<folder>/; a real folder of the same name wins), each a virtual
+// folder whose files are CONT's. A listing entry is stock's: its type at +0xa (4 folder, 8 file), its name at
+// +0xb. One root and one virtual folder are open at a time (stock's walk recurses one level).
+enum RootKind : u32 { kNoRoot, kPresetRoot, kAuxRoot };
+const char* content_path(const char* path) {  // what follows "content/", with or without the storage root
+    if (const char* rest = after(path, "/yaffs2/")) path = rest;
+    return after(path, "content/");
+}
+RootKind root_kind(const char* rest) {
+    return !rest ? kNoRoot : same_text(rest, "presets") ? kPresetRoot : same_text(rest, "aux_presets") ? kAuxRoot : kNoRoot;
+}
+const u32 kRootNames = 16;
+struct Root {
+    void* real;   // stock's listing, or null for a root only CONT has
+    RootKind kind;
+    bool open, real_done, aux_done;
+    u32 next;     // the next slot (presets) or name (aux) to list
+    u32 real_names, names;
+    char name[kRootNames][16];  // aux: the real folders, then CONT's
+    u32 slot[kRootNames];       // the slot whose CONT holds a CONT folder
+    u32 seen[(kSlots + 31) / 32];  // presets: slots with a real folder
+};
+struct Folder {
+    bool open;
+    File* file;
+    cont::Walk walk;
+    char prefix[48];
+};
+Root root;
+Folder folder;
+unsigned char entry[0xb + 48];
+void* const kVirtualRoot = &root;
+const unsigned char* entry_of(u32 type, const char* name, u32 n) {
+    for (u32 i = 0; i < 0xb; ++i) entry[i] = 0;
+    entry[0xa] = static_cast<unsigned char>(type);
+    for (u32 i = 0; i < n && i < 47; ++i) entry[0xb + i] = static_cast<unsigned char>(name[i]);
+    entry[0xb + (n < 47 ? n : 47)] = 0;
+    return entry;
+}
+bool seen(u32 k) { return root.seen[k / 32] >> (k % 32) & 1; }
+// A slot whose presets/<id>/ is served from CONT.
+bool virtual_presets(u32 k) {
+    if (k >= slot_count) return false;
+    content_scan(k);
+    return slots[k].presets && !seen(k);
+}
+// The aux root's CONT folders: each aux_presets/<folder>/ of the slots, by its first slot, after the real ones.
+void aux_names() {
+    for (u32 k = 0; k < slot_count && root.names < kRootNames; ++k) {
+        content_scan(k);
+        if (!slots[k].aux) continue;
+        File* const file = module_open(k);
+        cont::Walk w;
+        if (file && cont::start(w, file, &file_read_at))
+            while (cont::next(w) && root.names < kRootNames) {
+                const char* const rest = after(w.name, "aux_presets/");
+                u32 n = 0;
+                while (rest && rest[n] && rest[n] != '/') ++n;
+                if (!rest || !rest[n] || n >= 16) continue;
+                u32 i = 0;
+                while (i < root.names && !(after(rest, root.name[i]) == rest + n && !root.name[i][n])) ++i;
+                if (i < root.names) continue;
+                for (u32 c = 0; c < 16; ++c) root.name[root.names][c] = c < n ? rest[c] : 0;
+                root.slot[root.names++] = k;
+            }
+        if (file) file_close(file);
+    }
+}
+// A CONT file for a content path (presets/<id>/<name> or aux_presets/<folder>/<name>) with no real file:
+// its slot, data offset and bytes.
+bool content_file(const char* path, u32& k, u32& at, u32& bytes) {
+    const char* rest = content_path(path);
+    if (!rest || !content_slots()) return false;
+    const char* inner = after(rest, "presets/");
+    const bool aux = !inner;
+    if (aux) inner = after(rest, "aux_presets/");
+    if (!inner) return false;
+    u32 n = 0;
+    while (inner[n] && inner[n] != '/') ++n;
+    if (!inner[n]) return false;
+    k = slot_count;
+    if (!aux) {
+        k = slot_of(inner, n);
+        if (k == slot_count || (content_scan(k), !slots[k].presets)) return false;
+    }
+    for (u32 j = aux ? 0 : k; j < (aux ? slot_count : k + 1); ++j) {
+        content_scan(j);
+        if (aux && !slots[j].aux) continue;
+        File* const file = module_open(j);
+        cont::Walk w;
+        bool found = false;
+        if (file && cont::start(w, file, &file_read_at))
+            while (!found && cont::next(w)) found = same_text(w.name, rest);
+        if (file) file_close(file);
+        if (found) {
+            k = j;
+            at = w.data;
+            bytes = w.size;
+            return true;
+        }
+    }
+    return false;
+}
+// read_file's next open (sdk_loader_file_size, then sdk_loader_file_open): the CONT file it sized.
+struct Pending { const char* path; u32 k, at, bytes; } pending;
 }
 
 // Every role's first event fills the searched tables; the audio role's synth initializer
@@ -3551,6 +3896,211 @@ int sdk_loader_installed(const void* name) {
         if (sdk_name_matches(&r, name)) return 1;
     }
     return 0;
+}
+
+// The SVG reader's call in svg_loader (8d56d6b6): see parse_svg.
+const void* sdk_loader_svg(const char* path) {
+    const char* name = path;
+    for (const char* c = path; *c; ++c)
+        if (*c == '/') name = c + 1;
+    if (art_slot >= slot_count && !same_text(name, kAsset)) return stock<const void*(const char*)>(0x8d5f2400)(path);
+    const void* const document = parse_svg(art_slot);
+    return document ? document : stock<const void*(const char*)>(0x8d5f2400)(path);
+}
+// db2's read of content/op1_factory.json (8d4e06e4, read_json 8c042490): see catalog_splice.
+u32 sdk_loader_factory_json(const char* path, void* out) {
+    char* text = nullptr;
+    u32 n = 0, listed = 0;
+    if (content_slots()) {
+        for (u32 k = 0; k < slot_count; ++k) content_scan(k), listed += slots[k].listed;
+        text = listed ? static_cast<char*>(heap_take(listed * 112)) : nullptr;
+    }
+    for (u32 k = 0; text && k < slot_count; ++k) {
+        const Slot& s = slots[k];
+        if (!s.listed) continue;
+        for (const char* c = ",{\"type\":\""; *c;) text[n++] = *c++;
+        for (u32 i = 0; i < 16 && s.name[i]; ++i) text[n++] = s.name[i];
+        for (const char* c = "\",\"default_params\":["; *c;) text[n++] = *c++;
+        for (u32 i = 0; i < 8; ++i) {
+            char digits[8];
+            u32 d = 0, v = s.params[i];
+            do digits[d++] = static_cast<char>('0' + v % 10), v /= 10; while (v);
+            while (d) text[n++] = digits[--d];
+            text[n++] = i < 7 ? ',' : ']';
+        }
+        text[n++] = '}';
+    }
+    catalog_text = text;
+    catalog_bytes = n;
+    catalog_file = nullptr;
+    catalog_spliced = false;
+    catalog_on = n != 0;
+    const u32 result = stock<u32(const char*, void*)>(0x8c042490)(path, out);
+    catalog_on = false;
+    if (text) heap_give(text);
+    emit(put(put(put(0, "catalog entries=", listed), " bytes=", n), catalog_spliced ? " spliced" : n ? " not spliced" : ""));
+    return result;
+}
+// FileManager::read_file (8c041488): its size (8c0414a0, through sdk_loader_file_size_hook), open
+// (8c0414fc) and read (8c041554), for the catalog's read and for a preset only CONT holds.
+int sdk_loader_file_size(const char* path) {
+    const int size = stock<int(const char*)>(0x8c0409d4)(path);
+    if (catalog_on) return size > 0 ? size + static_cast<int>(catalog_bytes) : size;
+    pending.path = nullptr;
+    if (size > 0) return size;
+    u32 k, at, bytes;
+    if (!content_file(path, k, at, bytes) || !bytes) return size;
+    pending = {path, k, at, bytes};
+    return static_cast<int>(bytes);
+}
+void* sdk_loader_file_open(const char* path, const char* mode) {
+    if (pending.path && pending.path == path) {
+        pending.path = nullptr;
+        File* const file = module_open(pending.k);
+        if (file && !stock<int(File*, u32, u32)>(0x8fed06cc)(file, pending.at, 0)) return file;
+        if (file) file_close(file);
+        return nullptr;
+    }
+    File* const file = file_open(path, mode);
+    if (catalog_on) catalog_file = file;
+    return file;
+}
+u32 sdk_loader_file_read(void* to, u32 size, u32 count, void* file) {
+    if (!catalog_on || file != catalog_file || size != 1 || count < catalog_bytes) return file_read(to, size, count, file);
+    const u32 n = file_read(to, 1, count - catalog_bytes, file);
+    catalog_splice(static_cast<char*>(to), n);
+    return n + catalog_bytes;
+}
+// The folder calls of db2's preset scan (8d4eb948, 8d4eb97c, 8d4ebbf4) and the aux track browser: see Root.
+void* sdk_loader_dir_open(const char* path) {
+    const char* const rest = content_path(path);
+    const RootKind kind = root_kind(rest);
+    if (kind != kNoRoot && content_slots()) {
+        if (root.open && root.real) folder_close(root.real);
+        root = Root{};
+        root.real = folder_open(path);
+        root.kind = kind;
+        root.open = true;
+        return root.real ? root.real : kVirtualRoot;
+    }
+    const char* inner = rest && root.open ? after(rest, root.kind == kAuxRoot ? "aux_presets/" : "presets/") : nullptr;
+    u32 n = 0;
+    while (inner && inner[n] && inner[n] != '/') ++n;
+    if (inner && n && !inner[n] && !folder.open) {
+        u32 k = slot_count;
+        if (root.kind == kPresetRoot) {
+            k = slot_of(inner, n);
+            if (!virtual_presets(k)) k = slot_count;
+        } else {
+            for (u32 i = root.real_names; i < root.names; ++i)
+                if (after(inner, root.name[i]) == inner + n && !root.name[i][n]) k = root.slot[i];
+        }
+        if (k < slot_count) {
+            folder = Folder{};
+            u32 p = 0;
+            for (const char* c = rest; *c && p < 46; ++c) folder.prefix[p++] = *c;
+            folder.prefix[p++] = '/';
+            folder.prefix[p] = 0;
+            folder.file = module_open(k);
+            folder.open = folder.file && cont::start(folder.walk, folder.file, &file_read_at);
+            if (folder.open) return &folder;
+            if (folder.file) file_close(folder.file);
+            return nullptr;
+        }
+    }
+    return folder_open(path);
+}
+const unsigned char* sdk_loader_dir_next(void* dir) {
+    if (dir == &folder && folder.open) {
+        while (cont::next(folder.walk)) {
+            const char* const name = after(folder.walk.name, folder.prefix);
+            u32 n = 0;
+            while (name && name[n] && name[n] != '/') ++n;
+            if (name && n && !name[n]) return entry_of(8, name, n);
+        }
+        return nullptr;
+    }
+    if (!root.open || (dir != kVirtualRoot && dir != root.real))
+        return stock<const unsigned char*(void*)>(0x8c0be6a4)(dir);
+    if (root.real && !root.real_done) {
+        if (const unsigned char* real = stock<const unsigned char*(void*)>(0x8c0be6a4)(dir)) {
+            const char* const name = reinterpret_cast<const char*>(real + 0xb);
+            u32 n = 0;
+            while (name[n]) ++n;
+            if (root.kind == kPresetRoot) {
+                const u32 k = slot_of(name, n);
+                if (k < slot_count) root.seen[k / 32] |= 1u << k % 32;
+            } else if (n < 16 && root.names < kRootNames) {
+                for (u32 c = 0; c < 16; ++c) root.name[root.names][c] = c < n ? name[c] : 0;
+                root.real_names = ++root.names;
+            }
+            return real;
+        }
+        root.real_done = true;
+    }
+    if (root.kind == kPresetRoot) {
+        while (root.next < slot_count) {
+            const u32 k = root.next++;
+            if (virtual_presets(k)) {
+                u32 n = 0;
+                while (n < 16 && slots[k].id[n]) ++n;
+                return entry_of(4, slots[k].id, n);
+            }
+        }
+        return nullptr;
+    }
+    if (!root.aux_done) {
+        aux_names();
+        root.aux_done = true;
+        root.next = root.real_names;
+    }
+    if (root.next >= root.names) return nullptr;
+    const char* const name = root.name[root.next++];
+    u32 n = 0;
+    while (n < 16 && name[n]) ++n;
+    return entry_of(4, name, n);
+}
+int sdk_loader_dir_close(void* dir) {
+    if (dir == &folder) {
+        if (folder.open) file_close(folder.file);
+        folder.open = false;
+        return 0;
+    }
+    if (root.open && (dir == kVirtualRoot || dir == root.real)) {
+        root.open = false;
+        if (dir == kVirtualRoot) return 0;
+    }
+    folder_close(dir);
+    return 0;
+}
+// presets.cpp sdk_preset_type: a preset in a CONT folder is the slot's (the packaging rule: its "type" is the
+// mod's name), so the scan lists it without reading it. 1 when it wrote the type.
+int sdk_loader_preset_type(opxy::platform::registry::StockString* type, const opxy::platform::registry::StockString* path) {
+    const char* const text = path->capacity >= 16 ? *reinterpret_cast<char* const*>(path->text) : path->text;
+    const char* const rest = content_path(text);
+    const char* const inner = rest ? after(rest, "presets/") : nullptr;
+    u32 n = 0;
+    while (inner && inner[n] && inner[n] != '/') ++n;
+    if (!inner || !inner[n] || !content_slots()) return 0;
+    const u32 k = slot_of(inner, n);
+    if (!virtual_presets(k) || !slots[k].name[0]) return 0;
+    char* const to = type->capacity >= 16 ? *reinterpret_cast<char**>(type->text) : type->text;
+    u32 i = 0;
+    while (i < 15 && slots[k].name[i]) to[i] = slots[k].name[i], ++i;
+    to[i] = 0;
+    type->length = i;
+    return 1;
+}
+// aux_tracks.cpp read_preset: a preset only CONT holds, read into `to` (up to room bytes): its bytes, or
+// ~0u when CONT has none.
+u32 sdk_loader_content_read(const char* path, unsigned char* to, u32 room) {
+    u32 k, at, bytes;
+    if (!content_file(path, k, at, bytes)) return ~0u;
+    if (bytes > room) bytes = room;
+    File* const file = module_open(k);
+    const bool read = file && file_read_at(file, at, to, bytes);
+    if (file) file_close(file);
+    return read ? bytes : ~0u;
 }
 
 // A project deserialized into the inactive buffer (GUI): which slots it uses, after its

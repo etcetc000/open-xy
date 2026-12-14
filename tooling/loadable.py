@@ -99,7 +99,10 @@ MANIFEST_SCHEMA = 'open-xy.module'
 # Capabilities a file may list in manifest `needs`: what every runtime provides, and a base service a
 # machine's part needs, which a base offers when it links it (generate's `services`). The
 # reference loader (place, checked) stands for a base offering every one.
-CAPABILITIES = ('memory.voices', 'memory.shared')
+# content.*: the base serves what the file's CONT carries (its page's artwork, its presets and aux presets, its
+# engine chooser entry from presets/<id>/default.json), so a manager installs nothing below content/; a file
+# carrying them needs them (with_content), and an older base refuses it instead of missing them.
+CAPABILITIES = ('memory.voices', 'memory.shared', 'content.artwork', 'content.presets', 'content.catalog')
 SERVICE = 'service.'  # then a base service's name (native.active_services), such as service.control
 
 
@@ -182,10 +185,10 @@ GUI_ENTRIES = ('display_reset', 'display_render')
 CONTROL_ENTRIES = ('control_reset', 'control', 'control_save', 'control_load')
 # Why the GUI role drew a loaded machine's generic page instead of its GUI part (the log's
 # `display=generic reason=`); 13-17 are the part's placement refusals (REASONS).
-DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-state', 13: 'bad-part',
+DISPLAY_REASONS = {0: 'ok', 1: 'no-part', 2: 'no-display', 3: 'budget', 4: 'no-state', 5: 'no-artwork', 13: 'bad-part',
                    14: 'bad-fixup', 15: 'reach', 16: 'needs-export', 17: 'no-room', 18: 'failed'}
 EXTENSION = '.xymod'
-GENERIC_ASSET = 'xymod.svg'  # the generic page's artwork, content/display/ (generic_page)
+GENERIC_ASSET = 'xymod.svg'  # the generic page's artwork's name (generic_page), served from the base, never installed
 # The most mods one start plans (loadable.cpp.in kSlots): one entry point of each kind per
 # slot in the base, every slot's state on the heap. 144 is above the 143 page numbers an
 # empty base leaves free, so page and engine numbers, and the heap budget, are what limit a
@@ -253,7 +256,7 @@ def failure_message(id, reason):
     return f'{id}: {MESSAGES.get(reason, "did not load")}'
 
 
-# The generic page (content/display/xymod.svg), shared by every loaded machine without a
+# The generic page (xymod.svg, embedded in the base: loadable.cpp.in kGenericPage), shared by every loaded machine without a
 # GUI part: the SDK's four-control header, then the machine's name, its status line (a
 # failure message, else empty) and one row per parameter, "<label> <value>", in two columns.
 PAGE_TEXTS = ('xymod_name', 'xymod_status', *(f'xymod_row_{i}' for i in range(8)))
@@ -534,7 +537,8 @@ def generate(directory, machines=(), root=DEFAULT_ROOT, preload=False, disagree=
                   GUI_BUDGET=f'{gui}u', GUI_BUDGET_EXPANDED=f'{gui_expanded}u',
                   SLOT_REFS=', '.join(f'&f<{k}>' for k in range(SLOTS)), SLOT_ROWS=', '.join(['OXL_ROW'] * SLOTS),
                   PRELOAD='true' if preload else 'false', DISAGREE=disagree or '',
-                  ASSET=GENERIC_ASSET, MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
+                  ASSET=GENERIC_ASSET, GENERIC_PAGE=', '.join(map(str, generic_page())),
+                  MESSAGES=', '.join('"' + MESSAGES.get(r, 'did not load') + '"' for r in range(32)),
                   WHY=', '.join('"' + WHY.get(r, 'refused') + '"' for r in range(32)),
                   DISPLAY_REASONS=', '.join('"' + DISPLAY_REASONS.get(r, str(r)) + '"' for r in range(32)))
     return expand(TEMPLATE, values, Path(directory) / 'loadable.cpp')
@@ -923,7 +927,7 @@ def encode_part(part):
 
 
 def encode_cont(files):
-    """CONT: {path below content/: bytes}, carried for the manager, never read by the runtime."""
+    """CONT: {path below content/: bytes}, which the runtime serves to stock from the file (loadable.cpp.in cont)."""
     out = struct.pack('<I', len(files))
     for path, data in sorted(files.items()):
         raw = path.encode('utf-8')
@@ -1001,7 +1005,13 @@ def with_content(data, files):
     in the manifest's `content`."""
     fields = unpack(data)
     sections = [s for s in fields.pop('sections') if s[0] != b'CONT'] + ([(b'CONT', encode_cont(files))] if files else [])
-    fields['manifest'] = dict(fields['manifest'], content=[{'path': p, 'bytes': len(d)} for p, d in sorted(files.items())])
+    needs = [n for n in fields['manifest'].get('needs', []) if not n.startswith('content.')]
+    needs += [need for need, used in (('content.artwork', any(p.startswith('display/') for p in files)),
+                                      ('content.presets', any(p.startswith(('presets/', 'aux_presets/')) for p in files)),
+                                      ('content.catalog', any(p.startswith('presets/') and p.endswith('/default.json')
+                                                              for p in files))) if used]
+    fields['manifest'] = dict(fields['manifest'], needs=needs,
+                              content=[{'path': p, 'bytes': len(d)} for p, d in sorted(files.items())])
     data = pack(sections=sections, **fields)
     # The load overhead the manifest states: the file's temporary copy and the manifest's values (loadable.cpp.in place).
     for _ in range(3):
@@ -1620,6 +1630,20 @@ def verify_package(data, line_id, *, exports=None, address=None):
         asset = f"display/{display['asset']}"
         require(asset in cont and len(cont[asset]) > 0,
                 f'{line_id}: CONT is missing DESC artwork asset {asset}')
+    # The runtime lists a preset in presets/<id>/ as the mod's without reading it (loadable.cpp.in
+    # sdk_loader_preset_type), and names its engine entry from default.json: each is a JSON object whose
+    # "type" is the manifest's name. Only presets/<id>/ and aux_presets/ hold presets.
+    name, id = unpacked['manifest'].get('name'), unpacked['manifest'].get('id')
+    for path, body in cont.items():
+        if path.startswith('presets/'):
+            require(path.startswith(f'presets/{id}/') and path.count('/') == 2 and path.endswith('.json'),
+                    f'{line_id}: a preset outside presets/{id}/: {path}')
+            try:
+                preset = json.loads(body)
+            except ValueError:
+                preset = None
+            require(isinstance(preset, dict) and preset.get('type') == name,
+                    f'{line_id}: {path} must be a preset of type "{name}"')
     expected_content = [{'path': path, 'bytes': len(body)} for path, body in sorted(cont.items())]
     require(unpacked['manifest'].get('content', []) == expected_content,
             f'{line_id}: manifest content list does not match CONT')
