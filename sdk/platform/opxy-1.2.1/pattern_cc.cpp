@@ -12,6 +12,14 @@
 #include "pattern_cc.hpp"
 #include "stock.hpp"
 
+// The hooks the assembly stubs call (pattern_cc_hooks.s).
+extern "C" {
+void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value)
+    __asm__("sdk_pattern_cc_control_change");
+void sdk_pattern_cc_controller_update(opxy::u32 controller)
+    __asm__("sdk_pattern_cc_controller_update");
+}
+
 namespace opxy { namespace platform { namespace pattern_cc {
 namespace {
 const u32 kProject = 0x840a0524;
@@ -44,6 +52,16 @@ void launch(u32 controller, u32 project, u32 track, u32 index) {
     // assignments and sequencer iterators at the current clock time.
     stock<void(u32, u32)>(kPublish)(controller, track);
 }
+}
+
+// 8d58e712, stock's control-change handler: the CC number and its value.
+void sdk_pattern_cc_control_change(u32 number, u32 value) {
+    control_change(number, value);
+}
+
+// 8d5986c0, stock's controller update: one paste a frame, if a launch waits.
+void sdk_pattern_cc_controller_update(u32 controller) {
+    controller_update(controller);
 }
 
 void control_change(u32 number, u32 value) {
