@@ -46,8 +46,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   $('risk-acknowledgement').disabled = !browserAllowed;
   $('risk-continue').disabled = true;
   const colors = ['var(--machine-1)', 'var(--machine-2)', 'var(--machine-3)', 'var(--machine-4)'];
-  // MiB to one decimal: the experimental 3981312 bytes read as 3.8 MiB, an earlier 4194304 as 4 MiB (tooling.memory.mib_name).
-  const kib = n => (n / 1024).toFixed(1) + ' KiB', amount = n => n < 1024 ? n + ' bytes' : kib(n), mib = n => Number((n / 1024 ** 2).toFixed(1)) + ' MiB';
+  // MiB to two decimals, trailing zeros dropped: the experimental 4030464 bytes read as 3.84 MiB, the earlier
+  // 3981312 as 3.8 MiB and 4194304 as 4 MiB (tooling.memory.mib_name).
+  const kib = n => (n / 1024).toFixed(1) + ' KiB', amount = n => n < 1024 ? n + ' bytes' : kib(n), mib = n => Number((n / 1024 ** 2).toFixed(2)) + ' MiB';
   const cpuWarning = 'Uses more CPU than usual. This may reduce the total number of voices you can play at once.';
   let cpuTooltip;
   function cpuBadge(badge, high) {
@@ -77,7 +78,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   document.addEventListener('scroll', () => { if (cpuTooltip) cpuTooltip.hidden = true; }, true);
 
   const graphicsConfiguration = createGraphicsConfiguration();
-  // Experimental larger module memory (about 3.8 MiB) (core.memoryKit), chosen on the machines page.
+  // Experimental larger module memory (about 3.84 MiB) (core.memoryKit), chosen on the machines page.
   // On for a browser with no saved selection; a saved selection keeps its own choice,
   // and restoring a build or its layout sets it. The checkbox is the state; expandedKit is derived once per
   // collection, null when not offered.
@@ -1445,8 +1446,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         facts($('capacity-details'), {'Needed': kib(error.sizes.allocated), 'Limit': kib(limit), 'Over by': amount(over)});
         capacityFixes(error.segments, error.sizes.allocated, larger);
       }
-      // On the machines page, not fitting is said beside the memory bar alone, not again at the top.
-      if (error.capacity === true && !document.querySelector('[data-page="2"]').hidden) status(); else fail(error);
+      // Not fitting is said where the memory bar is: beside it alone on the machines page, and at the top too on the
+      // extensions page. Anywhere else (a saved selection restored as the site opens, an OS loaded on the first page)
+      // it stays quiet, and clears what the top said before (Loading machines…): the bar and its warning are ready for
+      // the machines page, and the build says it (ready).
+      const onPage = n => !document.querySelector(`[data-page="${n}"]`).hidden;
+      if (error.capacity !== true || onPage(3)) fail(error); else status();
     }
     warnSelection();
     ready();

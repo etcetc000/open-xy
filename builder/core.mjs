@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'd2168c0fb00bf50fed4555a2093c21133e98bd565abe44c5818c7c75d4200762';
+export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -720,8 +720,8 @@ export function extensionChoices(kit) {
 export const moduleBytes = profile => profile.reserved_bytes - profile.table_bytes;
 
 // Experimental larger memory: the profile's reviewed experimental_memory grows
-// the reservation to 3888 KiB (about 3.8 MiB) by taking 1840 KiB more from the stock
-// application heap, which shrinks from 18 MiB to 16592 KiB (about 16.2 MiB). Only the
+// the reservation to 3936 KiB (about 3.84 MiB) by taking 1888 KiB more from the stock
+// application heap, which shrinks from 18 MiB to 16544 KiB (about 16.2 MiB). Only the
 // module base and the immediates of the two heap edits change; the relocated tables,
 // hooks and every other edit stay where the reviewed profile puts them
 // (tests/test_experimental_memory.py). Less heap for the stock OS is untested under
