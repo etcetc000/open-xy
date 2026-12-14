@@ -80,9 +80,9 @@ eight parameters routes LFOs on the audio role as when built in) and its compani
 slot's factory gives silent voices until both roles agree ([agreement](#agreement)). A
 refused file registers a silent record with its held numbers, named by its ID.
 
-**GUI role**, at its screen initializer (`sdk_startup_screen`, before the built-in
-screens; the experiment's logs show `synth-init gui`, `screen-init`, then the first
-project load): reads the same contract files and each enabled module's whole file, as the
+**GUI role**, at its screen initializer (`sdk_startup_screen`, after the built-in
+screens and before aux startup, so built-in machines always keep their screen slots; the
+experiment's logs show `synth-init gui`, `screen-init`, then the first project load): reads the same contract files and each enabled module's whole file, as the
 audio role does (so both count the same [budgets](#loading-at-start) from it), makes the same
 checks, keeps `DESC` (0.2-1 KB), places the GUI part when it can draw it (below), and registers, in the
 slot: its page (the part page with the machine's own artwork, or the generic page with

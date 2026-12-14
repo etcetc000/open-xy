@@ -1026,11 +1026,32 @@ u32 first_free(const char* id, const u32* pool, u32 size, const u32* taken, cons
     }
     return 0;
 }
-// New numbers for the enabled ids that hold none (state.json OK or missing), in bytewise order.
+// New or repaired numbers (state.json OK or missing), in bytewise order: first move any held
+// engine or page that now collides with the base's occupied bitmasks (e.g. a built-in player,
+// effect, or kit added to a new base), then assign numbers to enabled ids that hold none.
 void assign(Start& o, const u32* engines, u32 engine_count, const u32* pages, u32 page_count, const u32* taken_engines,
             const u32* taken_pages) {
     o.given = 0;
     if (o.state != kOk && o.state != kMissing) return;
+    for (u32 i = 1; i < o.held_count; ++i) {
+        const Held key = o.held[i];
+        u32 j = i;
+        while (j && compare(key.id, o.held[j - 1].id) < 0) { o.held[j] = o.held[j - 1]; --j; }
+        o.held[j] = key;
+    }
+    for (u32 k = 0; k < o.held_count; ++k) {
+        Held& h = o.held[k];
+        bool changed = false;
+        if (bit(taken_engines, h.engine)) {
+            const u32 e = first_free(h.id, engines, engine_count, taken_engines, o, false);
+            if (e) { h.engine = e; changed = true; }
+        }
+        if (bit(taken_pages, h.page)) {
+            const u32 p = first_free(h.id, pages, page_count, taken_pages, o, true);
+            if (p) { h.page = p; changed = true; }
+        }
+        if (changed) ++o.given;
+    }
     for (u32 k = 0; k < o.enabled_count && o.held_count < kMaxHeld; ++k) {
         if (held_of(o, o.enabled[k])) continue;
         const u32 e = first_free(o.enabled[k], engines, engine_count, taken_engines, o, false);

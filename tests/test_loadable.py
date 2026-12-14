@@ -448,7 +448,7 @@ class Glue(unittest.TestCase):
         # The base registers its built-in machines from their records; the runtime answers for its slots.
         text = startup.render(loadable=True)
         self.assertIn('        if (is_engine(record(i))) record(i).register_machine();\n    sdk_loader_event(1);\n}', text)
-        self.assertIn('    sdk_machine_tables();\n    sdk_loader_event(3);\n', text)
+        self.assertIn('        if (record(i).kind == kind::kPlayer) record(i).register_screen();\n    sdk_loader_event(3);\n', text)
         self.assertIn('    if (const int loaded = sdk_loader_catalog(name, id))\n        return loaded > 0 ? '
                       'stock_catalog_insert(catalog, name, id) : 0;\n    return stock_catalog_insert', text)
         self.assertIn('    if (sdk_loader_owned(page)) return 1;\n    return 0;', text)
@@ -1096,6 +1096,115 @@ int main(int argc, char** argv) {{
                 'ok 0 2',
                 f"additive {expected['additive'][0]} {expected['additive'][1]} 0",
                 f"gem {expected['gem'][0]} {expected['gem'][1]} 0",
+            ])
+
+    def test_held_numbers_colliding_with_new_base_are_reassigned_deterministically(self):
+        # Regression: when a user flashes a new base containing built-in machines (e.g. players
+        # such as chords/scales) whose page or engine numbers collide with entries already held
+        # in state.json from an earlier base, both roles must deterministically move only the
+        # colliding number(s) to free pool slots and persist the repaired state.json; and
+        # sdk_startup_screen must register built-in screens before loaded synths.
+        from tooling import contract as C, startup as S
+        rendered = S.render(control=True, aux=True, loadable=True)
+        self.assertLess(rendered.index('kind::kPlayer) record(i).register_screen();'),
+                        rendered.index('sdk_loader_event(3);'))
+        self.assertLess(rendered.index('sdk_loader_event(3);'), rendered.index('sdk_aux_startup();'))
+        built_in = [
+            SimpleNamespace(id='chords', kind='player', loadable=False, identity={'player': 20, 'page': 172}),
+            SimpleNamespace(id='scales', kind='player', loadable=False, identity={'player': 24, 'page': 142}),
+            SimpleNamespace(id='dust', kind='drum', loadable=False, identity={'engine': 100, 'page': 101}),
+        ]
+        engine_pool, page_pool, taken_engines, taken_pages = L.base_numbers(built_in)
+        taken_engine_words = L.bitmask_words(taken_engines)
+        taken_page_words = L.bitmask_words(taken_pages)
+        harness = f'''
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+namespace opxy {{ using u8 = uint8_t; using u32 = uint32_t; }}
+using opxy::u32;
+#include "contract.cpp"
+using namespace contract;
+static u32 read_all(const char* path, unsigned char* to, u32 room) {{
+    FILE* f = std::fopen(path, "rb");
+    if (!f) return ~0u;
+    const u32 n = static_cast<u32>(std::fread(to, 1, room, f));
+    std::fclose(f);
+    return n;
+}}
+static u32 no_crc(const char*, void*) {{ return ~0u; }}
+int main(int argc, char** argv) {{
+    if (argc != 4) return 1;
+    static Start s;
+    static unsigned char text[kJsonBytes + 1];
+    static Token tokens[kTokens];
+    read_settings(s, text, read_all(argv[1], text, sizeof text), tokens);
+    read_next_start(s, text, ~0u, tokens);
+    read_state(s, text, read_all(argv[2], text, sizeof text), tokens);
+    const u32 engines[] = {{{', '.join(map(str, engine_pool))}}};
+    const u32 pages[] = {{{', '.join(map(str, page_pool))}}};
+    const u32 taken_e[8] = {{{', '.join(f'{w:#010x}u' for w in taken_engine_words)}}};
+    const u32 taken_p[8] = {{{', '.join(f'{w:#010x}u' for w in taken_page_words)}}};
+    assign(s, engines, sizeof engines / 4, pages, sizeof pages / 4, taken_e, taken_p);
+    Planned slots[32];
+    const u32 count = plan(s, slots, 32, no_crc, nullptr);
+    std::printf("%s %u %u\\n", kHows[s.state], s.given, count);
+    for (u32 k = 0; k < count; ++k)
+        std::printf("%s %u %u %u\\n", slots[k].id, slots[k].engine, slots[k].page, slots[k].outcome);
+    if ((s.state == kOk || s.state == kMissing) && s.given) {{
+        const u32 n = write_state(s, reinterpret_cast<char*>(text), sizeof text);
+        FILE* out = std::fopen(argv[3], "wb");
+        if (!out || std::fwrite(text, 1, n, out) != n) return 2;
+        std::fclose(out);
+    }}
+}}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            platform = L.ROOT / 'sdk/platform/opxy-1.2.1'
+            body = (platform / L.TEMPLATE).read_text(encoding='utf-8').split('// BEGIN contract\n')[1].split('// END contract')[0]
+            (root / 'contract.cpp').write_text(body, encoding='utf-8')
+            src, exe = root / 'repair.cpp', root / ('repair.exe' if os.name == 'nt' else 'repair')
+            src.write_text(harness, encoding='utf-8')
+            subprocess.run([HOST_CXX, '-O1', '-o', str(exe), str(src)], check=True, capture_output=True)
+            settings_path, state_path = root / 'settings.json', root / 'state.json'
+            ids = ['alpha', 'hwander', 'mmens', 'safe']
+            settings_path.write_bytes(C.merge_settings(None, ids))
+            # Deliberately write unsorted keys in state.json to verify key-order independence.
+            prior = {'safe': (115, 116), 'mmens': (112, 172), 'hwander': (113, 142), 'alpha': (100, 105)}
+            state_path.write_bytes(json.dumps({
+                'schema': C.SCHEMAS[C.STATE], 'schema_version': 1,
+                'numbers': {k: {'engine': v[0], 'page': v[1]} for k, v in prior.items()}, 'skipped': {},
+            }).encode('utf-8'))
+            repaired = C.assign(ids, prior, engine_pool, page_pool, taken_engines, taken_pages)
+            self.assertEqual(set(repaired), {'alpha', 'hwander', 'mmens'})
+            # Page-only collisions keep their engine numbers untouched; engine-only collision keeps its page.
+            self.assertEqual(repaired['mmens'][0], 112)
+            self.assertNotEqual(repaired['mmens'][1], 172)
+            self.assertEqual(repaired['hwander'][0], 113)
+            self.assertNotEqual(repaired['hwander'][1], 142)
+            self.assertNotEqual(repaired['alpha'][0], 100)
+            self.assertEqual(repaired['alpha'][1], 105)
+            after = {**prior, **repaired}
+            boot1 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
+                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+            self.assertEqual(boot1, [
+                'ok 3 4',
+                *[f'{k} {after[k][0]} {after[k][1]} 0' for k in sorted(ids)],
+            ])
+            written, _, how = C.state(state_path.read_bytes())
+            self.assertEqual((written, how), (after, C.OK))
+            self.assertEqual(len({e for e, _ in written.values()}), 4)
+            self.assertEqual(len({p for _, p in written.values()}), 4)
+            for mod_id, (e, p) in written.items():
+                self.assertNotIn(e, taken_engines, mod_id)
+                self.assertNotIn(p, taken_pages, mod_id)
+            # Second boot with repaired state.json: given=0, stable numbers.
+            boot2 = subprocess.run([str(exe), str(settings_path), str(state_path), str(state_path)],
+                                   check=True, capture_output=True, text=True, timeout=10).stdout.splitlines()
+            self.assertEqual(boot2, [
+                'ok 0 4',
+                *[f'{k} {after[k][0]} {after[k][1]} 0' for k in sorted(ids)],
             ])
 
     def test_board_messages_go_in_chunks_of_at_most_249_bytes(self):

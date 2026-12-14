@@ -187,15 +187,35 @@ def can_assign(how):
 
 
 def assign(ids, held, engine_pool, page_pool, taken_engines, taken_pages):
-    """New numbers {id: (engine, page)} for the ids that hold none, in bytewise id order:
-    from FNV-1a(id) modulo the pool's size, the first free number, upward and wrapping
-    (machines.preferred); taken_* (the base's own and reserved numbers) and every held
-    number are never given. An id for which a pool has no free number gets none."""
+    """New or repaired numbers {id: (engine, page)} in bytewise id order: first any held
+    entry whose engine or page collides with taken_* (e.g. a built-in machine added to a new
+    base) moves to the first free number in that pool; then each id in `ids` holding none
+    gets its first free (engine, page) from FNV-1a(id) modulo the pool's size, upward and
+    wrapping (machines.preferred). Taken and held numbers are never given; an id for which a
+    pool has no free number keeps its old number (or gets none)."""
     engines = set(taken_engines) | {e for e, _p in held.values()}
     pages = set(taken_pages) | {p for _e, p in held.values()}
     given = {}
+    for id in sorted(held, key=lambda i: i.encode('ascii')):
+        e, p = held[id]
+        ne, np = e, p
+        if e in taken_engines:
+            start = fnv1a(id) % len(engine_pool)
+            found = next((n for n in engine_pool[start:] + engine_pool[:start] if n not in engines), None)
+            if found is not None:
+                engines.add(found)
+                ne = found
+        if p in taken_pages:
+            start = fnv1a(id) % len(page_pool)
+            found = next((n for n in page_pool[start:] + page_pool[:start] if n not in pages), None)
+            if found is not None:
+                pages.add(found)
+                np = found
+        if (ne, np) != (e, p):
+            given[id] = (ne, np)
+    new_count = 0
     for id in sorted((i for i in ids if i not in held), key=lambda i: i.encode('ascii')):
-        if len(held) + len(given) == MAX_HELD:
+        if len(held) + new_count == MAX_HELD:
             break
         found = []
         for pool, used in ((engine_pool, engines), (page_pool, pages)):
@@ -206,6 +226,7 @@ def assign(ids, held, engine_pool, page_pool, taken_engines, taken_pages):
         engines.add(found[0])
         pages.add(found[1])
         given[id] = tuple(found)
+        new_count += 1
     return given
 
 

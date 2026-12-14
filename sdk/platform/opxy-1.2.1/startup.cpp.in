@@ -70,7 +70,7 @@ void sdk_startup_synth() {
 // A sample engine shows a stock page: its own screen, if any, never holds it back.
 void sdk_startup_screen() {
     sdk_machine_tables();
-@LOADER_SCREEN@    for (u32 i = 0; i < sdk_machine_record_count; ++i)
+    for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kEffect && record(i).register_screen) record(i).register_screen();
     for (u32 i = 0; i < sdk_machine_record_count; ++i) {
         const MachineRecord& m = record(i);
@@ -84,7 +84,7 @@ void sdk_startup_screen() {
     }
     for (u32 i = 0; i < sdk_machine_record_count; ++i)
         if (record(i).kind == kind::kPlayer) record(i).register_screen();
-@AUX_STARTUP@
+@LOADER_SCREEN@@AUX_STARTUP@
 }
 
 // The stock catalog insertion ABI. An own name is admitted only with its
