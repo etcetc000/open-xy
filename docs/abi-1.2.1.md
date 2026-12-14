@@ -52,6 +52,7 @@ version is rejected. The output differs from stock in exactly these places:
 | Project companions | 7 | Writes a [companion](projects.md) after every project save, maps a project's machine numbers through its companion on every load, gives track control machines what they kept after every load (and nothing after a new project), and shows companions beside projects over MTP |
 | DSP block hook | 1 | After the DSP callback for each block (`8c0c6ffe`) calls `sdk_dsp_block` (`dsp_block.cpp`), which arms the output slack (`output_slack.hpp`). Nothing is shown or reported; [`output_slack` capability](cpu-capabilities.md#output_slack) only |
 | Aux Brain | 3 | Maps each note start's pitch on the MIDI and CV aux tracks through stock's Brain, and sends the same pitch at its release and retrigger cut ([Aux Brain](#aux-brain)); [`aux_brain` capability](extensions.md#aux-brain) only |
+| Patterns on MIDI CC | 2 | Queues a control change 108 to 123 on the MIDI task and pastes the track's pattern from the controller update ([Patterns on MIDI CC](#patterns-on-midi-cc)); [`pattern_cc` capability](extensions.md#patterns-on-midi-cc) only |
 | Diagnostic benchmark | 1 | Extends explicit command 0xc8 with the selected machines; no normal-playback callbacks added |
 | Per-voice profiling | 10 optional (11 with `block_trims`) | Bypasses diagnostic timing in both stock voice renderers, and (with [`block_trims`](cpu-capabilities.md#block_trims)) the audio loop's per-track monitor-tap timer, when built with profiling off |
 | Track control | 6 | Runs a synth's track control once per GUI tick, after stock's own call at that site, notes encoder edits, lets it play notes and take its own encoder turns, shows its overlays as parameter values, and keeps overlays off a parameter a step's lock holds (three lock writes) |
@@ -1158,6 +1159,34 @@ The record's +0xd stays the source pitch, so every stock lookup by pitch (a key'
 `8d5941ac`, MIDI in's `8d57d6d0`, the retrigger's) finds the note as stock does. Tracks
 other than 10 (MIDI) and 11 (CV) pass unchanged. The Brain map runs on the controller
 path, where stock runs its remap.
+
+## Patterns on MIDI CC
+
+Stock's control-change handler `8d58e708` reads the message record in P1: the status at +0, the CC
+number at +1 and the value at +2. It dispatches CC 1, 7, 9, 10, 12 to 47, 64 and 80 to 107, and leaves
+every other number to the common exit `8d58e7b4`. Two of its handlers clamp instead of refusing: CC 85, a
+scene, at 99, and CC 102, the active track, at the last track. The paste it uses for a scene, `8d585b90`,
+takes the 33-byte scene record, which holds one pattern byte a track at `+0x98 + scene*33`, byte `track`.
+
+Stock has no message that selects one pattern on one track. The `pattern_cc` capability adds one at two
+sites, eight bytes each:
+
+| Site | Stock function | SDK |
+| --- | --- | --- |
+| `8d58e712` | control-change handler `8d58e708`, after its frame, before its CC number load | `sdk_pattern_cc_control_change`: CC 108 to 123 queue a request, one a frame |
+| `8d5986c0` | controller update `8d5986b8`, after the controller and the frame | `sdk_pattern_cc_controller_update`: pastes the waiting request, if any |
+
+The first stub does stock's four loads itself (the status in R1 and R3, the CC number in R0, the value in
+R1) before `HOOK_SAVE`, and before `RTS` it puts back the record in R0 and the CC number in R1. Stock's CC 1
+and CC 64 handlers take the record in R0: `8d58e5a0`, the sustain handler, does `P0 = R0` and reads
+`B[P0 + 2]`, so the CC number must not stay in R0.
+
+The MIDI task only writes a request; the paste runs on the controller path, where the checkpoint already
+calls the same paste. A request is taken when its value is 1 to 16 and the track's count
+(`+0xd7c + track*0x53f44 + 0x53f40`) holds that pattern. A value above the count is refused there, because
+the paste clamps it to the last pattern instead (measured on the device). The paste then sets the track's
+byte in the live record, calls `8d585b90(record)`, `8d587668(track)` and `8d597730(controller, track)`, and
+leaves the screen and the transport alone.
 
 ## Sample engines
 
