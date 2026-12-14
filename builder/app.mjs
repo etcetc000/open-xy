@@ -104,6 +104,9 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
   // No hint while an OS is being checked: it sets the option itself.
   const sentence = message => /[.!?]$/.test(message) ? message : message + '.';
   const largerHint = then => ` Turn on “Use ${expandedSize()} for machines” (experimental) ${then}.`;
+  // A selection over the limit in one short line, from the failed link's sizes when it says them (core.linkKit's own
+  // message, naming every machine's size, is for the tools); any other capacity error as it is.
+  const brief = error => error.sizes ? 'Over the memory limit by ' + amount(error.sizes.over) + '.' : error.message;
   const roomHint = (message, then, ...selection) => sentence(message) + (!checkingOs && fitsLarger(...selection) ? largerHint(then) : '');
   let kit, stock, catalog, selected = [], selectedExtensions = [], inspected, inspectedLocked = null, inspectedExtension, linked, downloadUrl, built, layout, revision = 0;
   // Encrypted site bundles (site-bundle.mjs): the site's kit as served, which unlocked bundles are spliced into;
@@ -981,6 +984,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
       return dropped ? unlockBundle(bundle, dropped) : undefined;
     };
   }
+  const PIRACY_NOTE = 'Open-XY does not condone piracy. Use only files from a device you own.';
   function unlockZone(bundle, variant, statuses = galleryStatus) {
     const label = bundle.listing.unlock.label, tag = Bundles.bundleTag(bundle);
     // A bundle with generated content asks for a folder: the chooser picks one, and only the files it needs are read.
@@ -1099,7 +1103,12 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     }
     // A folded locked bundle still takes its file, dropped on its heading; how to get the file sits open under the
     // heading's divider, folded or not.
-    if (closed.length) { acceptUnlockDrop(section, bundle); section.append(...unlockHelp(bundle, true)); }
+    if (closed.length) {
+      acceptUnlockDrop(section, bundle);
+      // A bundle unlocked with files copied from a device says, under its heading, whose files they must be.
+      if (bundle.listing.unlock.folder !== undefined) section.append(node('p', PIRACY_NOTE, 'unlock-disclaimer'));
+      section.append(...unlockHelp(bundle, true));
+    }
     if (!open) return section;
     if (closed.length) section.append(unlockZone(bundle, 'banner'));
     const grid = node('div', undefined, 'machine-grid');
@@ -1314,7 +1323,7 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     if (warning.textContent !== selectionError) warning.textContent = warning.title = selectionError;
     if (Boolean(selectionError) !== overLimit) {
       overLimit = Boolean(selectionError);
-      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; how far over, and what would make room, is shown beside the memory bar.' : '';
+      $('selection-announcement').textContent = overLimit ? 'This selection does not fit in memory; why is shown beside the memory bar.' : '';
     }
   }
   // Overflow past the limit, hatched in the site's own greys (style.css .memory-overflow).
@@ -1353,53 +1362,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     $('memory-map').setAttribute('aria-label', label);
     return {limit, over};
   }
-  // Links tried for the suggestions, at most: one in-browser link each (two with the on-chip loader).
-  const FIX_TRIALS = 8;
-  // What would make a selection that does not fit build: removing one selected machine whose removal alone makes the
-  // selection link, by what it frees (its own memory and any shared code only it needs), largest first, at most three;
-  // or the larger memory when this site offers it, it is off, and the selection fits it. Machines are tried largest
-  // first by their own share of the failed link.
-  function capacityFixes(segments, allocated, larger) {
-    const fixes = $('capacity-fixes'), buttons = [];
-    const ownSize = id => segments.filter(s => s.owner === id).reduce((n, s) => n + s.size, 0);
-    const trials = selected.length < 2 ? [] : [...selected].sort((a, b) => ownSize(b) - ownSize(a)).slice(0, FIX_TRIALS);
-    const freed = [];
-    for (const id of trials) {
-      const rest = selected.filter(other => other !== id);
-      try { freed.push({id, size: allocated - core.linkKit(kitFor(expandedMemory(), rest), rest, numbers, selectedExtensions).sizes.allocated}); }
-      catch { /* still does not fit, or cannot be built without it */ }
-    }
-    for (const {id, size} of freed.sort((a, b) => b.size - a.size).slice(0, 3)) {
-      const name = core.machineTitle(kit.machines.find(m => m.id === id));
-      const button = node('button', 'Remove ' + name + ' (−' + amount(size) + ')', 'capacity-fix'); button.type = 'button';
-      button.onclick = () => applyFix(() => setSelected([id], false), 'Removed ' + name + '.');
-      buttons.push(button);
-    }
-    const machineFixes = buttons.length;
-    if (larger) {
-      const button = node('button', 'Use expanded memory (' + expandedSize() + ', experimental)', 'capacity-fix'); button.type = 'button';
-      button.onclick = () => applyFix(() => { memoryInput.checked = true; memoryInput.onchange(); },
-        'Turned on ' + expandedSize() + ' experimental memory.');
-      buttons.push(button);
-    }
-    const parts = [];
-    if (buttons.length) {
-      const row = node('div', undefined, 'capacity-fix-buttons'); row.append(...buttons);
-      parts.push(node('p', buttons.length === 1 ? 'This makes room:' : 'Any one of these makes room:', 'capacity-fixes-title'), row);
-    }
-    if (!machineFixes) parts.push(node('p', selected.length < 2 ? 'This machine does not fit on its own.'
-      : trials.length < selected.length ? 'None of the ' + trials.length + ' largest machines frees enough alone: remove two or more.'
-      : 'No single machine frees enough: remove two or more.', 'capacity-fixes-note'));
-    fixes.replaceChildren(...parts);
-    fixes.hidden = false;
-  }
-  // A suggestion's button goes with the list it was in: focus moves to the memory heading (not the bar, whose focus
-  // opens its breakdown), and the result is announced.
-  function applyFix(act, done) {
-    act();
-    $('room-value').focus();
-    $('selection-announcement').textContent = done + ' ' + (linked ? 'The selection fits now.' : 'It still does not fit.');
-  }
   function setMachineLimit(limit) {
     machineLimit = limit;
     $('capacity-foot').textContent = kib(limit) + ' for machines' +
@@ -1412,7 +1374,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     linked = null; $('selection-count').textContent = selected.length + ' selected';
     $('extension-memory').textContent = '';
     $('memory-map').replaceChildren(); $('memory-legend').replaceChildren();
-    $('capacity-fixes').replaceChildren(); $('capacity-fixes').hidden = true;
     $('selection-capacity').dataset.over = 'false';
     try {
       if (!selected.length) { $('room-value').textContent = 'Choose at least one machine'; $('capacity-details').replaceChildren(); warnSelection(); ready(); return; }
@@ -1429,14 +1390,16 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     } catch (error) {
       // A selection that does not fit standard memory points to the larger option this site offers.
       const larger = error.capacity === true && !expandedMemory() && !checkingOs && fitsLarger(selected, numbers, selectedExtensions);
-      // Beside the bar, a failed link that says its sizes has the expanded-memory button (capacityFixes) in place of the
-      // hint; the hint stays in the message said elsewhere (the status at the top, on other pages).
-      const beside = error.capacity === true && error.sizes && error.segments ? error.message : null;
-      if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
-      selectionError = beside === null ? error.message : sentence(beside); $('capacity-details').replaceChildren();
+      // A failed link that says its sizes is said in one short line, how far over (the bar shows each machine's share),
+      // with the larger memory's hint when it would make room: beside the bar, in the build's reason and at the top of
+      // the extensions page alike. core.linkKit's own message, naming every machine's size, is for the tools.
+      const sized = error.capacity === true && error.sizes && error.segments;
+      if (sized) error.message = brief(error) + (larger ? largerHint('to make room') : '');
+      else if (error.capacity === true && !expandedMemory()) error.message = sentence(error.message) + (larger ? largerHint('to make room') : '');
+      selectionError = error.message; $('capacity-details').replaceChildren();
       $('room-value').textContent = 'Selection cannot be built'; $('extension-memory').textContent = selectionError;
-      // The failed link's sizes, when it says them: the bar as it would be, how far over, and what would make room.
-      if (error.capacity === true && error.sizes && error.segments) {
+      // The failed link's sizes, when it says them: the bar as it would be, and how far over.
+      if (sized) {
         setMachineLimit(error.sizes.limit);
         const {limit, over} = drawMemory(chosenKit(), error.segments, error.sizes.allocated);
         $('room-value').textContent = kib(error.sizes.allocated) + ' of ' + kib(limit) + ' · ' + amount(over) + ' over (' +
@@ -1444,7 +1407,6 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
           Math.max(101, Math.round(error.sizes.allocated / limit * 100)) + '%)';
         $('selection-capacity').dataset.over = 'true';
         facts($('capacity-details'), {'Needed': kib(error.sizes.allocated), 'Limit': kib(limit), 'Over by': amount(over)});
-        capacityFixes(error.segments, error.sizes.allocated, larger);
       }
       // Not fitting is said where the memory bar is: beside it alone on the machines page, and at the top too on the
       // extensions page. Anywhere else (a saved selection restored as the site opens, an OS loaded on the first page)
@@ -1668,11 +1630,11 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
         catch (error) {
           if (error.capacity !== true) throw error;
           if (wanted || !expandedKit || !expandedMemory()) {
-            error.message = context + (wanted ? error.message
-              : roomHint(error.message, 'and load the layout again', loaded.selected, loaded.machines, extensions));
+            error.message = context + (wanted ? brief(error)
+              : roomHint(brief(error), 'and load the layout again', loaded.selected, loaded.machines, extensions));
             throw error;
           }
-          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + larger.message; throw larger; }
+          try { link(true); } catch (larger) { if (larger.capacity === true) larger.message = context + brief(larger); throw larger; }
           wanted = grown = true;
         }
       }

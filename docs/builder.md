@@ -256,9 +256,10 @@ the stock heap ran out once at that size, as 3888 KiB (about 3.8 MiB), and then
 took 48 KiB of it again for a saved selection that had outgrown 3888 KiB. An OS
 or layout from an earlier size recovers or restores as one from another site
 (its machines are chosen again; a layout keeps its numbers). A selection that
-does not fit is said beside the meter on the machines page, at the top of the
-extensions page and in the build's reason, not as the site opens with a saved
-selection. The stock OS needs that heap for its interface, projects,
+does not fit is drawn past the meter's limit, hatched, with one short line
+("Over the memory limit by 3.0 KiB.", and the larger memory's hint when it would make room)
+beside it on the machines page, at the top of the extensions page and in the
+build's reason, not as the site opens with a saved selection. The stock OS needs that heap for its interface, projects,
 presets, file browsing and MTP, and running out of it is fatal, so this build
 may be unstable under heavy use. A synth that keeps a large voice pool in
 the stock heap with standard memory keeps it in module memory with this
