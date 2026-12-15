@@ -88,6 +88,26 @@ using OnInputActivityDetails = void (*)(const InputActivity&);
 using OnQueuedControl = void (*)(const Context&, const Control&, const Actions&);
 using OnUsbHostReady = usb::OnUsbHostReady;
 
+// A message from the computer: a te-serial frame on the OS's USB MIDI command route
+// (SysEx F0 00 20 76 21 66, route 0x21) with a type reserved for extensions, which
+// stock does not handle. The payload is borrowed for the callback.
+const u32 host_first_type = 0xd0, host_last_type = 0xdf;
+// The longest reply payload: the OS's MIDI output drops a longer frame.
+const u32 host_reply_bytes = 248;
+struct HostMessage { u32 type; const u8* payload; u32 bytes; };
+// The display's frame: `width` columns stored right to left, each `stride` RGB565
+// pixels from the top, of which the first `height` are on the screen.
+struct Screen { const u16* pixels; u32 width, height, stride; };
+struct HostServices {
+    // Send one message back to the computer (route 0x12): a type and up to
+    // host_reply_bytes of payload. Only inside the host_message callback; false when refused.
+    bool (*reply)(u32 type, const void* payload, u32 bytes);
+    // The last frame the OS finished drawing: the one on the screen, or about to be.
+    // Read it inside the callback; the OS draws into it again two frames later.
+    Screen (*screen)();
+};
+using OnHostMessage = void (*)(const HostMessage&, const HostServices&);
+
 // One callback per event, named for what it delivers. Each event lists its
 // firmware sites in the profile ("events"); docs/extensions.md says how to
 // widen one or propose another. An extension names the events it takes:
@@ -122,43 +142,66 @@ struct Hooks {
     // Unlike the others this event is not on the controller path, and its
     // drivers' probe and remove run on the host stack's task.
     OnUsbHostReady usb_host_ready;
+    // A message from the computer over USB MIDI with an extension type
+    // (host_first_type..host_last_type), on the GUI's main loop; services reply and
+    // read the screen. Every subscriber sees every such message and filters by type.
+#ifdef OPXY_HOST_MESSAGES
+    OnHostMessage host_message;
+#else
+    // No storage for a development callback in an ordinary extension table.
+    static constexpr OnHostMessage host_message = nullptr;
+#endif
 
     constexpr Hooks() : Hooks(nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr) {}
     // Every callback in order; prefer the with_ builders below.
     constexpr Hooks(OnContext a, OnRecordableNoteOn b, OnSelectedNoteOff c, OnRecordingTick d,
                     OnInputActivity e, OnQueuedControl f, OnUsbHostReady g,
-                    OnInputActivityDetails h = nullptr)
+                    OnInputActivityDetails h = nullptr,
+#ifdef OPXY_HOST_MESSAGES
+                    OnHostMessage i = nullptr)
+#else
+                    OnHostMessage = nullptr)
+#endif
         : context(a), recordable_note_on(b), selected_note_off(c), recording_tick(d),
-          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g) {}
+          input_activity(e), input_activity_details(h), queued_control(f), usb_host_ready(g)
+#ifdef OPXY_HOST_MESSAGES
+          , host_message(i)
+#endif
+    {}
 
     constexpr Hooks with_context(OnContext f) const {
-        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(f, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_recordable_note_on(OnRecordableNoteOn f) const {
-        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, f, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_selected_note_off(OnSelectedNoteOff f) const {
-        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, f, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_recording_tick(OnRecordingTick f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, f, input_activity, queued_control, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_input_activity(OnInputActivity f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, f, queued_control, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_input_activity(OnInputActivityDetails f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, f, host_message);
     }
     // Preserve clearing this event without choosing a callback signature.
     constexpr Hooks with_input_activity(decltype(nullptr)) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, nullptr, queued_control, usb_host_ready, nullptr, host_message);
     }
     constexpr Hooks with_queued_control(OnQueuedControl f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, f, usb_host_ready, input_activity_details, host_message);
     }
     constexpr Hooks with_usb_host_ready(OnUsbHostReady f) const {
-        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details);
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, f, input_activity_details, host_message);
     }
+#ifdef OPXY_HOST_MESSAGES
+    constexpr Hooks with_host_message(OnHostMessage f) const {
+        return Hooks(context, recordable_note_on, selected_note_off, recording_tick, input_activity, queued_control, usb_host_ready, input_activity_details, f);
+    }
+#endif
 };
 
 // A motion subscription is independent of the controller and USB callback table.
