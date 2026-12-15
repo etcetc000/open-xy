@@ -209,8 +209,8 @@ HEAP_BUDGET_REASON = 28
 # same time: each mod's page (counted_gui_bytes, the manifest's memory.gui) in slot order; a mod past either
 # budget, and every one after it, stays off. Stock fills that heap itself, so this is what is left of it
 # under the stress routine, less a buffer (docs/loadable.md).
-GUI_BUDGET = 8_912_896  # 8.5 MiB: all 72 catalog synths (8,627,700) fit, with 3 MiB of the heap left at its peak
-GUI_BUDGET_EXPANDED = 7_077_888  # 6.75 MiB, for the same 3 MiB: the first 61 of the 72 fit
+GUI_BUDGET = 5_767_168  # 5.5 MiB: leaves headroom for 8-track sample-heavy multisampler/drum projects (~12.3 MiB stock GUI peak of 18 MiB)
+GUI_BUDGET_EXPANDED = 3_932_160  # 3.75 MiB: same headroom on the 1.84 MiB smaller expanded-memory heap
 # What stock keeps on that heap of a page's artwork once parsed, from the SVG's text (artwork_bytes): a fixed
 # part, and so much an element, an attribute and a path command. Measured on the device for the 72 catalog
 # pages: at or above every one, 18% above in all. A file without artwork shows the generic page.

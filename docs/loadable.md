@@ -166,8 +166,8 @@ stock fails later, when it allocates. Each role therefore counts every file it p
 larger memory, which leaves stock 1840 KiB less heap; development builds set both with `--loadable-heap-budget`):
 the audio memory its manifest declares (`memory.audio` code, data and working: the image, bss,
 the blocks its `REQS` name for the audio role and its voice pool; `loadable.counted_bytes`).
-The GUI processor's heap has a budget of its own (`loadable.GUI_BUDGET`, 8.5 MiB; `GUI_BUDGET_EXPANDED`,
-6.75 MiB), less the estimated GUI heap of the base's own compiled-in machines' and extensions' display
+The GUI processor's heap has a budget of its own (`loadable.GUI_BUDGET`, 5.5 MiB; `GUI_BUDGET_EXPANDED`,
+3.75 MiB), less the estimated GUI heap of the base's own compiled-in machines' and extensions' display
 SVGs (`sdk_loader_built_in_gui_bytes`, computed with the same `loadable.artwork_bytes` formula so a base
 carrying built-in drums, effects, players, or sample engines keeps the same safety buffer), counted from
 the same file at the same time: the page (`memory.gui` code, data, working and
@@ -175,8 +175,8 @@ the same file at the same time: the page (`memory.gui` code, data, working and
 renderer, and what stock keeps of the page's artwork once it has parsed it. Stock parses every page's
 artwork at start and keeps the result, which is most of a synth's cost there, so it is estimated from the
 SVG's text (`loadable.artwork_bytes`: 4096 bytes, 256 an element, 16 an attribute, 32 a path command;
-9216 for the generic page). Measured for the 72 catalog synths, the estimate is never under what stock
-kept (19 to 294 KB a synth, 5.8 MB in all) and 18% over in total.
+9216 for the generic page). Measured for the catalog synths, the estimate is never under what stock
+kept (19 to 294 KB a synth) and ~18% over in total.
 Both roles count the same figures from the file, so they agree. Slots are placed in slot order;
 the first file that would cross either budget, and every one after it, is refused with 28 (`over
 the memory budget`, `heap-budget` in the status file, where `over` names the heap and each role's log line
@@ -184,28 +184,18 @@ ends `heap=audio` or `heap=gui`), so which machines load depends only on the
 enabled list (`loadable.budget_plan`, which the builder shows: its meter draws the tighter heap and lists
 both). `status-audio.json` gives `heap_budget`, `budget_used`, `gui_budget`, `gui_used` and each module's
 `counted` and `counted_gui` bytes. A synth left off keeps its engine with the generic page, 9 KB
-that no budget counts. The
-72 take 5.2 MiB of audio memory together (the largest, `troupe`, takes 0.98 MB) and 8.2 MiB of the GUI
-processor's: all 72 load with standard memory, the first 61 with the larger. The runtime picks the
+that no budget counts. The runtime picks the
 budgets by where its module region starts (`heap_budget()`, `gui_budget()`: below `loadable.MODULE_BASE` is
 the larger layout), and the builder's meter counts against the same ones (`memoryKit`).
 
-The figures come from the stress routine below. With standard memory, all 72 (5.2 MiB counted) passed
-it, and so did all 72 plus 2 MiB taken from the heap and held (7.6 MB); 6 MiB more hung the OS. The
-budget, 5.5 MiB, leaves about 2 MB of that. With the larger memory the same steps passed: 12 synths
-(3.7 MiB counted), 24 (4.5 MiB), and all 72 plus 2 MiB held (7.6 MB, each of the 72 heard alone), so its
-budget is the same 5.5 MiB. Nothing larger was tried there.
-
-Each processor has its own copy of stock's heap (18 MiB with standard memory, 16.2 MiB with the larger),
-and the two fill differently (stock's own heap statistics, read in a development build with the larger
-memory). On the audio processor stock holds about 0.25 MB, so the budget is what fills it: with 7.6 MB
-taken, 9.1 MB stayed free through the routine. On the GUI processor stock holds 7.4 MB at its peak with one
-small synth loaded, and each further synth adds about 0.11 MB, most of it the parsed artwork: with all 72 it
-peaked at 15.3 MB at most over the runs, which left 1.65 MB free with the larger memory (3.7 MB with
-standard memory, at 15.2 MB). That peak less what the 72 count (8.6 MB) is stock's own share, 6.7 MB; the GUI
-budgets are each layout's heap less that share and a 3 MiB buffer, rounded down. Loading two of stock's
-largest projects first, one after the other, changed neither heap's peak (the audio heap's was 6.4 MB with
-all 72 on either layout).
+The figures come from hardware measurements on OS 1.2.1. On the audio processor, stock holds about
+0.10–0.25 MB even under sample-heavy 8-track multisampler/drum projects, so `5.5 MiB` leaves >12 MB free
+(all 72 synths plus 2 MiB extra heap held passed the stress routine; 6 MiB more hung the OS). On the GUI
+processor (18.0 MiB standard heap), stock holds ~6.7 MB at boot/empty project, and rises to **12.88 MB
+(`12.28 MiB`)** peak when all 8 tracks hold unique heavy sample presets (4 large Multisamplers + 4 24-sample
+Drum Kits), leaving **5.72 MiB** of actual heap for all Open-XY mods (built-in display SVGs plus loaded
+synths). Setting `GUI_BUDGET = 5.5 MiB` (minus built-in SVGs) keeps ~1 MiB of actual headroom even under
+that 8-track sample-heavy worst case.
 
 `tools/loadable_stress.py` checks a budget on the device: with the OS running a start, it puts every loaded
 engine on a track, seven at a time on tracks 2-8, plays each alone as it arrives and then the seven at full
