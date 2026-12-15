@@ -56,7 +56,7 @@ const opxy::live_input::Controls* sdk_live_input_controls() {
     static const char* harmonies[] = {"off", "one", "two", "three", "four", "five", "six", "seven"};
     static const live_input::Controls first = {
         {{"tune", modes, 3, 0}, {"retune", speeds, 2, 0}, {"amount", amounts, 16, 15}},
-        nullptr, nullptr,
+        nullptr, nullptr, nullptr,
     };
     static const live_input::Performance live = {"keys", [](const u32*, u32) { return 0xfffffu; }};
     static const live_input::Controls both = {
