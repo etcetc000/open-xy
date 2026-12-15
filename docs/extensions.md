@@ -552,3 +552,13 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
+
+### Optional live input performance setting
+
+A Controls instance can supply a Performance label and GUI encoder callback.
+The extra first-row option uses index rows[0].count. Its callback gets the
+selection array and Brain code (0 unavailable, 1–12 major, 13–24 minor,
+starting at C). Encode the complete audio state in the low 20 bits. Audio
+receives that value in Parameters.performance with other rows and brain
+zeroed. Ordinary settings retain their original encoding. Keep callbacks
+bounded and use the existing input activity hook for live notes.

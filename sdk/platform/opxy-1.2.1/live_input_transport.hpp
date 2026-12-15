@@ -9,6 +9,9 @@ constexpr u32 track = 12, words = 58, slot = 57;
 // hold the declared choice indices, and 0–5 carry the monitor lease.
 constexpr u32 tag = 0x40000000u, option_mask = 0x1fffffc0u;
 inline u32 option_bits(const live_input::Controls& controls, const u32* choices, u32 scale) {
+    // Scale codes 25..28 reserve a contiguous 20-bit payload above the lease.
+    if (controls.performance && choices[0] == controls.rows[0].count)
+        return (25u << 24) + ((controls.performance->encode(choices, scale) & 0xfffffu) << 6);
     u32 result = scale << 24;
     u32 shift = 6;
     for (u32 row = 0; row < live_input::row_count; ++row) {
@@ -27,6 +30,12 @@ inline u32 brain(u32 value) {
 }
 inline live_input::Parameters parameters(const live_input::Controls& controls, u32 value) {
     live_input::Parameters result = {};
+    const u32 scale = (value >> 24) & 31u;
+    if (controls.performance && scale >= 25 && scale <= 28) {
+        result.choices[0] = controls.rows[0].count;
+        result.performance = ((value & option_mask) - (25u << 24)) >> 6;
+        return result;
+    }
     result.brain = brain(value);
     u32 shift = 6;
     for (u32 row = 0; row < live_input::row_count; ++row) {

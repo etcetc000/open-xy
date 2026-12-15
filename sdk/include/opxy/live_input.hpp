@@ -8,14 +8,17 @@ namespace opxy { namespace live_input {
 constexpr u32 first_rows = 3, second_rows = 4, row_count = first_rows + second_rows;
 constexpr u32 choice_bits = 18, max_choices = 32;
 struct Row { const char* label; const char* const* labels; u32 count, initial; };
+struct Performance { const char* label; u32 (*encode)(const u32*, u32); };
 struct Controls {
     Row rows[row_count];
     const char* first_page_hint;
     const char* second_page_hint;
+    const Performance* performance;
 };
 struct Parameters {
     u32 choices[row_count]; // indices in Controls row order
     u32 brain; // current pitch-class mask, or zero when unavailable
+    u32 performance; // 20 bits when row zero selects its extra performance setting
 };
 
 constexpr u32 width(u32 count) {
@@ -43,7 +46,10 @@ constexpr bool rows_valid(const Controls& controls, u32 i, u32 remaining) {
         rows_valid(controls, i + 1, remaining - width(controls.rows[i].count)));
 }
 constexpr bool valid_controls(const Controls& controls) {
-    return has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits);
+    return (!controls.performance || (controls.rows[0].count && controls.performance->encode &&
+        controls.performance->label && caption_bytes(controls.performance->label) +
+        caption_bytes(controls.rows[0].label) + 3 <= 31)) &&
+        has_rows(controls, 0, first_rows) && rows_valid(controls, 0, choice_bits);
 }
 
 }}
