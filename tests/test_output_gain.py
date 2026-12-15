@@ -58,10 +58,10 @@ class OutputGain(unittest.TestCase):
         for gain in (-0.1, -6, 30.2, 31, float('nan'), float('inf'), True, '9.5', None):
             value = copy.deepcopy(definition)
             value['resources']['outputGainDb'] = gain
-            with self.assertRaises(ValueError, msg=repr(gain)):
+            with self.assertRaisesRegex(ValueError, 'outputGainDb', msg=repr(gain)):
                 validate_definition(value, 'synth')
         # Effects and players have no voices to raise.
-        for name, kind in (('probefx', 'effect'),):
+        for name, kind in (('probefx', 'effect'), ('probepads', 'player')):
             value = copy.deepcopy(fixture(name).definition)
             value['resources']['outputGainDb'] = 6
             with self.assertRaises(ValueError):
@@ -86,8 +86,18 @@ class OutputGain(unittest.TestCase):
             if accepted:
                 machine_at(folder)
             else:
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, 'outputGainDb'):
                     machine_at(folder)
+
+    def test_templates_keep_the_old_text(self):
+        # Substituting the no-gain values gives back each template's text from before the option.
+        for template in ('voice.cpp.in', 'drum_voice.cpp.in', 'sample_voice.cpp.in'):
+            text = (adapters.TEMPLATES / template).read_text(encoding='utf-8')
+            self.assertEqual(text.count('@LEVEL_METHOD@'), 1, template)
+            self.assertEqual(text.count('@LEVEL_FUNCTION@'), 1, template)
+            self.assertIn('    @LEVEL_METHOD@\n};', text, template)
+            self.assertRegex(text, r'\n(@RELEASE_FUNCTION@@STEREO_FUNCTION@)?@LEVEL_FUNCTION@static int zero\(\) \{ return 0; \}\n',
+                             template)
 
     def test_adapters(self):
         for name in ('probesynth', 'probekit23', 'probesample'):
@@ -96,7 +106,8 @@ class OutputGain(unittest.TestCase):
             plain = self.adapter(m, name + '-plain')
             zero = self.adapter(self.with_gain(m, 0), name + '-zero')
             raised = self.adapter(self.with_gain(m, 9.5), name + '-raised')
-            # Without a gain, or at 0, stock's own method and the same text as before.
+            # Without a gain, or at 0, stock's own method and the same text as before this option: the
+            # templates' placeholders stand exactly where the old text was (checked below on the templates).
             self.assertEqual(plain, zero, name)
             self.assertEqual(plain.count(DEFAULT), 1, name)
             self.assertNotIn('_output_level', plain)

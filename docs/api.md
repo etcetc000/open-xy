@@ -568,8 +568,8 @@ oscillator callback; the browser supplies a simpler audition gate and mixer.
 
 `render`'s samples are where a voice is tightest: a sample past full scale
 clips there. After the render stock scales every voice, a synth's, a drum
-kit's or a sample engine's, SDK machine or stock engine alike: it shifts the
-samples down 3 bits and multiplies them by an engine level, 1/32 for stock's
+kit's or a sample engine's, SDK machine or stock engine alike: it scales the
+samples by an eighth and by an engine level, 1/32 for stock's
 synths and samplers and for SDK machines, together with velocity, the
 amplitude envelope, pan and the track's gain. So a full-scale voice reaches
 its track's sum about 48 dB below full scale, and eight in phase about 30 dB
@@ -585,8 +585,9 @@ sample. Keep the render at most half scale, leaving room for its own peaks,
 and set the loudness here.
 
 At 30.1 dB the level is unity: a full-scale voice then reaches the track's sum
-18 dB below full scale, and eight in phase reach it. Below that nothing after
-the render can clip on the track. A louder track drives the main mix, the
+18 dB below full scale, and eight in phase reach it. Below that, with at most
+eight voices on the track (stock's limit) and velocity, pan and the track's
+gain at or below unity, nothing after the render can clip on the track. A louder track drives the main mix, the
 sends and the master chain harder, as a loud stock track does. The browser's
 audition does not apply the gain. A machine without the key, or with 0, keeps
 stock's level, and its adapter is the same as before.
