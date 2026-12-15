@@ -46,6 +46,8 @@ void on_message(const HostMessage& message, const HostServices& services) {
     last = message;
     std::memcpy(last_payload, message.payload, message.bytes);
     shown = services.screen().pixels;
+    const u8 nested[] = {0x21, 0, 0xd0, 0};
+    sdk_extensions_host_message(kHandler + 8, nested);
     oversized = services.reply(0xd1, big, host_reply_bytes + 1);
     replied = services.reply(0xd1, answer, 3);
 }
@@ -124,5 +126,10 @@ int main() {
     CHECK(shown == frame_b && seen == 3);
     // Outside the callback, a reply is refused.
     CHECK(kept && !kept->reply(0xd1, answer, 3) && sent == 3);
+    put(drawing, 0);
+    CHECK(!hostmessage::screen().pixels);
+    put(drawing, kFrameA);
+    put(buffers + 4, 0);
+    CHECK(!hostmessage::screen().pixels);
     return 0;
 }

@@ -1,5 +1,6 @@
 """The host_message glue of the 1.2.1 adapter: the event, its reply and the screen, with stock doubles
 and no device."""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +13,16 @@ from test_sample_services import HOST_CXX
 
 
 class DeviceTestBuild(unittest.TestCase):
+    def test_a_shared_collection_or_extension_argument_cannot_enable_usb_control(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'shared.json'
+            path.write_text(json.dumps(dict(schema=1, machines=[], extensions=[dict(path=str(native.DEVICE_TESTS))])),
+                            encoding='utf-8')
+            for collection, extra in ((path, []), (None, [native.DEVICE_TESTS])):
+                args = SimpleNamespace(collection=collection, machine=[], extension=extra, device_tests=False)
+                with self.assertRaisesRegex(ValueError, '--device-tests'):
+                    native.selected_collection(args)
+
     def test_device_tests_are_explicit_and_native_only(self):
         for enabled in (False, True):
             args = SimpleNamespace(collection=None, machine=[], extension=[ROOT / 'tests/fixtures/extension_probe'],

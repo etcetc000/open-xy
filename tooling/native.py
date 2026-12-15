@@ -3376,8 +3376,13 @@ def add_collection_arguments(parser):
 
 
 def selected_collection(args):
-    extra = [DEVICE_TESTS] if getattr(args, 'device_tests', False) else []
-    return read_collection(args.collection, args.machine, [*args.extension, *extra])
+    entries = read_collection(args.collection, args.machine, args.extension)
+    # A shared collection must never silently enable USB control of the device.
+    require(not any(Path(e['extension']) == DEVICE_TESTS for e in entries if 'extension' in e),
+            'Remove the device test extension from the collection and use --device-tests on a local build.')
+    if getattr(args, 'device_tests', False):
+        entries.append({'extension': str(DEVICE_TESTS)})
+    return entries
 
 
 COMMANDS = {

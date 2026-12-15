@@ -14,7 +14,7 @@ inline void put(u8* out, u32 value, u32 bytes) {
 // The answer to a screen request, written to out (host_reply_bytes); returns its length, or 0 for a
 // malformed request. Pixel p is at row p / width, column p % width; the frame stores columns right to left.
 inline u32 screen_answer(const Screen& frame, const u8* request, u32 bytes, u8* out) {
-    if (bytes != 4) return 0;
+    if (bytes != 4 || !frame.pixels || !frame.width || !frame.height || frame.stride < frame.height) return 0;
     const u32 first = request[0] | request[1] << 8 | request[2] << 16 | static_cast<u32>(request[3]) << 24;
     const u32 total = frame.width * frame.height;
     const u32 count = first < total ? (total - first < most_pixels ? total - first : most_pixels) : 0;

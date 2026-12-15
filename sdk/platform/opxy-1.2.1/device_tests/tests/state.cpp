@@ -75,6 +75,8 @@ void row(u32 index, const char* name, u32 heap) {
 
 int main() {
     using opxy_dev::stock;
+    u32 project = 1;
+    stock.project = &project;
     stock.selected_track = &selected;
     stock.screen = &screen;
     stock.instrument_page = &instrument_page;
@@ -156,6 +158,10 @@ int main() {
 
     // The patch: stock's own dump, queued.
     const u8 dump[] = {3, 5};
+    // A request can arrive between projects. Never invoke stock's project routines then.
+    project = 0;
+    CHECK(!ask(summary, 2) && !ask(first, 2) && !ask(dump, 2) && patched == 99);
+    project = 1;
     CHECK(ask(dump, 2) && sent[2] == 1 && sent_bytes == 3 && patched == 5);
     const u8 no_dump[] = {3, 16};
     CHECK(!ask(no_dump, 2));

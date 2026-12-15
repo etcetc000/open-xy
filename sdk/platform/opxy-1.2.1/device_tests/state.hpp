@@ -53,6 +53,7 @@ inline u32 summary(u8* out) {
 inline u32 track(u32 index, u8* out) {
     if (index >= tracks) return 0;
     const u8* object = stock.track(index);
+    if (!object) return 0;
     const u32 id = load(object + track_engine);
     const bool effect = index >= send_tracks;
     const char* name = effect ? (stock.effect_valid(id) ? stock.effect_name(id) : nullptr)
@@ -96,7 +97,7 @@ inline u32 list(u32 first, u8* out) {
 
 // The answer to a state request, written to out (host_reply_bytes); returns its length, or 0 for a malformed one.
 inline u32 state_answer(const u8* request, u32 bytes, u8* out) {
-    if (bytes < 2) return 0;
+    if (bytes < 2 || !*stock.project) return 0;
     out[0] = request[0];
     out[1] = request[1];
     u32 n = 0;

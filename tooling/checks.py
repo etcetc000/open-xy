@@ -654,6 +654,8 @@ def main(argv=None, fresh_package=False, reuse=False):
         # Recorded only on a clean checkout; a kit reads it, any native check refreshes it.
         # A development run that permits unlicensed simulator skips cannot certify a release.
         local_only = native and env.get('OPXY_ALLOW_UNLICENSED_SIMULATOR') == '1'
+        require(not (fresh_package and local_only),
+                'Unset OPXY_ALLOW_UNLICENSED_SIMULATOR before building a release kit.')
         record = suite_record(args) if native and not local_only else None
         reused = reuse and passed_before(record)
         if reuse and not reused:

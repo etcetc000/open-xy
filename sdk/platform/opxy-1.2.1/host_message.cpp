@@ -42,8 +42,10 @@ bool reply(u32 type, const void* payload, u32 bytes) {
 // so the other one is the last finished frame.
 extensions::Screen screen() {
     const u32 drawing = word(kDrawing);
-    u32 shown = drawing;
-    if (byte(kPending)) shown = drawing == word(kBuffers) ? word(kBuffers + 4) : word(kBuffers);
+    const u32 a = word(kBuffers), b = word(kBuffers + 4);
+    if (!drawing || (drawing != a && drawing != b)) return {};
+    const u32 shown = byte(kPending) ? (drawing == a ? b : a) : drawing;
+    if (!shown) return {};
     return {at<const u16>(shown), kWidth, kHeight, kStride};
 }
 }
@@ -60,6 +62,8 @@ void sdk_extensions_host_message(u32 handler, const unsigned char* frame) {
     }
     const extensions::HostMessage message = {type, frame + 4, frame[3]};
     static const extensions::HostServices services = {hostmessage::reply, hostmessage::screen};
+    // A nested dispatch is suppressed by the runtime. Keep the outer reply route intact.
+    if (hostmessage::replying) return;
     hostmessage::replying = handler;
     extensions_host_message(message, services);
     hostmessage::replying = 0;

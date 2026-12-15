@@ -9,7 +9,8 @@ namespace {
 // A 480 x 216 frame stored as the OS stores it: columns right to left, 256 pixels each.
 u16 pixels[480 * 256];
 u16 at(u32 x, u32 y) { return pixels[(479 - x) * 256 + y]; }
-Screen fake_screen() { return {pixels, 480, 216, 256}; }
+Screen frame = {pixels, 480, 216, 256};
+Screen fake_screen() { return frame; }
 u8 sent[300];
 u32 sent_type, sent_bytes, replies;
 bool fake_reply(u32 type, const void* payload, u32 bytes) {
@@ -45,5 +46,7 @@ int main() {
     // Past the end: a header and no pixels. Other types and malformed requests get no answer.
     CHECK(ask(opxy_dev::screen_type, 480 * 216) && sent_bytes == 8);
     CHECK(!ask(0xdf, 0) && !ask(opxy_dev::screen_type, 0, 3) && !ask(opxy_dev::screen_type, 0, 5));
+    frame.pixels = nullptr;
+    CHECK(!ask(opxy_dev::screen_type, 0));
     return 0;
 }

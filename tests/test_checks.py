@@ -147,10 +147,20 @@ class FreshPackageTests(unittest.TestCase):
         self.assertEqual(written, self.RECORD)
 
     def test_simulator_waiver_neither_reuses_nor_records_a_release_pass(self):
-        status, commands, written = self.check(saved=self.RECORD, env={'OPXY_ALLOW_UNLICENSED_SIMULATOR': '1'})
+        status, commands, written = self.check(fresh_package=False, reuse=False, saved=self.RECORD,
+                                               env={'OPXY_ALLOW_UNLICENSED_SIMULATOR': '1'})
         self.assertEqual(status, 0)
+        self.assertTrue(any('verify' in command for command in commands))
         self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertIsNone(written)
+
+    def test_release_kit_refuses_the_local_simulator_waiver_even_with_a_saved_pass(self):
+        for reuse in (False, True):
+            with self.subTest(reuse=reuse):
+                status, commands, _ = self.check(reuse=reuse, saved=self.RECORD,
+                                                  env={'OPXY_ALLOW_UNLICENSED_SIMULATOR': '1'})
+                self.assertEqual(status, 1)
+                self.assertEqual(commands, [])
 
     def test_local_changes_are_neither_reused_nor_recorded(self):
         status, commands, written = self.check(saved=self.RECORD, current=None)
