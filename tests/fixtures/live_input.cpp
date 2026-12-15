@@ -76,6 +76,8 @@ const opxy::live_input::Controls* sdk_live_input_controls() {
     return extra_installed ? &both : &first;
 }
 bool tilt_menu_available = true;
+bool monitor_present = true;
+bool sdk_input_monitor_present() { return monitor_present; }
 u32 aux_menu_count;
 bool sdk_input_monitor_menu() {
     if (!tilt_menu_available) return false;
@@ -217,5 +219,22 @@ int main() {
         for (u32 row = 0; row < live_input::row_count; ++row) CHECK(now.choices[row] == kept.choices[row]);
         CHECK(now.brain == kept.brain);
     }
+
+    // Stock writes its own values to the word too; one seen on the device
+    // began 0x3ff, which has the monitor mark's top bits. Without an input monitor the audio side keeps
+    // the last settings through it, and the GUI side puts the tag form back.
+    monitor_present = false;
+    const u32 stock_value = 0x3fffffffu;
+    gui_word = audio_word = published;
+    sdk_live_input_rendered(0);
+    const auto before = audio_parameters;
+    audio_word = stock_value;
+    sdk_live_input_rendered(0);
+    for (u32 row = 0; row < live_input::row_count; ++row) CHECK(audio_parameters.choices[row] == before.choices[row]);
+    CHECK(audio_parameters.brain == before.brain);
+    gui_word = audio_word = stock_value;
+    sdk_live_input_publish();
+    CHECK(gui_word == published && audio_word == published);
+    sdk_live_input_finish();
     CHECK(!bad);
 }

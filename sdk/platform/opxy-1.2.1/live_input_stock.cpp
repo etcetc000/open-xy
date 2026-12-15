@@ -27,7 +27,10 @@ void sdk_live_input_rendered(opxy::u32 source_word) {
     previous = source;
     rendered = true;
     const opxy::u32 token = opxy::platform::word(0x84eab39c + (track * words + slot) * 4);
-    if (tagged(token)) settings = token;
+    // Stock also writes its own values to this word, and one seen on the device (0x3ff…) has the monitor mark's top
+    // bits: without an input monitor only the tag form is ours. Any other value keeps the last settings.
+    if ((token & opxy::platform::input_monitor::mask) == tag || (sdk_input_monitor_present() && monitoring(token)))
+        settings = token;
     const auto* controls = sdk_live_input_controls();
     if (controls) sdk_live_input_prepare(parameters(*controls, settings));
     sdk_live_input_process(opxy::platform::at<opxy::i32>(0x11903600));

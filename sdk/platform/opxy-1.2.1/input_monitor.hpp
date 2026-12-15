@@ -57,6 +57,8 @@ public:
 extern "C" {
 void sdk_input_monitor_startup() __asm__("sdk_input_monitor_startup");
 bool sdk_input_monitor_menu() __asm__("sdk_input_monitor_menu");
+// Whether this build has an input monitor, the only writer of the live input word's monitored forms.
+bool sdk_input_monitor_present() __asm__("sdk_input_monitor_present");
 bool sdk_input_monitor_shift_visible() __asm__("sdk_input_monitor_shift_visible");
 opxy::u32 sdk_input_monitor_choice() __asm__("sdk_input_monitor_choice");
 bool sdk_input_monitor_turn(opxy::u32, const opxy::i32*) __asm__("sdk_input_monitor_turn");

@@ -116,7 +116,10 @@ void sdk_live_input_publish() {
     const u32 options = sdk_live_input_option_bits();
     const u32 address = gui_parameters + 0x4080 + (track * words + slot) * 4;
     const u32 previous = word(address);
-    const u32 value = (monitoring(previous) ? previous & ~option_mask : tag) | options;
+    // Only an input monitor writes the monitored forms; without one, a value of stock's with the mark's top bits
+    // is replaced, not kept.
+    const bool monitored = sdk_input_monitor_present() && monitoring(previous);
+    const u32 value = (monitored ? previous & ~option_mask : tag) | options;
     // Stock publishes the track's live values again when the sequencer starts
     // or stops, which can leave the audio copy of this word stale while the
     // GUI copy still holds ours. The setter publishes only a changed value, so
