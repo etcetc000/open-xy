@@ -91,7 +91,7 @@ bool sdk_live_input_turn(opxy::u32 encoder, const opxy::i32* event) {
     const u32 row = row_for(encoder % 4);
     const auto& controls = *shift_controls();
     if (row >= live_input::row_count || !controls.rows[row].count) return false;
-    return step(selected[row], controls.rows[row].count + (!row && controls.performance ? 1u : 0u), event);
+    return step(selected[row], controls.rows[row].count, event);
 }
 
 const char* sdk_live_input_caption(opxy::u32 encoder, bool label) {
@@ -100,8 +100,6 @@ const char* sdk_live_input_caption(opxy::u32 encoder, bool label) {
     const auto* controls = shift_controls();
     if (!controls || row >= live_input::row_count || !controls->rows[row].count) return nullptr;
     const auto& spec = controls->rows[row];
-    if (!label && !row && controls->performance && selected[row] == spec.count)
-        return controls->performance->label;
     return label ? spec.label : spec.labels[selected[row]];
 }
 

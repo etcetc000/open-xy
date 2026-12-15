@@ -555,8 +555,8 @@ testing the exact built image.
 
 ### Optional live input performance setting
 
-A Controls instance can supply a Performance label and GUI encoder callback.
-The extra first-row option uses index rows[0].count. Its callback gets the
+A Controls instance can designate an existing row and choice for performance
+input with a GUI encoder callback. Its callback gets the
 selection array and Brain code (0 unavailable, 1–12 major, 13–24 minor,
 starting at C). Encode the complete audio state in the low 20 bits. Audio
 receives that value in Parameters.performance with other rows and brain
