@@ -2978,19 +2978,19 @@
       "maintainer": "kristapskristaps",
       "status": "published",
       "repository": "https://github.com/kristapskristaps/xy-machines",
-      "tag": "oldsim-v1.1.0",
-      "commit": "5bd6156263fddfd48f9f9189aae3b50031826054",
+      "tag": "oldsim-v1.1.1",
+      "commit": "968e8a76d7669a7300cd23d7d2571e1fe03fcd9f",
       "path": "machines/oldsim",
       "keywords": [
         "lofi"
       ],
       "cpu": {
         "benchmark": "opxy-effect-callback-v2",
-        "commit": "5bd6156263fddfd48f9f9189aae3b50031826054",
-        "firmware_sha256": "9e1baa3651e5a90b05e536bf8569dcb80bb610d11b07528c6117e14780fd5ed9",
+        "commit": "968e8a76d7669a7300cd23d7d2571e1fe03fcd9f",
+        "firmware_sha256": "a729fc8cb5521f0c93d9b21f80ec16406029edf1b1ae3f347aebf4b690f211ed",
         "runs": 1,
-        "block_percent": 0.910964,
-        "peak_percent": 1.445029
+        "block_percent": 0.909438,
+        "peak_percent": 1.422141
       }
     }
   ]
