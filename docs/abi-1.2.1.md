@@ -647,7 +647,8 @@ Stock asks the factory for a voice object per voice index and calls
 it through an 11-entry method table (for sample engines the index is a voice
 wrapper's number, 0..26, see [sample engines](#sample-engines); the synth
 adapter answers any index from 0 to 255 and does not rely on that): render once per 64-sample block, start on
-a note, and unchanged stock defaults for the rest (see
+a note, and unchanged stock defaults for the rest, except the last entry with an
+[output gain](api.md#output-gain) (see
 [`voice.cpp.in`](../sdk/platform/opxy-1.2.1/voice.cpp.in)). It never checks
 for a missing object, so the factory gives every index a small handle. Stock
 asks for an index's object again before each note it starts there, renders the
@@ -725,6 +726,19 @@ same units for that memory, so its module equals the builder's.
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
 velocity, envelope, filter and mixing run afterwards.
+
+### Engine level
+
+The method table's last entry is the voice's engine level. Both of stock's voice
+renderers, the normal one and the drum renderer, call it once per voice per
+block and multiply the voice by the Q31 word it returns, together with
+velocity, the amplitude envelope, pan and gain. The normal renderer first
+shifts the render's samples down 3 bits; the drum renderer shifts the level
+down 3 bits instead, so the two scale a voice alike. Stock's default for that
+entry, used by its synths, its drum sampler and every SDK adapter, returns a
+constant 0x03ffffff (1/32). A machine declaring `outputGainDb` gets the
+adapter's own function there, returning that constant raised by the gain and
+capped at 0x7fffffff (`tooling/definitions.py` `output_level`).
 
 ## Screens
 

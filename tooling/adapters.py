@@ -16,7 +16,7 @@ from typing import NamedTuple
 
 from . import audio_telemetry
 from .benchmark import append_callback
-from .definitions import (KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
+from .definitions import (output_gain, output_level, KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
                           shift_choices, shift_field, shift_parameters, stock_shift_codes, synth_shift,
                           validate_definition)
 
@@ -42,6 +42,23 @@ def expand(template, values, destination, root=TEMPLATES):
     destination = Path(destination)
     destination.write_text(source, encoding='utf-8', newline='\n')
     return destination
+
+# The method-table entry stock calls each block for the level it multiplies a voice by after the
+# render (voice.cpp.in, drum_voice.cpp.in, sample_voice.cpp.in). Without an output gain the entry
+# stays stock's own method, so the adapter's text, and its object, are as before.
+DEFAULT_LEVEL = 'reinterpret_cast<const void*>(opxy::platform::kVoiceDefaultMethod)'
+
+
+def level_values(m):
+    """A voice adapter's LEVEL_METHOD and LEVEL_FUNCTION for the machine's outputGainDb."""
+    gain = output_gain(m.definition['resources'])
+    if not gain:
+        return dict(LEVEL_METHOD=DEFAULT_LEVEL, LEVEL_FUNCTION='')
+    return dict(LEVEL_METHOD=f'reinterpret_cast<const void*>(&{m.prefix}_output_level)',
+                LEVEL_FUNCTION=f'// The level stock gives each voice after its render: its own engine level raised by\n'
+                               f'// outputGainDb, {gain:g} dB (docs/api.md#output-gain). Stock asks once a block.\n'
+                               f'static opxy::i32 {m.prefix}_output_level() {{ return {output_level(gain):#010x}; }}\n')
+
 
 class Row(NamedTuple):
     """A machine's row in one of the SDK's shared tables, which startup builds from the selected
@@ -172,6 +189,7 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
         '            for (opxy::i32 i = 0; i < frames; ++i) for (opxy::i32 channel = 0; channel < 2; ++channel)\n'
         '                output[2 * i + channel] = opxy::q31::multiply(output[2 * i + channel], step * (frames - 1 - i));')
     values.update(audio_voice_values(m))
+    values.update(level_values(m))
     if m.kind == 'drum':
         values['MODEL_COUNT'] = m.definition['resources']['modelCount']
         values['CHOKE'] = 'true' if m.definition['resources'].get('chokeSameKey', 0) else 'false'
@@ -1229,6 +1247,7 @@ def generate_sample_voice(directory, m, benchmark=False):
     refusing = resources['voiceCapacity'] < STOCK_VOICES
     values['REFUSED'] = 'refused()' if refusing else 'nullptr'
     values['REFUSAL_DEFINITIONS'] = sample_refusal(m.prefix, values['STEREO']) if refusing else ''
+    values.update(level_values(m))
     path = expand('sample_voice.cpp.in', values, Path(directory) / f'sample_voice_{m.prefix}.cpp')
     return append_callback(path, m) if benchmark else path
 
