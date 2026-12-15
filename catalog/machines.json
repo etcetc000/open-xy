@@ -2973,24 +2973,24 @@
       }
     },
     {
-      "id": "genpress",
+      "id": "oldsim",
       "kind": "effect",
       "maintainer": "kristapskristaps",
       "status": "published",
       "repository": "https://github.com/kristapskristaps/xy-machines",
-      "tag": "genpress-v1.0.1",
-      "commit": "7fefbe83e412cfd7c8218ae59959eafdb37e3baa",
-      "path": "machines/genpress",
+      "tag": "oldsim-v1.0.1",
+      "commit": "d87821db695ab8c0f292aef266fbb86789a85c35",
+      "path": "machines/oldsim",
       "keywords": [
         "lofi"
       ],
       "cpu": {
         "benchmark": "opxy-effect-callback-v2",
-        "commit": "7fefbe83e412cfd7c8218ae59959eafdb37e3baa",
-        "firmware_sha256": "914c2e96651f3e0ff747974da1d53c52408688cc8810b3c69ad690c465a23a34",
+        "commit": "d87821db695ab8c0f292aef266fbb86789a85c35",
+        "firmware_sha256": "258008e85837908cb509efcf604e3cb6e01dab437aa072e5ea5f74c8405a992b",
         "runs": 1,
-        "block_percent": 0.880446,
-        "peak_percent": 1.361105
+        "block_percent": 0.872816,
+        "peak_percent": 1.382467
       }
     }
   ]
