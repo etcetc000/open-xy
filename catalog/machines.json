@@ -2971,6 +2971,27 @@
           "value": 268435455
         }
       }
+    },
+    {
+      "id": "genpress",
+      "kind": "effect",
+      "maintainer": "kristapskristaps",
+      "status": "published",
+      "repository": "https://github.com/kristapskristaps/xy-machines",
+      "tag": "genpress-v1.0.0",
+      "commit": "5cd96d7f375fab6db5397baf112a27c7499491f9",
+      "path": "machines/genpress",
+      "keywords": [
+        "lofi"
+      ],
+      "cpu": {
+        "benchmark": "opxy-effect-callback-v2",
+        "commit": "5cd96d7f375fab6db5397baf112a27c7499491f9",
+        "firmware_sha256": "914c2e96651f3e0ff747974da1d53c52408688cc8810b3c69ad690c465a23a34",
+        "runs": 1,
+        "block_percent": 0.881971,
+        "peak_percent": 1.342794
+      }
     }
   ]
 }
