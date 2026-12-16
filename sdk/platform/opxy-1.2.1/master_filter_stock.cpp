@@ -138,6 +138,15 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
     if (page(controller) == 1 && controls.type && key >= 10 && key <= 13) {
         const u32 before = controls.signature();
         const u32 encoder = key - 10, slot = controls.shown[encoder];
+#ifdef OPXY_M3_ALT_OWNER
+        // The M3 insert owns a complete second row. Paging is UI-only.
+        if (insert_page && registration(controls.type).parameter_count == 8) {
+            const u32 first = controls.shown[0] == 0 ? 4 : 0;
+            for (u32 i = 0; i < page_controls; ++i)
+                controls.shown[i] = first + i;
+            return 1;
+        }
+#endif
         controls.click(encoder);
         u32 count = 0;
         parameters(count,controls.type);

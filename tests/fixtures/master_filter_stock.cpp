@@ -251,9 +251,13 @@ u32 parameter_count=1;
 u32 processor_count(){return 2;}
 Registration registration(u32 type){
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
-    static const Parameter second[]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
+    static const Parameter second[8]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
     if(type==1)return {"probe",&probe_processor,p,parameter_count,nullptr};
+#ifdef OPXY_M3_ALT_OWNER
+    if(type==2)return {"second",&second_processor,second,8,nullptr};
+#else
     if(type==2)return {"second",&second_processor,second,2,nullptr};
+#endif
     return {};
 }
 }}} // namespace opxy::platform::master_filter
@@ -289,6 +293,14 @@ int main() {
         sdk_master_buttons(controller,key);
         require(controller[34]==1 && visible_menu().type==2,"Second M3 opens insert");
         sdk_master_turn(controller,0,turn);
+        const auto saved=insert_menu.signature();
+        for (u32 click=10;click<=13;++click) {
+            key[0]=click;
+            sdk_master_buttons(controller,key);
+            for (u32 i=0;i<4;++i)
+                require(insert_menu.shown[i]==i+(click%2 ? 0 : 4),"Whole row toggles");
+            require(insert_menu.signature()==saved,"Page switch leaves audio intact");
+        }
         require(insert_menu.values[0]>1234 && menu.signature()==initial,"Independent editing");
         key[0]=7;
         sdk_master_buttons(controller,key);
