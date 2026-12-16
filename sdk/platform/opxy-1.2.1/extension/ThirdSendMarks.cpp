@@ -3,8 +3,11 @@
 // name where stock shows the send, drawn on the SDK's overlay (Overlay.hpp), and its send in
 // the mixer, where Shift + encoder 1 sets it as encoder 2 sets FX II's.
 //
-// Stock OS 1.2.1, main board. Stock keeps the selected page in 0x84039230 and a page drawn
-// over it, such as the send popup (22), in 0x84039234 (81: none). The Input page (63) binds
+// Stock OS 1.2.1, main board. At the start of each frame the compositor (8d5213f4)
+// snapshots the selected page (0x84039230) and covering page (0x84039234, 81: none) into
+// 0x84053434 and 0x84053438, which 8d51fc78 tests for every slot in that frame; reading
+// the snapshot keeps the overlay in step with the page drawn in the same frame even when
+// the controller switches pages mid-frame. The Input page (63) binds
 // aux_track.svg's "inputs" and "inputs_inactive" groups (8d529730, 8d529742) and sets their
 // five icons' visibility before 8d529a80. The send popup (0x84eb4868, InputMonitorPopup.hpp)
 // slides its rows in by their matrices; row 0 is the aux send, hidden on aux tracks. The mixer
@@ -115,8 +118,8 @@ u32 sdkThirdSendIcons()
 // left in its send view for 1.5 s, as after encoder 2, with FX III's bar in place of its I
 // and II bars and the overlay's III square in place of their squares.
 namespace {
-const u32 kSelectedPage = 0x84039230;
-const u32 kCoveringPage = 0x84039234;
+const u32 kSelectedPage = 0x84053434;
+const u32 kCoveringPage = 0x84053438;
 const u32 kNoCover = 81;
 const u32 kInputPage = 63;
 const u32 kPopupPage = 22;

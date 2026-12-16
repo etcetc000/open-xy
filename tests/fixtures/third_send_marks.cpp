@@ -110,8 +110,8 @@ Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x840a0534) return reinterpret_cast<Address>(&host_selected);
     if (address == 0x8400b60a) return reinterpret_cast<Address>(&host_mask_byte);
     if (address == 0x8400b97c) return reinterpret_cast<Address>(&host_mixer_mode);
-    if (address == 0x84039230) return reinterpret_cast<Address>(&host_selected_page);
-    if (address == 0x84039234) return reinterpret_cast<Address>(&host_covering_page);
+    if (address == 0x84053434) return reinterpret_cast<Address>(&host_selected_page);
+    if (address == 0x84053438) return reinterpret_cast<Address>(&host_covering_page);
     if (address == 0x84eb4868 + 0x28) return reinterpret_cast<Address>(&host_popup_row0);
     if (address == 0x84eb56ac + 0xa8) return reinterpret_cast<Address>(&host_mixer_header);
     if (address >= 0x84eb56ac + 0x58 && address < 0x84eb56ac + 0x58 + sizeof(host_squares))
