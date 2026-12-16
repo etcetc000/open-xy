@@ -1,5 +1,5 @@
 import * as Graphics from '../sdk/browser/graphics.mjs';
-import {hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
+import {Facts, homeAddress, hotCodeStep, sha256Sync, unplace} from './hot_code.mjs';
 export const artworkForGraphics = Graphics.artworkForGraphics;
 export const selectArtwork = Graphics.selectArtwork;
 
@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = 'd2168c0fb00bf50fed4555a2093c21133e98bd565abe44c5818c7c75d4200762';
+export const PROFILE_SHA256 = '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -720,8 +720,8 @@ export function extensionChoices(kit) {
 export const moduleBytes = profile => profile.reserved_bytes - profile.table_bytes;
 
 // Experimental larger memory: the profile's reviewed experimental_memory grows
-// the reservation to 3888 KiB (about 3.8 MiB) by taking 1840 KiB more from the stock
-// application heap, which shrinks from 18 MiB to 16592 KiB (about 16.2 MiB). Only the
+// the reservation to 3936 KiB (about 3.84 MiB) by taking 1888 KiB more from the stock
+// application heap, which shrinks from 18 MiB to 16544 KiB (about 16.2 MiB). Only the
 // module base and the immediates of the two heap edits change; the relocated tables,
 // hooks and every other edit stay where the reviewed profile puts them
 // (tests/test_experimental_memory.py). Less heap for the stock OS is untested under
@@ -1542,7 +1542,20 @@ export function audioSections(objects, machines) {
   return new Set([...reached].filter(s => s.size));
 }
 
+const LOG_RING_HOME = 0x8d4bc354;
+function tailClaims(kit, services) {
+  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => services.has(s)).flatMap(([, r]) => r);
+  // Kits without an exported plan can still move the log ring.
+  if (services.has('l2_loader') && !kit.tailClaims?.l2_loader) claims.push([LOG_RING_HOME, LOG_RING_HOME + 64 * 1024]);
+  return claims.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+}
+
 export function linkKit(kit, selection, layout = null, extensionIds = [], settings = {}) {
+  return linkModule(kit, selection, layout, extensionIds, settings, true);
+}
+
+// The GNU parity checks compare the module before hot_code, then test the step's refusals separately.
+export function linkModule(kit, selection, layout = null, extensionIds = [], settings = {}, reserveTail = false) {
   const extensions = new Set(extensionSelection(kit, extensionIds));
   check(Array.isArray(selection) && selection.length > 0 && new Set(selection).size === selection.length &&
     selection.every(id => kit.machines.some(m => m.id === id)), 'Choose each machine once.');
@@ -1557,7 +1570,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     kit.profile.hot_code === undefined || Boolean(kit.hotCode),
     'This kit has no hot-code plan for an extension that declares hot_code. Export it again with this SDK.');
   for (const c of kit.switches ?? []) check(switched[c] === undefined || [0, 1].includes(switched[c]), 'Setting outside its range: ' + c);
-  const selected = new Set(selection), limit = moduleBytes(kit.profile);
+  const selected = new Set(selection);
   // Heap voices (SDK 1.19) hold stock heap from boot; with a layout that shrinks that heap
   // further their headroom is unknown. That layout keeps them in module memory when the kit
   // carries the synth's units so built (memoryKit), as kits exported with heap synths do; a
@@ -1614,7 +1627,18 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   objects.push(...selectRuntime(objects, kit.objects.filter(o => o.runtime), definitions));
   // hot_code at 1: the code each block's audio runs first, as sdk.py build's placed link puts it.
-  const hot = hotCodeOn(services, chosenSettings(kit, {extensions: [...extensions]}, settings))
+  const base = kit.profile.module_base;
+  const hotEnabled = hotCodeOn(services, switched);
+  let limit = moduleBytes(kit.profile);
+  if (reserveTail) {
+    const claims = tailClaims(kit, services);
+    if (hotEnabled) {
+      const facts = new Facts(kit.profile);
+      limit = homeAddress(base + limit, base, facts.home_bytes, claims) - base;
+    }
+    for (const [start] of claims) limit = Math.min(limit, start - base);
+  }
+  const hot = hotEnabled
     ? audioSections(objects, kit.machines.filter(m => selected.has(m.id))) : null;
   // A placed link's script names the audio code's objects, and GNU ld reads the script before the command line:
   // those objects come first in every later input order (every group's, not only .text), the rest after them in
@@ -1623,7 +1647,7 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
     const named = o => o.sections.some(s => hot.has(s));
     objects.splice(0, objects.length, ...objects.filter(named), ...objects.filter(o => !named(o)));
   }
-  const place = all => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot);
+  const place = (all, budget = limit) => placeObjects(kit, all, definitions, extensions, services, limit, selected, hot, budget);
   const done = linked => ({...linked, services, extensions: [...extensions], numbers, definitions,
     ...(Object.keys(units).length ? {units} : {}),
     ...(hot ? {codePlacement: {sections: hot.size, order: linked.objects.flatMap(o => o.sections.filter(s => hot.has(s))
@@ -1632,7 +1656,8 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   // The on-chip loader (tooling/native.py l2_loader_step): a link with an empty records table, each selected
   // machine's blob from its plan and this link, then the same link with the records last.
   check(kit.l2 && typeof kit.l2 === 'object', 'This kit predates the on-chip loader. Export it again with this SDK.');
-  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))]);
+  // Include the final records in the overflow reported to the meter whenever the preliminary module fits.
+  const first = place([...objects, l2RecordsObject(l2RecordsData([], 0, wide))], moduleBytes(kit.profile));
   const at = first.globals.get(L2.table), link = l2Link(kit, first.objects, first.placements, first.module, first.globals, first.aliases);
   const blobs = [], left = [];
   for (const m of kit.machines.filter(m => selected.has(m.id))) {
@@ -1649,13 +1674,13 @@ export function linkKit(kit, selection, layout = null, extensionIds = [], settin
   }
   check(new Set(blobs.map(b => b.cls + ':' + b.number)).size === blobs.length, 'Two blobs for one machine number');
   const second = place([...objects, l2RecordsObject(l2RecordsData(blobs, at, wide))]);
-  check(second.globals.get(L2.table) === at && second.sizes.allocated <= 0x8d4bc354 - kit.profile.module_base,
+  check(second.globals.get(L2.table) === at && second.sizes.allocated <= LOG_RING_HOME - kit.profile.module_base,
     "These machines need more than the module memory left beside the on-chip loader's moved log ring (64 KiB)");
   return {...done(second), l2: {blobs, left, records: at}};
 }
 
 // One link of these objects (linkKit): their placement, symbols, module bytes and sizes.
-function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot) {
+function placeObjects(kit, objects, definitions, extensions, services, limit, selected, hot, budget) {
   const globals = new Map(Object.entries(definitions)), placements = new Map(), segments = [];
   let cursor = kit.profile.module_base, initializedEnd;
   for (const group of ['text', 'rodata', 'data', 'bss']) {
@@ -1667,26 +1692,32 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
       placements.set(o.name + ':' + s.index, cursor);
       if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
       cursor += s.size;
-      if (cursor > kit.profile.module_base + limit) {
-        // One pool for every machine's code, data and state: say who uses it.
-        const used = new Map();
-        for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
-        // Each machine by its title; the SDK's own code as shared code.
-        const named = owner => owner === 'sdk' ? 'shared code'
-          : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
-        const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
-        // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
-        const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
-        const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
-          `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
-        const error = new Error(`These machines need more than the ${limit / 1024} KiB available: ${shares.join(', ')}${voices}`);
-        error.capacity = true;  // callers can tell a selection that does not fit from other link errors
-        throw error;
-      }
     }
     if (group === 'data') initializedEnd = cursor;
   }
-  const allocated = cursor - kit.profile.module_base, initialized = initializedEnd - kit.profile.module_base;
+  const allocated = cursor - kit.profile.module_base;
+  // The temporary link can use more space, but every refusal reports the final machine limit.
+  if (allocated > budget) {
+    // One pool for every machine's code, data and state: say who uses it.
+    const used = new Map();
+    for (const x of objects) for (const y of x.sections) if (y.group) used.set(x.owner ?? 'sdk', (used.get(x.owner ?? 'sdk') || 0) + y.size);
+    // Each machine by its title; the SDK's own code as shared code.
+    const named = owner => owner === 'sdk' ? 'shared code'
+      : (m => m ? machineTitle(m) : owner)(kit.machines.find(m => m.id === owner));
+    const shares = [...used].sort((a, b) => b[1] - a[1]).map(([owner, size]) => `${named(owner)} ${(size / 1024).toFixed(1)} KiB`);
+    // Voices the experimental memory keeps in module memory rather than the stock heap are among them.
+    const moved = kit.machines.filter(m => selected.has(m.id) && kit.moduleVoices?.has(m.id));
+    const voices = moved.length ? `, voices included: with the experimental memory, ${moved.map(machineTitle).join(', ')} ` +
+      `${moved.length === 1 ? 'keeps its' : 'keep their'} voices here rather than in the stock heap` : '';
+    const error = new Error(`These machines need more than the ${Number((limit / 1024).toFixed(2))} KiB available: ${shares.join(', ')}${voices}`);
+    error.capacity = true;  // callers can tell a selection that does not fit from other link errors
+    // The whole selection is placed, past the limit too, so the memory bar can draw it: each owner's segments and the
+    // bytes allocated, as a link that fits gives them (the builder's memory bar).
+    error.segments = segments;
+    error.sizes = {allocated, limit, over: allocated - limit};
+    throw error;
+  }
+  const initialized = initializedEnd - kit.profile.module_base;
   const bssStart = Math.min(cursor, ...segments.filter(s => s.group === 'bss').map(s => s.address));
   check(initialized > 0, 'Empty module');
   const definedValue = (o, s) => {
@@ -1751,7 +1782,7 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     }
   }
   return {module, globals, aliases, functions, objects, segments, placements,
-    sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated}};
+    sizes: {initialized, bss: cursor - bssStart, allocated, available: limit - allocated, limit}};
 }
 
 export function readLdr(bytes) {
@@ -1920,8 +1951,7 @@ export async function patchFirmware(kit, linked, stock, {profiling = true, setti
   const symbols = new Map([...linked.globals, ['__extensions_module_end', low + linked.sizes.allocated],
     ['__extensions_reserved_end', low + moduleBytes(p)]]);
   // What other active capabilities keep in the free tail at run time (tooling/native.py TAIL_CLAIMS).
-  const claims = Object.entries(kit.tailClaims ?? {}).filter(([s]) => linked.services.has(s)).flatMap(([, r]) => r)
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const claims = tailClaims(kit, linked.services);
   return hotCodeStep(candidate, stock, kit.hotCode, p, applied, symbols, sha256Sync, {readLdr, header}, claims,
     linked.functions).image;
 }

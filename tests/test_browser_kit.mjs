@@ -37,8 +37,8 @@ function elf(symbol = 'entry', imports = []) {
   return bytes;
 }
 function machine(id, engine, page, origin='personal') { return {id, prefix:id, kind:'synth', identity:{engine,page}, origin}; }
-// The experimental larger reservation: 3888 KiB, about 3.8 MiB (profile experimental_memory).
-const EXPANDED_BYTES = 3888 * 1024, FOUR_MIB = 4 * 1024 ** 2;
+// The experimental larger reservation: 3936 KiB, about 3.84 MiB (profile experimental_memory).
+const EXPANDED_BYTES = 3936 * 1024, FOUR_MIB = 4 * 1024 ** 2;
 const profileBytes = readFileSync(new URL('../profiles/opxy-1.2.1.json',import.meta.url));
 function fixture() {
   const object = {...readObject(elf()), name:'a.o',owner:'a'};
@@ -374,23 +374,23 @@ test('an earlier release whose module loads elsewhere recovers stock OS 1.2.1', 
   assert.deepEqual(await recoverFirmware(kit, exact), {stock, selected:null, earlier:true, memory:'standard'});
 });
 
-test('the experimental 3.8 MiB layout moves only the module base and the heap immediates', () => {
+test('the experimental 3.84 MiB layout moves only the module base and the heap immediates', () => {
   const profile = JSON.parse(profileBytes), expanded = expandedProfile(profile);
   assert.equal(offersExpandedMemory(profile), true);
   assert.equal(expanded.reserved_bytes, EXPANDED_BYTES);
-  assert.equal(expanded.module_base, 0x8d104380);  // the same end as the reviewed reservation
+  assert.equal(expanded.module_base, 0x8d0f8380);  // the same end as the reviewed reservation
   assert.equal(expanded.module_base + expanded.reserved_bytes, profile.module_base + profile.reserved_bytes);
   // The same offset within 16 KiB as the standard base (LAYOUT_STEP).
   assert.equal(expanded.module_base % LAYOUT_STEP, profile.module_base % LAYOUT_STEP);
-  assert.equal(moduleBytes(expanded), 3872 * 1024);
+  assert.equal(moduleBytes(expanded), 3920 * 1024);
   for (const [i, edit] of expanded.patches.entries()) {
     const reviewed = profile.patches[i];
     if (edit.kind !== 'heap') { assert.equal(edit, reviewed); continue; }
-    // 20 MiB -> 16592 KiB: the heap ends where the larger module begins.
+    // 20 MiB -> 16544 KiB: the heap ends where the larger module begins.
     assert.deepEqual({...edit, name:undefined, after:undefined}, {...reviewed, name:undefined, after:undefined});
-    assert.equal(edit.after, '01da030100400000');
-    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1034000 (3888 KiB module reservation, experimental)');
-    assert.equal(profile.heap_fill_base + 16592 * 1024, expanded.module_base);
+    assert.equal(edit.after, '01da020100800000');
+    assert.equal(edit.name, 'IN-MEMORY application heap 0x1400000 -> 0x1028000 (3936 KiB module reservation, experimental)');
+    assert.equal(profile.heap_fill_base + 16544 * 1024, expanded.module_base);
   }
   assert.deepEqual(profile, JSON.parse(profileBytes));  // the reviewed profile is untouched
   assert.equal(Object.hasOwn(expanded, 'experimental_memory'), false);  // the layout offers no further one
@@ -416,7 +416,7 @@ test('the experimental 3.8 MiB layout moves only the module base and the heap im
     p => { p.experimental_memory.heap_after = '01DA000100000000'; },
     // Sizes are whole 16 KiB steps (LAYOUT_STEP).
     p => { p.experimental_memory.module_base += 0x2000; p.experimental_memory.reserved_bytes -= 0x2000;
-      p.experimental_memory.heap_after = '01da030100600000'; },  // 16592 KiB + 8 KiB, consistent otherwise
+      p.experimental_memory.heap_after = '01da020100a00000'; },  // 16544 KiB + 8 KiB, consistent otherwise
     // A reservation larger than the heap fill would leave no heap at all.
     p => Object.assign(p.experimental_memory, {module_base:p.heap_fill_base - 0x10000,
       reserved_bytes:p.module_base + p.reserved_bytes - p.heap_fill_base + 0x10000})]) {
@@ -476,14 +476,17 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   const standardHeap = other.slice();
   for (const at of [48, 64]) standardHeap.set(load(kit.profile.module_base - kit.profile.heap_fill_base), at);
   assert.deepEqual(await recoverFirmware(kit, standardHeap), {stock, selected:null, earlier:true});
-  // An image from the first experimental size, 4 MiB, recovers stock OS 1.2.1 only: neither its module base nor its
-  // heap edits match a layout this kit offers, so its machines are chosen again and the memory choice is left alone.
-  const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - FOUR_MIB;
-  first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:FOUR_MIB, heap_after:load(firstHeap).toString('hex')};
-  const firstKit = memoryKit({...kit, profile:first}, true);
-  const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
-  assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
-  assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  // An image from an earlier experimental size, the first one's 4 MiB or the 3888 KiB (3.8 MiB) after it, recovers
+  // stock OS 1.2.1 only: neither its module base nor its heap edits match a layout this kit offers, so its machines are
+  // chosen again and the memory choice is left alone.
+  for (const size of [FOUR_MIB, 3888 * 1024]) {
+    const first = structuredClone(kit.profile), firstHeap = first.heap_fill_bytes - size;
+    first.experimental_memory = {module_base:first.heap_fill_base + firstHeap, reserved_bytes:size, heap_after:load(firstHeap).toString('hex')};
+    const firstKit = memoryKit({...kit, profile:first}, true);
+    const old = await patchFirmware(firstKit, linkKit(firstKit, ['a']), stock, {profiling:false});
+    assert.equal(readLdr(old).at(-2).target, first.heap_fill_base + firstHeap);
+    assert.deepEqual(await recoverFirmware(kit, old), {stock, selected:null, earlier:true});
+  }
   // A module linked for the larger layout never patches into the standard layout.
   await assert.rejects(patchFirmware(kit, linked, stock), /Hook destination outside module/);
   // State that fits only the larger layout is refused by the standard one.
@@ -492,6 +495,14 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.throws(() => linkKit(large, ['a']), e => e.capacity === true && /need more than the 2048 KiB available/.test(e.message));
   const big = linkKit(memoryKit(large, true), ['a']);
   assert.ok(big.sizes.allocated > kit.profile.reserved_bytes);
+  // The refusal carries the whole selection's sizes, placed past the limit as the larger layout places them, for the
+  // builder's memory bar: what it needs, the limit, how far over, and each owner's segments.
+  const refused = (() => { try { linkKit(large, ['a']); } catch (error) { return error; } })();
+  assert.deepEqual(refused.sizes, {allocated:big.sizes.allocated, limit:moduleBytes(kit.profile),
+    over:big.sizes.allocated - moduleBytes(kit.profile)});
+  const owned = segments => segments.filter(s => s.owner === 'a').reduce((n, s) => n + s.size, 0);
+  assert.equal(owned(refused.segments), owned(big.segments));
+  assert.ok(owned(refused.segments) >= 3 * 1024 ** 2);
   await assert.rejects(patchFirmware(kit, big, stock), /Module exceeds its profile/);
   assert.equal(readLdr(await patchFirmware(memoryKit(large, true), big, stock)).at(-2).target, module.target);
   // Recovery's search skips selections that cannot fit, here 'b' tried before 'a'.
@@ -507,6 +518,8 @@ test('a larger-memory build loads its module lower, shrinks the heap and restore
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:6 * 1024 ** 2})), {machines:{}, selected:null, memoryUnavailable:6 * 1024 ** 2});
   // One from the first experimental size, 4 MiB, is reported as unavailable too.
   assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:FOUR_MIB})), {machines:{}, selected:null, memoryUnavailable:FOUR_MIB});
+  // And one from the 3888 KiB (3.8 MiB) size that followed it.
+  assert.deepEqual(readLayout(kit, layoutOf({memory:'expanded', reserved_bytes:3888 * 1024})), {machines:{}, selected:null, memoryUnavailable:3888 * 1024});
   for (const bad of [{memory:'expanded'}, {reserved_bytes:size}, {memory:'expanded', reserved_bytes:'4'},
     {memory:'expanded', reserved_bytes:5}, {memory:'expanded', reserved_bytes:0}, {memory:'expanded', reserved_bytes:size + 4},
     {memory:'expanded', reserved_bytes:size + 0x2000}])
@@ -566,7 +579,7 @@ test('the larger layout keeps heap voices in module memory, counted there', asyn
   // by its title.
   const huge = {...heavy, layoutObjects:{expanded:[moduleVoices(EXPANDED_BYTES)]}};
   assert.throws(() => linkKit(memoryKit(huge, true), ['a']), e => e.capacity === true && e.heapVoices === undefined &&
-    /need more than the 3888 KiB available: Heavy Pad 3888\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
+    /need more than the 3936 KiB available: Heavy Pad 3936\.0 KiB, voices included: with the experimental memory, Heavy Pad keeps its voices here rather than in the stock heap$/.test(e.message));
   // A synth with heap voices and no units built for the layout is still refused.
   assert.throws(() => linkKit(memoryKit(without, true), ['a']), e => e.heapVoices === true);
 });
@@ -660,7 +673,7 @@ test('truncated sections, wrong architectures, merge flags, constructors and COM
 test('exact deterministic section placement and immutable input capsules', () => {
   const k=fixture(), linked=linkKit(k,['a']);
   assert.equal(linked.globals.get('entry'),k.profile.module_base);
-  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4});
+  assert.deepEqual(linked.sizes,{initialized:4,bss:0,allocated:4,available:moduleBytes(k.profile)-4,limit:moduleBytes(k.profile)});
   assert.deepEqual(linkKit(k,['a']).module,linked.module);
 });
 
@@ -1421,7 +1434,7 @@ test("the on-chip loader's kit data is read by own key, so a machine ID like con
   assert.deepEqual(l2Lookup(own, 'constructor').plan, {owner: 'constructor'});
 });
 
-test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+function audioFixture() {
   // The SDK's cold code comes first in the kit's order; machine a's render (its vtable's audio slot) after it.
   // hot_code at 1 puts a's render first (audioSections), in both of the loader's links, and the loader's blob for a
   // names the render where that placed link put it (tooling/native.py l2_loader_step with the placed script).
@@ -1441,6 +1454,11 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
     {name: 'a_cold', value: 0, size: 32, binding: 1, type: 2, section: 1}],
   relocations: [{section: 3, offset: 8, type: 18, symbol: 1, addend: 0}]};
   k.objects = [cold, render];
+  return k;
+}
+
+test('with hot code and on-chip L2 both on, the audio code is placed first and the loader finalizes from that link', () => {
+  const k = audioFixture();
   k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader'],
     settings: {hot_code: {value: 0}, l2_loader: {value: 0}}}];
   k.switches = ['l2_loader'];
@@ -1463,6 +1481,33 @@ test('with hot code and on-chip L2 both on, the audio code is placed first and t
   }
   // Code and data stand where the placed link alone put them; only the records follow.
   assert.deepEqual(both.module.slice(0, 100), placed.module.slice(0, 100));
+});
+
+test('machine capacity includes the moved log ring and aligned Drumline copy before generation', () => {
+  const k = audioFixture();
+  k.extensions = [{id: 'cpu', claims: [], actions: [], linked: false, capabilities: ['hot_code', 'l2_loader']}];
+  k.hotCode = {regions: []};
+  k.switches = ['l2_loader'];
+  k.l2 = {left: {a: 'no plan'}};
+  k.tailClaims = {l2_loader: [[0x8d4bc354, 0x8d4cc354]]};
+  const link = (kit, settings) => linkKit(kit, ['a'], null, ['cpu'], settings);
+  const state = {index: 1, name: '.bss', group: 'bss', type: 8, alignment: 4, size: 0, data: new Uint8Array()};
+  k.objects.push({name: 'state.o', owner: 'a', symbols: [], relocations: [], sections: [state]});
+  const limit = 0x8d4b9340 - k.profile.module_base;
+  state.size = limit - link(k).sizes.allocated;
+  assert.equal(link(k).sizes.available, 0);
+  for (const over of [1, 1928, moduleBytes(k.profile) - limit + 1]) {
+    state.size += over;
+    assert.throws(() => link(k), error => error.capacity && error.sizes.limit === limit &&
+      error.sizes.over === over && error.segments.some(s => s.name === '.bss'));
+    state.size -= over;
+  }
+  state.size += 1928;
+  assert.ok(link(k, {hot_code: 0}).sizes.available > 0);
+  assert.ok(link(k, {l2_loader: 0}).sizes.available > 0);
+  assert.equal(linkKit(k, ['a']).sizes.limit, moduleBytes(k.profile));
+  const expanded = memoryKit(k, true);
+  assert.equal(link(expanded).sizes.limit, 0x8d4b9340 - expanded.profile.module_base);
 });
 
 test("l2_wide at 1 links the kit's wide loader unit in place of its own and records the second range; at 0 nothing changes", () => {
