@@ -34,6 +34,12 @@ void sdk_master_stock_frame(void *, i32) __asm__("sdk_master_stock_frame");
 namespace {
 // GUI and audio execute on separate roles: never use the GUI object as audio
 // state. A bounded B3 transaction publishes complete normalized parameter sets.
+#ifdef OPXY_M3_ALT_OWNER
+State insert_state;
+const master::Processor* insert_processor;
+bool reset_insert;
+u32 choices[max_processors+1];
+#endif
 State audio_state = {}, staged = {};
 u32 staged_sequence, staged_mask, staged_count;
 bool staging;
@@ -48,7 +54,7 @@ bool audio_ready;
 i32 eq_left[block_frames], eq_right[block_frames];
 
 u32 &page(void *controller) { return static_cast<u32 *>(controller)[0x88 / 4]; }
-void publish(bool reset_audio = false) {
+void publish(bool reset_audio = false, Menu& menu=visible_menu()) {
     static u32 sequence = 0;
     sequence = (sequence + 1) & 0x1fffffu;
     u32 count = 0;
@@ -60,7 +66,7 @@ void publish(bool reset_audio = false) {
     stock<void(u32, i32)>(0x8d4dc84c)(commit_id, static_cast<i32>(sequence));
 }
 void publish_edit(u32 before) {
-    if (before != menu.signature())
+    if (before != visible_menu().signature())
         stock<void()>(0x8d585ee8)();
     publish();
 }
@@ -72,10 +78,13 @@ stock_browser::StockSelector<max_processors + 1> selector = {};
 void selected(void *, u32 index) {
     if (menu.open) {
         const u32 before = menu.signature(), old_type = menu.type;
+#ifdef OPXY_M3_ALT_OWNER
+        index=choices[index];
+#endif
         menu.candidate = index;
         menu.confirm();
         master_processor::reset_project();
-        if(before != menu.signature())stock<void()>(0x8d585ee8)();
+        if(before != visible_menu().signature())stock<void()>(0x8d585ee8)();
         publish(old_type != menu.type);
     }
 }
@@ -88,8 +97,19 @@ void show_browser() {
         return;
     menu.show();
     const char* labels[max_processors + 1] = {"original eq"};
-    for(u32 i=1;i<=count;++i)labels[i]=registration(i).processor->label;
-    if (!selector.open("filter", labels, count+1, menu.type, {nullptr, selected, cancelled}))
+    u32 size=1, initial=0;
+#ifdef OPXY_M3_ALT_OWNER
+    const u32 excluded=insert_index();
+#endif
+    for(u32 i=1;i<=count;++i) {
+#ifdef OPXY_M3_ALT_OWNER
+        if(i==excluded)continue;
+        choices[size]=i;
+#endif
+        if(i==menu.type)initial=size;
+        labels[size++]=registration(i).processor->label;
+    }
+    if (!selector.open("filter", labels, size, initial, {nullptr, selected, cancelled}))
         menu.cancel();
 }
 u32 buttons(void *controller, const u32 *event, bool shifted) {
@@ -98,25 +118,15 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
                        : sdk_master_stock_buttons(controller, event);
     const u32 key = event[0];
 #ifdef OPXY_M3_ALT_OWNER
-    // Stock key 8 selects the saturator (page 2). Repeat to show the
-    // configured processor on the shared master panel host (page 1).
-    // From there the ordinary stock M3 press returns to the saturator.
-    if (!shifted && key == 8 && page(controller) == 2 && !menu.open) {
-        const u32 count = processor_count();
-        for (u32 type = 1; type <= count; ++type) {
-            const char *id = owner(type), *wanted = OPXY_M3_ALT_OWNER;
-            while (*id && *id == *wanted) { ++id; ++wanted; }
-            if (*id || *wanted) continue;
-            if (menu.type != type) {
-                menu.show();
-                selected(nullptr, type);
-            }
-            // Same page assignment as the stock M2 handler. No fabricated
-            // key event, new patch site or change to the stock clip settings.
-            page(controller) = 1;
+    if (!shifted && key==8 && page(controller)==2 && !menu.open) {
+        if(!insert_menu.initialized)restore_insert(defaults(insert_index()));
+        if(insert_menu.type) {
+            insert_page=true;
+            page(controller)=1;
             return 1;
         }
     }
+    if(page(controller)!=1 || (key>=6 && key<=9))insert_page=false;
 #endif
     // The key router calls vtable+0x10 while Shift is held, and +0x0c
     // otherwise. A Shift+M2 press never reaches the ordinary button method.
@@ -124,13 +134,14 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
         show_browser();
         return 1;
     }
-    if (page(controller) == 1 && menu.type && key >= 10 && key <= 13) {
-        const u32 before = menu.signature();
-        const u32 encoder = key - 10, slot = menu.shown[encoder];
-        menu.click(encoder);
+    auto& controls=visible_menu();
+    if (page(controller) == 1 && controls.type && key >= 10 && key <= 13) {
+        const u32 before = controls.signature();
+        const u32 encoder = key - 10, slot = controls.shown[encoder];
+        controls.click(encoder);
         u32 count = 0;
-        parameters(count);
-        if (slot < count && menu.shown[encoder] == slot)
+        parameters(count,controls.type);
+        if (slot < count && controls.shown[encoder] == slot)
             master_processor::parameter_reset(slot);
         publish_edit(before);
         return 1;
@@ -143,14 +154,15 @@ u32 sdk_master_buttons(void *controller, const u32 *event) { return buttons(cont
 u32 sdk_master_shift_buttons(void *controller, const u32 *event) { return buttons(controller, event, true); }
 void sdk_master_turn(void *controller, u32 position, const i32 *event) {
     if (controller && event && page(controller) == 1 && position < 8) {
+        auto& controls=visible_menu();
         const u32 encoder = position & 3u;
-        if (menu.type) {
+        if (controls.type) {
             u32 count = 0;
-            const Parameter *p = parameters(count);
-            const u32 slot = menu.shown[encoder];
+            const Parameter *p = parameters(count,controls.type);
+            const u32 slot = controls.shown[encoder];
             if (slot < count) {
-                const u32 before = menu.signature();
-                i32 &value = menu.values[slot];
+                const u32 before = controls.signature();
+                i32 &value = controls.values[slot];
                 if (p[slot].steps) {
                     const u32 n = p[slot].steps;
                     i32 choice = static_cast<i32>(control_choice(value, n));
@@ -173,7 +185,7 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
     sdk_master_stock_turn(controller, position, event);
 }
 void sdk_master_frame(void *object, i32 elapsed) {
-    if (!menu.type || menu.open) {
+    if (!visible_menu().type || menu.open) {
         sdk_master_stock_frame(object, elapsed);
         return;
     }
@@ -193,6 +205,14 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
             if(staged.type>processor_count() || staged_count!=count || staged_count>parameter_slots)staging=false;
         } else if(staging && id==commit_id) {
             if(value>=0 && static_cast<u32>(value)==staged_sequence && staged_mask==((1u<<staged_count)-1)) {
+#ifdef OPXY_M3_ALT_OWNER
+                if(staged.type && staged.type==insert_index()) {
+                    reset_insert=reset_insert || staged_reset;
+                    insert_state=staged;
+                    staging=false;
+                    return;
+                }
+#endif
                 if(staged_reset || staged.type!=audio_state.type)++audio_epoch;
                 audio_state=staged;
             }
@@ -216,9 +236,21 @@ void ramp(i32 target) {
 }
 }
 void sdk_master_process(void* object,i32* left,i32* right) {
+#ifdef OPXY_M3_ALT_OWNER
+    // Run the insert once before both sides of the M2 selection crossfade.
+    if(insert_state.type) {
+        if(!insert_processor || reset_insert) {
+            insert_processor=registration(insert_state.type).processor;
+            insert_processor->reset();
+            reset_insert=false;
+        }
+        insert_processor->prepare(insert_state.values);
+        insert_processor->process(left,right);
+    }
+#endif
     if(!audio_ready){audio_ready=true;active_epoch=audio_epoch;}
     // On switch/project reset, fade the old processor to EQ before discarding it.
-    // Never run two processor extensions, including during a transition.
+    // Never run two M2 processors, including during a transition.
     if(audio_processor && (active_state.type!=audio_state.type || active_epoch!=audio_epoch) && !fading_out) {
         fading_out=true;ramp(0);
     }
@@ -265,7 +297,10 @@ u32 sdk_master_project() {
         menu.values[i] = restored.values[i];
     for(u32 i=0;i<parameter_slots;++i)menu.bank[restored.type ? restored.type : 1][i]=restored.values[i];
     master_processor::reset_project();
-    publish(true);
+#ifdef OPXY_M3_ALT_OWNER
+    if(insert_menu.type)publish(true, insert_menu);
+#endif
+    publish(true, menu);
     return project;
 }
 

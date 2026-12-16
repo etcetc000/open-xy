@@ -37,6 +37,7 @@ void blank() {
 }
 } // namespace
 void frame(i32 elapsed) {
+    auto& menu=visible_menu();
     if (!registration(menu.type).processor) {
         blank();
         return;
@@ -75,7 +76,7 @@ void frame(i32 elapsed) {
         input.parameters[i] = menu.values[menu.shown[i]];
     }
     u32 count = 0;
-    const Parameter* declared = parameters(count);
+    const Parameter* declared = parameters(count,menu.type);
     refresh_authored_header(&object.base, declared, count, input);
     binding::display_render(&state, &input, &output);
     Renderer::apply(&object, output);

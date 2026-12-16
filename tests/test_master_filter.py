@@ -198,10 +198,13 @@ class MasterFilter(unittest.TestCase):
                        str(PLATFORM / 'master_filter_state.cpp'),
                        str(folder / 'stock_browser.cpp'),
                        '-o', str(binary)]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            for dual in (True, False):
+                if not dual:
+                    command.remove('-DOPXY_M3_ALT_OWNER="second"')
+                result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
     def test_exact_stock_hook_boundaries(self):

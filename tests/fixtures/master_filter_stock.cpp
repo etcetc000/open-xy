@@ -66,9 +66,14 @@ static void show_browser(void *object, browser_abi::Catalog *data, i32 selected,
                          browser_abi::Delegate *delegate, u32 mode) {
     require(object == browser_storage && mode == 0 && data->filesystem == 0,
             "Stock non-filesystem browser API");
-    require(data->rows.end - data->rows.begin == 3 && data->rows.capacity == data->rows.end,
+#ifdef OPXY_M3_ALT_OWNER
+    constexpr u32 rows=2;
+#else
+    constexpr u32 rows=3;
+#endif
+    require(data->rows.end - data->rows.begin == rows && data->rows.capacity == data->rows.end,
             "Registered processors plus EQ");
-    for (u32 i = 0; i < 3; ++i) {
+    for (u32 i = 0; i < rows; ++i) {
         const browser_abi::Row &row = data->rows.begin[i];
         require(row.id == static_cast<i32>(i) && row.flags == 0 && row.name.allocator == 0 &&
                     row.name.capacity == 15,
@@ -270,6 +275,36 @@ int main() {
     u32 controller[35] = {};
     u32 key[1] = {7};
     i32 turn[3] = {256, 1, 0};
+#ifdef OPXY_M3_ALT_OWNER
+    {
+        menu.reset();
+        controller[34]=1;
+        sdk_master_shift_buttons(controller,key);
+        browser_highlight_id(0,1);browser_click_encoder(0);
+        require(menu.type==1,"M2 filter selected");
+        const auto initial=menu.signature();
+        key[0]=8;
+        sdk_master_buttons(controller,key);
+        require(controller[34]==2,"First M3 opens saturator");
+        sdk_master_buttons(controller,key);
+        require(controller[34]==1 && visible_menu().type==2,"Second M3 opens insert");
+        sdk_master_turn(controller,0,turn);
+        require(insert_menu.values[0]>1234 && menu.signature()==initial,"Independent editing");
+        key[0]=7;
+        sdk_master_buttons(controller,key);
+        require(visible_menu().type==1,"M2 returns to filter");
+        i32 left[64]={},right[64]={};
+        for(u32 n=0;n<20;++n)sdk_master_process(nullptr,left,right);
+        require(audio_processes[0]==20 && audio_processes[1]==20,"Both run once per block");
+        require(prepared_values[1][0]==insert_menu.values[0],"Insert retains edits");
+        pending_insert=insert_state;
+        loaded_state(23,audio_state);
+        require(restore_state(23).type==1 && insert_menu.values[0]>1234,"Both restored");
+        restore_state(24);
+        require(insert_menu.values[0]==1234,"No stale insert on next project");
+        return 0;
+    }
+#endif
     shifted = false;
     require(press(controller, key) == 42 && controller[34] == 1, "Shortcut outside EQ delegates");
     sdk_master_frame(nullptr, 16);
@@ -466,21 +501,4 @@ int main() {
     require(audio_processes[0]==inactive_a && audio_processes[1]==inactive_b,"EQ stops all extension processing after transition");
     choose(2);blocks(1,0);
     require(!retained[1] && l[63]==0,"Reselection cannot replay old audio");
-
-
-#ifdef OPXY_M3_ALT_OWNER
-    u32 mix_page[40] = {}, saturator[] = {8, 0};
-    menu.reset();
-    sdk_master_buttons(mix_page, saturator);
-    require(mix_page[34]==2 && !menu.type, "first M3 opens stock saturator");
-    sdk_master_shift_buttons(mix_page, saturator);
-    require(mix_page[34]==2 && !menu.type, "shifted M3 is still stock");
-    sdk_master_buttons(mix_page, saturator);
-    require(mix_page[34]==1 && menu.type==2 && !menu.open, "second M3 opens assigned processor");
-    menu.values[0]=234567;
-    sdk_master_buttons(mix_page, saturator);
-    require(mix_page[34]==2 && menu.type==2, "return leaves processor active");
-    sdk_master_buttons(mix_page, saturator);
-    require(mix_page[34]==1 && menu.values[0]==234567, "return preserves edits");
-#endif
 }
