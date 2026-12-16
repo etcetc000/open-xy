@@ -1247,6 +1247,52 @@ int main(int argc, char** argv) {{
         ])
 
 
+PRESET_TYPE_HARNESS = r'''
+#include <cstdio>
+#include <cstring>
+#include "registration.hpp"
+using opxy::u32;
+using opxy::platform::registry::StockString;
+struct { char name[16]; } slots[1] = {{"Sift"}};
+const char* after(const char* text, const char* prefix) {
+    const size_t n = std::strlen(prefix);
+    return std::strncmp(text, prefix, n) ? nullptr : text + n;
+}
+const char* content_path(const char* path) { return after(path, "content/"); }
+bool content_slots() { return true; }
+u32 slot_of(const char* name, u32 n) { return n == 4 && !std::strncmp(name, "sift", n) ? 0 : 1; }
+bool virtual_presets(u32 k) { return k == 0; }
+#include "preset_type.cpp"
+int main() {
+    char path_text[] = "content/presets/sift/a.json";
+    char* const at = path_text;
+    StockString path = {}, type;
+    std::memcpy(path.text, &at, sizeof at);
+    path.length = sizeof path_text - 1, path.capacity = 31;
+    std::memset(&type, 0xfe, sizeof type);
+    const int wrote = sdk_loader_preset_type(&type, &path);
+    std::printf("%d %s %u %u\n", wrote, type.text, type.length, type.capacity);
+}
+'''
+
+
+@unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+class RuntimePresetTypeTests(unittest.TestCase):
+    def test_the_type_is_built_in_an_uninitialized_return_slot(self):
+        platform = L.ROOT / 'sdk/platform/opxy-1.2.1'
+        template = (platform / L.TEMPLATE).read_text(encoding='utf-8')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'preset_type.cpp').write_text(
+                template.split('// BEGIN preset_type\n')[1].split('// END preset_type')[0], encoding='utf-8')
+            (root / 'h.cpp').write_text(PRESET_TYPE_HARNESS, encoding='utf-8')
+            program = root / 'h'
+            subprocess.run([HOST_CXX, '-std=c++17', '-O1', f'-I{platform}', f'-I{L.ROOT / "sdk/include"}', '-o',
+                            str(program), str(root / 'h.cpp')], check=True, capture_output=True)
+            out = subprocess.run([str(program)], check=True, capture_output=True, text=True).stdout
+        self.assertEqual(out, '1 Sift 4 15\n')
+
+
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
 class RuntimeMultiplyTests(unittest.TestCase):
     def test_the_runtime_multiply_is_the_low_64_bits_of_the_product(self):

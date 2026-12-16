@@ -4098,6 +4098,7 @@ int sdk_loader_dir_close(void* dir) {
     folder_close(dir);
     return 0;
 }
+// BEGIN preset_type
 // presets.cpp sdk_preset_type: a preset in a CONT folder is the slot's (the packaging rule: its "type" is the
 // mod's name), so the scan lists it without reading it. 1 when it wrote the type.
 int sdk_loader_preset_type(opxy::platform::registry::StockString* type, const opxy::platform::registry::StockString* path) {
@@ -4109,13 +4110,16 @@ int sdk_loader_preset_type(opxy::platform::registry::StockString* type, const op
     if (!inner || !inner[n] || !content_slots()) return 0;
     const u32 k = slot_of(inner, n);
     if (!virtual_presets(k) || !slots[k].name[0]) return 0;
-    char* const to = type->capacity >= 16 ? *reinterpret_cast<char**>(type->text) : type->text;
+    // `type` is the caller's uninitialized return slot: stock's read_preset_type (8d4eead6) builds the string there.
+    type->capacity = 15;
+    char* const to = type->text;
     u32 i = 0;
     while (i < 15 && slots[k].name[i]) to[i] = slots[k].name[i], ++i;
     to[i] = 0;
     type->length = i;
     return 1;
 }
+// END preset_type
 // aux_tracks.cpp read_preset: a preset only CONT holds, read into `to` (up to room bytes): its bytes, or
 // ~0u when CONT has none.
 u32 sdk_loader_content_read(const char* path, unsigned char* to, u32 room) {
