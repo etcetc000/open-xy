@@ -42,6 +42,8 @@ u32 sdk_control_machine_count = 2;
 AuxService sdk_aux;
 u32 (*sdk_aux_engine)(u32);
 bool (*sdk_aux_owns_page)(u32);
+// The third send (third_send.hpp): absent here, as in a build without it.
+const opxy::platform::ThirdSendHooks* sdk_third_send;
 void sdk_synth_queue_page_key(u32 track, u32 key) { host_key_track = track; host_key = key; }
 u32 sdk_effect_turn(u32 project, u32 track, u32 index, u32 event) {
     require(project == kProject, "Wrong editor project");

@@ -261,7 +261,7 @@ class TrackControl(unittest.TestCase):
                          ['sdk_project_clear',
                           'sdk_project_clear_random'])
         # Aux tracks are a service of their own: its hooks and MTP allowlist edits.
-        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_menu')]
+        aux_edits = [p for p in config()['patches'] if p.get('service') in ('aux', 'aux_controller', 'aux_menu')]
         self.assertEqual(sorted(p.get('symbol', p['address']) for p in aux_edits),
                          ['0x840ae308', '0x840ae32c', '0x840aedfc', '0x840aee6c', 'sdk_aux_key_hook',
                           'sdk_aux_lfo_label_hook', 'sdk_aux_page_hook', 'sdk_aux_shift_m1_hook', 'sdk_aux_shift_track_hook', 'sdk_aux_turn_hook', 'sdk_cv_gate_on',
@@ -280,7 +280,8 @@ class TrackControl(unittest.TestCase):
         # Startup reaches the saved data's writer only with the service.
         from tooling.startup import render
         plain_startup, control_startup = render(), render(control=True)
-        self.assertNotIn('sdk_overlay_startup', plain_startup + control_startup)
+        # The SDK's overlay registers in every build (overlay.hpp).
+        self.assertIn('    sdk_overlay_startup();', plain_startup)
         self.assertIn('u32 sdk_project_kept(void*) { return 0; }', plain_startup)
         self.assertNotIn('sdk_control_kept_write', plain_startup)
         self.assertIn('{ return sdk_control_kept_write(file); }', control_startup)

@@ -66,7 +66,8 @@ def calls(table, wrapper, service, linked):
     return declarations, text
 
 
-def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
+def render(control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
+           third_send=False):
     """The startup and catalog glue (startup.cpp.in), which registers the selected machines
     from their records (machine_record.hpp) at run time: only the services a build links
     shape it, never its machines.
@@ -79,7 +80,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     stock Drumline's second page). The shared hooks reach it through
     sdk_drumline_get, defined here: without the service it answers null; with it,
     the service's sdk_drumline_service, which the browser builder resolves to
-    kit_absent (null) when the selection leaves the extension out."""
+    kit_absent (null) when the selection leaves the extension out.
+    third_send: the collection links the third send (a third_send extension), which starts
+    here and fills in sdk_third_send for the aux controller's shared handlers."""
     declarations, screens = [], []
     kept = 'u32 sdk_project_kept(void*) { return 0; }'
     load = []
@@ -115,6 +118,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
         menu_fallbacks.append('extern "C" void sdk_aux_machine_menu() __asm__("sdk_aux_machine_menu");\nvoid sdk_aux_machine_menu() {}\nextern "C" u32 sdk_aux_machine_turn(u32,u32,u32) __asm__("sdk_aux_machine_turn");\nu32 sdk_aux_machine_turn(u32,u32,u32) { return 0; }')
     if aux_menu and not extensions:
         menu_fallbacks.append('extern "C" bool sdk_input_monitor_menu() __asm__("sdk_input_monitor_menu");\nbool sdk_input_monitor_menu() { return false; }\nextern "C" bool sdk_input_monitor_turn(u32,const i32*) __asm__("sdk_input_monitor_turn");\nbool sdk_input_monitor_turn(u32,const i32*) { return false; }')
+    if third_send:
+        declarations.append('void sdk_third_send_startup() __asm__("sdk_third_send_startup");')
+        screens.append('    sdk_third_send_startup();')
     if monitor:
         declarations.append('void sdk_input_monitor_startup() __asm__("sdk_input_monitor_startup");')
         screens.append('    sdk_input_monitor_startup();')
@@ -136,7 +142,9 @@ def render(control=False, aux=False, locks=False, drumline=False, extensions=Fal
     return source
 
 
-def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False):
+def generate(directory, control=False, aux=False, locks=False, drumline=False, extensions=False, monitor=False, aux_menu=False, checkpoint=False,
+             third_send=False):
     destination = Path(directory) / 'startup.cpp'
-    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint), encoding='utf-8', newline='\n')
+    destination.write_text(render(control, aux, locks, drumline, extensions, monitor, aux_menu, checkpoint, third_send),
+                           encoding='utf-8', newline='\n')
     return destination

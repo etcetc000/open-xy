@@ -386,6 +386,9 @@ template <class Object> void destroy(Object* o) {
 }
 
 // Stock method table: destructors, a stock entry, frame, init, a stock entry.
+// Entry +8 says whether to paint a slot that isn't the current page, as stock's
+// own overlays do; kPaintOwnPage (stock's) paints only the current one.
+const u32 kPaintOwnPage = 0x8d51fcd4, kStockEntry20 = 0x8c0867f0;
 template <class Renderer> struct VTable {
     typedef typename Renderer::Object Object;
     void (*destroy)(Object*);
@@ -410,8 +413,8 @@ template <class Renderer> struct VTable {
     const char opxy_screen_asset[] = ASSET;                                                                \
     const opxy::screen::VTable<Renderer> opxy_screen_vtable = {                                            \
         &opxy::screen::destroy<Renderer::Object>, &opxy::screen::destroy<Renderer::Object>,                \
-        reinterpret_cast<const void*>(0x8d51fcd4), &Renderer::frame, &Renderer::init,                      \
-        reinterpret_cast<const void*>(0x8c0867f0)};                                                        \
+        reinterpret_cast<const void*>(opxy::screen::kPaintOwnPage), &Renderer::frame, &Renderer::init,      \
+        reinterpret_cast<const void*>(opxy::screen::kStockEntry20)};                                       \
     Renderer::Object* opxy_screen_ctor(Renderer::Object* o, opxy::u32 page) {                              \
         return opxy::screen::construct(o, page, PAGE_LIMIT, opxy_screen_asset, &opxy_screen_vtable);       \
     }                                                                                                      \

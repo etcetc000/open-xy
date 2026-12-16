@@ -48,7 +48,7 @@ def code(path):
 
 class Studio:
     sample_studio, master_processor, drumline_page, capabilities, linked = True, None, None, (), True
-    actions, motion, live_input = (), False, False
+    actions, motion, live_input, third_send = (), False, False, False
     id, root = 'studio_test', None
 
 
@@ -361,10 +361,11 @@ class Tooling(unittest.TestCase):
             studio.root = Path(folder)
             (studio.root / 'sample_studio.svg').write_text(ARTWORK)
             catalog = 'content/op1_factory.json'
-            self.assertEqual(set(native.prepare_assets(b'{}', profile, Built([]))), {catalog})
+            overlay = 'content/display/openxy_overlay.svg'  # every build's (overlay.hpp)
+            self.assertEqual(set(native.prepare_assets(b'{}', profile, Built([]))), {catalog, overlay})
             outputs = native.prepare_assets(b'{}', profile, Built([], [studio]))
             self.assertEqual(outputs['content/display/sample_studio.svg'], ARTWORK.encode())
-            self.assertEqual(set(outputs), {catalog, 'content/display/sample_studio.svg'})
+            self.assertEqual(set(outputs), {catalog, overlay, 'content/display/sample_studio.svg'})
 
 
 if __name__ == '__main__':
