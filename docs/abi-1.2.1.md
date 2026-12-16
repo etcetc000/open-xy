@@ -1291,8 +1291,10 @@ and Mix set the return.
   selected, on send, with M1's page up goes to the extension (`track_key_again`).
 - **Marks:** on send, FX III's client on the [SDK's overlay](#the-sdks-overlay)
   ([`third_send_marks.cpp`](../sdk/platform/opxy-1.2.1/third_send_marks.cpp)) names it on three stock screens, each while stock shows what it covers, read
-  after stock's own frame: the Input page (selected page `0x84039230` is 63,
-  nothing over it: covering page `0x84039234` is 81) gets "FX III" in the box,
+  after stock's own frame, reading the compositor's per-frame page snapshot
+  (`0x84053434` / `0x84053438`, snapshotted from `0x84039230` / `0x84039234` at
+  `8d52148a` / `8d521496`) so the overlay stays in step with the page drawn in
+  that frame: the Input page (selected `63`, covering `81`) gets "FX III" in the box,
   light, or dark grey while bypassed; the send popup (covering page 22, row 0
   `[0x84eb4868+0x28]` visible) gets a boxed FX III over its aux row's plug,
   moving with the row's matrix as it slides in; the mixer (page 32) gets one
