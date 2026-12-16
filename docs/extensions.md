@@ -493,7 +493,7 @@ badges its FX page. From the callback it can call, on the main board:
 | --- | --- |
 | `effectCount()`, `effectLabel(i)` | The effects listed: stock's send effects, then the build's |
 | `chosen()`, `choose(i)` | The chosen effect's index; choosing one sets its controls to their defaults |
-| `openList()` | Stock's list of the effects, titled "fx III", on the chosen one; a pick chooses it |
+| `openList()` | Stock's list of the effects, titled "fx III", on the chosen one; a pick chooses it and shows the effect's page |
 | `bypassed()`, `bypass(on)` | The send off: Aux 5 returns silence |
 | `page()`, `show(page)` | M1's page on send: `kEffectPage` or `kInputPage`, whose first encoder leaves send |
 

@@ -51,7 +51,7 @@ const char* sdkThirdSendName(opxy::u32 track, opxy::u32 page) __asm__("sdk_third
 opxy::u32 sdkThirdSendEnabled() __asm__("sdk_third_send_enabled");
 opxy::u32 sdkThirdSendShown() __asm__("sdk_third_send_shown");
 opxy::u32 sdkThirdSendPlaysThrough(opxy::u32 track) __asm__("sdk_third_send_plays_through");
-void sdkThirdSendTrackAgain(opxy::u32 track) __asm__("sdk_third_send_track_again");
+void sdkThirdSendTrackKey(opxy::u32 track, opxy::u32 again) __asm__("sdk_third_send_track_key");
 // The send page's turn (SynthControls.cpp), which the effect's own page shares.
 opxy::u32 sdkEffectTurn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_effect_turn");
 // The extension's controls (tooling/extensions.py writes it with the extension).
@@ -180,6 +180,10 @@ bool tagged(u32 choice)
 {
     return (choice & kTagMask & ~(kBypass | kFull)) == kTag;
 }
+bool missing(u32 choice)
+{
+    return tagged(choice) && !chosen(choice);
+}
 bool bypassed(u32 choice)
 {
     return tagged(choice) && (choice & kBypass);
@@ -251,6 +255,7 @@ u32 listed()
 void picked(void*, u32 row)
 {
     apply(rows[row]);
+    inputView = false;
 }
 
 bool onTrack()
@@ -268,7 +273,7 @@ bool onM1()
 // GUI: track 5's M1 shows the effect's page, its own or the stock FX page.
 bool showingFx()
 {
-    return onM1() && onSend() && !inputView;
+    return onM1() && onSend() && !inputView && !missing(stored(kChoiceWord));
 }
 // The chosen effect's own page: its record's page (word 3), or 0 on the stock FX page.
 u32 ownPage()
@@ -343,7 +348,7 @@ void bypass(bool on)
 }
 u32 page()
 {
-    return inputView ? kInputPage : kEffectPage;
+    return inputView || missing(stored(kChoiceWord)) ? kInputPage : kEffectPage;
 }
 void show(u32 which)
 {
@@ -428,10 +433,16 @@ u32 sdkThirdSendShiftTrack(u32, u32 track)
 }
 
 // 8c091fc8: a track key's press, which stock marks as a press of the selected track's key
-// before it selects the track again (a no-op for the same track).
-void sdkThirdSendTrackAgain(u32 track)
+// before it selects the track (a no-op for the same track). Arriving on Aux 5 shows the
+// effect; pressing Aux 5's key again on M1 on send is the extension's.
+void sdkThirdSendTrackKey(u32 track, u32 again)
 {
-    if (track == kAudioTrack && onM1() && onSend()) {
+    if (track != kAudioTrack) {
+        return;
+    }
+    if (!again) {
+        inputView = false;
+    } else if (onM1() && onSend()) {
         gesture(api::kTrackKeyAgain);
     }
 }
