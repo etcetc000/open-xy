@@ -193,7 +193,7 @@ class MasterFilter(unittest.TestCase):
             (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'master_filter_stock.cpp').read_bytes())
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
             command = [services.HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
-                       '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                       '-DOPXY_M3_ALT_OWNER="second"', '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                        str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
                        str(PLATFORM / 'master_filter_state.cpp'),
                        str(folder / 'stock_browser.cpp'),

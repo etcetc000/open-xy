@@ -110,6 +110,8 @@ u32 sdk_master_stock_buttons(void *c, const u32 *e) {
     ++stock_buttons;
     if (c && e && e[0] == 7)
         static_cast<u32 *>(c)[0x88 / 4] = 1;
+    if (c && e && e[0] == 8)
+        static_cast<u32 *>(c)[0x88 / 4] = 2;
     return 42;
 }
 u32 sdk_master_stock_shift_buttons(void *, const u32 *) {
@@ -465,4 +467,20 @@ int main() {
     choose(2);blocks(1,0);
     require(!retained[1] && l[63]==0,"Reselection cannot replay old audio");
 
+
+#ifdef OPXY_M3_ALT_OWNER
+    u32 mix_page[40] = {}, saturator[] = {8, 0};
+    menu.reset();
+    sdk_master_buttons(mix_page, saturator);
+    require(mix_page[34]==2 && !menu.type, "first M3 opens stock saturator");
+    sdk_master_shift_buttons(mix_page, saturator);
+    require(mix_page[34]==2 && !menu.type, "shifted M3 is still stock");
+    sdk_master_buttons(mix_page, saturator);
+    require(mix_page[34]==1 && menu.type==2 && !menu.open, "second M3 opens assigned processor");
+    menu.values[0]=234567;
+    sdk_master_buttons(mix_page, saturator);
+    require(mix_page[34]==2 && menu.type==2, "return leaves processor active");
+    sdk_master_buttons(mix_page, saturator);
+    require(mix_page[34]==1 && menu.values[0]==234567, "return preserves edits");
+#endif
 }

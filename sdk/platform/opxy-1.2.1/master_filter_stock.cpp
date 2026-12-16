@@ -97,6 +97,27 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
         return shifted ? sdk_master_stock_shift_buttons(controller, event)
                        : sdk_master_stock_buttons(controller, event);
     const u32 key = event[0];
+#ifdef OPXY_M3_ALT_OWNER
+    // Stock key 8 selects the saturator (page 2). Repeat to show the
+    // configured processor on the shared master panel host (page 1).
+    // From there the ordinary stock M3 press returns to the saturator.
+    if (!shifted && key == 8 && page(controller) == 2 && !menu.open) {
+        const u32 count = processor_count();
+        for (u32 type = 1; type <= count; ++type) {
+            const char *id = owner(type), *wanted = OPXY_M3_ALT_OWNER;
+            while (*id && *id == *wanted) { ++id; ++wanted; }
+            if (*id || *wanted) continue;
+            if (menu.type != type) {
+                menu.show();
+                selected(nullptr, type);
+            }
+            // Same page assignment as the stock M2 handler. No fabricated
+            // key event, new patch site or change to the stock clip settings.
+            page(controller) = 1;
+            return 1;
+        }
+    }
+#endif
     // The key router calls vtable+0x10 while Shift is held, and +0x0c
     // otherwise. A Shift+M2 press never reaches the ordinary button method.
     if (key == 7 && page(controller) == 1 && shifted) {
