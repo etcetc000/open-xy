@@ -37,7 +37,7 @@ u32 effect_count();                  // the effects this build lists: stock's se
 const char* effect_label(u32 index); // as FX I and II's list names it, or null past effect_count()
 u32 chosen();                        // the chosen effect's index; 0 (stock's delay) until one is chosen
 bool choose(u32 index);              // chooses it, its controls at their defaults, saved with the project
-bool open_list();                    // stock's list of the effects, titled "fx III", on chosen(); a pick choose()s
+bool open_list();                    // stock's list of the effects, titled "fx III", on chosen(); a pick choose()s and shows effect_page
 bool bypassed();                     // the send is off: the track returns silence
 void bypass(bool on);                // saved with the project, beside the choice
 u32 page();                          // effect_page or input_page

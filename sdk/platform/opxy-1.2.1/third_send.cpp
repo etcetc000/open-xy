@@ -45,7 +45,7 @@ const char* sdk_third_send_name(opxy::u32 track, opxy::u32 page) __asm__("sdk_th
 opxy::u32 sdk_third_send_enabled() __asm__("sdk_third_send_enabled");
 opxy::u32 sdk_third_send_shown() __asm__("sdk_third_send_shown");
 opxy::u32 sdk_third_send_plays_through(opxy::u32 track) __asm__("sdk_third_send_plays_through");
-void sdk_third_send_track_again(opxy::u32 track) __asm__("sdk_third_send_track_again");
+void sdk_third_send_track_key(opxy::u32 track, opxy::u32 again) __asm__("sdk_third_send_track_key");
 // The send page's turn (synth_controls.cpp), which the effect's own page shares.
 opxy::u32 sdk_effect_turn(opxy::u32, opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_effect_turn");
 // The extension's controls (tooling/extensions.py writes it with the extension).
@@ -140,6 +140,7 @@ i32 find(u32 choice, bool gui = true) {
 bool chosen(u32 choice, bool gui = true) { return find(choice, gui) >= 0; }
 // A choice the SDK stored: its effect may still be missing from this build, which keeps it.
 bool tagged(u32 choice) { return (choice & kTagMask & ~(kBypass | kFull)) == kTag; }
+bool missing(u32 choice) { return tagged(choice) && !chosen(choice); }
 bool bypassed(u32 choice) { return tagged(choice) && (choice & kBypass); }
 // What runs: the chosen effect, or the first (stock delay, always present).
 const ThirdSendEffect& effect_of(u32 choice, bool gui = true) {
@@ -188,13 +189,16 @@ u32 listed() {
     }
     return count;
 }
-void picked(void*, u32 row) { apply(rows[row]); }
+void picked(void*, u32 row) {
+    apply(rows[row]);
+    input_view = false;
+}
 
 bool on_track() { return byte(opxy::platform::kSelectedTrack) == kAudioTrack; }
 bool on_send() { return stored(0) >= kSendFrom; }
 bool on_m1() { return on_track() && word(kAuxPage) == 0; }
 // GUI: track 5's M1 shows the effect's page, its own or the stock FX page.
-bool showing_fx() { return on_m1() && on_send() && !input_view; }
+bool showing_fx() { return on_m1() && on_send() && !input_view && !missing(stored(kChoiceWord)); }
 // The chosen effect's own page: its record's page (word 3), or 0 on the stock FX page.
 u32 own_page() {
     const ThirdSendEffect& effect = effect_of(stored(kChoiceWord));
@@ -238,7 +242,7 @@ void bypass(bool on) {
     const u32 choice = stored(kChoiceWord);
     store(kChoiceWord, on ? choice | kBypass : choice & ~kBypass);
 }
-u32 page() { return input_view ? input_page : effect_page; }
+u32 page() { return input_view || missing(stored(kChoiceWord)) ? input_page : effect_page; }
 void show(u32 which) { input_view = which == input_page; }
 }}
 
@@ -296,9 +300,12 @@ u32 sdk_third_send_shift_track(u32, u32 track) {
 }
 
 // 8c091fc8: a track key's press, which stock marks as a press of the selected track's key
-// before it selects the track again (a no-op for the same track).
-void sdk_third_send_track_again(u32 track) {
-    if (track == kAudioTrack && on_m1() && on_send()) gesture(api::track_key_again);
+// before it selects the track (a no-op for the same track). Arriving on Aux 5 shows the
+// effect; pressing Aux 5's key again on M1 on send is the extension's.
+void sdk_third_send_track_key(u32 track, u32 again) {
+    if (track != kAudioTrack) return;
+    if (!again) input_view = false;
+    else if (on_m1() && on_send()) gesture(api::track_key_again);
 }
 
 // Stock's four tests of a track for FX I and II, under which the keyboard, its notes'

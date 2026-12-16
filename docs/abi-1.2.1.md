@@ -1249,9 +1249,9 @@ and Mix set the return.
   words past the first eight through stock's step (`8d5ad2e8`) and set, never
   locked; otherwise stock's FX page (21), whose encoders 1-3 edit words 4..6 and
   4 the track's Level (word 41), captioned so, and the badge beside "FX" reads
-  III. Arriving on M1 shows the effect; the Input page stays up while its Input
-  encoder turns. The list is titled "fx III", as FX II's reads "fx II": the
-  send is always FX III.
+  III. Arriving on M1 or on Aux 5, or picking an effect from the list, shows
+  the effect; the Input page stays up while its Input encoder turns. The list
+  is titled "fx III", as FX II's reads "fx II": the send is always FX III.
 - **Input flag:** encoder 1's flag (`84039579`), which stock's setter
   `8d4db4a4` publishes to the audio side, follows the saved bypass there every
   block on send. Leaving send restores it as it was, or as the GUI last
@@ -1267,9 +1267,9 @@ and Mix set the return.
   No branch lands inside the eight bytes.
 - **Track key:** the global controller's track-key press (`8c091f18`) marks a
   press of the selected track's key at `+0x1c` before selecting the track again
-  (`8c091d6c`, a no-op for the same track). `8c091fc8` replays that mark, and a
-  press of Aux 5's key while Aux 5 is selected, on send, with M1's page up goes
-  to the extension (`track_key_again`).
+  (`8c091d6c`, a no-op for the same track). `8c091fc8` replays that mark:
+  arriving on Aux 5 shows the effect, and a press of Aux 5's key while Aux 5 is
+  selected, on send, with M1's page up goes to the extension (`track_key_again`).
 
 | Site | Does |
 | --- | --- |

@@ -276,23 +276,25 @@ int main() {
     require(std::strcmp(host_labels[0], "delay") == 0 && std::strcmp(host_labels[1], "reverb") == 0 &&
             std::strcmp(host_labels[2], "probefx") == 0, "Picker skipped or misnamed an effect");
     // Choosing stores the tagged ID, marked full, the effect's eight defaults in
-    // their words and the shift row's first choices.
+    // their words and the shift row's first choices, and switches to the effect page
+    // (opening the list without picking leaves the Input page up).
+    require(ts::page() == ts::input_page, "Opening the list without picking changed the page");
     host_words[36] = 99;
     host_callbacks.confirm(host_callbacks.context, 2);
+    require(ts::page() == ts::effect_page, "Picking an effect didn't switch to the effect page");
     require(host_words[7] == full(20) && host_words[4] == 2000 && host_words[5] == 2001 && host_words[6] == 2002,
             "Choice not stored");
     require(host_words[37] == 2003 && host_words[49] == 2004 && host_words[54] == 0 && host_words[36] == 0,
             "Controls 4..8 or the shift row not stored");
     require(ts::chosen() == 2, "The chosen effect isn't its row");
     require(ts::open_list() && host_initial == 2, "Picker didn't start on the current effect");
-    // choose() does what a pick does; a row past the list changes nothing.
+    // choose() does what a pick stores; a row past the list changes nothing.
     require(ts::choose(1) && host_words[7] == full(5) && host_words[4] == 500 && ts::chosen() == 1, "choose(1)");
     require(!ts::choose(3) && host_words[7] == full(5), "choose() past the list");
     require(ts::choose(2) && host_words[7] == full(20) && host_words[4] == 2000, "choose(2)");
 
     // The page: the FX page on M1 on send, or the Input page when the extension shows it.
     host_selected = 12; host_tab = 0;
-    ts::show(ts::effect_page);  // turning Input off send left the Input page up
     require(ts::page() == ts::effect_page, "M1 doesn't start on the effect page");
     require(sdk_third_send_page() == 21 && hook.page() == 21, "FX page not shown");
     require(sdk_third_send_effect(12) == 20 && std::strcmp(sdk_third_send_name(12, 0x90000000), "probefx") == 0,
@@ -355,18 +357,25 @@ int main() {
     host_words[0] = kSend;
     ts::show(ts::effect_page);
 
-    // Aux 5's key pressed again: the extension's on send with M1's page up; another track's
-    // key, another tab or main out leave it to stock.
+    // Aux 5's key: arriving from another track shows the effect without gesturing; pressing
+    // it again is the extension's on send with M1's page up; another track's key, another
+    // tab or main out leave it to stock.
+    ts::show(ts::input_page);
     before = host_gestures;
-    sdk_third_send_track_again(12);
+    sdk_third_send_track_key(11, 0);
+    require(gestured(before) == -1 && ts::page() == ts::input_page, "Another track's key changed the page");
+    sdk_third_send_track_key(12, 0);
+    require(gestured(before) == -1 && ts::page() == ts::effect_page, "Arriving on Aux 5 didn't show the effect");
+    before = host_gestures;
+    sdk_third_send_track_key(12, 1);
     require(gestured(before) == ts::track_key_again, "Aux 5's key again wasn't the extension's");
     before = host_gestures;
-    sdk_third_send_track_again(11);
+    sdk_third_send_track_key(11, 1);
     host_tab = 1;
-    sdk_third_send_track_again(12);
+    sdk_third_send_track_key(12, 1);
     host_tab = 0;
     host_words[0] = kMain;
-    sdk_third_send_track_again(12);
+    sdk_third_send_track_key(12, 1);
     host_words[0] = kSend;
     require(gestured(before) == -1, "Aux 5's key again reached the extension off M1 or off send");
 
@@ -413,13 +422,18 @@ int main() {
     require(host_choice_count == 2 && host_choice_writes[0] == (tag(5) | 0x100) &&
             host_choice_writes[1] == (full(5) | 0x100), "Choice not stored before the controls");
     host_callbacks.confirm(host_callbacks.context, 2);
-    // Bypassing with nothing chosen first chooses the first effect, with its defaults.
+    // Bypassing with nothing chosen first chooses the first effect, with its defaults,
+    // without leaving the Input page.
+    ts::show(ts::input_page);
     host_words[7] = 0x12345678; host_words[4] = 1; host_words[36] = 5;
     ts::bypass(true);
-    require(host_words[7] == (full(0) | 0x100) && host_words[4] == 100 && host_words[36] == 0 && ts::bypassed(),
+    require(host_words[7] == (full(0) | 0x100) && host_words[4] == 100 && host_words[36] == 0 && ts::bypassed() &&
+            ts::page() == ts::input_page,
             "Bypass without a choice");
     ts::bypass(false);
-    require(host_words[7] == full(0) && !ts::bypassed(), "Bypass off after the first effect");
+    require(host_words[7] == full(0) && !ts::bypassed() && ts::page() == ts::input_page,
+            "Bypass off after the first effect");
+    ts::show(ts::effect_page);
     host_words[7] = full(20);
 
     // A choice without 0x200, whose controls aren't stored: showing the page stores them
@@ -428,14 +442,30 @@ int main() {
     host_words[4] = 7; host_words[37] = host_words[49] = 0; host_words[36] = 5;
     require(sdk_third_send_page() == 21 && host_words[7] == (full(20) | 0x100) && host_words[4] == 2000 &&
             host_words[37] == 2003 && host_words[49] == 2004 && host_words[36] == 0, "Choice not completed");
-    // A choice whose effect this build doesn't list is kept: M1 shows the Input page and
-    // the bypass still toggles on it.
+    // A choice whose effect this build doesn't list is kept: M1 shows the Input page,
+    // turns stay stock's (without touching the saved controls), and encoder 1's press
+    // still toggles bypass on it.
     host_words[7] = full(21) | 0x100; host_words[4] = 7;
-    require(sdk_third_send_page() == -1 && host_words[7] == (full(21) | 0x100) && host_words[4] == 7,
+    const u32 missing_edits = host_edits;
+    before = host_gestures;
+    require(ts::page() == ts::input_page && sdk_third_send_page() == -1 && hook.own() == 0 &&
+            hook.title(3) == nullptr && host_words[7] == (full(21) | 0x100) && host_words[4] == 7,
             "A choice missing from the build was overwritten");
+    require(sdk_third_send_turn(0, 1, 77) == 0 && host_edits == missing_edits && host_words[4] == 7,
+            "A turn on a missing effect's Input page was taken");
+    require(sdk_third_send_enabled() == static_cast<u32>(!flag) && gestured(before) == ts::encoder1_press,
+            "Encoder 1 on a missing effect's Input page wasn't passed");
     require(ts::bypassed(), "A missing effect's bypass not read");
     ts::bypass(false);
     require(host_words[7] == full(21), "A missing effect's bypass not toggled");
+    // Out-of-range tagged IDs are missing too; an untagged word falls back to the first effect.
+    host_words[7] = tag(70);
+    require(ts::page() == ts::input_page && sdk_third_send_page() == -1 && sdk_third_send_effect(12) == -7,
+            "An out-of-range ID wasn't treated as missing");
+    host_words[7] = 0x12345678;
+    require(ts::page() == ts::effect_page && sdk_third_send_effect(12) == 0 &&
+            std::strcmp(sdk_third_send_name(12, 0x90000000), "delay") == 0,
+            "An untagged word didn't fall back to the first effect");
     host_words[7] = full(20); host_words[4] = 2000;
 
     // An effect with its own page: M1 shows it, its turns go to the send page's
@@ -468,22 +498,26 @@ int main() {
     require(std::strcmp(sdk_third_send_name(11, 0x90000000), "stock") == 0 && std::strcmp(host_text[1], "II") == 0 &&
             node_x(1) == 221952 && node_x(2) == 192973, "FX II's badge not restored off the page");
 
-    // Turning Input off send keeps the Input page up, so arriving on send doesn't take it away.
+    // Turning Input off send keeps the Input page up, so arriving on send doesn't take it away,
+    // and picking an effect from the list then switches straight to the FX page.
     host_words[0] = kMain;
     ts::show(ts::effect_page);
     require(sdk_third_send_turn(0, 0, 1) == 0 && ts::page() == ts::input_page,
             "Turning Input didn't keep the Input page");
     host_words[0] = kSend;
     require(sdk_third_send_page() == -1, "Arriving on send took the Input page away");
-    ts::show(ts::effect_page);
+    require(ts::open_list() && ts::page() == ts::input_page && sdk_third_send_page() == -1,
+            "Opening the list took the Input page away");
+    host_callbacks.confirm(host_callbacks.context, 2);
+    require(ts::page() == ts::effect_page && sdk_third_send_page() == 21,
+            "Picking an effect after arriving on send didn't switch to the FX page");
 
-    // An effect the build lacks (21), or an ID out of range, means the first
-    // effect, with its own defaults rather than the stored words.
+    // A missing effect (21) or out-of-range ID leaves the FX page hooks to stock.
     host_words[7] = tag(21);
-    require(sdk_third_send_effect(12) == 0 && std::strcmp(sdk_third_send_name(12, 0x90000000), "delay") == 0,
-            "A missing effect wasn't replaced");
+    require(sdk_third_send_effect(12) == -7 && std::strcmp(sdk_third_send_name(12, 0x90000000), "stock") == 0,
+            "A missing effect took the FX page hooks");
     host_words[7] = tag(70);
-    require(sdk_third_send_effect(12) == 0, "An out-of-range ID was used");
+    require(sdk_third_send_effect(12) == -7, "An out-of-range ID took the FX page hooks");
     require(ts::choose(2), "choose(2) before the audio checks");  // the words hold its defaults again
     host_words[7] = tag(20);
 
