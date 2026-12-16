@@ -241,21 +241,20 @@ sdk_third_send_plus_hook:
 
 /* 8c091fc8: a track key's press (the track in R7, the selected one in R1, the global
  * controller in P5), replacing "CC = R7 == R1; R1 = CC; B[P5 + 0x1c] = R1", which it
- * replays. A press of the selected track's key goes to sdk_third_send_track_again. Stock
- * then sets R1 to 0 and selects the track (R0).
+ * replays. A press of Aux 5's key goes to sdk_third_send_track_key (with R1 = 1 when Aux 5
+ * was already selected, 0 when arriving on it). Stock then sets R1 to 0 and selects the
+ * track (R0).
  */
-.extern sdk_third_send_track_again
+.extern sdk_third_send_track_key
 .global sdk_third_send_track_key_hook
 .type sdk_third_send_track_key_hook, STT_FUNC
 sdk_third_send_track_key_hook:
     CC = R7 == R1;
     R1 = CC;
     B[P5 + 0x1c] = R1;
-    IF !CC JUMP 1f;
     HOOK_SAVE
     R0 = R7;
-    CALL sdk_third_send_track_again;
+    CALL sdk_third_send_track_key;
     HOOK_RESTORE
-1:
     RTS;
 .size sdk_third_send_track_key_hook, .-sdk_third_send_track_key_hook
