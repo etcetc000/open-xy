@@ -1,0 +1,17 @@
+// Generated: the third send's effects. Stock's send effects come from the stock catalog's
+// fx_types, then each send effect in the collection, in its order (tooling/adapters.py).
+#include "third_send.hpp"
+
+extern "C" {
+@DECLARATIONS@
+}
+
+const opxy::platform::ThirdSendEffect sdk_third_send_effects[] = {
+@EFFECTS@
+};
+const opxy::u32 sdk_third_send_effect_count = @COUNT@;
+const opxy::u32 sdk_third_send_records = @EFFECT_RECORDS@;
+const opxy::u32 sdk_third_send_record_bytes = @RECORD_BYTES@;
+const opxy::u32 sdk_third_send_record_count = @EFFECT_LIMIT@;
+const opxy::u32 sdk_third_send_buffer_limit = @BUFFER_LIMIT@;
+static_assert(@COUNT@ <= opxy::platform::kThirdSendLimit, "The third send lists at most kThirdSendLimit effects");

@@ -59,6 +59,7 @@
 #include "stock.hpp"
 #include "stock_browser.hpp"
 #include "synth_controls.hpp"
+#include "third_send.hpp"
 
 // In a build without the input overlay, the original aux hooks call these
 // handlers directly. With the overlay they are fallbacks for its dispatcher.
@@ -535,6 +536,11 @@ void aux_tick() {
 // controller), whose hook passes the sends on to stock.
 const u32 kAuxController = 0x08014db4;
 void sdk_aux_machine_menu() {
+#ifdef OPXY_STOCK_AUX_MENU
+    // Without the input overlay this is the site's handler: the third send first, as
+    // aux_menu.cpp asks it with the overlay.
+    if (sdk_third_send && sdk_third_send->shift_m1()) return;
+#endif
     const u32 track = byte(kSelectedTrack);
     if (takeable(track)) open_chooser(track);
     else if (track == 14 || track == 15) stock<void(u32, u32)>(0x8c08f60c)(kAuxController, track);
@@ -542,7 +548,11 @@ void sdk_aux_machine_menu() {
 
 // 8c08f610: Shift + track key on an aux track. On one a machine holds, its
 // presets; 1 when the list opened, else 0 and stock goes on (the sends' effects).
-u32 sdk_aux_shift_track(u32, u32 track) { return open_presets(track) ? 1 : 0; }
+// The third send answers first: Aux 5 is never a track a machine holds.
+u32 sdk_aux_shift_track(u32 controller, u32 track) {
+    if (sdk_third_send && sdk_third_send->shift_track(controller, track)) return 1;
+    return open_presets(track) ? 1 : 0;
+}
 
 // The shared LFO is the only stock page a replacement may use. The predicate
 // also gates encoder presses, before the aux controller receives them.
@@ -554,6 +564,10 @@ bool owns_page(u32 track) {
 // 8c08f540: there is no implicit stock page fallback for a held track.
 // Tabs inherited from another track/pattern resolve to the machine's page.
 i32 sdk_aux_page() {
+    if (sdk_third_send) {
+        const i32 page = sdk_third_send->page();
+        if (page >= 0) return page;
+    }
     const ControlMachine* m = holder(byte(kSelectedTrack));
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
 }
@@ -565,6 +579,7 @@ i32 sdk_aux_page() {
 // sdk_synth_press; consume them so CV cannot perform another action.
 // 0 delegates; 1/2 return stock's page-key/click result (0/1) from the stub.
 u32 sdk_aux_key(u32 controller, const u32* event) {
+    if (sdk_third_send && event) sdk_third_send->key(controller, event);  // always goes on
     const u32 track = byte(kSelectedTrack);
     const ControlMachine* m = holder(track);
     if (!m || !event) return 0;
@@ -580,7 +595,13 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 
 // Before stock translates a tab to CV parameter indices. The SDK editor
 // retains stepping, fine turns and locks, but stock CV's page logic never runs.
-u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
+u32 sdk_aux_machine_turn(u32 controller, u32 encoder, u32 event) {
+#ifdef OPXY_STOCK_AUX_MENU
+    // Without the input overlay this is the site's handler: the third send first.
+    if (sdk_third_send && sdk_third_send->turn(controller, encoder, event)) return 1;
+#else
+    (void)controller;
+#endif
     const u32 track = byte(kSelectedTrack);
     if (!owns_page(track)) return 0;
     if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
