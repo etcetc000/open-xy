@@ -1,0 +1,100 @@
+# C++ style
+
+The SDK's C++ conventions. They apply to every new C++ file in the SDK and are
+recommended for machines. Existing SDK files keep their current style until
+they are rewritten; don't reformat a file you are only touching.
+
+[`.clang-format`](../.clang-format) and [`.clang-tidy`](../.clang-tidy) at the
+repository root hold the rules that tools can check. A pull request's new C++
+files under `sdk/` must pass them:
+
+```sh
+pip install clang-format==22.1.8 clang-tidy==22.1.8
+python tools/style_check.py            # new files since origin/staging
+python tools/style_check.py --fix      # format them in place
+python tools/style_check.py <file>...  # check given files
+```
+
+## Formatting
+
+- Four-space indentation, no tabs, at most 100 columns.
+- A function definition's opening brace goes on its own line. Every other
+  opening brace (class, struct, enum, namespace, control statement, lambda)
+  stays on the line that opens it, and `else` follows the closing brace.
+- Every function and control-structure body spans several lines and has
+  braces, even for one statement.
+- One declaration and one statement per line: no `int x, y;` and no
+  `a = 1; b = 2;`.
+- Enumerators go one per line, with a trailing comma.
+
+## Naming
+
+| Element | Convention | Example |
+| --- | --- | --- |
+| Classes, structs, enums, template parameters | PascalCase | `InstrumentTrack`, `Capacity` |
+| Functions and methods | camelCase | `firmwareIndex()`, `appendNoteName()` |
+| Parameters and local variables | camelCase | `sampleRate`, `noteCount` |
+| Private and protected data members | camelCase with a trailing underscore | `pressedAt_` |
+| Public data members of plain structs | camelCase | `noteSerial` |
+| `constexpr` constants | `k` + PascalCase | `kBlockFrames` |
+| Enumerators | PascalCase | `Accidental::Sharp` |
+| Namespaces | short lowercase domain names | `opxy::music` |
+| Macros | `UPPER_SNAKE_CASE` with an `OPXY_` prefix | `OPXY_ALWAYS_INLINE` |
+| Files | the class name for a single-class file (`InstrumentTrack.hpp`); lowercase snake case for a module of free functions (`q31.hpp`) | |
+
+Machine callbacks keep the names their adapters call (`render`, `process`,
+`press`, `display`).
+
+## Declarations and organization
+
+- `#pragma once` in every header.
+- One class per `.hpp`/`.cpp` pair, named after the class. Header-only value
+  types and free-function modules are normal, because audio loops inline them;
+  such a header may hold one primary class and the small types only it uses.
+  A large class may span several `.cpp` files by concern, with one header.
+- Includes in this order, each group separated by a blank line: the file's own
+  header, `<opxy/…>`, the machine's or module's own headers, then the few
+  allowed system headers (`<stdint.h>`, `<stddef.h>`).
+- `static constexpr` class constants and `inline` functions can be shared by a
+  machine's files: each file keeps its own copy of read-only inline
+  definitions ([toolchain pitfalls](toolchain.md#build-and-link-pitfalls)).
+  Writable inline data, such as a static inside an inline function, must be
+  defined once at file scope. Put a large table in one `.cpp` file, `extern`
+  in its header, so it isn't copied into every file.
+- `constexpr` functions and constructors wherever possible, and literal types
+  for value types, so they work in zero-initialized machine state.
+- Fixed-capacity arrays; no heap; no `extern` global singletons in the public
+  SDK. Constant string tables are `const char* const`, defined once.
+- `OPXY_ALWAYS_INLINE` and `__restrict` for hot paths.
+- ABI structures are trivial and standard-layout, `static_assert` their
+  `sizeof` and every `offsetof` the browser or firmware relies on, and only
+  ever grow at the end.
+- `[[nodiscard]]` on functions that return a status.
+- Name every number in a public header (`readability-magic-numbers`; powers of
+  two and the Q31 and Q15 limits are exempt) and record where each hardware
+  constant comes from: `// abi-1.2.1.md#per-key-sends: FX I knob is word 22`.
+
+## Language and platform
+
+- C++17, freestanding: `-std=gnu++17` on the device, `-std=c++17` for previews
+  and host tests ([`tooling/language.py`](../tooling/language.py)).
+- No exceptions, RTTI, threads, allocation, static constructors or
+  destructors, or thread-safe statics.
+- No standard-library headers beyond `<stdint.h>` and `<stddef.h>`; the device
+  has no `<optional>`, `<array>`, `<string>` or `<vector>`.
+- Avoid 64-bit and floating-point arithmetic on audio paths: they call slow
+  libgcc helpers ([toolchain pitfalls](toolchain.md#build-and-link-pitfalls)).
+- No virtual functions in types kept in machine state, and none on audio paths.
+- Audio callbacks do bounded work and never block, log, perform I/O, draw or
+  register anything.
+- Platform conditionals (`#if defined(__bfin__)`) belong in `sdk/platform`
+  and the SDK's own helpers, never in machine code.
+
+## Documentation and comments
+
+- Every API, public or internal, has a Doxygen block (`///` with `@brief`,
+  `@param`, `@return`, `@pre`, `@note`, `@see`), and every header a `@file`
+  description.
+- Explain meaning, units, ranges and OP-XY context; don't restate the
+  signature.
+- Comments say why; code says what.

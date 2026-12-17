@@ -412,6 +412,8 @@ class LeftOutTests(unittest.TestCase):
         'tooling/cpu.py': 'a link printed in advice',
         'tools/os_port.py': 'scans docs for stock addresses; tests import it, never start it',
         'tooling/check_cache.py': 'names them to leave them out',
+        'sdk.py': 'the docs command, which runs Doxygen on sdk/include and never reads docs/',
+        'tools/catalog_audit.py': "skips machine repositories' own docs folders; tests import it, never start it",
     }
 
     def test_no_program_the_tests_start_reads_the_contents_left_out(self):

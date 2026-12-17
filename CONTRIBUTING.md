@@ -95,6 +95,11 @@ job object, so a program whose parent already exited is ended too), and the
 summary lists the modules that finished, failed, were ended unfinished or were
 not run. With `--jobs 1`, unittest stops at the first failing test.
 
+New C++ files in the SDK follow the [C++ style](docs/style.md); CI checks them
+with `python tools/style_check.py`. `python sdk.py docs` builds the Doxygen
+reference of the public headers into `local/docs/public` and lists every
+undocumented symbol; `--internal` adds the platform sources.
+
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles
