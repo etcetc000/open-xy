@@ -151,9 +151,9 @@ def without_capabilities(root, target):
             template.write_text(bare, encoding='utf-8', newline='\n')
     if 'idle' in names and not found:
         raise AssertionError('without_capabilities: no template has an @IDLE_*@ placeholder')
-    native_py = target / 'tooling/native.py'
+    native_py = target / 'tooling/native/settings.py'
     if 'fast_helpers' in names:
-        _replace(native_py, "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
+        _replace(target / 'tooling/native/units.py', "UNIT_SOURCES = {'fast_helpers': {'divide': 'sdk/platform/blackfin/divide_fast.s',\n"
                             "                                 'memory': 'sdk/platform/blackfin/memory_fast.cpp'}}\n",
                  'UNIT_SOURCES = {}\n', 'UNIT_SOURCES')
     if 'load_governor' in names:

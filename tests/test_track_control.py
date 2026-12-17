@@ -343,7 +343,7 @@ class TrackControl(unittest.TestCase):
                     stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                           'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
                 (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-                (folder / (unit + '.cpp')).write_bytes((platform / (unit + '.cpp')).read_bytes())
+                (folder / (unit + '.cpp')).write_bytes((platform / platform_files.relative(unit + '.cpp')).read_bytes())
                 copy_unit(folder, 'stock_browser.hpp')
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}

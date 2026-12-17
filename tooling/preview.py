@@ -50,11 +50,11 @@ MANIFEST_LIMIT = 65536
 FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
 SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
-               'sdk/platform/opxy-1.2.1/audio/send_bus.hpp', 'tooling/machines.py', 'tooling/adapters.py', 'tooling/definitions.py',
+               'sdk/platform/opxy-1.2.1/audio/send_bus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
-SDK_FOLDERS = ('sdk/include', 'sdk/src', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
+SDK_FOLDERS = ('tooling/machines', 'tooling/adapters', 'sdk/include', 'sdk/src', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
 FLAGS = ['--target=wasm32', PORTABLE_STD, '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
          '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-c++-static-destructors', '-nostdlib',
          '-Wall', '-Werror', '-Wno-unused']

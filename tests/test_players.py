@@ -637,7 +637,7 @@ class PlayerInstrument(unittest.TestCase):
         self.assertEqual(native.own_unit_defines(pads), (native.PLAYER_INSTRUMENT_DEFINE,))
         for m in every[1:]:
             self.assertEqual(native.own_unit_defines(m), ())
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
         self.assertIn("source, obj, includes(m), own_unit_defines(m),\n", source)
         # The build links the track instrument's units only with a declaring player.
         services = native.active_services(config(), native.service_users([pads, plain]))
@@ -1195,7 +1195,7 @@ class PlayerLifecycle(unittest.TestCase):
         player = self.player(sdk='1.42', source=source)
         folder = self.root / 'native-tap'
         folder.mkdir()
-        unit = adapters.generate_player_object(folder, replace(player, display='stock'))
+        unit = native.adapter_source(folder, replace(player, display='stock'), 'player_object', False, ())
         adapter, service = folder / 'adapter.o', folder / 'service.o'
         native.compile_cxx(compiler, assembler, unit, adapter, native.includes(player), native.own_unit_defines(player))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', service, native.includes())
@@ -1212,7 +1212,7 @@ class PlayerLifecycle(unittest.TestCase):
         life = self.player()
         folder = self.root / 'device'
         folder.mkdir()
-        source = adapters.generate_player_object(folder, replace(life, display='stock'))
+        source = native.adapter_source(folder, replace(life, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(life), native.own_unit_defines(life))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', folder / 'service.o',
                            native.includes())
@@ -1520,7 +1520,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
         def state(folder, m):  # the zero-initialized bytes of m's adapter and of the build's service
             folder.mkdir()
-            source = adapters.generate_player_object(folder, replace(m, display='stock'))
+            source = native.adapter_source(folder, replace(m, display='stock'), 'player_object', False, ())
             native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'service.o',
                                native.includes(), native.project_state_sizes([m]))
@@ -1618,7 +1618,7 @@ int main() {
         saved = self.player()
         folder = self.root / 'device'
         folder.mkdir()
-        source = adapters.generate_player_object(folder, replace(saved, display='stock'))
+        source = native.adapter_source(folder, replace(saved, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(saved), native.own_unit_defines(saved))
         for unit in ('player_project', 'player_lifecycle', 'project_companion'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
@@ -1633,7 +1633,7 @@ int main() {
         resources = dict(saved.definition['resources'], projectStateBytes=4096, stateExtraBytes=1700)
         extra = replace(saved, definition={**saved.definition, 'resources': resources})
         (folder / 'extra').mkdir()
-        source = adapters.generate_player_object(folder / 'extra', replace(extra, display='stock'))
+        source = native.adapter_source(folder / 'extra', replace(extra, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter_extra.o', native.includes(extra), native.own_unit_defines(extra))
         # Any other of its units (a record or display file) sees the declaration but not the
         # adapter's definition, under -Werror.
@@ -1732,7 +1732,7 @@ class PlayerLoopDeclaration(unittest.TestCase):
         looping = self.player()
         folder = self.root / 'device'
         folder.mkdir()
-        source = adapters.generate_player_object(folder, replace(looping, display='stock'))
+        source = native.adapter_source(folder, replace(looping, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(looping), native.own_unit_defines(looping))
         for unit in ('player_loops', 'lock_handles'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
@@ -1787,7 +1787,7 @@ class PlayerRunAfterReset(unittest.TestCase):
         m = self.player()
         folder = self.root / 'device'
         folder.mkdir()
-        source = adapters.generate_player_object(folder, replace(m, display='stock'))
+        source = native.adapter_source(folder, replace(m, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
         self.assertGreater((folder / 'adapter.o').stat().st_size, 0)
 
@@ -1838,7 +1838,7 @@ class PlayerGlobalState(unittest.TestCase):
         mine = self.player()
         folder = self.root / 'device'
         folder.mkdir()
-        source = adapters.generate_player_object(folder, replace(mine, display='stock'))
+        source = native.adapter_source(folder, replace(mine, display='stock'), 'player_object', False, ())
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(mine), native.own_unit_defines(mine))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_global.cpp', folder / 'player_global.o',
                            native.includes())
@@ -2124,7 +2124,7 @@ class PlayerShiftButtons(unittest.TestCase):
         folder.mkdir()
         for m in (self.player(extra=dict(controlUpdates=1, lifecycle=1)),
                   self.player(name='buttonsinst', extra=dict(trackInstrument=1), shift=2)):
-            source = adapters.generate_player_object(folder, replace(m, display='stock'))
+            source = native.adapter_source(folder, replace(m, display='stock'), 'player_object', False, ())
             native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_buttons.cpp', folder / 'service.o',
                            native.includes())
@@ -2306,7 +2306,7 @@ class PlayerEncoderTurns(unittest.TestCase):
                            (self.player(name='turnsinst', extra=dict(trackInstrument=1, shiftButtons=['plus'])), 'stock'),
                            # its own page, and the shift row saved with the pattern (saveShift's controls)
                            (self.player(name='turnspage', extra=dict(lifecycle=1, saveShift=1), shift=True), 'player')):
-            source = adapters.generate_player_object(folder, replace(m, display=display))
+            source = native.adapter_source(folder, replace(m, display=display), 'player_object', False, ())
             native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
         native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/players.cpp', folder / 'players.o', native.includes())
         for name in ('probeturns.o', 'turnsinst.o', 'turnspage.o', 'players.o'):

@@ -111,7 +111,7 @@ class OnlyInProfilingBuilds(unittest.TestCase):
         self.assertEqual(text.count('#ifdef OPXY_LATE_BLOCKS'), 2)
 
     def test_build_and_verify_carry_it_in_the_manifest(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/package.py').read_text(encoding='utf-8')
         self.assertIn("**({'late_blocks': True} if late else {}),", source)
         self.assertIn("late = manifest.get('late_blocks', False)", source)
         # The browser kit builds its source package without it.

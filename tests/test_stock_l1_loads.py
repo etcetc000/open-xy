@@ -133,8 +133,8 @@ def fixed_units():
     units = []
     for name in native.SDK_UNITS:
         for suffix in ('.cpp', '.s'):
-            if (ROOT / native.TEMPLATES / (name + suffix)).is_file():
-                units.append((name, native.TEMPLATES + name + suffix))
+            if (ROOT / native.TEMPLATES / native.platform_files.relative(name + suffix)).is_file():
+                units.append((name, native.TEMPLATES + native.platform_files.relative(name + suffix)))
                 break
     return units + [('divide', native.RUNTIME_ASM), ('memory', native.RUNTIME_CXX),
                     ('extension_runtime', 'sdk/platform/common/extension/extension_runtime.cpp')]

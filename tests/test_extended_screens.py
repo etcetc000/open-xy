@@ -156,10 +156,6 @@ class PlayerPage(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             source = adapters.generate_player_object(temp, m)
             text = source.read_text(encoding='utf-8')
-            for name in ('extended_retained.hpp', 'encoder_activity.hpp', 'screen_player_drawing.hpp'):
-                header = PLATFORM / platform_files.relative(name)
-                path = Path(os.path.relpath(header, source.parent)).as_posix()
-                text = text.replace(f'#include "{path}"', f'#include "{name}"')
         self.assertIn(f'typedef {adapters.extended_frame(display)} Frame;', text)
         self.assertIn('typedef opxy::draw::EncoderInput Input;', text)
         self.assertIn('typedef opxy::screen::ExtendedRetained<Frame> Retained;', text)
@@ -203,10 +199,6 @@ class PlayerPage(unittest.TestCase):
             (root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8', newline='\n')
             source = adapters.generate_player_object(Path(temp), machine_at(root))
             text = source.read_text(encoding='utf-8')
-            for name in ('extended_retained.hpp', 'encoder_activity.hpp', 'screen_player_drawing.hpp'):
-                header = PLATFORM / platform_files.relative(name)
-                path = Path(os.path.relpath(header, source.parent)).as_posix()
-                text = text.replace(f'#include "{path}"', f'#include "{name}"')
         self.assertIn('typedef opxy::draw::Frame<0, 0, 2, 1, 1> Frame;', text)
         self.assertIn('typedef opxy::draw::Input Input;', text)
         self.assertIn('typedef opxy::screen::RetainedDrawing<Frame> Retained;', text)

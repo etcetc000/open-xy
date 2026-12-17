@@ -104,7 +104,8 @@ class Compile(unittest.TestCase):
         self.assertTrue(marked)
 
     def test_every_compile_of_a_machine_unit_passes_its_list_only_when_hot_code_is_offered(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
+        source += (ROOT / 'tooling/native/layout.py').read_text(encoding='utf-8')
         self.assertIn("offered = hot_code_offered(machines, profile)", source)
         self.assertIn("(hot_functions(m) or ()) if offered else None)", source)
         # Every build of a machine unit takes that form: the native build's and the larger layout's rebuild.

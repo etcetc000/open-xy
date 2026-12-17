@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from platform_fixture import copy_unit
+from platform_fixture import copy_unit, host_source
 
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import config
@@ -248,7 +248,7 @@ class MasterFilter(unittest.TestCase):
             # assertions except the pointer-sized screen base remain active.
             # Native release verification checks the unchanged 32-bit assertion.
             for name in ('master_processor_panel.hpp','retained_drawing.hpp','screen_header.hpp','screen.hpp'):
-                text=(PLATFORM / platform_files.relative(name)).read_text()
+                text=host_source(name)
                 if name=='screen.hpp':
                     text=text.replace('static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");','')
                 (folder/name).write_text(text)
