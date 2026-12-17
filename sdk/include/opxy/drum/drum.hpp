@@ -1,0 +1,20 @@
+// A drum kit's tone offsets (SDK 1.46, resources.tonePitch on a drum kit; docs/api.md#a-kits-tone-offsets-sdk-146).
+// A note player declaring tonePitch moves a tone's sound by Plan.offset semitones while the kit
+// still chooses the sound by the tone's key. Stock's drum voice already scales `pitch` (render's
+// last argument) by 2^(offset/12); a kit that computes its rates from its key instead reads the
+// offset its voice started with here and multiplies those rates by tone_ratio_q16(offset) / 65536.
+// A kit that uses `pitch` must not apply it again. Only a kit declaring tonePitch may call these:
+// with a player declaring tonePitch its build links the tone_voices service, which defines
+// sdk_tone_voice_offset; without one the call resolves to a stub that answers 0 (no hooks, no memory).
+#pragma once
+#include <opxy/core/Types.hpp>
+#include <opxy/music/pitch.hpp>
+#include <opxy/detail/target/tone.hpp>
+namespace opxy {
+// The offset in semitones, -48..48, of the note the voice `owner` (render's owner argument) is
+// playing: what it started with, or took at a legato retune; 0 for a note started without one.
+// On the device, one call and a table read: about 10 instructions.
+inline i32 tone_offset(u32 owner) {
+    return detail::tone_offset(owner);
+}
+} // namespace opxy

@@ -672,7 +672,11 @@ def read_native(root, identity):
 def reads_sample_overview(root, header='sample_overview'):
     """Whether a machine's own C++, its tests and tools aside, includes the overview header
     (or another SDK header named by `header`)."""
-    include = re.compile(r'^\s*#\s*include\s*[<"]opxy/' + header + r'\.hpp[>"]', re.M)
+    public = {'sample_overview': 'sampling/SampleOverview', 'synth_shift': 'synth/synth',
+              'control_interaction': 'ui/ControlInteraction', 'sample_kernel': 'sampling/kernel',
+              'device_identity': 'system/device_identity', 'rom_float': 'math/rom_float'}
+    paths = (header, 'v1/' + header, public.get(header, header))
+    include = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:' + '|'.join(map(re.escape, paths)) + r')\.hpp[>"]', re.M)
     return any(include.search(path.read_text(encoding='utf-8', errors='replace')) for path in tree(root)
                if path.suffix in ('.cc', '.cpp', '.h', '.hpp') and path.relative_to(root).parts[0] not in ('tests', 'tools'))
 

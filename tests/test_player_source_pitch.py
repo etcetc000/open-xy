@@ -115,7 +115,7 @@ class Declarations(unittest.TestCase):
         self.assertEqual(config()['services']['tone_voices'], ['tonePitch'])
         self.assertEqual(config()['services']['kit_tone'], ['kitTonePitch'])
         # The header members and the adapter's paths are the only places the defines reach.
-        header = (ROOT / 'sdk/include/opxy/player.hpp').read_text(encoding='utf-8')
+        header = (ROOT / 'sdk/include/opxy/player/player.hpp').read_text(encoding='utf-8')
         self.assertEqual(header.count('#if OPXY_PLAYER_NOTE_SOURCE'), 1)
         self.assertEqual(header.count('#if OPXY_PLAYER_TONE_PITCH'), 1)
         self.assertNotIn('OPXY_PLAYER_NOTE_SOURCE', (PLATFORM / 'players.cpp').read_text(encoding='utf-8'))

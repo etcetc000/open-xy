@@ -32,7 +32,7 @@ from test_service_links import TOOLS, run, symbols
 from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
-HEADER = ROOT / 'sdk/include/opxy/device_identity.hpp'
+HEADER = ROOT / 'sdk/include/opxy/system/device_identity.hpp'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 LOOP_SITE, RECEIVE_SITE = '0x8c0b73a8', '0x8d5b145e'
 UNITS = ('device_identity', 'device_identity_hooks')

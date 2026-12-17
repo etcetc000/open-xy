@@ -1,4 +1,4 @@
-"""Sample Studio's capability (docs/sample-studio.md, sdk/include/opxy/sample_studio.hpp).
+"""Sample Studio's capability (docs/sample-studio.md, sdk/include/opxy/extension/sample_studio.hpp).
 
 Pure Python, no host compile. Checks the five library sites and their trampolines, that every
 service the header declares is defined by the SDK, that the master-bus receiver hands the
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
-API = ROOT / 'sdk/include/opxy/sample_studio.hpp'
+API = ROOT / 'sdk/include/opxy/extension/sample_studio.hpp'
 HOST = PLATFORM / 'sample_studio_host.cpp'
 AUDIO = PLATFORM / 'sample_studio_audio.cpp'
 HOOKS = PLATFORM / 'sample_studio_hooks.s'

@@ -18,7 +18,7 @@ class CardDelete(unittest.TestCase):
     def test_remove_file_uses_the_delete(self):
         self.assertIn('bool remove_file(const char* path) { return opxy::platform::delete_file(path); }',
                       HOST.read_text(encoding='utf-8'))
-        self.assertIn('bool remove_file(const char* path);', (ROOT / 'sdk/include/opxy/sample_studio.hpp').read_text())
+        self.assertIn('bool remove_file(const char* path);', (ROOT / 'sdk/include/opxy/extension/sample_studio.hpp').read_text())
 
     def test_no_sdk_code_calls_the_existence_check_as_a_delete(self):
         for path in (ROOT / 'sdk').rglob('*'):

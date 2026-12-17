@@ -647,7 +647,7 @@ class PlayerInstrument(unittest.TestCase):
         self.assertIn('sdk/track_instrument_hooks.o', names)
         self.assertEqual([n for n in native.plan([plain], config()) if 'track_instrument' in n[0]], [])
         # Only the header member and the declaring player's controls depend on the define.
-        self.assertEqual((ROOT / 'sdk/include/opxy/player.hpp').read_text(encoding='utf-8').count(
+        self.assertEqual((ROOT / 'sdk/include/opxy/player/player.hpp').read_text(encoding='utf-8').count(
             '#if OPXY_PLAYER_INSTRUMENT'), 1)
         self.assertEqual((PLATFORM / 'players.hpp').read_text(encoding='utf-8').count('#if OPXY_PLAYER_INSTRUMENT'), 1)
         self.assertNotIn('OPXY_PLAYER_INSTRUMENT', (PLATFORM / 'players.cpp').read_text(encoding='utf-8'))
