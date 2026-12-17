@@ -8,17 +8,24 @@ const ExtensionRegistry* registry;
 u32 entry_count;
 bool initialized, dispatching;
 char notification[32];
+const u32 min_notify_milliseconds = 250, max_notify_milliseconds = 5000;
 
 // The actions one callback may take, and what it has done with them: one stock
-// undo transaction and at most one notification per callback.
+// undo transaction and at most one notification per callback. `deciding` is set
+// only for the call a withholding claim's owner gets before stock; `withheld` is
+// its answer.
 #ifdef OPXY_PLAIN_EXTENSIONS
-struct Transaction { u32 granted; bool attempted, notified; };
+struct Transaction { u32 granted; bool attempted, notified, deciding, withheld; };
 Transaction transaction;
 #else
-struct Transaction { u32 granted; bool attempted, notified; ActionScope scope; };
+struct Transaction { u32 granted; bool attempted, notified; ActionScope scope; bool deciding, withheld; };
 Transaction transaction;
 bool monitor_requested;
 #endif
+// Keys whose withheld press is still owned, until its release: one for every
+// key a claim may name (ready() refuses a key above 255).
+const u32 claim_key_limit = 256;
+bool withheld_keys[claim_key_limit];
 
 bool same_text(const char* a, const char* b) {
     if (!a || !b) return false;
@@ -45,9 +52,14 @@ bool ready() {
     const ExtensionEntry* list = extension_collection(count);
     const ExtensionRegistry& known = extension_registry();
     if (!list || count > 16 || known.claim_count > 32 || known.action_count > 32 ||
-        !known.claim_keys || !known.claim_chords || !known.action_claims) return false;
+        !known.claim_keys || !known.claim_chords || !known.claim_conditions || !known.action_claims) return false;
     for (u32 c = 0; c < known.claim_count; ++c)
-        if (known.claim_keys[c] >= 256 || (known.claim_chords[c] &&
+        if (known.claim_keys[c] >= claim_key_limit || known.claim_conditions[c].page_count > pages_per_claim ||
+            // A chord claim has no conditions and never withholds: the router owns its keys.
+            (known.claim_chords[c] && (known.claim_conditions[c].page_count ||
+             known.claim_conditions[c].shift != ClaimHold::any || known.claim_conditions[c].record != ClaimHold::any ||
+             known.claim_conditions[c].withholds)) ||
+            (known.claim_chords[c] &&
             (known.claim_keys[c] >= 56 || (known.claim_keys[c] >= 26 && known.claim_keys[c] < 50) ||
              known.claim_chords[c] >> 56 || (known.claim_chords[c] & (((1ull << 24) - 1) << 26)) ||
              (known.claim_chords[c] & (1ull << known.claim_keys[c]))))) return false;
@@ -92,24 +104,51 @@ bool ready() {
     return true;
 }
 
-// Actions granted while a claimed key fires and stock accepted it.
-u32 granted(const ExtensionEntry& entry, const extensions::Control& control) {
-    if (!control.accepted) return 0;
-    u32 fired = 0;
-    for (u32 c = 0; c < registry->claim_count; ++c)
-        if (entry.claims & (1u << c)) {
-            const auto chords = registry->claim_chords[c];
-            if ((!chords && control.modifier == extensions::keys::none && registry->claim_keys[c] == control.key) ||
-                (chords && control.key < 56 && control.modifier == registry->claim_keys[c] &&
-                 (chords & (1ull << control.key)))) fired |= 1u << c;
-        }
+// Whether a claim's conditions hold, as the key arrived.
+bool holds(const ClaimCondition& claim, const ClaimState& state) {
+    if (claim.page_count) {
+        bool on = false;
+        for (u32 i = 0; i < claim.page_count && i < pages_per_claim; ++i) on = on || claim.pages[i] == state.page;
+        if (!on) return false;
+    }
+    if (claim.shift == ClaimHold::held && !state.shift_held) return false;
+    if (claim.shift == ClaimHold::released && state.shift_held) return false;
+    if (claim.record == ClaimHold::held && !state.record_held) return false;
+    if (claim.record == ClaimHold::released && state.record_held) return false;
+    return true;
+}
+
+// Whether claim `c` fires for this control. A chord claim fires only for a
+// claimed chord the router reports; any other claim only for its own key, with
+// no deferred modifier and its conditions met.
+bool fires(u32 c, const extensions::Control& control, const ClaimState& state) {
+    const auto chords = registry->claim_chords[c];
+    if (chords) return control.key < 56 && control.modifier == registry->claim_keys[c] &&
+                       (chords & (1ull << control.key));
+    return control.modifier == extensions::keys::none && registry->claim_keys[c] == control.key &&
+           holds(registry->claim_conditions[c], state);
+}
+
+// The entry's claims that fire for this control; `withholding` keeps only those
+// that withhold.
+u32 fired(const ExtensionEntry& entry, const extensions::Control& control, const ClaimState& state,
+          bool withholding) {
     u32 result = 0;
-    for (u32 a = 0; fired && a < registry->action_count; ++a) {
+    for (u32 c = 0; c < registry->claim_count; ++c)
+        if ((entry.claims & (1u << c)) && (!withholding || registry->claim_conditions[c].withholds) &&
+            fires(c, control, state)) result |= 1u << c;
+    return result;
+}
+
+// The claimed-control actions a set of fired claims grants their holder.
+u32 grants(const ExtensionEntry& entry, u32 claims) {
+    u32 result = 0;
+    for (u32 a = 0; claims && a < registry->action_count; ++a) {
 #ifndef OPXY_PLAIN_EXTENSIONS
         if (scope(*registry, a) != ActionScope::claimed_control) continue;
 #endif
         const u32 needs = registry->action_claims[a] ? registry->action_claims[a] : entry.claims;
-        if ((entry.actions & (1u << a)) && (fired & needs)) result |= 1u << a;
+        if ((entry.actions & (1u << a)) && (claims & needs)) result |= 1u << a;
     }
     return result;
 }
@@ -138,7 +177,17 @@ u32 write_notes(const extensions::Context& expected, u32 track, const RecordedNo
     transaction.attempted = true; // One undo transaction per callback, including failures.
     return extension_write(track, notes, count, replace);
 }
-void notify(const char* text) {
+// IEEE binary32 bits of `milliseconds` / 1000 seconds, by 32-bit integer arithmetic
+// only (no soft-float helpers, no divide). seconds = ms * 8389 / 2^23 (8389 / 8192 is
+// 1.024 to 0.005%): a 26-bit integer at most, scaled by 2^-23, then normalised.
+u32 seconds_bits(u32 milliseconds) {
+    const u32 scaled = milliseconds * 8389u;
+    u32 top = 0;
+    while (scaled >> (top + 1)) ++top;
+    const u32 mantissa = top >= 23 ? scaled >> (top - 23) : scaled << (23 - top);
+    return ((127 + top - 23) << 23) | (mantissa & 0x7fffffu);
+}
+void show(const char* text, u32 bits) {
 #ifdef OPXY_PLAIN_EXTENSIONS
     if (!(transaction.granted & action_notify) || transaction.notified || !text) return;
 #else
@@ -150,7 +199,15 @@ void notify(const char* text) {
     if (!length || length == 32) return;
     for (u32 i = 0; i <= length; ++i) notification[i] = text[i];
     transaction.notified = true;
-    extension_notify(notification);
+    extension_notify(notification, bits);
+}
+void notify(const char* text) { show(text, 0x3f000000u); }  // 0.5 s
+void notify_for(const char* text, u32 milliseconds) {
+    show(text, seconds_bits(milliseconds < min_notify_milliseconds ? min_notify_milliseconds
+                            : milliseconds > max_notify_milliseconds ? max_notify_milliseconds : milliseconds));
+}
+void withhold() {
+    if (transaction.deciding) transaction.withheld = true;
 }
 u32 insert_notes(const extensions::Context& expected, u32 track, const RecordedNote* notes, u32 count) {
     return write_notes(expected, track, notes, count, false);
@@ -169,7 +226,7 @@ extensions::CheckpointResult checkpoint(const extensions::Context& expected, ext
     const auto& backend = extension_checkpoint_backend();
     return backend.command ? backend.command(command) : CheckpointResult::unavailable;
 }
-const extensions::Actions actions = {insert_notes, notify, replace_notes, checkpoint};
+const extensions::Actions actions = {insert_notes, notify, replace_notes, checkpoint, withhold, notify_for};
 #ifdef OPXY_PLAIN_EXTENSIONS
 }
 #else
@@ -207,6 +264,7 @@ void extensions_sync() {
     if (dispatching || !ready()) return;
     if (extension_checkpoint_backend().sync) extension_checkpoint_backend().sync();
     current.recording = extension_context(current.playing);
+    current.page = extension_page();
     dispatching = true;
     for (u32 i = 0; i < entry_count; ++i)
         if (entries[i].hooks->context) entries[i].hooks->context(current);
@@ -275,23 +333,58 @@ void extensions_recording_tick(u32 delta) {
         if (entries[i].hooks->recording_tick) entries[i].hooks->recording_tick(current, tick);
     dispatching = false;
 }
-void extensions_queued_control(const extensions::Control& control) {
+void extensions_queued_control(const extensions::Control& control, const ClaimState& state) {
     if (dispatching) return;
     extensions_sync();
     if (!entries) return;
     dispatching = true;
     for (u32 i = 0; i < entry_count; ++i) {
+        // Actions are granted while a claim fires and stock accepted the key.
+        const u32 claims = control.accepted ? fired(entries[i], control, state, false) : 0;
 #ifdef OPXY_PLAIN_EXTENSIONS
-        transaction = {granted(entries[i], control), false, false};
-        if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
-        transaction = {0, false, false};
+        transaction = {grants(entries[i], claims), false, false, false, false};
 #else
-        transaction = {granted(entries[i], control), false, false, ActionScope::claimed_control};
-        if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
-        transaction = {0, false, false, ActionScope::claimed_control};
+        transaction = {grants(entries[i], claims), false, false, ActionScope::claimed_control, false, false};
 #endif
+        if (entries[i].hooks->queued_control) entries[i].hooks->queued_control(current, control, actions);
+        transaction = {};
     }
     dispatching = false;
+}
+bool extensions_key_withheld(const extensions::Control& control, const ClaimState& state, bool enabled) {
+    if (dispatching || control.key >= claim_key_limit) return false;
+    if (!control.pressed) {
+        // A release ends ownership, whether or not stock would take it.
+        const bool paired = withheld_keys[control.key];
+        withheld_keys[control.key] = false;
+        return paired && enabled;
+    }
+    // A press of a key whose withheld press is still held (a key repeat, or a
+    // second key-down without a release) stays withheld: only a release ends
+    // ownership, so a repeat can never answer the owner's question.
+    if (withheld_keys[control.key]) return true;
+    if (!enabled) return false;
+    extensions_sync();
+    if (!entries) return false;
+    bool withheld = false;
+    dispatching = true;
+    for (u32 i = 0; i < entry_count; ++i) {
+        const u32 claims = fired(entries[i], control, state, true);
+        if (!claims || !entries[i].hooks->queued_control) continue;
+        // Only events stock would take are asked: input is enabled.
+        extensions::Control asked = control;
+        asked.accepted = true;
+        asked.before_stock = true;
+        transaction = {};  // zero: no actions taken, scope claimed_control
+        transaction.granted = grants(entries[i], claims);
+        transaction.deciding = true;
+        entries[i].hooks->queued_control(current, asked, actions);
+        withheld = withheld || transaction.withheld;
+        transaction = {};
+    }
+    dispatching = false;
+    withheld_keys[control.key] = withheld;
+    return withheld;
 }
 #ifndef OPXY_PLAIN_EXTENSIONS
 
@@ -309,10 +402,10 @@ void extensions_motion() {
         u32 granted = 0;
         for (u32 a = 0; a < registry->action_count; ++a)
             if (scope(*registry, a) == ActionScope::motion) granted |= entries[i].actions & (1u << a);
-        transaction = {granted, false, false, ActionScope::motion};
+        transaction = {granted, false, false, ActionScope::motion, false, false};
         if (entries[i].motion_hooks && entries[i].motion_hooks->motion)
             entries[i].motion_hooks->motion(motion, monitor, motion_actions);
-        transaction = {0, false, false, ActionScope::claimed_control};
+        transaction = {0, false, false, ActionScope::claimed_control, false, false};
     }
     dispatching = false;
     // A request is a lease for one update; an omitted renewal releases it.

@@ -42,7 +42,7 @@ namespace opxy { namespace platform {
 const char* extensions_monitor_owner() { return capable ? "monitor_probe" : nullptr; }
 bool extensions_monitor_available() { return capable; }
 extensions::Motion extension_motion() { return {0,0,32767,now,true}; }
-void extension_notify(const char* text) {
+void extension_notify(const char* text, u32) {
     require(std::strlen(text) < sizeof(notification),"status popup must fit");
     std::strcpy(notification,text);
 }

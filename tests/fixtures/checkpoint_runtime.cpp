@@ -27,7 +27,9 @@ const extensions::Hooks observers = extensions::Hooks().with_queued_control(obse
 const extensions::Hooks owners = extensions::Hooks().with_queued_control(owner);
 const u32 keys[] = {50, 1}, permissions[] = {1, 0, 0, 2};
 const __UINT64_TYPE__ chords[] = {0, (1ull << 50) | (1ull << 53) | (1ull << 54)};
-const ExtensionRegistry known_registry = {keys, 2, permissions, 4, chords};
+const ClaimCondition conditions[] = {{{0}, 0, ClaimHold::any, ClaimHold::any, false},
+                                     {{0}, 0, ClaimHold::any, ClaimHold::any, false}};
+const ExtensionRegistry known_registry = {keys, 2, permissions, 4, chords, conditions};
 const ExtensionEntry known_entries[] = {{"observer", 1, action_notify, &observers},
                                  {"checkpoint", 2, action_checkpoint, &owners}};
 Result backend(Command) { ++calls; return Result::success; }
@@ -46,20 +48,21 @@ u32 extension_scaled_delta(u32, u32 n) { return n; }
 i32 extension_collision_radius(u32) { return 180; }
 bool extension_record_held() { return false; }
 u32 extension_write(u32, const RecordedNote*, u32, bool) { return 0; }
-void extension_notify(const char*) {}
+void extension_notify(const char*, u32) {}
+u32 extension_page() { return 0; }
 }}
 int main() {
     require(extensions_modifier(1) && !extensions_modifier(50) && extensions_chord(1, 54) &&
             !extensions_chord(1, 7), "only enabled registry chords recognized");
-    extensions_queued_control({54, true, true, false, 0, 1});
+    extensions_queued_control(extensions::Control(54, true, true, false, 0, 1), ClaimState{});
     require(calls == 1 && owner_result == Result::success && observer_result == Result::unavailable &&
             second_result == Result::unavailable, "one checkpoint action for its exclusive owner");
     require(retained.checkpoint(retained_context, Command::restore) == Result::unavailable, "saved action cannot run later");
-    extensions_queued_control({54, true, true, true, 0});
-    extensions_queued_control({54, true, false, false, 0, 1});
-    extensions_queued_control({50, true, true, true, 0});
+    extensions_queued_control(extensions::Control(54, true, true, true, 0), ClaimState{});
+    extensions_queued_control(extensions::Control(54, true, false, false, 0, 1), ClaimState{});
+    extensions_queued_control(extensions::Control(50, true, true, true, 0), ClaimState{});
     require(calls == 1, "plain or rejected controls never grant checkpoint");
-    mode = 1; extensions_queued_control({53, true, true, false, 0, 1});
+    mode = 1; extensions_queued_control(extensions::Control(53, true, true, false, 0, 1), ClaimState{});
     require(calls == 1 && owner_result == Result::changed, "stale context cannot change scene state");
     return 0;
 }
