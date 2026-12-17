@@ -552,3 +552,13 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
+
+### Independent master insert
+
+A master processor may set `"page": "m3"` inside `master_processor` in
+extension.json. A collection supports one such insert. Other processors
+default to M2. Press M3 a second time to show the insert and again to return
+to the stock controls. Clicking an encoder toggles rows on an eight-control
+insert. Its processing precedes the selected M2 processor and both remain
+active across page changes. The project companion stores insert parameters
+under the processor's persistent ID. Keep that ID stable.

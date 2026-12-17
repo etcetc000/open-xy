@@ -14,6 +14,17 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
 class MasterFilter(unittest.TestCase):
+    def test_insert_selection(self):
+        from types import SimpleNamespace
+        from tooling.native import master_page_defines
+        other = SimpleNamespace(id='first', master_processor={'artwork': 'panel.svg'})
+        insert = SimpleNamespace(id='second', master_processor={'page': 'm3', 'state_id': 'saved'})
+        self.assertEqual(master_page_defines([other]), ())
+        self.assertEqual(master_page_defines([other, insert]), ('-DOPXY_M3_ALT_OWNER="saved"',))
+        with self.assertRaisesRegex(Exception, 'Only one master processor'):
+            master_page_defines([insert, insert])
+
+
     def test_palette_and_optional_header_safety_match_instruments(self):
         import xml.etree.ElementTree as ET
         from tooling import extensions, native

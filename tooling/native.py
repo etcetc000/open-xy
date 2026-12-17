@@ -163,6 +163,14 @@ def hot_code_offered(machines, profile):
             hot_code.SERVICE in collection_inputs(machines))
 
 
+def master_page_defines(entries):
+    """Select the optional insert by its validated persistent processor ID."""
+    owners = [e.master_processor.get('state_id', e.id) for e in entries
+              if e.master_processor and e.master_processor.get('page') == 'm3']
+    require(len(owners) <= 1, 'Only one master processor can use M3')
+    return ('-DOPXY_M3_ALT_OWNER="' + owners[0] + '"',) if owners else ()
+
+
 def sdk_unit_defines(profile, machines):
     """The defines every SDK unit of a build compiles with (machines' own units take none of them): with
     HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects are built as the
@@ -170,7 +178,7 @@ def sdk_unit_defines(profile, machines):
     # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
     kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
-    return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
+    return (defines + master_page_defines(extensions_of(machines)) + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
 
