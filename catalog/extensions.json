@@ -83,8 +83,8 @@
       "maintainer": "kristapskristaps",
       "status": "published",
       "repository": "https://github.com/kristapskristaps/xy-machines",
-      "tag": "autotune-v0.3.0",
-      "commit": "d63a784fd5a54d4a8536f51f0b5407c7d231530c",
+      "tag": "autotune-v0.4.0",
+      "commit": "3618b20bbd33f67bb0def733d10d1a354db64ef8",
       "path": "extensions/autotune"
     },
     {
