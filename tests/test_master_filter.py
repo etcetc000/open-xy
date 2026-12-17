@@ -1,4 +1,6 @@
 """Shared master-filter adapter, using a passthrough probe extension."""
+import copy
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -108,6 +110,90 @@ class MasterFilter(unittest.TestCase):
             parameters['gain'] = True
             path.write_text(json.dumps(document))
             self.assertEqual(load(), ['0:41', 'parameters:0,1073741824,100,200,0,300'])
+
+    @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
+    def test_shift_row_companion_entries_and_compatibility(self):
+        import json
+        from test_projects import host_writer
+        word = lambda choice, count: choice * (0x7fffffff // count) + (0x7fffffff // count) // 2
+        with tempfile.TemporaryDirectory(prefix='master-shift-') as directory:
+            folder = Path(directory)
+            writer, reader = host_writer(folder), host_writer(folder, 'project_load.cpp')
+            project = folder / 'song.xy'
+            saved = subprocess.run([str(writer), str(project), '1', str((1 << 30) | 123), 'shift'],
+                                   capture_output=True, text=True, timeout=30)
+            self.assertEqual(saved.returncode, 0, saved.stderr)
+            path = project.with_suffix('.oxy')
+            document = json.loads(path.read_bytes())
+            section = document['sections']['open-xy.master-filter']
+            self.assertEqual(section['version'], 2)
+            # Shift controls are parameter entries keyed by their IDs, after the parameters.
+            self.assertEqual(section['parameters'], dict(sweep=123 << 21, gain=1234567, mix=2469134, mode=3703701,
+                                                         alt=4938268, tone=word(4, 6), wave=word(7, 8)))
+            self.assertEqual(list(section['parameters'])[-2:], ['tone', 'wave'])
+            parameters = f'{123 << 21},1234567,2469134,3703701,4938268'
+            def load(mode='master-shift'):
+                result = subprocess.run([str(reader), str(project), '1', mode, '0:36'],
+                                        capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip().splitlines()[-1]
+            self.assertEqual(load(), f'parameters:1,{parameters},{word(4, 6)},{word(7, 8)},0,0')
+            # A build whose processor has no shift row ignores the entries.
+            self.assertEqual(load('master-multi'), f'parameters:1,{parameters}')
+            # A missing entry takes its declared default; a saved word selects its choice.
+            section['parameters'].pop('tone')
+            section['parameters']['wave'] = word(3, 8) + 1000
+            path.write_text(json.dumps(document))
+            self.assertEqual(load(), f'parameters:1,{parameters},{word(2, 6)},{word(3, 8)},0,0')
+            # Projects saved before shift rows load with the row's defaults.
+            section['parameters'].pop('wave')
+            path.write_text(json.dumps(document))
+            self.assertEqual(load(), f'parameters:1,{parameters},{word(2, 6)},{word(1, 8)},0,0')
+            # An invalid known value does not activate the processor, as for parameters.
+            section['parameters']['wave'] = True
+            path.write_text(json.dumps(document))
+            self.assertEqual(load(), f'parameters:0,1073741824,100,200,0,300,{word(2, 6)},{word(1, 8)},0,0')
+
+    def test_shift_row_validation_and_registration(self):
+        from tooling import extensions
+        from tooling.definitions import MASTER_SHIFT_STATES, validate_definition
+        from test_extensions import Folder
+        def control(name, count, default=0):
+            return dict(id=name, label=name, default=default, display='enum',
+                        mapping=dict(kind='enum', labels=[f'{name}{i}' for i in range(count)]))
+        with Folder() as folder, tempfile.TemporaryDirectory(prefix='master-shift-row-') as out:
+            (folder.root/'panel.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222"><path id="probe_node_0" d="M 0 0 L 1 1" fill="none" stroke="#000000" stroke-width="1"/><path id="probe_palette_0" d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" stroke="#000000" stroke-width="1"/></svg>')
+            root = folder.declare(master_filter={'artwork': 'panel.svg'})
+            definition = json.loads((root/'definition.json').read_text())
+            # Chroma's row: four enums of 6, 6, 6 and 8 choices.
+            definition['shift'] = [control('tone', 6, .5), control('bits', 6), control('rate', 6, 1), control('wave', 8, .2)]
+            validate_definition(copy.deepcopy(definition), 'master')
+            (root/'definition.json').write_text(json.dumps(definition))
+            source = extensions.generate_master_collection(Path(out), [extensions.extension_at(root)]).read_text()
+            self.assertIn('static const char* const shift_labels_3[] = {"wave0","wave1","wave2","wave3","wave4",'
+                          '"wave5","wave6","wave7"};', source)
+            bucket = lambda n: 0x7fffffff // n
+            words = [3 * bucket(6) + bucket(6) // 2, bucket(6) // 2, 5 * bucket(6) + bucket(6) // 2,
+                     1 * bucket(8) + bucket(8) // 2]
+            self.assertIn('static const Shift shift[] = {{"tone","tone",shift_labels_0,6,%d},{"bits","bits",shift_labels_1,6,%d},'
+                          '{"rate","rate",shift_labels_2,6,%d},{"wave","wave",shift_labels_3,8,%d}};' % tuple(words), source)
+            self.assertIn('_panel(),shift,4};', source)
+            # Without a row, the registration is as before.
+            del definition['shift']
+            (root/'definition.json').write_text(json.dumps(definition))
+            source = extensions.generate_master_collection(Path(out), [extensions.extension_at(root)]).read_text()
+            self.assertNotIn('shift', source)
+        base = dict(definition, shift=[control('a', 2)])
+        for shift, message in (([], 'one to four'), ([control(f's{i}', 2) for i in range(5)], 'one to four'),
+                               ([dict(control('a', 2), mapping=dict(kind='linear', minimum=0, maximum=1),
+                                      display='percent')], 'enum'),
+                               ([control('sweep', 2)], 'Duplicate'),
+                               ([control('a', 256), control('b', 256), control('c', 33)], 'combinations')):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                validate_definition(dict(copy.deepcopy(base), shift=shift), 'master')
+        # The commit word's 21 bits hold every combination up to 2^21.
+        self.assertEqual(MASTER_SHIFT_STATES, 1 << 21)
+        validate_definition(dict(copy.deepcopy(base), shift=[control('a', 256), control('b', 256), control('c', 32)]), 'master')
 
     @unittest.skipUnless(services.HOST_CXX, 'No working host C++ compiler')
     def test_processor_identity_survives_reordering_and_missing_plugins(self):
@@ -255,19 +341,28 @@ class MasterFilter(unittest.TestCase):
                 manifest=json.loads((fixture.root/'extension.json').read_text())
                 manifest['master_processor']=manifest.pop('master_filter')
                 (fixture.root/'extension.json').write_text(json.dumps(manifest))
+                if name=='first':
+                    # A shift row, a transport callback and the panel's tempo; second keeps the
+                    # four-member Processor initializer of earlier extensions.
+                    definition=json.loads((fixture.root/'definition.json').read_text())
+                    definition['shift']=[dict(id='tone',label='tone',default=.5,display='enum',
+                                              mapping=dict(kind='enum',labels=['dark','mid','bright']))]
+                    (fixture.root/'definition.json').write_text(json.dumps(definition))
                 (fixture.root/(name+'.svg')).write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 222">'
                     f'<path id="{name}_node_0" d="M 0 0 L 1 1" fill="none" stroke="#000000" stroke-width="1"/>'
                     f'<path id="{name}_palette_0" d="M 0 0 L 1 0 L 1 1 Z" fill="#000000" stroke="#000000" stroke-width="1"/></svg>')
                 namespace='namespace opxy { namespace extensions { namespace '+name+' {'
                 (fixture.root/'extension.cpp').write_text('#include <opxy/extension.hpp>\n#include <opxy/master_processor.hpp>\n'+namespace+
-                    '\nconst Hooks hooks={};void reset(){} void prepare(Parameters){} void process(i32*,i32*){}\n'
-                    'const master::Processor processor={"'+name+'",reset,prepare,process};\n}}}\n')
+                    '\nconst Hooks hooks={};void reset(){} void prepare(Parameters){} void process(i32*,i32*){}\n'+
+                    ('void transport(const Transport&){}\nconst master::Processor processor={"'+name+'",reset,prepare,process,transport};'
+                     if name=='first' else 'const master::Processor processor={"'+name+'",reset,prepare,process};')+'\n}}}\n')
                 (fixture.root/'display.h').write_text('#pragma once\n#include <opxy/draw.hpp>\n'+namespace+
                     '\nstruct DisplayState {u32 count;};using Frame=draw::Frame<0,0,1,0,1>;\n'
                     'void display_reset(DisplayState&);void display(DisplayState&,const draw::Input&,Frame&);}}}\n')
                 (fixture.root/'display.cpp').write_text('#include "display.h"\n'+namespace+
                     '\nvoid display_reset(DisplayState& s){s.count=0;}\n'
-                    'void display(DisplayState& s,const draw::Input&,Frame& f){++s.count;f={};} }}}\n')
+                    'void display(DisplayState& s,const draw::Input& input,Frame& f){++s.count;f={};'+
+                    ('s.count+=input.choices[0]+input.shift+master::project_bpm_x10();' if name=='first' else '')+'} }}}\n')
                 entry=extensions.extension_at(fixture.root);entries.append(entry)
                 source=extensions.generate_extension(folder,entry);obj=folder/(name+'.o');objects.append(obj)
                 panel=folder/('panel_'+name)/'panel.cpp'
@@ -287,11 +382,16 @@ class MasterFilter(unittest.TestCase):
                     'int main(){if(processor_count()!='+('1' if omitted else '2')+')return 1;\n'
                     'if(std::strcmp(registration(1).id,"'+('second' if omitted else 'first')+'"))return 2;\n'
                     'if(!registration(1).display || registration(0).processor)return 3;\n'+
+                    ('if(registration(1).shift_count)return 5;\n' if omitted else
+                     'const auto row=registration(1);if(row.shift_count!=1 || std::strcmp(row.shift[0].labels[2],"bright") || '
+                     'row.shift[0].choices!=3 || !row.processor->transport || registration(2).processor->transport)return 5;\n'
+                     'if(defaults(1).values[8]!=shift_word(1,3) || registration(2).shift_count)return 6;\n')+
                     ('' if omitted else 'if(registration(1).display==registration(2).display)return 4;\n')+'return 0;}\n')
                 binary=folder/('registry.exe' if os.name=='nt' else 'registry')
                 result=subprocess.run([services.HOST_CXX,'-std=c++11','-O2','-Wall','-Werror',
                     '-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),str(main),str(registry),
-                    str(PLATFORM/'master_filter_state.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
+                    str(PLATFORM/'master_filter_state.cpp'),str(PLATFORM/'master_filter_panel.cpp'),
+                    *(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)

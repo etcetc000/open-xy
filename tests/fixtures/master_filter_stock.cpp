@@ -6,6 +6,7 @@
 #include <opxy/draw.hpp>
 #include "master_filter.hpp"
 #include "stock_browser.hpp"
+#include "shift_row.hpp"
 using namespace opxy;
 using namespace opxy::platform;
 // Match production asm labels before any host definition or call (Clang/GCC).
@@ -45,6 +46,11 @@ static bool shifted;
 static u32 dirty_marks;
 static u32 stock_buttons, stock_shift_buttons, stock_turns, stock_frames, stock_receives, stock_audio;
 static u32 sent_id, sent_packet, constructors, draws, strokes;
+static i32 sent_commit;
+// The audio clock (stock.hpp audio_transport): 120 BPM, its tick counter and playing bytes.
+extern "C" const volatile opxy::u32 stock_audio_tempo[2] __asm__("stock_audio_tempo") = {0x42f00000u, 0};
+static u32 clock_ticks = 4321;
+static unsigned char clock_playing[2] = {0, 1};
 namespace browser_abi = opxy::platform::stock_browser::detail;
 static browser_abi::Delegate *active_browser;
 static u32 browser_opens, browser_selected, screen_id;
@@ -128,6 +134,7 @@ static u32 shift() {
 }
 static void send(u32 id, i32 value) {
     sdk_master_receive(123,id,value);
+    if(id==opxy::platform::master_filter::commit_id)sent_commit=value;
     if(id==opxy::platform::master_filter::commit_id){sent_id=opxy::platform::master_filter::message_id;sent_packet=opxy::platform::master_filter::legacy_packet();}
 }
 static i32 step(i32 v, const i32 *e, u32 kind, i32 bound) {
@@ -203,6 +210,12 @@ Address host_stock_address(Address a) {
         return reinterpret_cast<Address>(&audio);
     case 0x8d584210:
         return reinterpret_cast<Address>(&project);
+    case 0x86bd0080:
+        return reinterpret_cast<Address>(&clock_ticks);
+    case 0x860c9b39:
+        return reinterpret_cast<Address>(&clock_playing[0]);
+    case 0x860c9b3a:
+        return reinterpret_cast<Address>(&clock_playing[1]);
     default:
         if (a >= 0x08014dd0 && a < 0x08014dd0 + sizeof(context_words))
             return reinterpret_cast<Address>(context_words) + (a - 0x08014dd0);
@@ -225,12 +238,16 @@ void reset_project() {
 }}} // namespace opxy::platform::master_filter
 namespace opxy { namespace platform { namespace master_processor {
 u32 audio_resets[2],audio_prepares[2],audio_processes[2];
-i32 retained[2],prepared_values[2][parameter_slots];
+i32 retained[2],prepared_values[2][master::prepared_slots];
 bool tail_mode;
+// The second processor reads the transport: each call, and the prepares before it.
+u32 transport_calls,transport_prepares;
+Transport transport_seen;
 void reset_audio(){++audio_resets[0];retained[0]=0;}
 void reset_second(){++audio_resets[1];retained[1]=0;}
-void prepare_audio(Parameters p){++audio_prepares[0];for(u32 i=0;i<parameter_slots;++i)prepared_values[0][i]=p[i];}
-void prepare_second(Parameters p){++audio_prepares[1];for(u32 i=0;i<parameter_slots;++i)prepared_values[1][i]=p[i];}
+void prepare_audio(Parameters p){++audio_prepares[0];for(u32 i=0;i<master::prepared_slots;++i)prepared_values[0][i]=p[i];}
+void prepare_second(Parameters p){++audio_prepares[1];for(u32 i=0;i<master::prepared_slots;++i)prepared_values[1][i]=p[i];}
+void second_transport(const Transport& t){++transport_calls;transport_prepares=audio_prepares[1];transport_seen=t;}
 void process_probe(u32 which,i32* left,i32* right) {
     ++audio_processes[which];const i32 input=left[0];
     if(tail_mode)for(u32 i=0;i<block_frames;++i)left[i]=right[i]=retained[which];
@@ -239,13 +256,17 @@ void process_probe(u32 which,i32* left,i32* right) {
 void process_audio(i32* left,i32* right){process_probe(0,left,right);}
 void process_second(i32* left,i32* right){process_probe(1,left,right);}
 const master::Processor probe_processor={"probe filter",reset_audio,prepare_audio,process_audio};
-const master::Processor second_processor={"probe second",reset_second,prepare_second,process_second};
-u32 parameter_count=1;
+const master::Processor second_processor={"probe second",reset_second,prepare_second,process_second,second_transport};
+u32 parameter_count=1,shift_count=0;
 u32 processor_count(){return 2;}
+// A shift row as chroma declares one: 6, 6, 6 and 8 choices, defaults 2, 0, 5 and 1.
+const char* const shift_labels[]={"a","b","c","d","e","f","g","h"};
+const Shift probe_shift[]={{"tone","tone",shift_labels,6,shift_word(2,6)},{"bits","bits",shift_labels,6,shift_word(0,6)},
+                           {"rate","rate",shift_labels,6,shift_word(5,6)},{"wave","wave",shift_labels,8,shift_word(1,8)}};
 Registration registration(u32 type){
     static const Parameter p[]={{"sweep","filter",0x40000000,0,0},{"gain","gain",100,1,0},{"mix","mix",200,2,0},{"mode","mode",0,3,3},{"alternate","alt",300,0,0}};
     static const Parameter second[]={{"depth","depth",1234,0,0},{"speed","speed",4321,1,0}};
-    if(type==1)return {"probe",&probe_processor,p,parameter_count,nullptr};
+    if(type==1)return {"probe",&probe_processor,p,parameter_count,nullptr,shift_count ? probe_shift : nullptr,shift_count};
     if(type==2)return {"second",&second_processor,second,2,nullptr};
     return {};
 }
@@ -464,5 +485,66 @@ int main() {
     require(audio_processes[0]==inactive_a && audio_processes[1]==inactive_b,"EQ stops all extension processing after transition");
     choose(2);blocks(1,0);
     require(!retained[1] && l[63]==0,"Reselection cannot replay old audio");
+
+    // The audio clock's transport reaches a processor declaring it, before each prepare.
+    clock_ticks=9999;
+    const u32 transports=transport_calls;blocks(3,0);
+    require(transport_calls==transports+3 && transport_prepares+1==audio_prepares[1],"Transport precedes every prepare");
+    require(transport_seen.bpm_x10==1200 && transport_seen.ticks96==9999 && transport_seen.playing,"Audio clock transport");
+    for(u32 i=parameter_slots;i<master::prepared_slots;++i)require(prepared_values[1][i]==0,"Undeclared shift slots are zero");
+    shifted=true;const i32 depth=menu.values[0];sdk_master_turn(controller,0,turn);
+    require(menu.values[0]>depth,"Shift turns a processor without a shift row as before");
+    shifted=false;
+
+    // A shift row: Shift turns its choices, the commit carries them, prepare reads stepped words.
+    for(u32 n=2;n<=8;++n)for(u32 c=0;c<n;++c)
+        require(shift_word(c,n)==shift_row::midpoint(c,n) && shift_choice(shift_word(c,n),n)==c,"Stepped words are an effect's");
+    const u32 probe_resets=audio_resets[0];
+    shift_count=4;parameter_count=1;menu.reset();choose(1);blocks(40,0);
+    require(audio_resets[0]==probe_resets+1,"Processor switch");
+    require(menu.choice(0)==2 && menu.choice(1)==0 && menu.choice(2)==5 && menu.choice(3)==1 &&
+            menu.values[8]==shift_word(2,6) && menu.values[11]==shift_word(1,8),"Declared shift defaults");
+    require(prepared_values[0][8]==shift_word(2,6) && prepared_values[0][9]==shift_word(0,6) &&
+            prepared_values[0][10]==shift_word(5,6) && prepared_values[0][11]==shift_word(1,8),"Defaults reach prepare");
+    const i32 sweep=menu.values[0];
+    i32 up[3]={256,1,0},down[3]={256,-9,0},far[3]={256,20,0};
+    shifted=true;
+    const u32 dirty_shift=dirty_marks;
+    sdk_master_turn(controller,0,up);sdk_master_turn(controller,1,down);sdk_master_turn(controller,7,far);
+    require(menu.values[0]==sweep && menu.choice(0)==3 && menu.choice(1)==0 && menu.choice(2)==5 && menu.choice(3)==7,
+            "Shift turns choices one per detent, clamped");
+    require(dirty_marks==dirty_shift+2,"Only actual shift edits mark the project");
+    require((static_cast<u32>(sent_commit)>>10)==((3u*6+0)*6+5)*8+7,"Commit packs the choices, first most significant");
+    blocks(1,0);
+    require(prepared_values[0][0]==sweep && prepared_values[0][8]==shift_word(3,6) && prepared_values[0][9]==shift_word(0,6) &&
+            prepared_values[0][10]==shift_word(5,6) && prepared_values[0][11]==shift_word(7,8),"Prepare reads twelve words");
+    shifted=false;sdk_master_turn(controller,0,up);
+    require(menu.values[0]==sweep+0x1000000 && menu.choice(0)==3,"Without Shift the encoder edits its parameter");
+    shifted=true;key[0]=10;press(controller,key);
+    require(menu.values[0]==0x40000000 && menu.choice(0)==3,"Encoder clicks keep their parameter behaviour with Shift");
+    shift_count=2;parameter_count=5;shifted=true;
+    const i32 mix=menu.values[2];sdk_master_turn(controller,2,up);
+    require(menu.values[2]==mix,"Positions beyond the shift row turn nothing while Shift is held");
+    shift_count=4;parameter_count=1;shifted=false;
+    // Malformed commits keep the previous snapshot; a matching one unpacks every choice.
+    const State kept=audio_state;
+    sdk_master_receive(123,message_id,(40<<10)|(1<<5)|1);sdk_master_receive(123,message_id+1,555);
+    sdk_master_receive(123,commit_id,static_cast<i32>((1728u<<10)|40));
+    require(audio_state.values[0]==kept.values[0] && audio_state.values[8]==kept.values[8],"An index beyond the row keeps the snapshot");
+    sdk_master_receive(123,message_id,(41<<10)|(1<<5)|1);sdk_master_receive(123,message_id+1,555);
+    sdk_master_receive(123,commit_id,static_cast<i32>((1u<<10)|42));
+    require(audio_state.values[0]==kept.values[0] && audio_state.values[8]==kept.values[8],"A mismatched sequence keeps the snapshot");
+    sdk_master_receive(123,message_id,(43<<10)|(1<<5)|1);sdk_master_receive(123,message_id+1,555);
+    sdk_master_receive(123,commit_id,static_cast<i32>((1727u<<10)|43));
+    require(audio_state.values[0]==555 && audio_state.values[8]==shift_word(5,6) && audio_state.values[9]==shift_word(5,6) &&
+            audio_state.values[10]==shift_word(5,6) && audio_state.values[11]==shift_word(7,8),"A matching commit unpacks every choice");
+    // Processor banks and projects keep the row.
+    choose(2);require(menu.choice(0)==0 && menu.values[8]==0,"A processor without a row has no choices");
+    choose(1);require(menu.choice(0)==3 && menu.choice(3)==7,"Its bank keeps the shift row");
+    State saved=defaults(1);saved.values[11]=shift_word(4,8);loaded_state(567,saved);
+    sdk_master_project();
+    require(menu.type==1 && menu.choice(0)==2 && menu.choice(3)==4 &&
+            (static_cast<u32>(sent_commit)>>10)==((2u*6+0)*6+5)*8+4 && audio_state.values[11]==shift_word(4,8),
+            "A project restores and publishes the shift row");
 
 }

@@ -185,7 +185,9 @@ engine page (see [the API](api.md#effect-pages)). Its input's `slots` hold all
 eight of its controls, `track` is the send (14 or 15), and two fields follow
 the note activity: `shift`, 1 while Shift is held on an effect with a
 [shift row](api.md#effect-pages-and-shift-rows), and `choices`, each shift
-control's choice (0 beyond the declared ones). A synth's page reads 0 in both.
+control's choice (0 beyond the declared ones). A synth's page reads 0 in both. A
+[master processor's](master-filter.md#display) panel fills both from its own
+shift row the same way.
 
 ### Shift and a drum kit's machine (SDK 1.8)
 
