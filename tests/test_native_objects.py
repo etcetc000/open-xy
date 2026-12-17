@@ -11,7 +11,8 @@ import unittest
 from tooling.formats import elf_sections
 from tooling.pipeline import NO_WINDOW, ROOT
 from tooling.toolchain import TOOLCHAIN_HOME
-from tooling.native import (global_definitions, localize_inline_definitions, normalize_object, one_definition,
+from tooling.native import (fold_inline_definitions, folded_imports, global_definitions, normalize_object,
+                            object_tables, one_definition, variant_inline,
                             readable_symbol)
 
 ALLOC, MERGE_STRINGS, GROUP, WRITE = 0x2, 0x30, 0x200, 0x1
@@ -155,7 +156,7 @@ GAIN = '__ZN10probesynth6Tables5kGainE'
 
 
 class InlineDefinitions(unittest.TestCase):
-    """A machine's read-only inline definitions are its units' own."""
+    """A read-only inline definition has one address across a machine."""
 
     def grouped(self, writable=False, extra=()):
         # .group naming the constant, its .rodata.* member, .text referring to it, and the relocations.
@@ -167,41 +168,68 @@ class InlineDefinitions(unittest.TestCase):
                       SYMTAB, 3)],
                     [(1, 3, '_render'), (2, 2, GAIN, 1), *extra])
 
-    def test_a_read_only_inline_definition_becomes_a_marked_local_before_the_globals(self):
+    def test_later_unit_imports_the_first_definition_at_the_same_symbol_index(self):
         data = self.grouped()
-        out = localize_inline_definitions(data)
-        before, _ = symbols_of(data)
-        after, first_global = symbols_of(out)
-        self.assertEqual(first_global, 2, 'the null symbol, then the localized definition')
-        self.assertEqual(after, [(before[1][0], 0, 2, 2), (before[0][0], 1, 0, 3)])
-        # The relocation naming the constant follows it to its new index; the one naming render too.
-        self.assertEqual(relocation_symbols(data, 4), [2, 1])
-        self.assertEqual(relocation_symbols(out, 4), [1, 2])
-        self.assertEqual([h for _at, h in elf_sections(out)][1][7], 1, 'the group names its signature anew')
-        self.assertEqual(len(out), len(data))
-        self.assertEqual(localize_inline_definitions(out), out)
+        seen = {}
+        first = normalize_object(fold_inline_definitions(data, seen))
+        other = normalize_object(fold_inline_definitions(data, seen))
+        self.assertEqual(global_definitions(first), {'_render', GAIN})
+        self.assertEqual(global_definitions(other), {'_render'})
+        self.assertEqual(folded_imports(other), {GAIN})
+        self.assertEqual(relocation_symbols(other, 4), [2, 1])
+        self.assertEqual(object_tables(other)[1][2], (GAIN, 0, 1, 0))
+        self.assertEqual(elf_sections(other)[2][1][1:3], (0, 0))
+        self.assertEqual(elf_sections(first)[2][1][1:3], (1, ALLOC))
 
-    def test_normalizing_keeps_the_local_and_its_mark(self):
-        out = normalize_object(localize_inline_definitions(self.grouped()))
-        self.assertEqual(symbols_of(out)[0][0][1:3], (0, 2))
-        self.assertEqual(global_definitions(out), {'_render', GAIN})
+    def test_different_constants_fail(self):
+        data = self.grouped()
+        seen = {}
+        fold_inline_definitions(data, seen)
+        changed = bytearray(data)
+        changed[elf_sections(data)[2][1][4]] = 42
+        with self.assertRaisesRegex(ValueError, 'Cannot share'):
+            fold_inline_definitions(bytes(changed), seen)
 
-    def test_a_writable_inline_definition_stays_weak(self):
-        # A static inside an inline function: one object, so two copies must fail the link.
-        data = self.grouped(writable=True)
-        self.assertEqual(localize_inline_definitions(data), data)
+    def test_equal_code_must_relocate_to_the_same_target_even_when_indices_differ(self):
+        def function(target, extra=(), addend=0, binding=1):
+            return obj([('.group', 17, 0, struct.pack('<III', 1, 2, 3), SYMTAB, 1),
+                        ('.text.fn', 1, ALLOC | GROUP | 4, b'\0' * 8),
+                        ('.rela.text.fn', 4, GROUP, struct.pack('<IIi', 0, (2 + len(extra)) << 8 | 6, addend),
+                         SYMTAB, 2)],
+                       [(2, 2, '_fn'), *extra, (binding, 0, target)])
+        seen = {}
+        fold_inline_definitions(function('_gain'), seen)
+        other = fold_inline_definitions(function('_gain', [(1, 0, '_another')]), seen)
+        self.assertEqual(folded_imports(other), {'_fn'})
+        self.assertFalse(object_tables(other)[2])
+        for invalid in (function('_offset'), function('_gain', addend=2), function('_gain', binding=0)):
+            with self.assertRaisesRegex(ValueError, 'Cannot share'):
+                fold_inline_definitions(invalid, seen)
 
-    def test_an_object_without_inline_definitions_is_unchanged(self):
-        data = obj(TEXT, [(1, 1, '_render'), (2, 1, '_weak_without_group')])
-        self.assertEqual(localize_inline_definitions(data), data)
+    def test_writable_or_ungrouped_symbols_are_never_folded(self):
+        for data in (self.grouped(writable=True), obj(TEXT, [(2, 1, '_weak_without_group')])):
+            seen = {}
+            self.assertEqual(fold_inline_definitions(data, seen), data)
+            self.assertFalse(seen)
 
-    def test_one_machine_may_repeat_an_inline_definition_two_machines_may_not(self):
-        engine = normalize_object(localize_inline_definitions(self.grouped()))
-        display = normalize_object(localize_inline_definitions(self.grouped()))
-        one_definition([('probesynth', engine), ('probesynth', display)], {'probesynth': 'Probe'})
-        with self.assertRaises(ValueError) as caught:
-            one_definition([('probesynth', engine), ('other', display)], {'probesynth': 'Probe', 'other': 'Other'})
-        self.assertIn("can't be in one OS: both define", str(caught.exception))
+    def test_two_machines_may_not_share_an_inline_definition(self):
+        engine = normalize_object(fold_inline_definitions(self.grouped(), {}))
+        with self.assertRaisesRegex(ValueError, "can't be in one OS: both define"):
+            one_definition([('probesynth', engine), ('other', engine)], {'probesynth': 'Probe', 'other': 'Other'})
+
+    def test_partial_rebuild_replays_the_fold_and_refuses_a_different_shared_constant(self):
+        from types import SimpleNamespace
+        m = SimpleNamespace(definition={'resources': {}})
+        data, seen = self.grouped(), {}
+        objects = {name: normalize_object(fold_inline_definitions(data, seen)) for name in ('engine', 'display')}
+        finish = variant_inline(objects, [(name, m, name) for name in objects])
+        for name in objects:
+            self.assertEqual(finish(data, name, m, name, True), objects[name])
+            self.assertEqual(finish(data, name, m, name, False), objects[name])
+            changed = bytearray(data)
+            changed[elf_sections(data)[2][1][4]] = 42
+            with self.assertRaisesRegex(ValueError, 'changes a shared'):
+                finish(bytes(changed), name, m, name, False)
 
 
 TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
@@ -212,7 +240,7 @@ TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'b
 class NativeInlineDefinitions(unittest.TestCase):
     """A machine whose units each define one inline constant links (probeinline)."""
 
-    def test_a_constant_both_units_index_links_once_per_unit(self):
+    def test_engine_and_display_use_one_table_and_callback(self):
         with tempfile.TemporaryDirectory(prefix='inline-') as folder:
             out = Path(folder) / 'module'
             result = subprocess.run([sys.executable, ROOT / 'sdk.py', 'compile', '--profiling', 'off',
@@ -222,7 +250,19 @@ class NativeInlineDefinitions(unittest.TestCase):
                                     capture_output=True, text=True, timeout=900, creationflags=NO_WINDOW)
             self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
             report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
-            self.assertIn('probeinline', json.dumps(report))
+            self.assertIn('probeinline', report['linked'])
+            objects = [path.read_bytes() for path in (out / 'probeinline').glob('*.o')]
+            for part in ('5kGainE', '6lookupE'):
+                definitions = [name for data in objects for name in global_definitions(data) if part in name]
+                self.assertEqual(len(definitions), 1, definitions)
+                name = definitions[0]
+                self.assertTrue(any(name in folded_imports(data) for data in objects))
+                # The address-taking relocations in both units resolve to this one named definition.
+                references = 0
+                for data in objects:
+                    _, symbols, relocations = object_tables(data)
+                    references += any(symbols[i][0] == name for _, _, _, i in relocations)
+                self.assertGreaterEqual(references, 2)
 
 
 if __name__ == '__main__':

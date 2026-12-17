@@ -2,6 +2,9 @@
 #include "tables.h"
 
 namespace probeinline {
+Lookup display_lookup() { return &lookup; }
+const opxy::i32* display_table() { return Tables::kGain; }
+
 inline void display_reset(DisplayState& state) { state.phase = 0; }
 
 inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {

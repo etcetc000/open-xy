@@ -3,6 +3,9 @@
 #include "tables.h"
 
 namespace probeinline {
+Lookup engine_lookup() { return &lookup; }
+const opxy::i32* engine_table() { return Tables::kGain; }
+
 // Callbacks run serially per voice; owner is a stable nonzero voice ID.
 inline void initialize(Voice& voice, Shared&, opxy::u32) { voice.phase = 0; }
 inline void start(Voice& voice, Shared&, opxy::u32) { voice.phase = 0; }

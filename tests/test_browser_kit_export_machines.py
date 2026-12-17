@@ -24,8 +24,8 @@ class BrowserKitExport(KitExport, unittest.TestCase):
             self.export(kit, FIXTURES / 'probesynth')
 
     def test_a_machine_with_inline_definitions_in_two_units_links_alike_in_both_linkers(self):
-        # probeinline's engine and screen each define one static constexpr table, local to each unit
-        # (tooling/native.py localize_inline_definitions): the export's check links each selection in the
+        # probeinline's engine and screen share an inline callback and a constexpr table
+        # (tooling/native.py fold_inline_definitions): the export's check links each selection in the
         # browser and with GNU ld and requires the same module.
         self.export(FIXTURES / 'probeinline', FIXTURES / 'probesynth')
 

@@ -230,6 +230,7 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     if 'experimental_memory' not in profile or not moved:
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    finish = variant_inline(objects, plan(machines, profile))
     # The same compile form and finish as compile_collection's (compile_machine_cxx, finish_machine_object).
     offered = hot_code_offered(machines, profile)
     def build(unit):
@@ -240,15 +241,14 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
         obj.parent.mkdir(parents=True, exist_ok=True)
         source = adapter_source(obj.parent, m, step, sweep, services, memory)
         compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
-        obj.write_bytes(finish_machine_object(read(obj), m, step))
+        obj.write_bytes(finish(read(obj), name, m, step, memory == voice_heap.STANDARD))
         no_truncated_relocations(tools, obj, name)
         if memory == voice_heap.STANDARD:
             require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
 
-    # Each synth's units for one layout in order in one job (they share its generated-source folder), the jobs side by
-    # side (in_parallel); the result in the same order as built one at a time.
+    # Rebuild the standard layout first so the variant can verify any shared inline definitions.
     layouts = (voice_heap.STANDARD, voice_heap.EXPANDED)
-    in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
+    in_parallel([[(memory, m, step) for memory in layouts for step in voice_heap.PLACED_STEPS] for m in moved], build)
     return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
             for m in moved for step in voice_heap.PLACED_STEPS}
 
@@ -282,6 +282,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
         return {}
     gcc, services = compiler_paths(compiler), selected_services(profile, machines)
     offered = hot_code_offered(machines, profile)
+    finish = variant_inline(objects, plan(machines, profile))
     looks = ('colorful', GRAYSCALE)
     # Each machine's folder as it is before it is copied (a kept result's key): an edit after this is in no key.
     identities = ({m.id: object_cache.machine_identity(m) for m in chosen} if object_cache.folder() is not None
@@ -337,7 +338,7 @@ def graphics_objects(directory, tools, compiler, profile, machines, objects, swe
                 mv, source, obj = compiled(look, name, m, step)
                 noted(m, machine_unit_reads(gcc, mv, source, offered))
             compile_machine_cxx(gcc, tools, mv, source, obj, offered)
-            obj.write_bytes(finish_machine_object(read(obj), mv, step))
+            obj.write_bytes(finish(read(obj), name, mv, step, look == 'colorful'))
             no_truncated_relocations(tools, obj, name)
             if look == 'colorful':
                 require(read(obj) == objects[name],
@@ -887,15 +888,15 @@ def compile_machine_cxx(gcc, tools, m, source, obj, offered, compile=None):
                    (hot_functions(m) or ()) if offered else None)
 
 
-def finish_machine_object(data, m, step):
+def finish_machine_object(data, m, step, seen):
     """A machine unit's compiled object as every build keeps it: normalized (normalize_object), and for a
     romFloat machine's compiled units with the ROM's entries as the targets of its float operations and maths
     functions (rom_float.rename_imports): every object of it, audio code included, so its audio follows the
     ROM's results (docs/api.md#rom-float, which states how they differ from a host's). Its native routines
     keep libgcc's helpers and have no maths functions: nothing checks that they leave the argument area the
     ROM's functions write. compile_collection and layout_objects both finish machine objects with it.
-    Before normalizing, its read-only inline definitions become local to the unit (localize_inline_definitions)."""
-    data = normalize_object(localize_inline_definitions(data))
+    Fold identical read-only inline definitions before removing the group metadata."""
+    data = normalize_object(fold_inline_definitions(data, seen))
     if rom_float.declares(m.definition) and not step.startswith('native:'):
         data = rom_float.rename_imports(data)
     return data
@@ -2011,6 +2012,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             obj.parent.mkdir(parents=True, exist_ok=True)
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
 
+    inline_seen = {m.id: {} for m in machines}  # each machine runs serially in its own job
+
     def finished_unit(name, m, step):
         obj = directory / name
         if m is None:
@@ -2018,7 +2021,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         else:
             build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
-        obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
+        obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step, inline_seen[m.id]))
         no_truncated_relocations(tools, obj, name)
 
     in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
@@ -2508,8 +2511,8 @@ def normalize_object(data):
 
     An inline function the compiler keeps out of line, or a static inside one, comes
     in a COMDAT group with a weak symbol. Each object is one translation unit, so its
-    sections become plain ones and its weak definitions global: a definition repeated
-    across objects then fails both linkers alike instead of being merged by one.
+    sections become plain ones and its weak definitions global. After fold_inline_definitions,
+    any remaining duplicate fails both linkers alike.
     Both linkers receive these exact bytes. No instructions or relocations change.
     """
     sections = elf_sections(data)
@@ -2529,75 +2532,131 @@ def normalize_object(data):
     return bytes(out)
 
 
-STB_LOCAL, STB_GLOBAL, STB_WEAK = 0, 1, 2
-SHF_WRITE, SHF_GROUP = 0x1, 0x200
-SHT_RELA, SHT_REL, SHT_GROUP = 4, 9, 17
-# The visibility a localized inline definition carries (localize_inline_definitions): STV_HIDDEN, which
-# no symbol of a machine unit has otherwise, so one_definition still sees it after the link ignores it.
-INLINE_MARK = 2
+STB_GLOBAL, STB_WEAK = 1, 2
+SHF_WRITE, SHF_ALLOC, SHF_GROUP = 1, 2, 0x200
+SHT_RELA, SHT_GROUP = 4, 17
 
 
-def localize_inline_definitions(data):
-    """A machine unit's read-only inline definitions made local to it, before normalize_object.
+def inline_definitions(data):
+    """Read-only weak definitions in GCC's single-payload COMDAT groups, before normalization.
 
-    GCC emits an inline function it keeps out of line, a template instance and, from C++17, a
-    `static constexpr` member or inline variable that is ODR-used, as a weak symbol in a COMDAT
-    group. C++ defines it in every unit that uses it, so another unit never needs this one's copy:
-    a definition in a section that is not writable (code or constant data) becomes local, marked
-    INLINE_MARK, and two of a machine's units can each keep their own. A writable one (a static
-    inside an inline function, a mutable inline variable) stays weak, then global, so the link
-    still refuses two copies of what must be one object. ELF keeps local symbols first: the symbol
-    table is reordered and every relocation and group renumbered. An object without such a
-    definition comes back unchanged.
+    Compare bytes and relocation meaning, never an object's symbol numbers. A second definition
+    with a private relocation target cannot be proved interchangeable. Leave other shapes to the
+    usual duplicate-definition error rather than guessing which sections belong together.
     """
     sections = elf_sections(data)
-    headers = [h for _at, h in sections]
-    tables = [i for i, h in enumerate(headers) if h[1] == 2]
-    if not tables:
-        return data
-    require(len(tables) == 1, 'Expected one symbol table')
-    table = tables[0]
-    offset, size, first_global = headers[table][4], headers[table][5], headers[table][7]
-    count = size // 16
-    require(offset + size <= len(data) and 0 < first_global <= count, 'Invalid object symbol table')
+    if not any(h[1] == SHT_GROUP for _, h in sections):
+        return {}
+    names, symbols, _ = object_tables(data)
+    result = {}
+    for _, group in sections:
+        if group[1] != SHT_GROUP:
+            continue
+        offset, length, table, signature = group[4:8]
+        require(length >= 8 and length % 4 == 0 and offset + length <= len(data), 'Invalid inline group')
+        mode, *members = struct.unpack_from(f'<{length // 4}I', data, offset)
+        require(signature < len(symbols) and all(0 < i < len(sections) for i in members), 'Invalid inline group')
+        if mode != 1:
+            continue
+        payload = [i for i in members if sections[i][1][1] != SHT_RELA]
+        if len(payload) != 1:
+            continue
+        index = payload[0]
+        at, header = sections[index]
+        flags, start, size = header[2], header[4], header[5]
+        if header[1] != 1 or flags & (SHF_WRITE | SHF_ALLOC | SHF_GROUP) != SHF_ALLOC | SHF_GROUP:
+            continue
+        # Blackfin's group signature can be a separate local symbol in .group.
+        exports = [(i, sym) for i, sym in enumerate(symbols) if sym[3] == index and sym[2]]
+        if len(exports) != 1:
+            continue
+        symbol, (name, value, binding, _) = exports[0]
+        if not name or value or binding != STB_WEAK:
+            continue
+        sym_at = sections[table][1][4] + 16 * symbol
+        require(start + size <= len(data) and name not in result, 'Invalid inline definition: ' + name)
+        relocations, discard = [], [at]
+        safe = True
+        for rel_at, rel in sections:
+            if rel[1] != SHT_RELA:
+                continue
+            if rel[7] == index:
+                discard.append(rel_at)
+            for pos in range(rel[4], rel[4] + rel[5], 12):
+                where, info, addend = struct.unpack_from('<IIi', data, pos)
+                target = info >> 8
+                target_name, _, target_binding, target_section = symbols[target]
+                if rel[7] == index:
+                    safe &= bool(target_name and target_binding in (STB_GLOBAL, STB_WEAK))
+                    relocations.append((where, info & 255, target_name, addend))
+                elif target_section == index and target != symbol:
+                    safe = False  # an outside reference to a local label in the discarded section
+        key = (names[index][0], flags, header[8], data[sym_at + 8:sym_at + 14],
+               data[start:start + size], tuple(relocations)) if safe else None
+        result[name] = key, sym_at, discard
+    return result
 
-    def localized(index):
-        at = offset + 16 * index
-        info, section = data[at + 12], struct.unpack_from('<H', data, at + 14)[0]
-        if info >> 4 != STB_WEAK or not section or section >= 0xff00 or section >= len(headers):
-            return False
-        flags = headers[section][2]
-        return bool(flags & SHF_GROUP) and not flags & SHF_WRITE
 
-    moved = [i for i in range(first_global, count) if localized(i)]
-    if not moved:
-        return data
-    order = [*range(first_global), *moved, *(i for i in range(first_global, count) if i not in set(moved))]
-    renumbered = {old: new for new, old in enumerate(order)}
-    out = bytearray(data)
-    for new, old in enumerate(order):
-        entry = bytearray(data[offset + 16 * old:offset + 16 * old + 16])
-        if old in moved:
-            entry[12] = STB_LOCAL << 4 | entry[12] & 15
-            entry[13] = entry[13] & ~3 | INLINE_MARK
-        out[offset + 16 * new:offset + 16 * new + 16] = entry
-    struct.pack_into('<I', out, sections[table][0] + 28, first_global + len(moved))
-    for at, (_name, kind, _flags, _addr, start, length, link, info, _align, stride) in sections:
-        if kind in (SHT_REL, SHT_RELA) and link == table:
-            require(stride in (8, 12) and length % stride == 0, 'Invalid relocation table')
-            for entry in range(start, start + length, stride):
-                value = struct.unpack_from('<I', out, entry + 4)[0]
-                struct.pack_into('<I', out, entry + 4, renumbered[value >> 8] << 8 | value & 0xff)
-        elif kind == SHT_GROUP and link == table:
-            struct.pack_into('<I', out, at + 28, renumbered[info])
-    return bytes(out)
+def fold_inline_definitions(data, seen):
+    """One machine, in plan order. Both linkers consume the same ordinary definitions and imports.
+    Leave all indices stable: only the redundant payload and its own relocations become SHT_NULL.
+    """
+    out = None
+    for name, (key, symbol, discard) in inline_definitions(data).items():
+        if name not in seen:
+            seen[name] = key
+            continue
+        require(key is not None and seen[name] == key,
+                f'Cannot share differing or file-local inline definitions of {readable_symbol(name)}')
+        if out is None:
+            out = bytearray(data)
+        for at in discard:
+            struct.pack_into('<II', out, at + 4, 0, 0)
+        # SHN_UNDEF, global (a required import). Keep the type and name. Hidden visibility
+        # identifies these imports when a kit rebuilds a single unit for another layout.
+        struct.pack_into('<IIBBH', out, symbol + 4, 0, 0, 0x10 | (out[symbol + 12] & 15), 2, 0)
+    return bytes(out) if out is not None else data
+
+
+def folded_imports(data):
+    """Inline definitions this unit takes from an earlier unit in the native build."""
+    found = set()
+    headers = [h for _, h in elf_sections(data)]
+    for table in headers:
+        if table[1] != 2:
+            continue
+        strings = headers[table[6]][4]
+        for pos in range(table[4], table[4] + table[5], 16):
+            name, _, _, info, other, section = struct.unpack_from('<IIIBBH', data, pos)
+            if info >> 4 == STB_GLOBAL and other == 2 and not section and name:
+                start = strings + name
+                found.add(data[start:data.index(b'\0', start)].decode('ascii'))
+    return found
+
+
+def variant_inline(objects, units):
+    """Prepare a partial rebuild. A changed layout or look cannot silently change a shared definition."""
+    imports = {name: folded_imports(objects[name]) for name, m, _ in units if m and name in objects}
+    shared = set().union(*imports.values())
+    standard = {}
+
+    def finish(data, name, m, step, original):
+        seen = {}
+        if shared:
+            definitions = inline_definitions(data)
+            keys = {key: item[0] for key, item in definitions.items() if key in shared}
+            if original:
+                standard[name] = keys
+            else:
+                require(standard[name] == keys, f'{name}: variant changes a shared inline definition')
+            seen = {key: keys[key] for key in imports[name] if key in keys}
+        return finish_machine_object(data, m, step, seen)
+    return finish
 
 
 def global_definitions(data):
     """The names one object defines for the link, as both linkers read them (builder/core.mjs
-    linkKit): defined, global or weak, named, and not a file symbol; and its inline definitions
-    localized by localize_inline_definitions, which one machine may repeat in its units but two
-    machines may not share (one_definition)."""
+    linkKit): defined, global or weak, named, and not a file symbol."""
     headers = [h for _at, h in elf_sections(data)]
     names = set()
     for _name, kind, _flags, _addr, offset, size, link, *_rest in headers:
@@ -2609,8 +2668,7 @@ def global_definitions(data):
         for at in range(offset, offset + size, 16):
             name, _value, _size, info, other, section = struct.unpack_from('<IIIBBH', data, at)
             linked = info >> 4 in (STB_GLOBAL, STB_WEAK)
-            inline = info >> 4 == STB_LOCAL and other & 3 == INLINE_MARK
-            if name and section and (linked or inline) and info & 15 != 4:
+            if name and section and linked and info & 15 != 4:
                 end = text.find(b'\0', name)
                 names.add(text[name:end if end >= 0 else len(text)].decode('ascii'))
     return names
