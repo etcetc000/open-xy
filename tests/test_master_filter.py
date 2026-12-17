@@ -21,8 +21,12 @@ class MasterFilter(unittest.TestCase):
         insert = SimpleNamespace(id='second', master_processor={'page': 'm3', 'state_id': 'saved'})
         self.assertEqual(master_page_defines([other]), ())
         self.assertEqual(master_page_defines([other, insert]), ('-DOPXY_M3_ALT_OWNER="saved"',))
-        with self.assertRaisesRegex(Exception, 'Only one master processor'):
+        with self.assertRaisesRegex(ValueError, 'Only one master processor'):
             master_page_defines([insert, insert])
+        for field in ('version', 'processor', 'parameters', 'sweep'):
+            insert.master_processor['state_id'] = field
+            with self.assertRaisesRegex(ValueError, 'M3 state_id'):
+                master_page_defines([insert])
 
 
     def test_palette_and_optional_header_safety_match_instruments(self):

@@ -168,6 +168,8 @@ def master_page_defines(entries):
     owners = [e.master_processor.get('state_id', e.id) for e in entries
               if e.master_processor and e.master_processor.get('page') == 'm3']
     require(len(owners) <= 1, 'Only one master processor can use M3')
+    require(not owners or owners[0] not in ('version', 'processor', 'parameters', 'sweep'),
+            'M3 state_id conflicts with a master project field')
     return ('-DOPXY_M3_ALT_OWNER="' + owners[0] + '"',) if owners else ()
 
 
