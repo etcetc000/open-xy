@@ -90,9 +90,9 @@
   "linker_sha256": "5f1e26c9d592459035519a905e2305c92165600e6626ba0ddd5bc360d4effd69",
   "table_bytes": 16384,
   "experimental_memory": {
-    "module_base": 2366653312,
-    "reserved_bytes": 3981312,
-    "heap_after": "01da030100400000"
+    "module_base": 2366604160,
+    "reserved_bytes": 4030464,
+    "heap_after": "01da020100800000"
   },
   "identities": {
     "engines": 256,
@@ -218,11 +218,13 @@
       "auxTrack"
     ],
     "extensions": [
-      "extension"
+      "extension",
+      "controlNotes"
     ],
     "control_keys": [
       "extension",
-      "shiftButtons"
+      "shiftButtons",
+      "controlNotes"
     ],
     "live_input": [
       "live_input"
@@ -246,7 +248,11 @@
       "kitControls"
     ],
     "amp_envelope": [
-      "ampEnvelope"
+      "ampEnvelope",
+      "trackEnvelope"
+    ],
+    "track_envelope": [
+      "trackEnvelope"
     ],
     "players": [
       "player",
@@ -268,6 +274,30 @@
     ],
     "player_project": [
       "projectState"
+    ],
+    "player_loops": [
+      "patternLoop"
+    ],
+    "player_global": [
+      "globalState"
+    ],
+    "player_source": [
+      "noteSource"
+    ],
+    "tone_pitch": [
+      "tonePitch"
+    ],
+    "tone_voices": [
+      "tonePitch"
+    ],
+    "kit_tone": [
+      "kitTonePitch"
+    ],
+    "step_pass": [
+      "padMix",
+      "drumline_page",
+      "synthShift",
+      "patternLoop"
     ],
     "octaves": [
       "sample",
@@ -1418,7 +1448,7 @@
       "file_offset": "0x5ca04",
       "length": 28,
       "before": "5e2f70726f6a656374732f776f726b73706163655c2e787924000000",
-      "after": "5e2f70726f6a656374732f776f726b73706163655c2e6f3f78792400"
+      "after": "5e2f70726f6a656374732f776f726b73706163652e2a787924000000"
     },
     {
       "kind": "text",
@@ -1916,13 +1946,35 @@
     },
     {
       "kind": "hook",
-      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope kit's adapter reads the voice's note-off",
+      "name": "Drum renderer's filter-envelope step before a voice's render: an ampEnvelope or trackEnvelope kit's adapter reads the voice's note-off",
       "address": "0x8d51b38a",
       "file_offset": "0x1525e6",
       "length": 4,
       "before": "ffe3e797",
       "symbol": "sdk_drum_envelope_setup",
       "service": "amp_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Instrument controller's M2 page choice, its drum test: a trackEnvelope kit gets the synth ADSR page (0x18)",
+      "address": "0x8c0b127c",
+      "file_offset": "0xe84b8",
+      "length": 8,
+      "before": "00de5b8df0790000",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "name": "Envelope page frame's drum test: a trackEnvelope kit's page draws a synth's tabs",
+      "address": "0x8d529384",
+      "file_offset": "0x1605e0",
+      "length": 4,
+      "before": "04e33673",
+      "symbol": "sdk_track_envelope_drum",
+      "service": "track_envelope",
       "call": true
     },
     {
@@ -2523,6 +2575,26 @@
     },
     {
       "kind": "hook",
+      "address": "0x8c0a5944",
+      "file_offset": "0xdcb80",
+      "length": 8,
+      "before": "00de588db0f50000",
+      "symbol": "sdk_sample_slice_octave",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
+      "address": "0x8c0a5950",
+      "file_offset": "0xdcb8c",
+      "length": 8,
+      "before": "00de4d8d986c0000",
+      "symbol": "sdk_sample_slice_key",
+      "service": "samples",
+      "call": true
+    },
+    {
+      "kind": "hook",
       "address": "0x8c0a5e34",
       "file_offset": "0xdd070",
       "length": 8,
@@ -2962,14 +3034,18 @@
     },
     {
       "kind": "hook",
-      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied",
+      "name": "Sequencer: a step's lock pass before its note starts, noting the step-lock handle it applied and each new pass through the pattern",
       "address": "0x8d5939aa",
       "file_offset": "0x1cac06",
       "length": 4,
       "before": "ffe38bfe",
       "symbol": "sdk_lock_step",
       "call": true,
-      "service": "drum_locks"
+      "service": "step_pass",
+      "symbols": {
+        "drum_locks": "sdk_lock_step",
+        "player_loops": "sdk_loop_step"
+      }
     },
     {
       "kind": "hook",
@@ -5520,6 +5596,96 @@
       "after": "00da9011fc7a0000",
       "move": "engine_state",
       "service": "fast_memory"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d595b6e",
+      "file_offset": "0x1ccdca",
+      "length": 4,
+      "before": "ffe33949",
+      "symbol": "sdk_player_source_call",
+      "call": true,
+      "service": "player_source"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d57d6c8",
+      "file_offset": "0x1b4924",
+      "length": 4,
+      "before": "00e338c0",
+      "symbol": "sdk_tone_start_hook",
+      "call": true,
+      "service": "tone_pitch"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d5b1298",
+      "file_offset": "0x1e84f0",
+      "length": 8,
+      "before": "04cc0040b5ad0000",
+      "symbol": "sdk_tone_receive_hook",
+      "call": false,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d50e954",
+      "file_offset": "0x145bb0",
+      "length": 4,
+      "before": "00e3387a",
+      "symbol": "sdk_tone_note_on",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51abf6",
+      "file_offset": "0x151e52",
+      "length": 4,
+      "before": "ffe36efd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51ac7e",
+      "file_offset": "0x151eda",
+      "length": 4,
+      "before": "ffe32afd",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51acf4",
+      "file_offset": "0x151f50",
+      "length": 4,
+      "before": "ffe3effc",
+      "symbol": "sdk_tone_target",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51adf2",
+      "file_offset": "0x15204e",
+      "length": 4,
+      "before": "ffe33ffe",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
+    },
+    {
+      "kind": "hook",
+      "address": "0x8d51aed6",
+      "file_offset": "0x152132",
+      "length": 4,
+      "before": "ffe3cdfd",
+      "symbol": "sdk_tone_pitch",
+      "call": true,
+      "service": "tone_voices"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

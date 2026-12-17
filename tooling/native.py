@@ -7,11 +7,14 @@ so their naming scheme is fixed.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+import concurrent.futures
 import copy
+import dataclasses
 import functools
 import hashlib
 import json
 import os
+import pickle
 from pathlib import Path
 import re
 import shutil
@@ -20,10 +23,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
 
-from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
-from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_lifecycle, player_project_state, played_pad, aux_preset_files, catalog_entry,
+from . import audio_telemetry, benchmark, data_moves, extensions, hot_code, object_cache, l2_escape, l2_hot, l2_loader, load_governor, records, release_floor, rom_float, runtime, screen, startup_label, stock_content, stock_limits, stock_tables, track_stage, voice_heap
+from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player_instrument, player_note_source, player_tone_pitch, kit_tone_pitch, player_lifecycle, player_turns, player_global_state, player_pattern_loop, player_run_after_reset, player_project_state, player_project_bytes, player_state_extra, played_pad, aux_preset_files, catalog_entry,
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
@@ -208,7 +212,7 @@ def unit_variants(directory, tools, compiler, profile, machines):
                 obj.parent.mkdir(parents=True, exist_ok=True)
                 compile_unit_source(gcc, tools, fast if value else PLAIN_SOURCES[unit], obj, defines)
                 obj.write_bytes(normalize_object(read(obj)))
-                require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + unit)
+                no_truncated_relocations(tools, obj, unit)
                 chosen['sdk/' + unit + '.o'] = read(obj)
     return variants
 
@@ -236,7 +240,7 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
         source = adapter_source(obj.parent, m, step, sweep, services, memory)
         compile_machine_cxx(gcc, tools, m, str(source), obj, offered)
         obj.write_bytes(finish_machine_object(read(obj), m, step))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        no_truncated_relocations(tools, obj, name)
         if memory == voice_heap.STANDARD:
             require(read(obj) == objects[name], f"{name}: rebuilt for standard memory, it differs from the native build's")
 
@@ -246,6 +250,162 @@ def layout_objects(directory, tools, compiler, profile, machines, objects, sweep
     in_parallel([[(memory, m, step) for step in voice_heap.PLACED_STEPS] for memory in layouts for m in moved], build)
     return {f'{m.id}/{step}.o': read(child(Path(directory) / voice_heap.EXPANDED, f'{m.id}/{step}.o'))
             for m in moved for step in voice_heap.PLACED_STEPS}
+
+
+# A grayscale design's look (graphics_objects): the builder links its objects for a machine set to grayscale.
+GRAYSCALE = 'grayscale'
+
+
+def machine_copy(m, root, grayscale):
+    """Machine `m` read from a copy of its folder at `root` (a new folder), with its grayscale design's own headers
+    (graphics.grayscale.include) in place of its own when `grayscale`: the machine that design builds."""
+    from .machines import grayscale_headers
+    require(not Path(root).exists(), f'{root} exists: a machine copy goes to a new folder')
+    shutil.copytree(m.root, root)
+    if grayscale:
+        for relative, path in grayscale_headers(m.root, m.grayscale_include).items():
+            shutil.copyfile(path, child(root, relative))
+    return dataclasses.replace(m, root=Path(root))
+
+
+def graphics_objects(directory, tools, compiler, profile, machines, objects, sweep=False):
+    """For a browser kit (tooling/browser_kit.py): {object name: bytes} of each unit the builder links in place of
+    the native build's `objects` (by name) for a machine set to grayscale whose grayscale design carries its own
+    display headers (graphics.grayscale.include, SDK 1.45; machines.grayscale_headers). Each such machine's C++ unit
+    that includes one of those headers (machine_unit_reads) compiles twice, as compile_collection compiles it, from two
+    copies of its folder: as it is, which must give the native build's object back, and with the design's headers in
+    place of the machine's. A unit that includes none is the same in both looks and does not compile again. Only
+    the units that differ are returned; its own assembly and its records never do. Empty for a collection without such a design."""
+    chosen = [m for m in machines if getattr(m, 'grayscale_include', None)]
+    if not chosen:
+        return {}
+    gcc, services = compiler_paths(compiler), selected_services(profile, machines)
+    offered = hot_code_offered(machines, profile)
+    looks = ('colorful', GRAYSCALE)
+    # Each machine's folder as it is before it is copied (a kept result's key): an edit after this is in no key.
+    identities = ({m.id: object_cache.machine_identity(m) for m in chosen} if object_cache.folder() is not None
+                  else {})
+    staged = {}
+    for look in looks:
+        for m in chosen:
+            staged[look, m.id] = machine_copy(m, child(Path(directory) / look / 'machines', m.id), look == GRAYSCALE)
+    units = [(name, m, step) for name, m, step in plan(machines, profile)
+             if any(m is c for c in chosen) and step != 'record' and not step.startswith('native:')]
+    from .machines import grayscale_headers
+    # Each design's headers as the copies hold them: a unit that includes none of them is the same in both looks.
+    replaced = {m.id: {os.path.normcase(os.path.realpath(staged['colorful', m.id].root / relative))
+                       for relative in grayscale_headers(m.root, m.grayscale_include)} for m in chosen}
+    built, shared, read_files, unlisted = {}, set(), {}, set()
+
+    def compiled(look, name, m, step):
+        mv = staged[look, m.id]
+        obj = child(Path(directory) / look / 'objects', name)
+        obj.parent.mkdir(parents=True, exist_ok=True)
+        if step.startswith('source:'):
+            source = mv.source(step.removeprefix('source:'))
+        else:
+            source = str(adapter_source(obj.parent, mv, step, sweep, services, voice_heap.STANDARD))
+        return mv, source, obj
+
+    inside = os.path.normcase(os.path.realpath(directory)) + os.sep
+
+    def noted(m, reads):
+        """Notes a unit's reads outside the copies by contents as they are listed, before its compile reads them;
+        whether one has the assembler read what -M does not list (an inline .include or .incbin), which compiles
+        and leaves its machine's result never taken as kept (unlisted)."""
+        mine = read_files.setdefault(m.id, {})
+        for path in reads:
+            if not path.startswith(inside) and path not in mine:
+                mine[path] = object_cache.file_identity(path)
+        assembled = any(b'.include' in read(Path(f)) or b'.incbin' in read(Path(f)) for f in reads)
+        if assembled:
+            unlisted.add(m.id)
+        return assembled
+
+    def build(unit):
+        name, m, step = unit
+        require(name in objects, f'The native build has no {name}')
+        mv, source, obj = compiled('colorful', name, m, step)
+        reads = machine_unit_reads(gcc, mv, source, offered)
+        assembled = noted(m, reads)
+        if not reads & replaced[m.id] and not assembled:
+            shared.add(name)  # includes none of the design's headers: the native object serves both looks
+            return
+        for look in looks:
+            if look != 'colorful':
+                mv, source, obj = compiled(look, name, m, step)
+                noted(m, machine_unit_reads(gcc, mv, source, offered))
+            compile_machine_cxx(gcc, tools, mv, source, obj, offered)
+            obj.write_bytes(finish_machine_object(read(obj), mv, step))
+            no_truncated_relocations(tools, obj, name)
+            if look == 'colorful':
+                require(read(obj) == objects[name],
+                        f"{name}: rebuilt from a copy of its machine, it differs from the native build's")
+            else:
+                built[name] = read(obj)
+
+    # Each machine's units in order in one job (they share its generated-source folders), the jobs side by side
+    # (in_parallel); only a unit that includes one of its design's headers compiles, once per look. The result in plan
+    # order whatever the timing. With kept units (object_cache.remembered), a machine's result is kept by its folder,
+    # the SDK, the compiler, its build settings and the native objects its colourful rebuild must give back, and holds
+    # what the build leaves in the GRAYSCALE folder (each object with its assembly, which l2_loader_graphics links) and
+    # every file its units read outside the copies, in both looks, which must be unchanged for it to stand (else it is
+    # built and kept again). A machine whose unit has the assembler read what -M does not list is never taken as kept.
+    lock = threading.Lock()
+    kept_dir = Path(directory) / GRAYSCALE / 'objects'
+
+    def machine(m):
+        mine = [u for u in units if u[1] is m]
+        names = [name for name, _m, _step in mine]
+
+        def compute():
+            for unit in mine:
+                build(unit)
+            files = {}
+            for name in names:
+                if name in built:
+                    for path in (Path(name), Path(name).with_suffix('.s')):
+                        files[path.as_posix()] = read(child(kept_dir, path.as_posix()))
+            reads = dict(sorted(read_files.get(m.id, {}).items()))
+            try:  # a read changed while the units compiled: their objects may be of either; never taken as kept
+                steady = all(object_cache.file_identity(path) == digest for path, digest in reads.items())
+            except OSError:
+                steady = False
+            return dict(built={n: built[n] for n in names if n in built}, shared=[n for n in names if n in shared],
+                        files=files, reads=reads, listed=m.id not in unlisted and steady)
+        facts = dict(kind='graphics', machine=identities.get(m.id), id=m.id, prefix=m.prefix,
+                     design=m.grayscale_include, sdk=object_cache.sdk_identity(),
+                     compiler=object_cache.compiler_identity(gcc['cxx']),
+                     assembler=object_cache.file_identity(tools['as']), objdump=object_cache.file_identity(tools['objdump']),
+                     environment={name: os.environ.get(name) for name in object_cache.ENVIRONMENT},
+                     root=os.path.normcase(str(ROOT)),  # the reads are this checkout's files
+                     services=sorted(services), offered=offered, sweep=sweep, profile=profile,
+                     units=[[name, step, sha(objects[name]) if name in objects else None] for name, _m, step in mine])
+        if object_cache.folder() is None or facts['compiler'] is None or facts['machine'] is None:
+            compute()
+            return
+        def stands(kept):
+            try:
+                return kept['listed'] and all(object_cache.file_identity(path) == digest
+                                              for path, digest in kept['reads'].items())
+            except OSError:
+                return False
+        computed = []
+        kept = object_cache.remembered(facts, directory, (), lambda: computed.append(1) or compute(), stands)
+        if computed:
+            return  # built here: its units are in built and shared already
+        for relative, data in kept['files'].items():
+            target = child(kept_dir, relative)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.is_file() or read(target) != data:
+                target.write_bytes(data)
+        with lock:
+            built.update(kept['built'])
+            shared.update(kept['shared'])
+    in_parallel([[c] for c in chosen], machine)
+    print(f'Grayscale designs: {len(built)} units compiled for both looks, {len(shared)} shared (they include none of '
+          'the design headers)', flush=True)
+    return {name: built[name] for name, _m, _step in units if name in built and built[name] != objects[name]}
 
 
 def fixed_after(patch, services, profiling, chosen):
@@ -416,6 +576,17 @@ PLAYER_INSTRUMENT_DEFINE = '-DOPXY_PLAYER_INSTRUMENT=1'
 # the player_buttons service counts them (player_buttons.cpp). No SDK unit, and no other
 # machine's, compiles with it.
 PLAYER_BUTTONS_DEFINE = '-DOPXY_PLAYER_BUTTONS=1'
+# Defined for the own units of a note player declaring resources.encoderTurns (SDK 1.44): its
+# Controls.turns (opxy/player.hpp), which players.hpp appends to its controls from the counts
+# players.cpp keeps for every player. No SDK unit, and no other machine's, compiles with it.
+PLAYER_TURNS_DEFINE = '-DOPXY_PLAYER_TURNS=1'
+# Defined for the own units of a note player declaring resources.noteSource (SDK 1.46): its
+# Controls.note_source (opxy/player.hpp), which its press takes from the player_source service
+# (player_source_hooks.s); and for one declaring resources.tonePitch: its Plan.offset, which the
+# tone_pitch service (tone_pitch.cpp) keeps with each tone and sends with its note. No SDK unit
+# but the tone_pitch service's own, and no other machine's, compiles with them.
+PLAYER_NOTE_SOURCE_DEFINE = '-DOPXY_PLAYER_NOTE_SOURCE=1'
+PLAYER_TONE_PITCH_DEFINE = '-DOPXY_PLAYER_TONE_PITCH=1'
 # Defined for every SDK unit of a build with a kit declaring modelEdit (SDK 1.25): the
 # shared editor's call into its editor (drum_model_edit.hpp). Every other build compiles
 # those units as before.
@@ -474,9 +645,17 @@ def controls_defines(m):
     compiles its code (its own units, its preview and its page check): Controls.instrument
     for a player reading its track instrument (adapters.player_instrument: one declaring
     resources.trackInstrument, or SDK 1.25 to 1.30); Controls.shift_presses for one declaring
-    shiftButtons (adapters.player_buttons, SDK 1.39); none otherwise."""
+    shiftButtons (adapters.player_buttons, SDK 1.39); Controls.turns for one declaring
+    encoderTurns (adapters.player_turns, SDK 1.44); opxy::player::state_extra for one declaring
+    stateExtraBytes (adapters.player_state_extra, SDK 1.44); Controls.note_source for one declaring
+    noteSource and Plan.offset for one declaring tonePitch (adapters.player_note_source,
+    player_tone_pitch, SDK 1.46); none otherwise."""
     return (((PLAYER_INSTRUMENT_DEFINE,) if player_instrument(m) else ()) +
-            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()))
+            ((PLAYER_BUTTONS_DEFINE,) if player_buttons(m) else ()) +
+            ((PLAYER_TURNS_DEFINE,) if player_turns(m) else ()) +
+            ((PLAYER_NOTE_SOURCE_DEFINE,) if player_note_source(m) else ()) +
+            ((PLAYER_TONE_PITCH_DEFINE,) if player_tone_pitch(m) else ()) +
+            (('-DOPXY_PLAYER_STATE_EXTRA=%d' % player_state_extra(m),) if player_state_extra(m) else ()))
 
 
 def own_unit_defines(m):
@@ -490,7 +669,16 @@ def own_unit_defines(m):
         lifecycle += ('-DOPXY_PLAYER_TIMED_STEP=1',)
     # projectState (SDK 1.41): its adapter marks each change of State for the project save.
     saved = ('-DOPXY_PLAYER_PROJECT_STATE=1',) if player_project_state(m) else ()
-    return controls_defines(m) + lifecycle + saved
+    # patternLoop (SDK 1.44): its adapter's loop call.
+    loops = ('-DOPXY_PLAYER_LOOP=1',) if player_pattern_loop(m) else ()
+    # globalState (SDK 1.44): its adapter takes the stored device-wide bytes.
+    stored = ('-DOPXY_PLAYER_GLOBAL=1',) if player_global_state(m) else ()
+    # runAfterReset (SDK 1.44): running() alone decides after stock's reset or all-notes-off.
+    after = ('-DOPXY_PLAYER_RUN_AFTER_RESET=1',) if player_run_after_reset(m) else ()
+    # A room above the default (projectStateBytes, SDK 1.44): its adapter holds the service's buffers for it.
+    from .definitions import PROJECT_STATE_DEFAULT
+    room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
+    return controls_defines(m) + lifecycle + saved + loops + stored + after + room
 
 
 def build_jobs():
@@ -500,6 +688,169 @@ def build_jobs():
         require(value.isdigit() and int(value) >= 1, 'OPXY_BUILD_JOBS is a whole number of jobs, 1 or more')
         return int(value)
     return max(1, min(8, os.cpu_count() or 1))
+
+
+def link_jobs():
+    """How many module links with their on-chip loader analysis run side by side (OPXY_LINK_JOBS, else at most 4 of
+    build_jobs): each holds a whole module's disassembly and plan, far more memory than a compile."""
+    value = os.environ.get('OPXY_LINK_JOBS')
+    if value is not None:
+        require(value.isascii() and value.isdigit() and 1 <= int(value) <= 16,
+                'OPXY_LINK_JOBS is a whole number of jobs, 1 to 16')
+        return int(value)
+    return min(4, build_jobs())
+
+
+# The events a job process reports to its parent's kit trace (kit_reuse.Trace), which replays them as its own.
+def job_events():
+    from .check_cache import SPAWNING
+    return frozenset(SPAWNING) | {'open', 'os.listdir', 'os.scandir', 'shutil.copyfile', 'os.rename', 'os.replace',
+                                  'os.link', 'os.symlink', 'os.remove', 'os.truncate', 'socket.getaddrinfo',
+                                  'socket.gethostbyname', 'socket.gethostbyname_ex', 'socket.connect', 'socket.sendto',
+                                  'urllib.Request'}
+
+
+def _job_value(value):
+    if isinstance(value, (str, int, float, bool, type(None))):
+        return value
+    if isinstance(value, (bytes, os.PathLike)):
+        return os.fsdecode(value)
+    if isinstance(value, (list, tuple)):
+        return type(value)(_job_value(v) for v in value)
+    if isinstance(value, dict):
+        return {str(k): _job_value(v) for k, v in value.items()}
+    return str(value)
+
+
+def _folder_job(directory, worker, jobs, items, work, traced, stop=None):
+    """One in_folders job, in its own process: its items in order in its own copy of `directory`, up to its first
+    failure. Returns ({index: result or exception}, the traced events it saw, when `traced`)."""
+    events, forwarded = [], job_events()
+    if traced:
+        def hook(event, args):
+            if event in forwarded or event.startswith(('os.exec', 'os.spawn')):
+                args = list(args)
+                if event == 'subprocess.Popen' and len(args) > 3 and isinstance(args[3], dict):
+                    args[3] = {k: v for k, v in args[3].items() if k.upper() == 'PATH'}  # all a spawn reads of it
+                events.append((event, _job_value(args)))
+        sys.addaudithook(hook)
+    results = {}
+    folder = Path(directory).parent / f'{Path(directory).name}-job{worker}'
+    try:
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.copytree(directory, folder)
+        for index in range(worker, len(items), jobs):
+            if stop is not None and any(int(f.name) < index for f in stop.iterdir()):
+                break  # an earlier item failed in another job: it is the one raised, so this one need not run
+            try:
+                results[index] = work(folder, index, items[index])
+            except Exception as error:
+                results[index] = error
+                if stop is not None:
+                    (stop / str(index)).touch()
+                break
+    except Exception as error:  # the copy failed (a full disk): the failure of this job's first item
+        results.setdefault(worker, error)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return results, events
+
+
+def stop_tree(process):
+    """Stops `process` and every process it started."""
+    if os.name == 'nt':
+        try:
+            subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True, timeout=60,
+                           creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    process.kill()
+    try:
+        process.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def in_folders(directory, items, work, jobs=None):
+    """work(folder, index, item) for each item, side by side in up to `jobs` (link_jobs) processes, each in its own
+    copy of `directory` taking every jobs-th item in order, so links that write the same file names (records,
+    scripts) never meet, and the loader's analysis, which is Python, runs on as many cores. `work` and the items are
+    pickled (a module-level function, or a functools.partial of one). Returns the results in item order; the first
+    failure in item order is raised once all have run, so a kit's contents and messages are the same at any job
+    count. A kit export's trace (kit_reuse) sees what each job read and ran as its own. Each job is a Python process
+    with its own memory; a test's mocks do not reach it."""
+    items = list(items)
+    jobs = max(1, min(link_jobs() if jobs is None else jobs, len(items)))
+    if jobs == 1:
+        return [work(Path(directory), index, item) for index, item in enumerate(items)]
+    from . import kit_reuse
+    traced = kit_reuse.tracing()
+    shared = Path(tempfile.mkdtemp(prefix='opxy-link-jobs-'))
+    stop = shared / 'failed'  # a file per failed item, named by its index
+    stop.mkdir()
+    cancel, running = threading.Event(), []
+
+    def run(worker):
+        try:
+            return job(worker)
+        except Exception as error:  # its task unwritable (a full disk): this job's failure, in item order
+            return {worker: error}, []
+
+    def job(worker):
+        # A Python of its own (python -m tooling.link_job), not multiprocessing: that would import the caller's main
+        # script again in each job. Not traced (each thread's own): what it read and ran comes back as events.
+        task, answer, log = (shared / f'{worker}.{name}' for name in ('task', 'answer', 'log'))
+        with open(task, 'wb') as f:
+            pickle.dump(list(sys.path), f)
+            pickle.dump((Path(directory), worker, jobs, items, work, traced, stop), f)
+        with kit_reuse.untraced(), open(log, 'wb') as output:
+            if cancel.is_set():
+                return {worker: RuntimeError('link jobs cancelled')}, []
+            process = subprocess.Popen([sys.executable, '-m', 'tooling.link_job', str(task), str(answer)], cwd=ROOT,
+                                       stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+                                       creationflags=NO_WINDOW)
+            running.append(process)
+            started = time.monotonic()
+            while process.poll() is None:  # in short waits, so the caller's interruption is heard
+                if cancel.is_set() or time.monotonic() - started > 4 * 3600:
+                    stop_tree(process)
+                    return {worker: RuntimeError(f'link job {worker} cancelled or out of time')}, []
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
+        try:
+            if process.returncode != 0 or not answer.is_file():
+                text = log.read_text(encoding='utf-8', errors='replace')
+                return {worker: RuntimeError(f'link job {worker} failed:\n{text[-4000:]}')}, []
+            with open(answer, 'rb') as f:
+                return pickle.load(f)
+        except Exception as error:  # its answer unreadable: this job's failure, in item order like any other
+            return {worker: error}, []
+
+    pool = ThreadPoolExecutor(max_workers=jobs)
+    try:
+        futures = [pool.submit(run, worker) for worker in range(jobs)]
+        while not all(f.done() for f in futures):
+            concurrent.futures.wait(futures, timeout=1)  # in short waits, so an interruption is heard
+        done = [future.result() for future in futures]
+    except BaseException:  # interrupted (only this thread hears it): every job and its programs go too
+        cancel.set()
+        for process in list(running):
+            stop_tree(process)
+        raise
+    finally:
+        pool.shutdown(wait=True)
+        shutil.rmtree(shared, ignore_errors=True)
+    results = {}
+    for found, events in done:
+        results.update(found)
+        kit_reuse.replay(events)
+    failed = sorted(i for i, r in results.items() if isinstance(r, Exception))
+    if failed:
+        raise results[failed[0]]
+    require(len(results) == len(items), 'A link job ended without all of its items')
+    return [results[index] for index in range(len(items))]
 
 
 def in_parallel(groups, work, jobs=None):
@@ -523,14 +874,16 @@ def in_parallel(groups, work, jobs=None):
         future.result()
 
 
-def compile_machine_cxx(gcc, tools, m, source, obj, offered):
+def compile_machine_cxx(gcc, tools, m, source, obj, offered, compile=None):
     """Machine `m`'s own C++ unit `source` compiled to `obj` in the one form its collection's builds use:
     its own defines (own_unit_defines) and, in a collection offering hot_code (`offered`, hot_code_offered),
     one code section per function with its listed hot functions' renamed (hot_functions). compile_collection
     and layout_objects both compile machine units with it, so the larger layout's rebuild for standard memory
-    gives back the native build's object. Returns compile_cxx's result."""
-    return compile_cxx(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
-                       (hot_functions(m) or ()) if offered else None)
+    gives back the native build's object. Returns compile_cxx's result (or `compile`'s, which machine_unit_reads
+    passes to take the same form)."""
+    compile = compile or compile_cxx
+    return compile(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+                   (hot_functions(m) or ()) if offered else None)
 
 
 def finish_machine_object(data, m, step):
@@ -558,6 +911,43 @@ def include_folder(path):
     return str((ROOT / path).resolve())
 
 
+def cxx_command(source, includes=(), defines=(), hot=None):
+    """compile_cxx's driver flags, the source as it names it and the folder it runs in: a generated (absolute) source
+    by its name in its own folder, a repository source relative to the root."""
+    flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
+             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
+    generated = Path(source).is_absolute()
+    name, cwd = (Path(source).name, Path(source).parent) if generated else (source, ROOT)
+    return flags, name, cwd
+
+
+def machine_unit_reads(gcc, m, source, offered):
+    """Every file machine `m`'s C++ unit `source` includes, compiled as compile_machine_cxx compiles it (the driver
+    with -M), as resolved paths."""
+    form = compile_machine_cxx(gcc, {'as': None}, m, source, None, offered,
+                               lambda _cxx, _as, _source, _obj, *form: form)  # the form its compile takes
+    flags, name, cwd = cxx_command(source, *form)
+    result = subprocess.run([str(gcc['cxx']), *flags, '-M', str(name)], cwd=cwd, capture_output=True, text=True,
+                            timeout=300, creationflags=NO_WINDOW)
+    require(result.returncode == 0, f'Listing what {source} includes failed:\n{result.stderr}')
+    from .kit_reuse import dependencies
+    found = {os.path.normcase(os.path.realpath(path)) for path in dependencies(result.stdout, str(cwd))}
+    own = os.path.normcase(os.path.realpath(Path(cwd) / name))
+    require(own in found and all(os.path.isfile(path) for path in found),
+            f'Listing what {source} includes gave files that are not there: {sorted(found)[:4]}')
+    return found
+
+
+@functools.lru_cache(maxsize=1)
+def compile_recipe():
+    """What compile_cxx does with the compiler's output, by source: kept units (object_cache) are keyed on it, so a
+    change to how assembly is marked or assembled compiles every unit again."""
+    import inspect
+    parts = [inspect.getsource(f) for f in (compile_cxx, mark_hot_functions, function_of_section)]
+    parts += [HOT_SECTION, _FUNCTION_SECTION.pattern, repr(_GCC_INFIXES), inspect.getsource(object_cache)]
+    return hashlib.sha256('\n'.join(parts).encode('utf-8')).hexdigest()
+
+
 def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """cc1plus via the driver to assembly, then the pinned assembler.
 
@@ -571,14 +961,19 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     """
     obj = Path(obj).resolve()
     assembly = obj.with_suffix('.s')
-    generated = Path(source).is_absolute()
-    flags = [*CXX_FLAGS, *(('-ffunction-sections',) if hot is not None else ()), *defines,
-             *('-I' + include_folder(str(path)) for path in includes), '-fstack-usage']
-    subprocess.run([str(cxx), *flags, '-S', Path(source).name if generated else source, '-o', str(assembly)],
-                   cwd=Path(source).parent if generated else ROOT, check=True, capture_output=True, text=True,
-                   timeout=300, **hidden_process())
+    flags, name, cwd = cxx_command(source, includes, defines, hot)
+    # With OPXY_BUILD_CACHE: the same unit compiled before, by everything that decides its files (object_cache).
+    kept = object_cache.Unit(cxx, assembler, flags, str(name), cwd, hot,
+                             compile_recipe() if object_cache.folder() is not None else None)
+    restored, found = kept.restore(obj)
+    if restored:
+        return obj if hot is None else found
+    subprocess.run([str(cxx), *flags, '-S', str(name), '-o', str(assembly)],
+                   cwd=cwd, check=True, capture_output=True, text=True,
+                   timeout=300, creationflags=NO_WINDOW)
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
+    kept.keep(obj, found)
     return obj if hot is None else found
 
 
@@ -731,7 +1126,7 @@ def sdk_plan(services, headers, linked, shared=False):
 SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_stock', 'startup', 'startup_exit', 'startup_label', 'benchmark', 'benchmark_clock', 'voice_clock',
              'hook', 'send_fx', 'track_hooks', 'floor_hooks', 'idle_cut', 'sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache', 'sample_cache_stock',
              'sample_cache_hooks', 'sample_progress', 'sample_progress_stock', 'pad_assignment',
-             'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
+             'pad_assignment_stock', 'drum_page', 'drum_controls_stock', 'sample_slice_entry', 'sample_slice_clock', 'drum_display_stock', 'screen_order',
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'stock_browser',
@@ -744,16 +1139,17 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'players', 'player_hooks', 'keyboard_octaves', 'sample_overview', 'sample_overview_stock',
              'drum_machines', 'drum_values_stock', 'drum_synthesis_stock', 'drum_trigger', 'drum_hooks',
              'mixer', 'mixer_hooks', 'drum_send', 'drum_send_hooks', 'track_call', 'track_stage', 'drum_locks',
-             'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope',
+             'lock_handles', 'drumline', 'drumline_hooks', 'synth_shift_hooks', 'drum_kit_controls', 'drum_amp_envelope', 'drum_track_envelope',
              'telemetry_protocol', 'telemetry_native', 'telemetry_hooks', 'telemetry_registry', 'device_identity',
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
-             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project',
+             'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
+             'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
                                'sample_cache_stock', 'sample_cache_hooks', 'sample_progress',
                                'sample_progress_stock', 'pad_assignment', 'pad_assignment_stock', 'drum_page',
-                               'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'sample_overview', 'sample_overview_stock'), 'samples')
+                               'drum_controls_stock', 'sample_slice_entry', 'sample_slice_clock', 'drum_display_stock', 'sample_overview', 'sample_overview_stock'), 'samples')
 UNIT_SERVICES.update(dict.fromkeys(('players', 'player_hooks'), 'players'))
 UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # The l2_loader capability's run-time loader, its request, benchmark-status and background-tick hooks
@@ -785,9 +1181,11 @@ UNIT_SERVICES['drum_synthesis_stock'] = 'drums'
 # or later links it, the one kind of screen that calls it (screen_drawing.hpp played_pad).
 UNIT_SERVICES['drum_trigger'] = 'played_pad'
 # The drum-kit controls (SDK 1.23): their GUI unit only with a kit declaring any of them,
-# and the note-off hook an ampEnvelope kit's adapter reads only with such a kit.
+# and the note-off hook an ampEnvelope or trackEnvelope kit's adapter reads only with such a
+# kit; a trackEnvelope kit's M2 page (the synth ADSR page) only with one.
 UNIT_SERVICES['drum_kit_controls'] = 'kit_controls'
 UNIT_SERVICES['drum_amp_envelope'] = 'amp_envelope'
+UNIT_SERVICES['drum_track_envelope'] = 'track_envelope'
 # A note player's track instrument (SDK 1.31, track_instrument.cpp): its publication, the
 # compositor hook's entry that runs it and Controls.instrument, only with a player declaring it.
 UNIT_SERVICES.update(dict.fromkeys(('track_instrument', 'track_instrument_hooks'), 'track_instrument'))
@@ -800,6 +1198,46 @@ UNIT_SERVICES['player_buttons'] = 'player_buttons'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
+# The player_project unit of a build with a player declaring a room other than the default
+# (resources.projectStateBytes, SDK 1.44) or extra state (stateExtraBytes): each such player's room
+# by machine ID (OPXY_PROJECT_SIZE(id, bytes), or OPXY_PROJECT_BIG(id, bytes) above the default,
+# whose buffers that player's own object holds as <id>_project_room); and each player's extra
+# state (OPXY_PROJECT_EXTRA(id, bytes), whose banks its adapter names <id>_state_extra_bank). Every
+# other build, and every other unit, compiles as without the options.
+PROJECT_SIZES_DEFINE = '-DOPXY_PLAYER_PROJECT_SIZES='
+PROJECT_EXTRAS_DEFINE = '-DOPXY_PLAYER_PROJECT_EXTRAS='
+# A player's own units with a room above the default: its buffers (player_object.cpp.in).
+PROJECT_ROOM_DEFINE = '-DOPXY_PLAYER_PROJECT_ROOM='
+
+
+def project_state_sizes(machines):
+    """The player_project unit's extra defines for `machines`: () when no player declares a room other
+    than the default or extra state, so the unit is the one a build without the options makes."""
+    from .definitions import PROJECT_STATE_DEFAULT
+    sized = sorted((m.id, player_project_bytes(m)) for m in machines
+                   if player_project_bytes(m) and player_project_bytes(m) != PROJECT_STATE_DEFAULT)
+    extras = sorted((m.id, player_state_extra(m)) for m in machines if player_project_bytes(m) and player_state_extra(m))
+    if not sized and not extras:
+        return ()
+    return (PROJECT_SIZES_DEFINE + ''.join(('OPXY_PROJECT_BIG(%s,%d)' if bytes > PROJECT_STATE_DEFAULT else 'OPXY_PROJECT_SIZE(%s,%d)')
+                                           % (name, bytes) for name, bytes in sized),
+            *((PROJECT_EXTRAS_DEFINE + ''.join('OPXY_PROJECT_EXTRA(%s,%d)' % entry for entry in extras),) if extras else ()))
+
+
+# A player's pattern loop (SDK 1.44, player_loops.cpp): the sequencer's step pass hook's entry
+# in a build without the step-lock handles, only with a player declaring patternLoop.
+UNIT_SERVICES['player_loops'] = 'player_loops'
+# A player's device-wide state (SDK 1.44, player_global.cpp): only with a player declaring globalState.
+UNIT_SERVICES['player_global'] = 'player_global'
+# A player's note source (SDK 1.46, player_source_hooks.s): note start's call of the track's
+# player, only with a player declaring noteSource.
+UNIT_SERVICES['player_source_hooks'] = 'player_source'
+# A player's tone pitch (SDK 1.46, tone_pitch.cpp): the tones' offsets and their messages, and the
+# voices' side (tone_voices.cpp: the messages taken, the voices' pitch moved, a kit's reading),
+# only with a player declaring tonePitch. A drum kit declaring tonePitch (the kit_tone service,
+# which links nothing) reads 0 through kit_absent without one (service_fallbacks).
+UNIT_SERVICES.update(dict.fromkeys(('tone_pitch', 'tone_pitch_hooks'), 'tone_pitch'))
+UNIT_SERVICES.update(dict.fromkeys(('tone_voices', 'tone_voices_hooks'), 'tone_voices'))
 # Stock's mixer: three sites the per-key sends and Sample Studio's player share (mixer.cpp),
 # and the track call's own handler when no track stage takes it (mixer_hooks.s), linked for a
 # padMix kit, a drumline_page extension or a sample_studio extension.
@@ -871,11 +1309,13 @@ def service_users(machines):
     they declare ('trackControl', 'auxTrack', 'hidePages', 'padMix', 'synthShift': a synth's
     Shift row, whose presets and step locks use the drums and drum_locks services;
     'playedPad': a drum kit declaring SDK 1.21 or later, whose screen reads the played pad;
-    'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom
-    or ampEnvelope, and 'ampEnvelope' one declaring ampEnvelope; 'audioTransport': a machine
+    'trackStage': a synth's track stage; 'kitControls': a drum kit declaring padVolume, padRandom,
+    ampEnvelope or trackEnvelope, 'ampEnvelope' one declaring ampEnvelope and 'trackEnvelope' one
+    declaring trackEnvelope; 'audioTransport': a machine
     whose screen shows its own audio; 'deviceIdentity': a machine of any kind declaring
     deviceIdentity; 'trackInstrument': a note player declaring it; 'controlUpdates', 'lifecycle',
-    'saveShift', 'shiftButtons': a note player declaring them;
+    'saveShift', 'shiftButtons', 'noteSource', 'tonePitch': a note player declaring them;
+    'kitTonePitch': a drum kit declaring tonePitch;
     'romFloat': a machine of any kind declaring romFloat),
     'lateBlocks' for a hardware-profiling build's late-block counter (configuration's `late`),
     'extension' when it links extension code (native builds link all of the collection's;
@@ -893,6 +1333,7 @@ def service_users(machines):
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
+            ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
@@ -903,10 +1344,16 @@ def service_users(machines):
             ['trackStage' for m in machines if track_stage.track_stage(m) is not None] +
             ['kitControls' for m in machines if kit_controls(m)] +
             ['ampEnvelope' for m in machines if kit_controls(m) & 4] +
+            ['trackEnvelope' for m in machines if kit_controls(m) & 8] +
             ['trackInstrument' for m in machines if player_instrument(m)] +
             [k for m in machines for k in player_lifecycle(m)] +
             ['shiftButtons' for m in machines if player_buttons(m)] +
             ['projectState' for m in machines if player_project_state(m)] +
+            ['patternLoop' for m in machines if player_pattern_loop(m)] +
+            ['globalState' for m in machines if player_global_state(m)] +
+            ['noteSource' for m in machines if player_note_source(m)] +
+            ['tonePitch' for m in machines if player_tone_pitch(m)] +
+            ['kitTonePitch' for m in machines if kit_tone_pitch(m)] +
             ['audioTransport' for m in audio_telemetry.users(machines)] +
             ['deviceIdentity' for m in machines if declares_device_identity(m.definition)] +
             [rom_float.KEY for m in rom_float.users(machines)] +
@@ -1072,6 +1519,13 @@ def service_fallbacks(services, shared=False):
         fallbacks['input_overlay'] = {'sdk_input_monitor_frame': 'kit_absent'}
     if 'drum_locks' in services:
         fallbacks['drum_locks'] = dict.fromkeys(('sdk_step_locks_' + call[1] for call in LOCK_CALLS), 'kit_absent')
+        # The step-lock hook's next step (lock_handles.cpp sdk_lock_step): the players' pattern
+        # loops when the build links them; kit_absent, which does nothing, otherwise.
+        fallbacks['player_loops'] = {'sdk_player_loop_note': 'kit_absent'}
+    if 'players' in services:
+        # players.cpp's GUI frame calls the players' device-wide state (player_global.cpp);
+        # kit_absent, which does nothing, in a build without a player declaring globalState.
+        fallbacks['player_global'] = {'sdk_player_global_frame': 'kit_absent'}
     # Every build: startup.cpp calls them whether or not a machine declares projectState (startup.PLAYER_CALLS).
     fallbacks['player_project'] = dict(PLAYER_PROJECT_FALLBACKS)
     if 'checkpoint' in services:
@@ -1100,6 +1554,11 @@ def service_fallbacks(services, shared=False):
         # the extensions' router when the build links it; kit_absent tells it to call stock's
         # own dispatcher instead.
         fallbacks.setdefault('extensions', {})['sdk_extensions_key'] = 'kit_absent'
+    if 'kit_tone' in services:
+        # A drum kit's reading of its voice's tone offset (opxy/tone.hpp): the tone_voices service's
+        # when the selection has a player declaring tonePitch; kit_absent, which answers 0 (no
+        # player gives offsets), otherwise, so a kit alone links none of its hooks or memory.
+        fallbacks['tone_voices'] = {'sdk_tone_voice_offset': 'kit_absent'}
     if 'l2_loader' in services:
         # The on-chip loader's tick runs stock's background service through the audio transport's handler when
         # the build links it; kit_absent tells it to call stock's own routine (l2_loader_hooks.s).
@@ -1191,17 +1650,33 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
                *(f'--defsym={key}={value}' for key, value in aliases.items()),
                *(variants.get(object_name, object_name) for object_name, _m, _step in plan(chosen, profile)), records.OBJECT,
                *(runtime.object_name(member) for member in runtime_members), *loader]
-    try:
-        subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True, timeout=120)
-    except subprocess.CalledProcessError as error:
-        rom_float.require_declared(error.output)
-        overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
-        if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
-            raise
-        usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
-        total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
-        return memory_summary(usage, total, limit)
-    return None
+    def linked():
+        try:
+            subprocess.check_output([str(arg) for arg in command], cwd=directory, stderr=subprocess.STDOUT, text=True,
+                                    timeout=120)
+        except subprocess.CalledProcessError as error:
+            rom_float.require_declared(error.output)
+            overflow = re.search(r"region `MODULE' overflowed by (\d+) bytes", error.output or '')
+            if not overflow and 'Module overlaps the relocated tables' not in (error.output or ''):
+                raise
+            usage, limit = memory_by_owner(directory, chosen, profile, runtime_members, variants=variants), module_bytes(profile)
+            total = limit + int(overflow.group(1)) if overflow else sum(sum(share.values()) for share in usage.values())
+            return memory_summary(usage, total, limit)
+        return None
+    if name != FIT:
+        return linked()
+    # A link that only asks whether the selection fits (linked_machines; its module is removed): its answer, kept by
+    # everything ld reads (object_cache.remembered), the objects' owners and the tool, as the link's own.
+    inputs = [str(a) for a in command[6:] if not str(a).startswith('--defsym=')]  # after -o and its output
+    script = Path(command[2])
+    return object_cache.remembered(
+        dict(link=[str(a) for a in command[1:]], ld=object_cache.file_identity(tools['ld']),
+             script=object_cache.file_identity(script), owners=[[m.id, m.kind] for m in chosen],
+             profile=profile, variants=variants), directory, inputs, linked)
+
+
+# The name of a link that only asks whether its selection fits (linked_machines).
+FIT = 'fit'
 
 
 def linked_machines(directory, tools, profile, machines, definitions, runtime_members=()):
@@ -1218,10 +1693,10 @@ def linked_machines(directory, tools, profile, machines, definitions, runtime_me
             'Machines exceed the shared module memory, ' + overflow)
     for m in machines:
         if m not in core:
-            alone = link(directory, tools, profile, definitions, machines, [m], 'fit', runtime_members, ())
+            alone = link(directory, tools, profile, definitions, machines, [m], FIT, runtime_members, ())
             require(alone is None, f'{m.id} exceeds the shared module memory on its own, ' + str(alone))
     for e in extensions_of(machines):
-        beside = link(directory, tools, profile, definitions, machines, core, 'fit', runtime_members, (e,))
+        beside = link(directory, tools, profile, definitions, machines, core, FIT, runtime_members, (e,))
         require(beside is None, f'The {e.id} extension does not fit beside the official machines, ' + str(beside))
     for leftover in ('fit.elf', 'fit.map'):
         (directory / leftover).unlink(missing_ok=True)
@@ -1384,6 +1859,32 @@ def place_audio_code(directory, tools, profile, machines, linked, definitions, r
     return dict(sections=len(hot), bytes=sum(size for _o, _n, _s, size in placed))
 
 
+# What a project companion holds besides open-xy.control, open-xy.locks and open-xy.players
+# (project_companion.cpp locks_budget): its envelope and sections, and each machine it lists.
+COMPANION_FIXED_BYTES = 2048
+COMPANION_MACHINE_BYTES = 128
+# open-xy.locks at its most (lock_handles.cpp): the step-lock pool's whole saved form
+# (lock_pool.hpp kSavedBytes, 24 KiB) in base64, and the section around it.
+LOCKS_SECTION_MOST = 24 * 1024 // 3 * 4 + 96
+# open-xy.parts, naming the players' part or saying it went unwritten, with a margin
+# (project_companion.cpp kPartsRoom): taken from the locks' room too.
+COMPANION_PARTS_BYTES = 200
+
+
+def check_companion_room(machines, services):
+    """A save keeps every step lock in the companion, which every reader takes up to
+    definitions.COMPANION_LIMIT, beside its machines (its players can go to their part). A
+    collection with the step-lock service whose machines would leave the locks less than their
+    most is refused rather than have a save leave locks out."""
+    from .definitions import COMPANION_LIMIT
+    if 'drum_locks' not in services:
+        return
+    need = COMPANION_FIXED_BYTES + COMPANION_MACHINE_BYTES * len(machines) + LOCKS_SECTION_MOST + COMPANION_PARTS_BYTES
+    require(need <= COMPANION_LIMIT,
+            f'{len(machines)} machines leave a project companion less room than its step locks can take: '
+            f'{need} bytes of the {COMPANION_LIMIT} it holds. Select fewer machines')
+
+
 def selected_services(profile, machines):
     """The build capabilities and services the whole collection selects (idle's adapters follow it)."""
     return active_services(profile, service_users(machines))
@@ -1433,6 +1934,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     check_track_controls(machines)
 
     data_services = selected_services(profile, machines)
+    check_companion_room(machines, data_services)
     # The layout places each synth's voices (voice_heap.py): a heap synth's go to module memory
     # with the experimental larger one, as the builder's units for it do (layout_objects).
     memory = memory_of(profile, config())
@@ -1515,7 +2017,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             build_unit(obj, m, step)
         # Disable string pooling so the browser linker places sections exactly as GNU ld does.
         obj.write_bytes(normalize_object(read(obj)) if m is None else finish_machine_object(read(obj), m, step))
-        require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+        no_truncated_relocations(tools, obj, name)
 
     in_parallel([*([u for u in units if u[1] is m] for m in machines), *([u] for u in units if u[1] is None)],
                 lambda unit: finished_unit(*unit))
@@ -1537,7 +2039,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
             obj = directory / 'sdk' / 'plain' / Path(name).name
             build_unit(obj, None, step, input_features=False)
             obj.write_bytes(normalize_object(read(obj)))
-            require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+            no_truncated_relocations(tools, obj, name)
     if 'input_monitor' in services:
         obj = directory / 'sdk/input_monitor_absent.o'
         build_unit(obj, None, 'input_monitor_absent')
@@ -1593,6 +2095,16 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     return bytes(module), report, patch_profile
 
 
+def no_truncated_relocations(tools, obj, name):
+    """Requires that object `obj` (unit `name`) has no truncated address relocation (R_BFIN_RIMM16), as objdump lists
+    its relocations; an object of the same bytes checked before with the same objdump passed (object_cache.known)."""
+    fact = ('no R_BFIN_RIMM16', object_cache.file_identity(tools['objdump']), sha(read(obj)))
+    if object_cache.known(*fact):
+        return
+    require('R_BFIN_RIMM16' not in execute([tools['objdump'], '-r', obj]), 'Truncated address relocation in ' + name)
+    object_cache.learn(*fact)
+
+
 def check_l2_services(services):
     """l2_wide only widens the on-chip loader's range: on without l2_loader it would edit stock's page tables for
     nothing (docs/cpu-capabilities.md#l2_wide), so such a build is refused before anything compiles."""
@@ -1642,14 +2154,33 @@ def l2_loader_view(directory, tools, profile, machines, runtime_members, name='m
 def l2_loader_plans(directory, tools, profile, machines, runtime_members, name='module'):
     """Every served machine's plan and its table verdicts, from the linked module: ({owner: plan}, [left],
     {site: verdict}). A browser kit carries those of its export's whole collection (tooling/browser_kit.py)."""
-    program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
-    found, left = l2_loader.plans(program, machines)
-    for p in found.values():
-        l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
-    proven = {}
-    for p in found.values():
-        proven.update(l2_loader.verdicts(p, view, code))
-    return found, left, proven
+    def analysis():
+        program, view, code, _symbols = l2_loader_view(directory, tools, profile, machines, runtime_members, name)
+        found, left = l2_loader.plans(program, machines)
+        for p in found.values():
+            l2_loader.dispatch(p, view, code)      # every switch's targets before any proof follows a call into one
+        proven = {}
+        for p in found.values():
+            proven.update(l2_loader.verdicts(p, view, code))
+        return found, left, proven
+    return object_cache.remembered(loader_facts('plans', tools, profile, machines, runtime_members), directory,
+                                   loader_reads(directory, profile, machines, runtime_members, name), analysis)
+
+
+def loader_reads(directory, profile, machines, runtime_members, name='module'):
+    """The files of `directory` l2_loader_view reads for the link `name`: its objects, the assembly beside them and
+    the linked module and map."""
+    directory = Path(directory)
+    names = [n for n, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
+    assembly = [Path(n).with_suffix('.s').as_posix() for n in names if (directory / n).with_suffix('.s').is_file()]
+    return [*names, *assembly, name + '.elf', name + '.map']
+
+
+def loader_facts(kind, tools, profile, machines, runtime_members, **more):
+    """What, beside the files loader_reads names and the tooling, decides an on-chip loader analysis of a link: the
+    profile (its hooks), each machine as the analysis tells them apart, the runtime members and the disassembler."""
+    return dict(analysis=kind, profile=profile, machines=[[m.id, m.kind, m.prefix] for m in machines],
+                runtime=list(runtime_members), objdump=object_cache.file_identity(tools['objdump']), **more)
 
 
 def l2_loader_records(directory, tools, profile, linked, runtime_members, found, left, proven):
@@ -1701,12 +2232,15 @@ def l2_loader_step(directory, tools, profile, definitions, machines, linked, run
     return record
 
 
-def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None):
+def l2_loader_kit(package, directory, tools, compiler, profile, machines, version, wide=False, layout_dir=None,
+                  graphics_dir=None):
     """What a browser kit carries for the l2_loader capability (tooling/browser_kit.py): its two units, compiled as
     a native build with it on and l2_wide off compiles them ({object name: bytes}), and every served machine's plan
     and table verdicts, from the package's own link and, for a machine the package does not link, from a link of
     that machine alone. `layout_dir`: where layout_objects built the units of the larger layout (its EXPANDED folder,
-    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout). With
+    each object with its assembly), or None: their verdicts come from links of that layout (l2_loader_layout).
+    `graphics_dir`: where graphics_objects built the grayscale designs' own units (its GRAYSCALE folder, each object
+    with its assembly), or None: their verdicts come from links with those units (l2_loader_graphics). With
     `wide` (a collection declaring l2_wide), also the units a native build with l2_wide on compiles in their place,
     under the same names ({object name: bytes}, l2_loader.o alone: L2_WIDE_DEFINE); {} otherwise. Returns (objects,
     {'plans', 'left', 'verdicts'}, wide objects)."""
@@ -1731,18 +2265,10 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     definitions = configuration(package_collection(package))[2]
     from .catalog import OFFICIAL
     core = [m for m in machines if m.id in OFFICIAL and m.id in report['linked']]
-    for m in machines:
-        if m.id in report['linked'] or m.kind not in l2_loader.SERVED_KINDS:
-            continue
-        # Beside the official machines when it fits there; otherwise on its own, as the package checked it fits
-        # (linked_machines).
-        chosen = core + [m]
-        if link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
-            chosen = [m]
-            overflow = link(directory, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
-            require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
-        found, why, proven = l2_loader_plans(directory, tools, profile, subset(machines, chosen, ()),
-                                             runtime_members, 'l2alone')
+    alone = functools.partial(l2_loader_alone, tools, profile, definitions, machines, core, runtime_members)
+    # Each machine the package does not link, in its own link: side by side (in_folders), merged in collection order.
+    unlinked = [m for m in machines if m.id not in report['linked'] and m.kind in l2_loader.SERVED_KINDS]
+    for m, (found, why, proven) in zip(unlinked, in_folders(directory, unlinked, alone)):
         plans.update({k: v for k, v in found.items() if k == m.id})
         verdicts.update(proven)
         left.update({x['owner']: x['reason'] for x in why if x['owner'] == m.id})
@@ -1750,6 +2276,10 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
         verdicts.update(l2_loader_layout(directory, Path(layout_dir), tools, profile, definitions, machines,
                                          [m for m in machines if m.id in report['linked']], core, runtime_members,
                                          plans))
+    if graphics_dir is not None:
+        verdicts.update(l2_loader_graphics(directory, Path(graphics_dir), tools, profile, definitions, machines,
+                                           [m for m in machines if m.id in report['linked']], core, runtime_members,
+                                           plans))
     wide_objects = {}
     if wide:
         # After every link above, which read the scratch folder's units: the wide unit is built where they were.
@@ -1763,6 +2293,32 @@ def l2_loader_kit(package, directory, tools, compiler, profile, machines, versio
     return objects, dict(plans=plans, left=left, verdicts=verdicts), wide_objects
 
 
+def l2_loader_alone(tools, profile, definitions, machines, core, runtime_members, folder, _index, m):
+    """l2_loader_kit's link of machine `m`, which the package does not link, in `folder` (an in_folders job): beside
+    the official machines when it fits there, otherwise on its own, as the package checked it fits (linked_machines);
+    its l2_loader_plans."""
+    chosen = core + [m]
+    if link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ()) is not None:
+        chosen = [m]
+        overflow = link(folder, tools, profile, definitions, machines, chosen, 'l2alone', runtime_members, ())
+        require(overflow is None, f'{m.id} exceeds the shared module memory on its own, ' + str(overflow))
+    return l2_loader_plans(folder, tools, profile, subset(machines, chosen, ()), runtime_members, 'l2alone')
+
+
+def l2_loader_graphics(directory, graphics_dir, tools, profile, definitions, machines, linked, core, runtime_members,
+                       plans):
+    """The table verdicts of the grayscale designs' own units (graphics_objects, built in `graphics_dir` with their
+    assembly), which the builder links in place of the native units of the same names for a machine set to grayscale
+    (builder/core.mjs graphicsKit). As l2_loader_layout does for the larger layout's: a verdict's key names the
+    object's bytes, so the original units' verdicts never stand for these; these come from links with these units, of
+    the package's machines and of each other such machine beside the official machines. Each machine's plan there must
+    be its plan in `plans`: a design's headers may not change the code the loader moves. Returns {site key: verdict}
+    for those units' sites alone."""
+    return l2_loader_replaced(directory, graphics_dir, tools, profile, definitions, machines, linked, core,
+                              runtime_members, plans, GRAYSCALE, 'its grayscale design changes the code it moves; keep '
+                              "the design's headers to display code")
+
+
 def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machines, linked, core, runtime_members, plans):
     """The table verdicts of the larger layout's units (layout_objects, built in `layout_dir` with their assembly),
     which the builder links in place of the standard units of the same names (builder/core.mjs memoryKit). A verdict's
@@ -1770,35 +2326,65 @@ def l2_loader_layout(directory, layout_dir, tools, profile, definitions, machine
     come from links of that layout, as sdk.py build --memory expanded links it, of the package's machines and of each
     other heap synth beside the official machines. Each such machine's plan there must be its plan in `plans` (the
     one the kit carries for both layouts). Returns {site key: verdict} for those units' sites alone."""
-    units = sorted(p.relative_to(layout_dir).as_posix() for p in layout_dir.rglob('*.o'))
-    if not units:
-        return {}
-    owners = {name.split('/')[0] for name in units}
-    expanded = directory.parent / (directory.name + '-' + EXPANDED)
-    shutil.copytree(directory, expanded, dirs_exist_ok=True)
-    for name in units:
-        for path in (Path(name), Path(name).with_suffix('.s')):
-            shutil.copyfile(layout_dir / path, child(expanded, path.as_posix()))
-    larger = memory_profile(profile, EXPANDED)
-    groups = [linked] if any(m.id in owners for m in linked) else []
-    groups += [core + [m] for m in machines if m.id in owners and m not in linked]
-    verdicts = {}
-    for n, chosen in enumerate(groups):
-        name = f'l2layout{n}'
-        overflow = link(expanded, tools, larger, definitions, machines, chosen, name, runtime_members, ())
-        require(overflow is None, 'The larger layout does not fit its machines, ' + str(overflow))
-        program, view, code, _symbols = l2_loader_view(expanded, tools, larger, subset(machines, chosen, ()),
-                                                       runtime_members, name)
-        found, _left = l2_loader.plans(program, subset(machines, chosen, ()))
-        for owner in owners & set(found):
-            require(found[owner] == plans.get(owner),
-                    f'{owner}: its on-chip L2 plan differs between the two memory layouts')
+    return l2_loader_replaced(directory, layout_dir, tools, memory_profile(profile, EXPANDED), definitions, machines,
+                              linked, core, runtime_members, plans, EXPANDED, 'its on-chip L2 plan differs between '
+                              'the two memory layouts')
+
+
+def l2_loader_group(tools, larger, definitions, machines, runtime_members, plans, owners, units, label, differs,
+                    folder, n, chosen):
+    """l2_loader_replaced's link of group `chosen` in `folder` (an in_folders job): the verdicts of the replaced
+    units' sites, every owner's plan required to be its plan in `plans`."""
+    name = f'l2{label}{n}'
+    overflow = link(folder, tools, larger, definitions, machines, chosen, name, runtime_members, ())
+    require(overflow is None, f'The {label} units do not fit their machines, ' + str(overflow))
+    linked = subset(machines, chosen, ())
+
+    def analysis():
+        program, view, code, _symbols = l2_loader_view(folder, tools, larger, linked, runtime_members, name)
+        found, _left = l2_loader.plans(program, linked)
         for p in found.values():
             l2_loader.dispatch(p, view, code)      # every switch's targets first, as l2_loader_plans
         mine = {view.identity(n) for n in units}
+        verdicts = {}
         for owner in owners & set(found):
             verdicts.update({k: v for k, v in l2_loader.verdicts(found[owner], view, code).items()
                              if k.split('|')[0] in mine})
+        return {owner: found[owner] for owner in owners & set(found)}, verdicts
+    found, verdicts = object_cache.remembered(
+        loader_facts('group', tools, larger, linked, runtime_members, owners=sorted(owners), units=list(units)),
+        folder, loader_reads(folder, larger, linked, runtime_members, name), analysis)
+    for owner in sorted(found):
+        require(found[owner] == plans.get(owner), f'{owner}: {differs}')
+    return verdicts
+
+
+def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machines, linked, core, runtime_members, plans,
+                       label, differs):
+    """l2_loader_layout and l2_loader_graphics: links, under `larger` (a profile), with the units in `units_dir` in
+    place of the same names, every plan required to be the one in `plans` (else `differs`), and the verdicts of those
+    units' sites."""
+    units = sorted(p.relative_to(units_dir).as_posix() for p in units_dir.rglob('*.o'))
+    if not units:
+        return {}
+    owners = {name.split('/')[0] for name in units}
+    expanded = directory.parent / (directory.name + '-' + label)
+    shutil.copytree(directory, expanded, dirs_exist_ok=True)
+    for name in units:
+        for path in (Path(name), Path(name).with_suffix('.s')):
+            shutil.copyfile(units_dir / path, child(expanded, path.as_posix()))
+    groups = [linked] if any(m.id in owners for m in linked) else []
+    groups += [core + [m] for m in machines if m.id in owners and m not in linked]
+    group = functools.partial(l2_loader_group, tools, larger, definitions, machines, runtime_members, plans, owners,
+                              units, label, differs)
+
+    # One link per group, side by side (in_folders), merged in group order; the copy goes once they are done.
+    verdicts = {}
+    try:
+        for found in in_folders(expanded, groups, group):
+            verdicts.update(found)
+    finally:
+        shutil.rmtree(expanded, ignore_errors=True)
     return verdicts
 
 
@@ -1882,6 +2468,8 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         checkpoint='checkpoint' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
             return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
+        if step == 'player_project' and project_state_sizes(machines):
+            return 'cxx', TEMPLATES + 'player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
                 *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
@@ -2655,7 +3243,9 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     late = manifest.get('late_blocks', False)
     require(late is True or 'late_blocks' not in manifest, 'Manifest late_blocks must be true when present')
     profile, machines, definitions = configuration(package_collection(package), package_layout(package), memory, late)
-    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
+    # A rebuild that compiles again every unit this build compiled, and every kept unit (object_cache) no earlier
+    # verification proved; only proven kept units are taken. The comparison below proves the rest.
+    with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary, object_cache.verifying() as tally:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
                                                            definitions, package_version(package), profiling, sweep,
@@ -2694,6 +3284,12 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
         result['memory'] = memory_label(profile)
     if require_record:
         require(document(package / 'verification.json') == result, 'Verification record differs from recomputed result')
+    if object_cache.folder() is None:
+        print('Verification: every unit compiled again (no kept units)', flush=True)
+    else:
+        compiled, skipped = tally.passed()
+        print(f'Verification: {compiled} kept-unit compiles again, each equal to its kept entry or newly kept; {skipped} '
+              'units an earlier verification proved were taken; units without a key always compile again', flush=True)
     return result
 
 
@@ -2797,11 +3393,16 @@ def main(argv=None, command=None):
         parser.add_argument('--mix', choices=('on', 'off'),
                             help='end the diagnostic with several synths rendering together, and each alone '
                                  '(docs/profiling.md; default: on with profiling)')
+        if command == 'build':
+            parser.add_argument('--late', choices=('on', 'off'),
+                                help='count late blocks while a project plays (docs/profiling.md#late-blocks-while-you-play; '
+                                     'default: on with profiling). Off with --mix off, a profiling build is the image '
+                                     'the browser builder links with profiling')
         add_collection_arguments(parser)
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,
-                            help='module memory: standard (2 MiB), or expanded, the experimental 3.8 MiB the browser '
+                            help='module memory: standard (2 MiB), or expanded, the experimental 3.84 MiB the browser '
                                  'builder offers, which shrinks the stock application heap and may be unstable under '
                                  'heavy use (default: what --layout records, else standard)')
     args = parser.parse_args(argv)
@@ -2828,7 +3429,8 @@ def main(argv=None, command=None):
         # A hardware-profiling build counts late blocks while a project plays (late_blocks.hpp); a package records it.
         # `compile` (the module alone, as the builder links it) never has it.
         late = (document(args.package / 'manifest.json').get('late_blocks', False) if command == 'verify' else
-                command == 'build' and args.profiling == 'on')
+                command == 'build' and (args.late or args.profiling) == 'on')
+        require(command != 'build' or args.profiling == 'on' or not late, 'The late-block counter needs --profiling on')
         profile, machines, definitions = configuration(entries, layout, memory, late)
         if memory == EXPANDED:
             print('Experimental: ' + memory_label(profile))

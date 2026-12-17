@@ -50,7 +50,7 @@ must differ from every [catalog](catalog.md) machine's.
 `--controls 5`, `6`, `7` or `8` when the sound needs more controls; these use
 the shared two-page header. Unused second-page columns repeat first-page
 controls with one saved value. `--kind effect` starts a four-control send effect instead
-(effects have no browser preview). Every starter has a sound check in
+(its [preview](preview.md#send-effects) runs beside a synth's). Every starter has a sound check in
 `tests/sound.cpp`. `--repository` also writes README.md, AGENTS.md, a device
 checklist (QA.md), LICENSE, .gitignore and a GitHub Actions workflow beside the machine. It creates files without running
 `git init`, committing or contacting GitHub. Initialize Git in that folder when

@@ -18,6 +18,12 @@ from test_sample_services import HOST_CXX
 from test_divide import blackfin_compiler
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def changed_lines(before, after):
+    """The lines of `after` that differ from `before`'s, the Player's (which names the calls) aside."""
+    old = before.splitlines()
+    return [line for line in after.splitlines() if line not in old and 'opxy::platform::Player player =' not in line]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
 
@@ -291,9 +297,10 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_owned_turns_never_enter_stock_hold_mode(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -321,7 +328,8 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
-        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_optional_update_and_reset_callbacks(self):
@@ -456,11 +464,13 @@ class PlayerShiftRow(unittest.TestCase):
                       '        sdk_player_press(encoder);', press)
 
     def test_player_without_shift_generates_as_before(self):
-        # The source is the template's expansion with the SDK 1.16, 1.39 and 1.41 placeholders left out.
+        # The source is the template's expansion with the SDK 1.16, 1.39, 1.41 and 1.44 placeholders left out.
         m = self.machine(sdk='1.8')
         template = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
         before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
-        before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '')
+        before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '').replace('@LOOP@', '')
+        before = before.replace('@GLOBAL_TABLE@', '').replace('@GLOBAL@', '')
+        before = before.replace('@TURNS_TABLE@', '').replace('@TURNS@', '')
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
@@ -509,9 +519,10 @@ int main() {
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_shift_layer_turns_flag_and_clicks(self):
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
+        write_players_under_test(self.root)
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
+void* fixture_player_object(opxy::u32 track);
 extern opxy::u32 fake_track;
 extern volatile opxy::i32 sdk_track_octaves[8];
 namespace opxy { namespace platform {
@@ -543,9 +554,17 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
                         str(ROOT/'tests/fixtures/player_shift.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
-        if result.returncode == 77:
-            self.skipTest(result.stdout.decode(errors='replace').strip())
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+def write_players_under_test(root):
+    """players.cpp as the GUI-editor fixtures compile it: stock's table of each track's player
+    object sits at a fixed device address, so the copy reads the fixture's
+    fixture_player_object(track) instead, and the fixtures run on any host."""
+    source = (PLATFORM / 'players.cpp').read_bytes().decode()
+    table_read = '*reinterpret_cast<void* const volatile*>(kPlayers + 4 * track)'
+    assert source.count(table_read) == 1, 'players.cpp reads the player table elsewhere'
+    (Path(root) / 'players_under_test.cpp').write_bytes(source.replace(table_read, 'fixture_player_object(track)').encode())
+
 
 # stock.hpp's track engine getter, which the host doubles of registration.hpp repeat word for
 # word (PlayerInstrument checks it).
@@ -717,6 +736,46 @@ class PlayerInstrument(unittest.TestCase):
         self.assertEqual(sum('CALL sdk_screen_next' in line for line in screen), 1)
         self.assertEqual(sum('CALL sdk_instrument_next' in line for line in instrument), 1)
 
+    def test_a_sample_engine_track_is_not_a_drum_track(self):
+        # Decided: an SDK sample engine, even one built on stock's drum sampler, holds a track
+        # that a note player sees as OtherInstrument, as a synth. The kind is stock's drum
+        # predicate on the track's engine (track_instrument.cpp): engine 3 or 4, or an engine
+        # the drums service aliases to 4, which it does only for a machine in the drum table.
+        # A sample engine has its own engine number and no row there, and nothing else hooks the
+        # predicate. Giving sample engines the drum kind would change what players do on their
+        # tracks: change this test only with that decision.
+        from machine_fixtures import fixture
+        sample = fixture('probesample')
+        self.assertEqual(sample.kind, 'sample')
+        self.assertIsNone(adapters.drum_row(sample))
+        self.assertIsNotNone(adapters.sample_row(sample))
+        unit = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
+        self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
+        self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
+        # The alias, whole: a drum-table machine is 4, any other engine itself.
+        alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
+                         [' return sdk_drum_machine(engine) ? 4 : engine; '])
+        lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
+        lookup = lookup[:lookup.index('\n}\n')]
+        self.assertEqual(re.findall(r'sdk_\w+_machines\b', lookup), ['sdk_drum_machines'])  # the drum table only
+        # The only patch on the predicate (its 36 bytes) or the engine getter (its 18) is the drums
+        # service's, which calls that alias first.
+        profile = json.loads((ROOT / 'profiles/opxy-1.2.1.json').read_text(encoding='utf-8'))
+        def within(start, size):
+            return [(p.get('symbol'), p.get('service')) for p in profile['patches']
+                    if 'address' in p and int(p['address'], 16) < start + size
+                    and start < int(p['address'], 16) + p.get('length', 1)]
+        self.assertEqual(within(0x8d5b79f0, 36), [('extensions_drum_classify', 'drums')])
+        self.assertEqual(within(0x8d58781c, 18), [])
+        hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        entry = hooks[hooks.index('extensions_drum_classify:'):]
+        self.assertIn('DRUM_ALIAS_R0', entry[:entry.index('.size')])
+        macro = hooks[hooks.index('.macro DRUM_ALIAS_R0'):]
+        self.assertEqual(re.findall(r'CALL (\w+);', macro[:macro.index('.endm')]), ['sdk_drum_alias'])
+        # A sample engine's number never is stock's drum sampler or drum synth: those are stock's.
+        self.assertTrue({3, 4} <= set(profile['identities']['stock_engines']))
+
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_instrument_kind_is_published_per_track(self):
         # The GUI publishes each instrument track's kind at a frame's first slot, from stock's
@@ -777,6 +836,27 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
             objects.append(str(obj))
         binary = self.root / ('instrument.exe' if os.name == 'nt' else 'instrument')
         subprocess.run([HOST_CXX, *objects, '-o', str(binary)], check=True, capture_output=True, timeout=120, **flags)
+        result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        # The same units over the SDK's drum-kit registry with four fixture kits
+        # (tests/fixtures/player_instrument_kits.cpp): each kit's track reads as a drum, as the
+        # drum sampler's and the drum synth's do, and a synth's and a sample engine's as another.
+        from machine_fixtures import fixture
+        (self.root / 'kits').mkdir()
+        kits = adapters.generate_drum_callbacks(self.root / 'kits', [fixture(name) for name in
+                                                                     ('probekit16', 'probekit21', 'probekit23', 'probekit25')])
+        objects = objects[:2]
+        for source, defines in ((kits, ()), (PLATFORM / 'drum_machines.cpp', ()),
+                                (ROOT / 'tests/fixtures/player_instrument_kits.cpp', (native.PLAYER_INSTRUMENT_DEFINE,))):
+            obj = self.root / (Path(source).stem + '.o')
+            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+                                    '-I' + str(PLATFORM), *defines, '-c', str(source), '-o', str(obj)],
+                                   capture_output=True, timeout=120, **flags)
+            self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+            objects.append(str(obj))
+        binary = self.root / ('kits_binary.exe' if os.name == 'nt' else 'kits_binary')
+        linked = subprocess.run([HOST_CXX, *objects, '-o', str(binary)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(linked.returncode, 0, linked.stderr.decode(errors='replace'))
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
@@ -1034,7 +1114,9 @@ class PlayerLifecycle(unittest.TestCase):
             adapters.generate_player_object(folder, replace(machine, display='stock'))
             (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
             (folder / 'player.cpp').write_text(source, encoding='utf-8')
-            binary = folder / ('timed.exe' if os.name == 'nt' else 'timed')
+            # Not plain 'timed': that is macOS's clock daemon, and endpoint security flags a
+            # binary of that name running from a temporary folder as one disguised as Apple's.
+            binary = folder / ('timed_tap_test.exe' if os.name == 'nt' else 'timed_tap_test')
             command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
                        *defines, '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
@@ -1216,13 +1298,13 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             self.assertEqual(fallbacks['player_project'], dict.fromkeys(
                 ('sdk_player_project_' + c[1] for c in startup.PLAYER_CALLS), 'kit_absent'))
 
-    def shared_units(self, machines):
+    def shared_units(self, machines, tag=''):
         """How every shared SDK unit of a build of `machines` is made (source, a generated one's
         text, include paths and flags), and its fallbacks, as test_site_bundle SiteFeatureTests plans them."""
         profile = config()
         services = native.active_services(profile, native.service_users(machines))
         defines, headers = native.sdk_unit_defines(profile, machines), native.shared_headers(machines)
-        folder = self.root / ('plan%d' % len(machines))
+        folder = self.root / ('plan%d%s' % (len(machines), tag))
         folder.mkdir()
         source = native.sdk_unit_source(machines, defines, headers, services, '0.0.1')
         units = {}
@@ -1249,6 +1331,284 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         self.assertEqual(with_fallbacks, without_fallbacks)
         self.assertIn('sdk_player_project_size()', without['startup'][1])
 
+    def test_more_room_is_declared_with_project_state_on_sdk_1_44(self):
+        # resources.projectStateBytes (SDK 1.44): 1 to 4096, with projectState.
+        from tooling.definitions import PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST
+        self.assertEqual((PROJECT_STATE_DEFAULT, PROJECT_STATE_MOST), (1024, 4096))
+        roomy = self.player(name='roomy', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=2048))
+        self.assertEqual(adapters.player_project_bytes(roomy), 2048)
+        self.assertEqual(adapters.player_project_bytes(self.player()), 1024)
+        life = self.player(name='roomlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        self.assertEqual(adapters.player_project_bytes(life), 0)
+        with self.assertRaisesRegex(Exception, 'project state room'):
+            self.player(name='roomold', sdk='1.43', values=dict(lifecycle=1, projectState=1, projectStateBytes=2000))
+        with self.assertRaisesRegex(Exception, 'projectStateBytes needs projectState'):
+            self.player(name='roomnone', sdk='1.44', values=dict(lifecycle=1, projectStateBytes=2000))
+        small = self.player(name='roomsmall', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=3))
+        self.assertEqual(adapters.player_project_bytes(small), 3)
+        roomiest = self.player(name='roomiest', sdk='1.44', values=dict(lifecycle=1, projectState=1, projectStateBytes=4096))
+        self.assertEqual(adapters.player_project_bytes(roomiest), 4096)
+        for i, value in enumerate((4097, 0, -1)):
+            with self.assertRaisesRegex(Exception, 'projectStateBytes must be 1 to 4096'):
+                self.player(name='roombad%d' % i, sdk='1.44',
+                            values=dict(lifecycle=1, projectState=1, projectStateBytes=value))
+
+    def test_more_room_changes_only_the_project_unit(self):
+        # Every shared unit, the adapters' sources and the fallbacks are as a build whose player keeps
+        # the default makes them; only player_project gains the sizes, and a build declaring 1024
+        # explicitly makes that unit as without the option too.
+        from tooling.native import project_state_sizes
+        life = self.player(name='savedlife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        saved = self.player()
+        resources = dict(saved.definition['resources'])
+        roomy = replace(saved, definition={**saved.definition, 'resources': {**resources, 'projectStateBytes': 1800}})
+        same = replace(saved, definition={**saved.definition, 'resources': {**resources, 'projectStateBytes': 1024}})
+        self.assertEqual(project_state_sizes([life, saved]), ())
+        self.assertEqual(project_state_sizes([life, same]), ())
+        self.assertEqual(project_state_sizes([life, roomy]), ('-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(probesaved,1800)',))
+        without, without_fallbacks = self.shared_units([life, saved])
+        explicit, _fallbacks = self.shared_units([life, same], 'same')
+        with_, with_fallbacks = self.shared_units([life, roomy], 'roomy')
+        self.assertEqual(explicit, without)
+        self.assertEqual(set(with_), set(without))
+        for step, made in without.items():
+            if step != 'player_project':
+                self.assertEqual(with_[step], made, step)
+        (kind, source, paths, defines), text = with_['player_project']
+        self.assertEqual((kind, source, paths, text), without['player_project'][0][:3] + (without['player_project'][1],))
+        self.assertEqual(tuple(defines), tuple(without['player_project'][0][3]) + project_state_sizes([roomy]))
+        self.assertEqual(with_fallbacks, without_fallbacks)
+        for folder, m in (('plain', saved), ('roomy', roomy)):
+            (self.root / folder).mkdir()
+        # The adapters differ only in the calls' table: the larger room's buffers (PlayerSavedMore).
+        plain = adapters.generate_player_object(self.root / 'plain', replace(saved, display='stock')).read_text(encoding='utf-8')
+        sized = adapters.generate_player_object(self.root / 'roomy', replace(roomy, display='stock')).read_text(encoding='utf-8')
+        self.assertEqual(changed_lines(plain, sized), [
+            'static const opxy::platform::PlayerSavedMore player_saved = {{"probesaved", &saved_save, &saved_load}, project_room, nullptr};'])
+        self.assertIn('&player_saved.saved}', sized)
+        # A room above the default: its own units hold the service's buffers for it (OPXY_PLAYER_PROJECT_ROOM).
+        self.assertEqual(native.own_unit_defines(roomy), native.own_unit_defines(saved) + ('-DOPXY_PLAYER_PROJECT_ROOM=1800',))
+        self.assertEqual(native.own_unit_defines(same), native.own_unit_defines(saved))
+        self.assertEqual(native.controls_defines(roomy), native.controls_defines(saved))
+        # Two such players: the buffers take the larger room, each player its own.
+        other = replace(saved, id='bigger', definition={**saved.definition, 'id': 'bigger',
+                                                        'resources': {**resources, 'projectStateBytes': 2048}})
+        self.assertEqual(project_state_sizes([roomy, other]), (
+            '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_BIG(bigger,2048)OPXY_PROJECT_BIG(probesaved,1800)',))
+
+    def test_a_collection_whose_kept_copies_could_not_all_be_staged_is_refused(self):
+        # A project load stages a track's kept copies in KEPT_POOL_BYTES (5024) of its slot, each taking 44
+        # bytes and its bytes rounded to 4; one that does not fit would be lost. Every projectState player
+        # at a room up to the default counts at its room; one with more stages its own in its own memory.
+        from tooling.definitions import KEPT_POOL_BYTES, KEPT_RECORD_BYTES
+        from tooling.machines import check_kept_room, collection, kept_room
+        self.assertEqual((KEPT_POOL_BYTES, KEPT_RECORD_BYTES), (5024, 44))
+        def roomed(name, room):
+            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
+            return self.player(name=name, sdk='1.44', values=values)
+        # Four at the default and two declaring 3 and 4 bytes: 4368 bytes, which fit.
+        fits = [roomed('keptone', 1024), roomed('kepttwo', 1024), roomed('keptsix', 1024), roomed('keptsev', 1024),
+                roomed('keptthree', 3), roomed('keptfour', 4)]
+        check_kept_room(fits)
+        self.assertEqual(kept_room(fits), 4 * 1068 + 2 * 48)
+        self.assertEqual([m.id for m in collection([{'path': str(self.root / m.id)} for m in fits])], [m.id for m in fits])
+        # A big room beside them takes none of it: its copies wait in its own buffers.
+        big = roomed('keptbig', 4096)
+        check_kept_room(fits + [big])
+        self.assertEqual(kept_room(fits + [big]), kept_room(fits))
+        # A fifth at the default: 5436 bytes, more than a track has.
+        over = fits + [roomed('keptmore', 1024)]
+        with self.assertRaisesRegex(Exception, r'keep more with a project than a track can stage on load: '
+                                               r'.*keptone 1024 bytes, .* need 5436 bytes of the 5024'):
+            check_kept_room(over)
+        with self.assertRaisesRegex(Exception, 'need 5436 bytes of the 5024'):
+            collection([{'path': str(self.root / m.id)} for m in over])
+        # Players without projectState, and other kinds, take none of it.
+        check_kept_room(fits + [self.player(name='keptlife', values=dict(lifecycle=1), source=LIFE_PLAYER)])
+        # Rooms below the default: each player its own room, the buffers as without the option.
+        self.assertEqual(native.project_state_sizes(fits[4:]), (
+            '-DOPXY_PLAYER_PROJECT_SIZES=OPXY_PROJECT_SIZE(keptfour,4)OPXY_PROJECT_SIZE(keptthree,3)',))
+
+    def test_a_whole_extra_state_player_compiles_for_the_device(self):
+        # Every unit of a player declaring a big room and extra state, at the device's flags
+        # (sdk.py compile): its adapter and the units the SDK compiles for it (its catalog record
+        # among them), which see the state_extra declaration but not the adapter's definition; in a
+        # profiling build (per-voice timing, the control sweep and the mixed workload's units) and in
+        # one without. The build's memory report (the site's and the builder's per-machine figure)
+        # counts the buffers and banks as its own.
+        import sys
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        def build(name, values, profiling=('--profiling', 'on', '--sweep', 'on', '--mix', 'on')):
+            # A drawing player, as a whole build has one (its page and display among its units).
+            source = SAVED_PLAYER.replace('bool release(', 'void display(const State&, const opxy::player::Controls&, '
+                                          'opxy::player::Display&) {}\nbool release(')
+            folder = self.root / name
+            if not folder.exists():
+                self.player(name=name, sdk='1.44', values=values, source=source)
+            (folder / 'panel.svg.fragment').write_text(
+                f'<g id="{name}_panel">' + ''.join(
+                    f'<circle id="{name}_dot_{i}" transform="matrix(1 0 0 1 20 80)" r="4" fill="#000000" '
+                    'stroke="#000000" stroke-width="1"/>' for i in range(24)) +
+                f'<text id="{name}_text" transform="matrix(1 0 0 1 240 215)" fill="#FFFFFF" '
+                'font-family="UniversNextPro-Light" font-size="22">probe</text></g>', encoding='utf-8')
+            out = self.root / (name + '-' + profiling[1] + '-module')
+            result = subprocess.run([sys.executable, str(ROOT / 'sdk.py'), 'compile', '--machine', str(folder),
+                                     '--toolchain', str(compiler.parent), '--compiler', str(compiler.parent.parent),
+                                     *profiling, '--out', str(out)], capture_output=True, text=True, timeout=900)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            return json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))['memory']
+        plain = build('wholeplain', dict(lifecycle=1, projectState=1))
+        big = build('wholebig', dict(lifecycle=1, projectState=1, projectStateBytes=3728, stateExtraBytes=1696))
+        room = 10 * 3728 + 8 * (44 + 3728)
+        self.assertEqual(big['wholebig']['state_bytes'] - plain['wholeplain']['state_bytes'], room + 9 * 1696)
+        self.assertLess(abs(big['sdk']['state_bytes'] - plain['sdk']['state_bytes']), 256)
+        # Without profiling too, the player's figure the same.
+        quiet = build('wholebig', None, ('--profiling', 'off'))
+        self.assertEqual(quiet['wholebig'], big['wholebig'])
+
+    def test_a_collection_whose_players_could_outgrow_their_part_is_refused(self):
+        # A save writes every track's bytes and every kept copy, in the companion or all in its
+        # players' part (256 KiB); a collection that could need more is refused, never cut short.
+        from tooling.definitions import PLAYERS_PART_LIMIT
+        from tooling.machines import check_players_part, players_part_bytes
+        self.assertEqual(PLAYERS_PART_LIMIT, 256 * 1024)
+        def roomed(name, room):
+            values = dict(lifecycle=1, projectState=1, **({'projectStateBytes': room} if room != 1024 else {}))
+            return self.player(name=name, sdk='1.44', values=values)
+        # One player at 3728, two at 1024 and two at 64 (the shape of a real five-player collection).
+        five = [roomed('partbig', 3728), roomed('partone', 1024), roomed('parttwo', 1024),
+                roomed('partsmall', 64), roomed('partless', 64)]
+        check_players_part(five)
+        self.assertEqual(players_part_bytes(five), 512 + 8 * (96 + 4972 + (192 + 4972) + 2 * (192 + 1368) + 2 * (192 + 88)))
+        # Six players at 4096: each track could keep all six, more than the part takes.
+        six = [roomed('partmax%d' % i, 4096) for i in range(6)]
+        with self.assertRaisesRegex(Exception, 'could keep more with a project than its companion holds: .* need up to'):
+            check_players_part(six)
+        self.assertEqual(players_part_bytes([self.player(name='partlife', values=dict(lifecycle=1), source=LIFE_PLAYER)]), 0)
+
+    def test_extra_state_is_refused_with_global_state(self):
+        # save_global runs on a State outside any track, where state_extra would give another
+        # State's bytes: the two are not declared together.
+        with self.assertRaisesRegex(Exception, 'stateExtraBytes cannot be declared with globalState'):
+            self.player(name='extraglobal', sdk='1.44',
+                        values=dict(lifecycle=1, projectState=1, globalState=1, stateExtraBytes=16))
+        self.player(name='extraalone', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
+
+    def test_step_locks_always_fit_in_the_companion(self):
+        # With the step-lock service, the companion keeps all of open-xy.locks (24 KiB of pool in
+        # base64) beside its machines; a collection whose machines would leave less is refused.
+        saved = self.player()
+        # With open-xy.parts beside them (tests/test_projects.py PlayerProjectWorstCase saves at 237).
+        native.check_companion_room([saved] * 237, {'drum_locks'})
+        with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
+            native.check_companion_room([saved] * 238, {'drum_locks'})
+        native.check_companion_room([saved] * 256, set())  # no step locks to keep
+
+    def test_a_big_rooms_memory_is_its_own_machines(self):
+        # The site and the builder count each machine's memory by the objects it owns
+        # (native.memory_by_owner, builder core.mjs). A room above the default puts the project
+        # service's buffers for that player in its own adapter object, and extra state its banks,
+        # so its machine's figure holds them; the shared service keeps the default's buffers.
+        from tooling.native import object_memory
+        compiler = blackfin_compiler()
+        if not compiler:
+            self.skipTest('No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        def state(folder, m):  # the zero-initialized bytes of m's adapter and of the build's service
+            folder.mkdir()
+            source = adapters.generate_player_object(folder, replace(m, display='stock'))
+            native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'service.o',
+                               native.includes(), native.project_state_sizes([m]))
+            return tuple(object_memory((folder / name).read_bytes())[1] for name in ('adapter.o', 'service.o'))
+        def adapter_and_service_state(_test, _compiler, folder, m, _machines):
+            return state(folder, m)
+        saved = self.player()
+        resources = dict(saved.definition['resources'])
+        big = replace(saved, definition={**saved.definition, 'resources': {**resources, 'projectStateBytes': 3728, 'stateExtraBytes': 1696}})
+        folder = self.root / 'owned'
+        folder.mkdir()
+        plain_adapter, plain_service = adapter_and_service_state(self, compiler, folder / 'plain', saved, [saved])
+        big_adapter, big_service = adapter_and_service_state(self, compiler, folder / 'big', big, [big])
+        room = 10 * 3728 + 8 * (44 + 3728)
+        self.assertEqual(big_adapter - plain_adapter, room + 9 * 1696)
+        # The service of the sized build keeps the default's buffers, give or take its tables.
+        self.assertLess(abs(big_service - plain_service), 256)
+
+    def test_extra_state_is_declared_with_project_state_on_sdk_1_44(self):
+        # resources.stateExtraBytes (SDK 1.44): 1 to 4096, with projectState.
+        from tooling.definitions import STATE_EXTRA_MOST
+        self.assertEqual(STATE_EXTRA_MOST, 4096)
+        extra = self.player(name='extra', sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=1700))
+        self.assertEqual(adapters.player_state_extra(extra), 1700)
+        self.assertEqual(adapters.player_state_extra(self.player()), 0)
+        with self.assertRaisesRegex(Exception, 'extra state'):
+            self.player(name='extraold', sdk='1.43', values=dict(lifecycle=1, projectState=1, stateExtraBytes=16))
+        with self.assertRaisesRegex(Exception, 'stateExtraBytes needs projectState'):
+            self.player(name='extranone', sdk='1.44', values=dict(lifecycle=1, stateExtraBytes=16))
+        for i, value in enumerate((4097, 0, -1)):
+            with self.assertRaisesRegex(Exception, 'stateExtraBytes must be 1 to 4096'):
+                self.player(name='extrabad%d' % i, sdk='1.44', values=dict(lifecycle=1, projectState=1, stateExtraBytes=value))
+
+    def test_extra_state_changes_only_its_player_and_the_project_unit(self):
+        # The declaring player's units (its own, its preview, its page check) compile with
+        # OPXY_PLAYER_STATE_EXTRA; its adapter's text holds the banks under that define alone. Every
+        # other player compiles as before, and every shared unit but player_project is as without it.
+        saved = self.player()
+        resources = dict(saved.definition['resources'])
+        extra = replace(saved, definition={**saved.definition, 'resources': {**resources, 'stateExtraBytes': 1700}})
+        self.assertEqual(native.controls_defines(extra), native.controls_defines(saved) + ('-DOPXY_PLAYER_STATE_EXTRA=1700',))
+        self.assertEqual(native.own_unit_defines(extra), native.controls_defines(extra) + native.own_unit_defines(saved)[len(native.controls_defines(saved)):])
+        self.assertNotIn('STATE_EXTRA', ' '.join(native.own_unit_defines(saved)))
+        for folder in ('plain', 'extra'):
+            (self.root / folder).mkdir()
+        plain = adapters.generate_player_object(self.root / 'plain', replace(saved, display='stock')).read_text(encoding='utf-8')
+        sized = adapters.generate_player_object(self.root / 'extra', replace(extra, display='stock')).read_text(encoding='utf-8')
+        self.assertEqual(changed_lines(plain, sized), [
+            'static const opxy::platform::PlayerSavedMore player_saved = {{"probesaved", &saved_save, &saved_load}, nullptr, &state_extra_bank};'])
+        self.assertIn('#if OPXY_PLAYER_STATE_EXTRA', plain)
+        self.assertEqual(native.project_state_sizes([extra]), (
+            '-DOPXY_PLAYER_PROJECT_SIZES=', '-DOPXY_PLAYER_PROJECT_EXTRAS=OPXY_PROJECT_EXTRA(probesaved,1700)'))
+        life = self.player(name='extralife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        without, without_fallbacks = self.shared_units([life, saved])
+        with_, with_fallbacks = self.shared_units([life, extra], 'extra')
+        self.assertEqual(set(with_), set(without))
+        for step, made in without.items():
+            if step != 'player_project':
+                self.assertEqual(with_[step], made, step)
+        self.assertEqual(tuple(with_['player_project'][0][3]), tuple(without['player_project'][0][3]) + native.project_state_sizes([extra]))
+        self.assertEqual(with_fallbacks, without_fallbacks)
+
+    def test_a_players_host_code_gets_extra_bytes_of_its_own_per_state(self):
+        # On a host (a player's tests, its page preview) each State address has its own extra bytes,
+        # zeroed at first use, and state_extra_copy gives a copy the original's.
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        probe = self.root / 'extra_host.cpp'
+        probe.write_text(r"""#include <opxy/player.hpp>
+#include <cstdio>
+using namespace opxy;
+int main() {
+    static u32 a[4], b[4];
+    u8* x = player::state_extra(a);
+    for (unsigned i = 0; i < player::state_extra_bytes; ++i) if (x[i]) return 1;
+    x[0] = 7; x[99] = 9;
+    if (player::state_extra(a) != x || player::state_extra(b) == x || player::state_extra(b)[0]) return 2;
+    player::state_extra_copy(b, a);
+    if (player::state_extra(b)[0] != 7 || player::state_extra(b)[99] != 9) return 3;
+    std::puts("ok");
+    return 0;
+}
+""", encoding='utf-8')
+        binary = self.root / ('extra_host' + ('.exe' if os.name == 'nt' else ''))
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DOPXY_PLAYER_STATE_EXTRA=100',
+                                 '-I' + str(ROOT / 'sdk/include'), str(probe), '-o', str(binary)], capture_output=True, text=True, timeout=300)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(subprocess.run([str(binary)], capture_output=True, text=True, timeout=60).stdout.strip(), 'ok')
+
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
         compiler = blackfin_compiler()
@@ -1261,8 +1621,301 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         for unit in ('player_project', 'player_lifecycle', 'project_companion'):
             native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
                                native.includes())
-        for name in ('adapter.o', 'player_project.o', 'player_lifecycle.o', 'project_companion.o'):
+        # With a player declaring more room (projectStateBytes, SDK 1.44).
+        resources = dict(saved.definition['resources'], projectStateBytes=2048)
+        roomy = replace(saved, definition={**saved.definition, 'resources': resources})
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
+                           native.includes(), native.project_state_sizes([roomy]))
+        # With a player declaring extra state (stateExtraBytes) and a big room: its adapter (the banks,
+        # the buffers and state_extra) and the service listing it.
+        resources = dict(saved.definition['resources'], projectStateBytes=4096, stateExtraBytes=1700)
+        extra = replace(saved, definition={**saved.definition, 'resources': resources})
+        (folder / 'extra').mkdir()
+        source = adapters.generate_player_object(folder / 'extra', replace(extra, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter_extra.o', native.includes(extra), native.own_unit_defines(extra))
+        # Any other of its units (a record or display file) sees the declaration but not the
+        # adapter's definition, under -Werror.
+        (folder / 'extra' / 'other.cpp').write_text('#include "opxy/player.hpp"\nint other_unit() { return 1; }\n', encoding='utf-8')
+        native.compile_cxx(compiler, assembler, folder / 'extra' / 'other.cpp', folder / 'other_extra.o', native.includes(extra),
+                           native.own_unit_defines(extra))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_extra.o',
+                           native.includes(), native.project_state_sizes([extra]))
+        for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
+                     'adapter_extra.o', 'player_extra.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
+
+
+LOOP_PLAYER = LIFE_PLAYER.replace('bool running(const State& s) { return s.run != 0; }', r"""bool running(const State& s) { return s.run != 0; }
+// patternLoop: counts the passes it was told of, and the transport starts in run.
+void loop(State& s, bool start) { ++s.updates; s.run += start; }""")
+
+
+class PlayerLoopDeclaration(unittest.TestCase):
+    """A note player's pattern loop (SDK 1.44): resources.patternLoop, with lifecycle. A declaring
+    player's Player names its loop call and its build links the player_loops service, which shares
+    the sequencer's step pass hook with the step-lock handles."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probeloop', sdk='1.44', values=None, source=LOOP_PLAYER, shift=2):
+        return PlayerLifecycle.player(self, name=name, sdk=sdk, values=values or dict(lifecycle=1, patternLoop=1),
+                                      source=source, shift=shift)
+
+    def test_the_declaration_needs_lifecycle_and_sdk_1_44(self):
+        from tooling.definitions import PLAYER_LOOP_SDK
+        from tooling.machines import SDK_VERSION
+        self.assertEqual(PLAYER_LOOP_SDK, (1, 44))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_LOOP_SDK)
+        self.assertTrue(adapters.player_pattern_loop(self.player()))
+        self.assertFalse(adapters.player_pattern_loop(self.player(name='loopzero', values=dict(lifecycle=1, patternLoop=0))))
+        with self.assertRaisesRegex(Exception, 'patternLoop needs lifecycle'):
+            self.player(name='loopnolife', values=dict(patternLoop=1))
+        with self.assertRaisesRegex(Exception, 'pattern loop'):
+            self.player(name='loopold', sdk='1.43')
+        with self.assertRaisesRegex(Exception, 'patternLoop must be 0 or 1'):
+            self.player(name='loopbad', values=dict(lifecycle=1, patternLoop=2))
+
+    def test_only_a_declaring_player_links_the_service_and_the_shared_hook_enters_the_right_handler(self):
+        from tooling import firmware
+        looping = self.player()
+        life = self.player(name='looplife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        profile = config()
+        self.assertEqual(profile['services']['player_loops'], ['patternLoop'])
+        services = native.active_services(profile, native.service_users([looping]))
+        self.assertIn('player_loops', services)
+        self.assertNotIn('player_loops', native.active_services(profile, native.service_users([life])))
+        self.assertIn('sdk/player_loops.o', [n for n, _m, _s in native.plan([looping, life], profile)])
+        self.assertEqual([n for n, _m, _s in native.plan([life], profile) if 'player_loops' in n], [])
+        site, = [p for p in profile['patches'] if p.get('address') == '0x8d5939aa']
+        self.assertEqual(firmware.hook_symbol(site, services), 'sdk_loop_step')
+        self.assertEqual(firmware.hook_symbol(site, services | {'drum_locks'}), 'sdk_lock_step')
+        # With the step-lock handles and no looping player, their hook's call into the loops does nothing.
+        self.assertEqual(native.service_fallbacks({'drum_locks'})['player_loops'], {'sdk_player_loop_note': 'kit_absent'})
+        (self.root / 'mine').mkdir()
+        (self.root / 'other').mkdir()
+        mine = adapters.generate_player_object(self.root / 'mine', replace(looping, display='stock')).read_text(encoding='utf-8')
+        self.assertIn(', false, 0, &player_shift, nullptr, &loop_player};', mine)
+        other = adapters.generate_player_object(self.root / 'other', replace(life, display='stock')).read_text(encoding='utf-8')
+        self.assertNotIn('loop_player}', other)
+        self.assertIn('-DOPXY_PLAYER_LOOP=1', native.own_unit_defines(looping))
+        self.assertNotIn('-DOPXY_PLAYER_LOOP=1', native.own_unit_defines(life))
+
+    def test_passes_and_transport_starts_reach_the_player_before_their_first_note(self):
+        from test_projects import host_writer
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        binary = host_writer(self.root, 'player_loops.cpp')
+        out = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.split(), [
+            '0:0:0', 'start:0',           # the first note since boot: a start
+            '0:0:0', '0:960:48',          # the chord's second note and the next step: nothing
+            '0:0:96', 'loop:0', '0:0:96', '0:960:144',
+            '0:0:192', 'loop:0', '0:0:192', '0:960:240',
+            '0:960:48', 'start:0',        # the song position went back: a transport start
+            '2:480:24', 'start:2', '2:480:120', 'loop:2',  # one note a pass at the same place
+            '3:0:500', 'start:3', '3:960:500', '3:0:500', 'loop:3',  # an earlier step: a pass
+            '1:0:0', '1:0:96',            # a player without loop()
+            '9:0:0',
+            'passes:18'])
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        looping = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(looping, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(looping), native.own_unit_defines(looping))
+        for unit in ('player_loops', 'lock_handles'):
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
+                               native.includes())
+        for name in ('adapter.o', 'player_loops.o', 'lock_handles.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
+
+
+GLOBAL_PLAYER = SAVED_PLAYER.replace('// projectState: its keep word, as four bytes.', r"""// globalState: its run word, as four bytes.
+opxy::u32 save_global(const State& s, opxy::u8* out, opxy::u32 capacity) {
+    if (capacity < 4) return 4;
+    for (opxy::u32 i = 0; i < 4; ++i) out[i] = static_cast<opxy::u8>(s.run >> (8 * i));
+    return 4;
+}
+void load_global(State& s, const opxy::u8* in, opxy::u32 size) {
+    s.run = size == 4 ? in[0] | in[1] << 8 | in[2] << 16 | static_cast<opxy::u32>(in[3]) << 24 : 0;
+}
+// projectState: its keep word, as four bytes.""")
+
+
+class PlayerRunAfterReset(unittest.TestCase):
+    """A running player that keeps stepping after stock's reset or all-notes-off (SDK 1.44,
+    resources.runAfterReset, with lifecycle and running())."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='proberun', sdk='1.44', values=None, source=LIFE_PLAYER):
+        return PlayerLifecycle.player(self, name=name, sdk=sdk, values=values or dict(lifecycle=1, runAfterReset=1),
+                                      source=source)
+
+    def test_the_declaration_needs_lifecycle_running_and_sdk_1_44(self):
+        self.assertTrue(adapters.player_run_after_reset(self.player()))
+        self.assertIn('-DOPXY_PLAYER_RUN_AFTER_RESET=1', native.own_unit_defines(self.player(name='runtwo')))
+        life = self.player(name='runlife', values=dict(lifecycle=1))
+        self.assertNotIn('-DOPXY_PLAYER_RUN_AFTER_RESET=1', native.own_unit_defines(life))
+        with self.assertRaisesRegex(Exception, 'runAfterReset needs lifecycle'):
+            self.player(name='runnolife', values=dict(runAfterReset=1), source=LIFE_PLAYER.replace(RUNNING_LINE, ''))
+        with self.assertRaisesRegex(Exception, 'runAfterReset needs running'):
+            self.player(name='runnorun', source=LIFE_PLAYER.replace(RUNNING_LINE, ''))
+        with self.assertRaisesRegex(Exception, 'keeps running after a reset'):
+            self.player(name='runold', sdk='1.43')
+        with self.assertRaisesRegex(Exception, 'runAfterReset must be 0 or 1'):
+            self.player(name='runbad', values=dict(lifecycle=1, runAfterReset=2))
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_compiles_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        m = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(m, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
+        self.assertGreater((folder / 'adapter.o').stat().st_size, 0)
+
+
+class PlayerGlobalState(unittest.TestCase):
+    """A note player's device-wide state (SDK 1.44): resources.globalState, with projectState. Its
+    Player names its save_global and load_global and its build links the player_global service,
+    which keeps the bytes in two alternating files of user storage."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probeglobal', sdk='1.44', values=None, source=GLOBAL_PLAYER, shift=2):
+        return PlayerLifecycle.player(self, name=name, sdk=sdk,
+                                      values=values or dict(lifecycle=1, projectState=1, globalState=1),
+                                      source=source, shift=shift)
+
+    def test_the_declaration_needs_project_state_and_sdk_1_44(self):
+        self.assertTrue(adapters.player_global_state(self.player()))
+        with self.assertRaisesRegex(Exception, 'globalState needs projectState'):
+            self.player(name='globalnosave', values=dict(lifecycle=1, globalState=1))
+        with self.assertRaisesRegex(Exception, 'device-wide state'):
+            self.player(name='globalold', sdk='1.43')
+        with self.assertRaisesRegex(Exception, 'globalState must be 0 or 1'):
+            self.player(name='globalbad', values=dict(lifecycle=1, projectState=1, globalState=3))
+
+    def test_only_a_declaring_player_links_the_service_and_names_its_calls(self):
+        mine = self.player()
+        life = self.player(name='globallife', values=dict(lifecycle=1), source=LIFE_PLAYER)
+        profile = config()
+        self.assertEqual(profile['services']['player_global'], ['globalState'])
+        self.assertIn('player_global', native.active_services(profile, native.service_users([mine])))
+        services = native.active_services(profile, native.service_users([life]))
+        self.assertNotIn('player_global', services)
+        self.assertEqual(native.service_fallbacks(services)['player_global'], {'sdk_player_global_frame': 'kit_absent'})
+        self.assertIn('-DOPXY_PLAYER_GLOBAL=1', native.own_unit_defines(mine))
+        (self.root / 'mine').mkdir()
+        text = adapters.generate_player_object(self.root / 'mine', replace(mine, display='stock')).read_text(encoding='utf-8')
+        self.assertIn('static const opxy::platform::PlayerGlobal player_global = {"probeglobal", &global_save, &global_load};', text)
+        self.assertIn(', &player_shift, &player_saved, nullptr, &player_global};', text)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_and_the_service_compile_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        mine = self.player()
+        folder = self.root / 'device'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(mine, display='stock'))
+        native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(mine), native.own_unit_defines(mine))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_global.cpp', folder / 'player_global.o',
+                           native.includes())
+        self.assertGreater((folder / 'player_global.o').stat().st_size, 0)
+
+    # The service on host stdio (tests/fixtures/player_global.cpp).
+    def run_global(self, mode):
+        from test_sample_services import HOST_CXX
+        if not HOST_CXX:
+            self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+        if not hasattr(self, 'binary'):
+            from test_projects import host_writer
+            build = self.root / 'build'
+            build.mkdir()
+            self.binary = host_writer(build, 'player_global.cpp')
+            (self.root / 'run' / 'user').mkdir(parents=True)
+        out = subprocess.run([str(self.binary), mode], capture_output=True, text=True, timeout=30, cwd=self.root / 'run')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.split()
+
+    @staticmethod
+    def stored(data, sequence, format_=1, magic=0x4759584f, extra=b'', count=None, sum_=None):
+        import struct
+        def fnv(b):
+            h = 2166136261
+            for x in b:
+                h = ((h ^ x) * 16777619) & 0xffffffff
+            return h
+        return struct.pack('<5I', magic, format_, sequence, len(data) if count is None else count,
+                           fnv(data) if sum_ is None else sum_) + data + extra
+
+    @staticmethod
+    def sum31(data):
+        total = 0
+        for b in data:
+            total = (total * 31 + b) & 0xffffffff
+        return total
+
+    def put(self, n, data):
+        (self.root / 'run' / 'user' / ('probeglobal.g%d' % n)).write_bytes(data)
+
+    def test_a_first_boot_gives_none_and_an_edit_reaches_every_track_and_user_storage(self):
+        self.assertEqual(self.run_global('boot'), ['take:0:0:0', 'take:1:0:0'])
+        edited = bytes((i * 7 + 1) & 255 for i in range(300))
+        s = self.sum31(edited)
+        self.assertEqual(self.run_global('edit'), [
+            'take:0:0:0', 'take:1:0:0',
+            'generation:1',   # copied inside a change: not kept
+            'generation:2',   # the edit, kept
+            'generation:2',   # track 1 had not taken it: its older bytes are not asked for
+            'take:1:300:%d' % s, 'take:0:300:%d' % s,
+            'file:1:320'])    # a second after the change, the first sequence's file
+        # The next boot reads it.
+        self.assertEqual(self.run_global('boot'), ['take:0:300:%d' % s, 'take:1:300:%d' % s])
+
+    def test_an_unreadable_file_is_none_and_the_later_valid_one_wins(self):
+        good = bytes(range(40))
+        s = self.sum31(good)
+        self.run_global('boot')
+        for bad in (self.stored(good, 3)[:-1],                  # short
+                    self.stored(good, 3, extra=b'\0'),          # longer than its count
+                    self.stored(good, 3, format_=2),            # a newer format
+                    self.stored(good, 3, magic=0),
+                    self.stored(good, 3, sum_=1),               # corrupt
+                    self.stored(bytes(2049), 3),                # over the limit
+                    b''):
+            self.put(0, bad)
+            self.assertEqual(self.run_global('boot'), ['take:0:0:0', 'take:1:0:0'], bad[:24])
+        other = bytes(range(10, 30))
+        # Both valid: the later sequence; a corrupt later one leaves the earlier.
+        self.put(0, self.stored(good, 5))
+        self.put(1, self.stored(other, 4))
+        self.assertEqual(self.run_global('boot')[0], 'take:0:40:%d' % s)
+        self.put(1, self.stored(other, 6, sum_=7))
+        self.assertEqual(self.run_global('boot')[0], 'take:0:40:%d' % s)
+        # Sequence numbers wrap.
+        self.put(0, self.stored(good, 0xffffffff))
+        self.put(1, self.stored(other, 0))
+        self.assertEqual(self.run_global('boot')[0], 'take:0:20:%d' % self.sum31(other))
 
 
 BUTTONS_PLAYER = r"""#include <opxy/player.hpp>
@@ -1361,12 +2014,12 @@ class PlayerShiftButtons(unittest.TestCase):
         names = [name for name, _m, _step in native.plan([both, plain], profile)]
         self.assertIn('sdk/player_buttons.o', names)
         self.assertEqual([n for n in native.plan([plain], profile) if 'player_buttons' in n[0]], [])
-        # One stock site, the queued key dispatch: applied only with a declaring player or an
-        # extension, entering the buttons' entry whenever the build has the service.
+        # One stock site, the queued key dispatch: applied only with a declaring player, an
+        # extension or a track control taking input notes, entering the buttons' entry whenever the build has the service.
         patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
         self.assertEqual(patch['service'], 'control_keys')
         self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
-        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons'])
+        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons', 'controlNotes'])
         self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
         self.assertFalse(patch_active(patch, plain_services))
         self.assertTrue(patch_active(patch, services))
@@ -1477,6 +2130,186 @@ class PlayerShiftButtons(unittest.TestCase):
             self.assertGreater((folder / name).stat().st_size, 0)
 
 
+
+TURNS_PLAYER = r"""#include <opxy/player.hpp>
+namespace probeturns {
+// A minimal test player: it records the first control word and encoder 1's and the second
+// page's encoder 4's turns each press and update() sees, and counts update() calls.
+struct State { opxy::u32 marker; opxy::i32 first, last; opxy::u32 updates; opxy::i32 turned; opxy::u32 only, resets; };
+void see(State& s, const opxy::player::Controls& c) {
+    s.marker = static_cast<opxy::u32>(c.value[0]);
+    s.first = c.turns[0];
+    s.last = c.turns[7];
+    s.turned += c.turned[0];  // every detent once, across a press and the updates after it
+}
+#if PROBE_RESET
+void reset(State& s) { ++s.resets; }
+#endif
+#if PROBE_PENDING
+// The encoders whose turns the SDK only counts, now, and encoder 8 while the pending Shift
+// row's first entry is set (a mode the next tick would enter).
+opxy::u32 turns_only(const State& s, const opxy::player::Controls& c) { return s.only | (c.shift_value[0] ? 0x80u : 0u); }
+#endif
+#if !PROBE_NO_TURNS_ONLY
+// The encoders whose turns the SDK only counts, now (with PROBE_PENDING, never asked: the
+// two-argument form is preferred).
+opxy::u32 turns_only(const State& s) { return s.only; }
+#endif
+bool press(State& s, const opxy::player::Controls& c, opxy::u32, opxy::u32, opxy::player::Plan& plan) {
+    plan.count = 0; see(s, c); return true;
+}
+bool release(State&, opxy::u32) { return true; }
+// Its page (display "player"): encoder 1's turns not yet taken, on the screen.
+void display(const State&, const opxy::player::Controls& c, opxy::player::Display& d) { d.lit = static_cast<opxy::u32>(c.turned[0]); }
+#if !PROBE_NO_UPDATE
+bool update(State& s, const opxy::player::Controls& c, opxy::player::Update&) { ++s.updates; see(s, c); return false; }
+#endif
+}
+"""
+
+
+class PlayerEncoderTurns(unittest.TestCase):
+    """A note player's encoder turns (SDK 1.44): resources.encoderTurns. players.cpp counts every
+    turn without Shift (tests/fixtures/player_shift.cpp); a declaring player's own units compile
+    with OPXY_PLAYER_TURNS (Controls.turns, appended last) and link nothing more; every other
+    player keeps its Controls and code."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    def player(self, name='probeturns', sdk='1.44', turns=1, extra=None, shift=False, folder=None):
+        resources = {'encoderTurns': turns} if turns is not None else {}
+        resources.update(extra or {})
+        folder = self.root / (folder or name)
+        folder.mkdir()
+        (folder / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
+                                                             description='Player turns fixture.')), encoding='utf-8')
+        definition = dict(schema=1, id=name, name='Turns', presets={}, resources=resources,
+                          parameters=[dict(id='p%d' % i, label='P%d' % i, default=0,
+                                           mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
+                                      for i in range(4)])
+        if shift:  # a one-entry shift row, which saveShift keeps in parameter word 4
+            definition['shift'] = [dict(id='s0', label='S0', default=0,
+                                        mapping=dict(kind='enum', labels=['a', 'b']), display='enum')]
+        (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+        (folder / 'player.cpp').write_text(TURNS_PLAYER.replace('namespace probeturns', 'namespace ' + name),
+                                           encoding='utf-8')
+        return assign_numbers([machine_at(folder)])[0][0]
+
+    def test_the_declaration_selects_the_define_and_nothing_else(self):
+        from tooling.adapters import player_turns
+        from tooling.definitions import PLAYER_TURNS_SDK
+        from tooling.machines import SDK_VERSION
+        from off_path_code import player_folder
+        self.assertEqual(PLAYER_TURNS_SDK, (1, 44))
+        self.assertGreaterEqual(SDK_VERSION, PLAYER_TURNS_SDK)
+        m = self.player()
+        self.assertTrue(player_turns(m))
+        self.assertEqual(native.own_unit_defines(m), (native.PLAYER_TURNS_DEFINE,))
+        self.assertEqual(native.controls_defines(m), (native.PLAYER_TURNS_DEFINE,))
+        mixed = self.player(name='turnsmixed', extra=dict(trackInstrument=1, shiftButtons=['minus'], controlUpdates=1))
+        self.assertEqual(native.own_unit_defines(mixed), (native.PLAYER_INSTRUMENT_DEFINE, native.PLAYER_BUTTONS_DEFINE,
+                                                          native.PLAYER_TURNS_DEFINE, '-DOPXY_PLAYER_CONTROL_UPDATES=1'))
+        off = self.player(name='turnsoff', turns=0)
+        self.assertFalse(player_turns(off))
+        self.assertEqual(native.own_unit_defines(off), ())
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        self.assertFalse(player_turns(plain))
+        self.assertNotIn('OPXY_PLAYER_TURNS', ' '.join(native.sdk_unit_defines(config(), [m, plain])))
+        # No service of its own: the build's services are a plain player's.
+        profile = config()
+        self.assertEqual(native.active_services(profile, native.service_users([m])),
+                         native.active_services(profile, native.service_users([plain])))
+
+    def test_the_declaration_is_refused_where_it_does_not_apply(self):
+        from tooling.definitions import validate_definition
+        from machine_fixtures import fixture
+        with self.assertRaisesRegex(Exception, "player's encoder turns"):
+            self.player(name='turnsold', sdk='1.43')
+        for i, value in enumerate((2, -1, True, 'yes', [1])):
+            with self.assertRaisesRegex(Exception, 'encoderTurns must be 0 or 1|Numeric resource'):
+                self.player(name='turnsbad%d' % i, turns=value)
+        for m in (fixture('probesynth'), fixture('probekit25')):
+            definition = json.loads(json.dumps(m.definition))
+            definition['resources']['encoderTurns'] = 1
+            with self.assertRaisesRegex(Exception, 'resources'):
+                validate_definition(definition, m.kind)
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_the_adapter_appends_the_counted_turns(self):
+        m = self.player(extra=dict(controlUpdates=1))
+        saved = self.player(name='probeturns', extra=dict(saveShift=1), shift=True, folder='saved')
+        # The fixture's display() look stands for the player's page, which hands display the same
+        # controls (player_page.cpp.in).
+        self.assertIn('display(state(object), OPXY_PLAYER_CONTROLS(object), shown)',
+                      (PLATFORM / 'player_page.cpp.in').read_text(encoding='utf-8'))
+        folder = self.root / 'adapter'
+        folder.mkdir()
+        adapters.generate_player_object(folder, replace(m, display='stock'))
+        (folder / 'player.cpp').write_text(TURNS_PLAYER, encoding='utf-8')
+        (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        turns = native.PLAYER_TURNS_DEFINE
+        for name, defines in (('turns', (turns,)),
+                              ('instrument', (turns, native.PLAYER_INSTRUMENT_DEFINE)),
+                              ('buttons', (turns, native.PLAYER_BUTTONS_DEFINE, native.PLAYER_INSTRUMENT_DEFINE)),
+                              ('updates', native.own_unit_defines(m)),
+                              ('no-turns-only', (turns, '-DPROBE_NO_TURNS_ONLY=1')),
+                              ('pending', (turns, '-DPROBE_PENDING=1')),
+                              ('own-reset', (turns, '-DPROBE_RESET=1')),
+                              ('no-update', (turns, '-DPROBE_NO_UPDATE=1')),
+                              # saveShift: the row is parameter words 4..7 (saved_shift_controls)
+                              ('saved-shift', (*native.own_unit_defines(saved), '-DPROBE_PENDING=1'))):
+            with self.subTest(defines=name):
+                if name == 'saved-shift':
+                    source = adapters.generate_player_object(folder, replace(saved, display='stock'))
+                    self.assertIn('saved_shift_controls', source.read_text(encoding='utf-8'))
+                binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
+                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                str(ROOT / 'tests/fixtures/player_turns.cpp'), '-o', str(binary)],
+                               check=True, capture_output=True, timeout=120, **flags)
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_a_player_without_it_keeps_its_source_and_controls(self):
+        from off_path_code import player_folder
+        player_folder(self.root / 'probeplayer')
+        plain = machine_at(self.root / 'probeplayer')
+        folder = self.root / 'plain'
+        folder.mkdir()
+        source = adapters.generate_player_object(folder, replace(plain, display='stock'))
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+        preprocessed = result.stdout.decode(errors='replace')
+        self.assertNotIn('->turns_seen', preprocessed)
+        self.assertNotIn('controls.turns', preprocessed)
+        self.assertRegex(preprocessed, r'struct Controls \{[^}]*u8 clicks\[4\];\s*\};')
+        self.assertNotIn('controls_with_presses(object)', preprocessed)
+        self.assertIn('opxy::platform::player_controls(object)', preprocessed)
+
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_the_declaring_adapter_compiles_for_the_device(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        folder = self.root / 'device'
+        folder.mkdir()
+        for m, display in ((self.player(extra=dict(controlUpdates=1, lifecycle=1)), 'stock'),
+                           (self.player(name='turnsinst', extra=dict(trackInstrument=1, shiftButtons=['plus'])), 'stock'),
+                           # its own page, and the shift row saved with the pattern (saveShift's controls)
+                           (self.player(name='turnspage', extra=dict(lifecycle=1, saveShift=1), shift=True), 'player')):
+            source = adapters.generate_player_object(folder, replace(m, display=display))
+            native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/players.cpp', folder / 'players.o', native.includes())
+        for name in ('probeturns.o', 'turnsinst.o', 'turnspage.o', 'players.o'):
+            self.assertGreater((folder / name).stat().st_size, 0)
+
 def player_trace(m, folder, defines=()):
     """Everything player `m` decides over tests/fixtures/player_parity.cpp's seeded sequence, its own
     source compiled for the host with `defines`."""
@@ -1518,6 +2351,67 @@ class PlayerInstrumentParity(unittest.TestCase):
             other = player_trace(pads, root / 'other', (native.PLAYER_INSTRUMENT_DEFINE, '-DINSTRUMENT=0'))
             drum = player_trace(pads, root / 'drum', (native.PLAYER_INSTRUMENT_DEFINE, '-DINSTRUMENT=1'))
             self.assertNotEqual(other, drum)
+
+
+class PlayerTrackMute(unittest.TestCase):
+    """A muted track's player (players.hpp player_mute_gate): stock's sequencer and its
+    arpeggiator start no note on a muted track and stop nothing, so a player keeps running, the
+    tones due while its track is muted are dropped, its sounding notes end at their own release
+    and it plays again from the first tone due after the unmute. Every player's step runs the
+    gate; tests/fixtures/player_mute.cpp runs it through the generated adapter over a model of
+    stock's Maestro step and release, for a free-running player (stepped by running(), as a
+    physics engine) and for one that keeps its key's record after the release (a hold)."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_mute_drops_due_notes_lets_sounding_ones_end_and_unmute_resumes_in_time(self):
+        source = (ROOT / 'tests/fixtures/mute_probe_player.cpp').read_text(encoding='utf-8')
+        running = re.compile(r'#ifdef PROBE_RUNNING\n(.*?)#endif\n', re.S)
+        flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
+        for shape, text in (('running', running.sub(r'\1', source)), ('held', running.sub('', source))):
+            with self.subTest(shape=shape):
+                self.assertEqual('bool running(' in text, shape == 'running')
+                folder = self.root / shape
+                folder.mkdir()
+                shutil.rmtree(self.root / 'probemute', ignore_errors=True)  # the other shape's machine
+                machine = PlayerLifecycle.player(self, name='probemute', sdk='1.44', options=('lifecycle',),
+                                                 shift=0, source=text)
+                defines = native.own_unit_defines(machine)
+                self.assertIn('-DOPXY_PLAYER_LIFECYCLE=1', defines)
+                adapters.generate_player_object(folder, replace(machine, display='stock'))
+                (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
+                (folder / 'player.cpp').write_text(text, encoding='utf-8')
+                binary = folder / ('mute.exe' if os.name == 'nt' else 'mute')
+                built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                        str(ROOT / 'tests/fixtures/player_mute.cpp'), '-o', str(binary)],
+                                       capture_output=True, timeout=120, **flags)
+                self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
+                result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
+                self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
+
+    def test_every_step_runs_the_gate_before_stock_plays_and_the_gate_asks_stocks_scene_flags(self):
+        adapter = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
+        body = adapter[adapter.index('static void step_player(void* object) {'):]
+        body = body[:body.index('\n}\n')]
+        self.assertLess(body.index('apply_updates(object);'), body.index('player_mute_gate(object);'))
+        self.assertLess(body.index('player_mute_gate(object);'), body.index('OPXY_PLAYER_STOCK_STEP(object);'))
+        # Stock's step, directly, or (tonePitch, SDK 1.46) through the tone pitch service's tone_step, which calls it.
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::stock<void(void*)>'
+                      '(opxy::platform::kMaestroStep)(object)\n', adapter)
+        self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)\n', adapter)
+        self.assertIn('    stock<void(void*)>(kMaestroStep)(object);\n',
+                      (PLATFORM / 'tone_pitch.cpp').read_text(encoding='utf-8'))
+        # players.cpp hands stock's getter to the decision the host test runs (player_plans.hpp).
+        players = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
+        self.assertIn('const u32 kTrackSceneFlags = 0x8d584474;', players)
+        self.assertIn('player_mute_gate_at(object, [](u32 track) { return stock<u32(u32)>(kTrackSceneFlags)(track); });',
+                      players)
+        self.assertEqual(players.count('player_mute_gate_at('), 1)
 
 
 @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Stock OS not supplied')
@@ -1646,6 +2540,65 @@ class StockPlayer(unittest.TestCase):
         instruction(0x8d57d74c, 0xe122, records)  # release: R2 = record-array offset
         instruction(0x8d57d758, 0xe428, held // 4)  # release: R0 = [P5 + held]
         instruction(0x8d57d754, 0xe124, 72)  # release: chord stride
+
+    def test_mute_gate_stands_on_stocks_scene_flags_and_its_arpeggiator(self):
+        # players.hpp player_mute_gate: stock's note start drops a muted track's sequenced notes,
+        # but not live ones nor a player's tones; its arpeggiator (method table 8409f54c, step
+        # 8d57d034) asks the track's scene flags before each note-on and starts none at 2, except
+        # for keys pressed live. Maestro's step, which plays an SDK player's records, asks nothing:
+        # the gate parks the tones it would start, which its release never ends.
+        from tooling.formats import sha
+        from tooling.firmware import decode_branch
+        data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        self.assertEqual(sha(data), config()['stock_sha256'])
+        blocks = ldr(data)
+
+        def read_at(address, size):
+            offset = mapped_offset(blocks, address, size)
+            return data[offset:offset + size]
+
+        def half(address):
+            return struct.unpack('<H', read_at(address, 2))[0]
+
+        def short_branch(address):
+            # IF [!]CC JUMP: 0001 T B offset10 (halfwords); returns (target, taken when CC).
+            op = half(address)
+            self.assertEqual(op & 0xf000, 0x1000, hex(address))
+            offset = op & 0x3ff
+            offset -= 0x400 if offset & 0x200 else 0
+            return address + offset * 2, bool(op & 0x800)
+
+        # 8d584474(track): the current scene's record (project + 0x98 + scene * 0x21), past the
+        # sixteen pattern bytes (+0x10), plus the track (R0 = R1 + R0).
+        self.assertEqual(read_at(0x8d584478, 16).hex(), read_at(0x8d58423c, 16).hex())  # project word, as the pattern getter
+        self.assertEqual(half(0x8d58449a), 0x6481)  # R1 += 0x10
+        self.assertEqual(half(0x8d58449c), 0x5001)  # R0 = R1 + R0: the track's byte
+        # Note start (8d595738): flags with bit 5 or 3 (a player's tones) skip the track loop...
+        self.assertEqual((half(0x8d5957be), short_branch(0x8d5957c2)), (0x492e, (0x8d595814, True)))
+        self.assertEqual((half(0x8d5957c4), short_branch(0x8d5957c6)), (0x491e, (0x8d595814, True)))
+        # ...in which a muted target (CC = R0 == 2) plays the note only when its source is not 0.
+        self.assertEqual(decode_branch(0x8d5957e2, read_at(0x8d5957e2, 4)), (0x8d584474, True))
+        self.assertEqual(half(0x8d5957f2), 0x0c10)  # CC = R0 == 2
+        self.assertEqual((half(0x8d5957f4), short_branch(0x8d5957f6)), (0x600a, (0x8d5957fc, False)))  # R2 = 1 unless muted
+        self.assertEqual((half(0x8d5957f8), half(0x8d5957fa)), (0x0c01, 0x0212))  # CC = source == 0; R2 = !CC
+        self.assertEqual(short_branch(0x8d5957fe), (0x8d595802, True))  # R2 == 0: next track
+        self.assertEqual(half(0x8d595800), 0x2280)  # else JUMP.S 8d595d00: play on this track
+        # The arpeggiator's note-on: its next-note flag (the held key came live) skips the test...
+        self.assertEqual(struct.unpack('<16I', read_at(0x8409f54c, 64))[13], 0x8d57d034)
+        self.assertEqual(short_branch(0x8d57cfcc), (0x8d57d020, True))  # flag == 0: ask the getter
+        # ...else the getter, CC = R0 == 2, R1 = 1 and back to the test that returns on R1.
+        self.assertEqual(decode_branch(0x8d57d020, read_at(0x8d57d020, 4)), (0x8d584474, True))
+        self.assertEqual((half(0x8d57d024), half(0x8d57d026)), (0x0c10, 0x6009))  # CC = R0 == 2; R1 = 1
+        self.assertEqual(short_branch(0x8d57d028), (0x8d57cfce, True))
+        self.assertEqual((half(0x8d57cfce), short_branch(0x8d57cfd0)), (0x0c01, (0x8d57cf60, False)))  # R1 != 0: return
+        self.assertEqual(half(0x8d57cf68), 0x0010)  # RTS: no note-on
+        # The sequencer's lock pass skips a muted track the same way (8d593972 -> 8d593738).
+        self.assertEqual(decode_branch(0x8d593972, read_at(0x8d593972, 4)), (0x8d584474, True))
+        self.assertEqual((half(0x8d593976), short_branch(0x8d593978)), (0x0c10, (0x8d593738, True)))
+        # Maestro's tone (8d57d5e8): starts the tone whose delay is 0, then counts it down; its
+        # release (8d57d6d0) ends the tones at or below 0, so a parked one (positive) never ends.
+        self.assertEqual(read_at(0x8d57d618, 4), struct.pack('<HH', 0x0c00, 0x67f8))  # CC = R0 == 0; R0 += -1
+        self.assertEqual(half(0x8d57d6fc), 0x0d00)  # CC = R0 <= 0
 
     def test_kept_methods_are_authenticated_stock_maestro(self):
         from tooling.formats import sha

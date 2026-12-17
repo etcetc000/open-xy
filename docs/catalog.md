@@ -148,6 +148,13 @@ on-chip loader plan must be the site's own. A selection with bundle machines
 therefore links as a native build (`sdk.py build`) of the combined collection
 does.
 
+A machine that changes an SDK object the site already has cannot go in a
+bundle, and a site change that makes the site build such an object needs every
+affected bundle resealed. For example, a note player declaring
+[`projectStateBytes`](api.md#more-room) or [`stateExtraBytes`](api.md#extra-state) changes the shared `player_project`
+object. A bundle with one seals only against a site without a `projectState`
+player, and adding such a player to the site means resealing the bundle.
+
 It writes `<name>.json` and prints the entry for `catalog/bundles.json`, which
 lists each bundle for the site releases that take it (at most 16 per release):
 
@@ -218,6 +225,18 @@ Without it, the builder shows no help. `seal` reads the unlock file once to take
 and never copies the file or its digest. Sealing runs in Python without
 packages, at about half a megabyte a second.
 
+**Several builds of the unlock file.** The same unlock file can exist in more
+than one build (two devices on the same version holding different files, for
+example). Give `--unlock` once for each accepted build, up to 16: any one of
+them unlocks the bundle, and nothing in the listing says which files they are.
+
+```sh
+python -m tooling.site_bundle seal ... --unlock <first-build> --unlock <second-build> --salt <earlier salt>
+```
+
+With the earlier bundle's salt, a browser that kept the unlock of a bundle
+sealed to one of those files opens this one without the file.
+
 ### Generated content
 
 A bundle can leave parts of its machines out of its payload and have the builder
@@ -227,14 +246,20 @@ from files in it. The payload then holds the code that makes those parts, not
 the parts. Two kinds of part can be left out:
 
 - **data symbols**: the bytes of named data symbols (`OBJECT` symbols of
-  read-only or initialized data) in the machines' objects and larger-memory layout
-  units. They are zeroed in the payload; the same bytes found in a machine's
+  read-only or initialized data) in the machines' objects, larger-memory layout
+  units and grayscale designs' own units. They are zeroed in the payload; the same bytes found in a machine's
   preview Wasm (symbols of at least 8 bytes) are zeroed there too. A symbol a
   relocation writes into cannot be left out;
-- **fields** of the machines' kit entries: `artwork` and `presets`.
+- **fields** of the machines' kit entries: `artwork`, `presets` and
+  `grayscaleArtwork`.
 
 Nothing else changes: machine code compiles exactly as before, and the objects
-the builder links after filling are the sealed ones byte for byte. Describe
+the builder links after filling are the sealed ones byte for byte. A machine whose
+[grayscale design carries its own display headers](display.md#a-grayscale-design-with-its-own-display-headers)
+carries both sets of units in the payload. They keep their bytes there unless the spec's
+`grayscaleData` names their symbols too; the generator then makes those as the design's
+(each such `wanted.data` entry has `look: "grayscale"`, and the generator returns them under
+`grayscale.data`). Its grayscale artwork may be generated like its artwork. Describe
 the parts in a spec file and give the folder holding the unlock file and every
 file the generator reads:
 
@@ -242,12 +267,28 @@ file the generator reads:
 {"generator": "generator.mjs", "key": "upgrade/license.bin",
  "files": ["content/screens/main.svg", "content/tables.bin"],
  "data": {"<machine>": ["<regular expression matching whole symbol names>"]},
+ "grayscaleData": {"<machine>": ["<the same, for its grayscale design's own units>"]},
  "fields": {"<machine>": ["artwork", "presets"]}}
 ```
 
 ```sh
 python -m tooling.site_bundle seal ... --unlock <folder>/upgrade/license.bin --generated spec.json --folder <folder>
 ```
+
+For several builds of the unlock file, give one `--folder` per `--unlock`,
+each holding one of those files at `key`; a folder file may differ between
+them (each path pins every distinct SHA-256 its folders hold), but the
+generator must make the same parts from each, as every part is pinned by its
+own SHA-256. `--unlock-version <path>` names a small text file in the folder
+whose first line is the unlock file's version: when the chosen folder's file
+opens none of the wrapped keys, the builder says "The `<file name>` in this
+folder is not one these machines support yet (version `<first line>`). These
+machines accept `<label>`. If the device runs another version, update it, copy
+the folder over again and choose it here; if not, please report it." (without
+the version when that file is missing, over 4 KiB or has no printable text; at
+most 80 characters of it are shown). When the accepted builds share one
+version, naming it in `--label` lets that message and the unlock target say
+which version to update to.
 
 `seal` reads the files at `key` and in `files` from the folder (names matched
 without regard to case), refuses a key file that is not the unlock file, and
@@ -256,8 +297,9 @@ together, two left-out symbols whose bytes overlap, a field integer beyond
 2^53 - 1), and pins each file's SHA-256 in the payload with the generator's source, each
 left-out part's place (object, symbol, file offset and size, or preview offset)
 and each part's SHA-256 (of the bytes, or of the field as canonical JSON).
-The listing names only the key file's path (`unlock.folder`), so the builder
-knows what to look for before it can decrypt.
+The listing names only the key file's path (`unlock.folder`) and, optionally,
+the version file's (`unlock.version`), so the builder knows what to look for
+before it can decrypt.
 
 **The generator** is one self-contained ES module (no imports, at most 4 MiB)
 whose default export the builder calls in a module worker:
@@ -291,9 +333,11 @@ strings, integers (within 2^53 - 1), booleans, null, lists and objects.
    page is listed only on the way to the files it needs; a folder chosen with
    the file dialog gives the page every file name in it, but only the files the
    payload names are read;
-2. derives the key from that file and opens the payload as usual;
+2. derives the key from that file and opens the payload as usual (a file that
+   opens none of the wrapped keys is a build the bundle does not accept, which
+   the builder says, with the version file's text when the listing names one);
 3. reads the payload's files and refuses, naming them, any that are missing or
-   whose SHA-256 differs from the one pinned (a device on another version);
+   whose SHA-256 is none of those pinned (a device on another version);
 4. runs the generator and checks every part it makes against its SHA-256: one
    wrong part unlocks nothing;
 5. puts the parts back, checking each place still holds zeros (symbols with
@@ -364,9 +408,14 @@ naming its machine by the first 16 hex digits of the SHA-256 of its ID:
 
 Reserved numbers are held like [fixed numbers](api.md#identity): in every build,
 native or in the builder, whether or not it holds the machine. The machine whose
-ID they name takes them; every other machine is numbered around them, and a
-layout that gives one to another machine is refused. Reserve numbers no layout
-has given out yet; `reserve` picks the highest free number of each pool, none of
+ID they name takes them; every other machine is numbered around them. A layout
+comes first, since projects store its numbers: a reservation yields to a layout
+that lists its machine, or that gives one of its numbers to another machine
+that keeps it there (a layout from before the reservation). That machine keeps the number, and the
+reserved machine is numbered in that layout like any other, asking for its
+reserved numbers where they are still free. A bundle's machines take their
+numbers when the builder links them, so a bundle needs no change for this.
+Reserve numbers no layout has given out yet; `reserve` picks the highest free number of each pool, none of
 them held by a fixed number, an earlier reservation or the site's collection:
 
 ```sh
@@ -379,25 +428,31 @@ its own machines.
 
 ### Format
 
-A bundle is one JSON document, identified as `opxy-site-bundle/2` (a builder
-refuses earlier formats):
+A bundle is one JSON document, identified as `opxy-site-bundle/3`. A builder
+also opens the second format (no wrapped keys: the payload sealed under the
+unlock file's key itself) and refuses earlier ones:
 
 | Key | Meaning |
 |---|---|
 | `requires` | What its payload relies on in the site kit (`tooling.site_bundle.requirements`): `kit` (the kit format), `profile` (the SHA-256 of the kit's `profileSource`), `fixed`, `objects` (SDK object name to SHA-256), `alternatives` (`units/<capability>/<value>/<object>` or `switch/<capability>/<object>` to SHA-256), `definitions` (stock address name to value), `serviceFallbacks` (service to entry point to fallback) and `reserved` (reserved machine name to numbers); `absent` (`ids`, `prefixes`, `objects`, `services`, `traits`, `names`, `fallbacks` and, with plans, `l2`: what the site must not hold) and `runtime` (each runtime member it carries: `sha256` and the `names` it defines). A site kit lacking any required part, holding one changed, or holding what is absent leaves the bundle out. Numbers are integers, written without fraction or exponent |
 | `title` | The bundle's name, up to 80 characters |
 | `machines` | Its machines' `id`, `name`, `kind`, `description` and builder `title` where one has it, which the builder lists before unlocking. At most 64 |
-| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, and `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for. Bundles without `help` or `folder` load as before |
+| `unlock` | `kind` `"file-sha256"`, the `label` of the file that unlocks it (up to 160 characters), the key `salt` (base64) and, optionally, `help`: 1 to 8 steps of up to 300 printable characters each on how to get that file, shown as text with `https://` URLs as links, `folder`: for a bundle with [generated content](#generated-content), the unlock file's path in the folder the builder asks for, and, beside it, `version`: the path there of a file naming the unlock file's version. `wraps`: the content key wrapped for each accepted unlock file, 1 to 16 distinct base64 strings of 60 bytes (a 12-byte IV, the 32-byte key sealed with AES-256-GCM, the 16-byte tag), in sorted order. Bundles without `help`, `folder` or `version` load as before |
 | `cipher` | `"AES-256-GCM"` |
 | `iv` | The 12-byte AES-GCM IV (base64) |
-| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
+| `payload` | What the combined kit adds, encrypted, followed by the 16-byte tag (base64): the machines' kit entries, their objects and larger-memory layout units, their grayscale designs' own units, their on-chip loader plans and table verdicts, their notices, the SDK's additions for them (service units and runtime members at their place in the link order, counted from the first SDK object, stock addresses, fallbacks) and, with generated content, `generated`: the generator's source, the folder `files` it reads with their SHA-256, and the left-out `data` symbols, `previews` places and `fields` with theirs |
 
-The key is HKDF-SHA-256 with the unlock file's SHA-256 as input key material,
-the salt, and `opxy-site-bundle/1` as info (unchanged in the second format, so
-kept keys still open a bundle sealed again with the same salt). Every key except `iv` and
-`payload`, as canonical JSON (sorted keys, no spaces), is the cipher's
-additional data. The browser derives the key and decrypts with WebCrypto only.
-A wrong file, a changed payload and a changed listing all fail the tag, and the
+The payload is sealed under a random 32-byte content key, drawn anew at each
+seal. Each unlock file's key is HKDF-SHA-256 with the file's SHA-256 as input
+key material, the salt, and `opxy-site-bundle/1` as info (unchanged since the
+first format, so kept keys still open a bundle sealed again with the same salt
+and one of the same files); it wraps the content key with no additional data.
+The listing holds nothing derived from the files but the wrapped keys, which
+say neither the files nor their digests. Every key except `iv` and
+`payload`, as canonical JSON (sorted keys, no spaces), is the payload's
+additional data, so the wrapped keys are covered too. The browser derives the
+key, unwraps and decrypts with WebCrypto only.
+A wrong file, a changed payload and a changed listing all fail a tag, and the
 builder says "This file does not unlock these machines."
 
 ### In the browser
@@ -407,7 +462,7 @@ before the SDK's, and their plans, verdicts and notices to the site kit's, as
 `tooling.site_bundle.splice` does; nothing of the site's is replaced. It then
 checks the whole kit as it checks any site kit.
 
-**An unlock is kept in this browser.** The builder stores the bundle's 32-byte
+**An unlock is kept in this browser.** The builder stores the unlock file's 32-byte
 key (never the unlock file, its digest or the machines) in local storage, by its
 salt, and opens the bundle with it on the next visit; a later release's bundle
 sealed with the same salt opens with it too. At most 16 keys are kept. A kept
@@ -429,8 +484,8 @@ reload.
 | Command | Does |
 | --- | --- |
 | `python sdk.py catalog check [--base <ref>] [--allow-control-changes]` | Validates the catalog. With `--base`, also against an earlier catalog: every entry stays, with its kind, and its status only moves forward, except published back to draft; a published machine whose commit moved is fetched at both commits and its [controls compared](#controls); and each new or moved synth release, and each new or changed sweep record's release, is fetched to check that it has [stage fields](profiling.md#add-the-catalog-field) exactly when the release declares a track stage |
-| `python sdk.py catalog fetch [--tags] [--prune]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. `--tags` also confirms each tag still names its commit; `--prune` then deletes fetched folders the catalog no longer pins |
-| `python sdk.py catalog test [--tags] [--changed-from <revision>] [--jobs <n>] [--no-cpu]` | Fetches, then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once |
+| `python sdk.py catalog fetch [--tags] [--prune] [--repositories <folder>]` | Fetches every published machine at exactly its commit into `local/catalog/`, checks it matches its entry and writes `local/catalog/collection.json`: every published machine, in catalog order. Repositories are read side by side, and a failed network read is tried twice more; each read gives up after 3 minutes without an answer (or 30 s below 1 KB/s) and is not tried again, stopping every process it started (a lock it left is removed once older than any command lives), and every git command of a fetch finishes within 20 minutes of that fetch's start (each `fetch` run, and each machine `catalog check` fetches) (`OPXY_CATALOG_FETCH_DEADLINE`, seconds). `--tags` also confirms each tag still names its commit (one listing per repository); `--prune` then deletes fetched folders the catalog no longer pins; `--repositories` (or `OPXY_CATALOG_REPOSITORIES`) keeps each repository in that folder between fetches, so a pinned commit crosses the network only when that folder lacks it, and every folder is made from it and checked as before (`catalog check` does not use it) |
+| `python sdk.py catalog test [--tags] [--repositories <folder>] [--changed-from <revision>] [--jobs <n>] [--no-cpu]` | Fetches (as `fetch`), then runs [`sdk.py test`](first-machine.md#what-you-own) on every published machine. `--changed-from` tests only the entries that differ from the catalog at that git revision, as CI does for a pull request that changes only the catalog; `--jobs` checks several folders at once |
 
 A fetched folder that changed is refused; delete it to fetch again. Pass the
 collection to any build command:

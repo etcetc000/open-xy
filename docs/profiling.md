@@ -362,7 +362,7 @@ setting, so you can play while it runs. The counts start over when it begins
 (`--no-reset` keeps the device's counts since boot or the last reset; the
 lines still count from the start of the watch). `--out <fresh folder>` also
 saves every reading as `late.jsonl`. A build without the counter (any
-`--profiling off` build, a builder or website build) sends stage reports but
+`--profiling off` or `--late off` build, a builder or website build) sends stage reports but
 no counts, and the command says so.
 
 | Shown | Meaning |

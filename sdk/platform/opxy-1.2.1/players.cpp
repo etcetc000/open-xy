@@ -26,6 +26,11 @@ opxy::u32 sdk_player_ui_type() __asm__("sdk_player_ui_type");
 const char* sdk_player_name(opxy::u32 type) __asm__("sdk_player_name");
 opxy::u32 sdk_player_id(const void* name) __asm__("sdk_player_id");
 opxy::u32 sdk_player_substitute(opxy::u32 selected) __asm__("sdk_player_substitute");
+// SDK 1.44: the players' device-wide state, once a GUI frame (player_global.cpp); kit_absent
+// in a build without it (tooling/native.py service_fallbacks).
+void sdk_player_global_frame() __asm__("sdk_player_global_frame");
+// What the last project save left to say on screen (project_companion.cpp), once a GUI frame.
+void sdk_project_notice_frame() __asm__("sdk_project_notice_frame");
 opxy::u32 sdk_player_turn(opxy::u32 index, const opxy::i32* event) __asm__("sdk_player_turn");
 opxy::u32 sdk_player_click() __asm__("sdk_player_click");
 extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
@@ -208,6 +213,16 @@ void update_plan(void* object, const opxy::player::Update& update) {
         [object](u32 note) { stock<void(void*, u32)>(kMaestroRelease)(object, note); });
 }
 
+// Stock's track flags in the current scene (8d584474: the scene record's flag byte for the
+// track), which its sequencer pass (8d593972) and its arpeggiator's note-on (8d57d020) take as
+// muted at 2. The decision is player_plans.hpp's player_mute_gate_at.
+const u32 kTrackSceneFlags = 0x8d584474;
+static_assert(kRecords == kPlayerRecordsAt && kHeld == kPlayerHeldAt && kTracks == kPlayerTracks,
+              "The mute gate reads the records where stock keeps them");
+void player_mute_gate(void* object) {
+    player_mute_gate_at(object, [](u32 track) { return stock<u32(u32)>(kTrackSceneFlags)(track); });
+}
+
 void player_output(void* object, opxy::player::Display& display) {
     const u32 held = *reinterpret_cast<const volatile u32*>(bytes(object) + kHeld);
     player_activity(reinterpret_cast<const volatile PlayerChord*>(bytes(object) + kRecords), held, display.played);
@@ -233,6 +248,10 @@ void* sdk_player_build(u32 track, u32 type, u32 flag) {
             input->shift_turns[i] = 0;
         }
         for (u32 i = 0; i < 4; ++i) input->clicks[i] = input->shift_presses[i] = 0;
+        volatile PlayerTurns* turns = player_turns(object);
+        for (u32 i = 0; i < 8; ++i) turns->turns[i] = 0;
+        turns->events = 0;
+        for (u32 i = 0; i < 8; ++i) turns->read[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }
@@ -265,7 +284,12 @@ u32 sdk_player_ui_type() {
 // the turn edits that shift control and adds its detents to its shift_turns
 // word, in the input beside State. Whether stock's Maestro controller reaches
 // this hook while Shift is held has not been observed on a device. Without a
-// shift row, or without Shift, turns are handled as before.
+// shift row, or without Shift, turns are handled as before, and (SDK 1.44)
+// each adds its detents to turns[row + k] in the counts after the input (players.hpp
+// PlayerTurns), whatever its control
+// does (an enum's word stops at its ends, the wrapping count never does; an
+// absent slot's encoder counts too), with one more turn event: Controls.turns
+// for a player declaring encoderTurns.
 u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     if (index >= 8 || !event) return 0;
     const Player* p = player_owned(stock<u32()>(kSelectedType)());
@@ -286,6 +310,19 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     }
     if (index >= 4) return 0;  // only Shift's row may come as 4..7
     const u32 slot = index + row;
+    if (track < kTracks) {
+        if (void* object = player_object(track, p->vtable)) {
+            if (event[1]) {
+                volatile PlayerTurns* turns = player_turns(object);
+                turns->turns[slot] = static_cast<opxy::i32>(static_cast<u32>(turns->turns[slot]) + static_cast<u32>(event[1]));
+                turns->events = turns->events + 1;
+            }
+            // An encoder the player keeps to its count now (encoderTurns turns_only): handled,
+            // and its control is left as it is, detents or not (a continuous control's editor
+            // moves its word on motion alone).
+            if (p->turns_only && (p->turns_only(object) >> slot & 1)) return 1;
+        }
+    }
     if (p->steps[slot] == 1) return 1;  // an absent slot: the encoder turns nothing
     if (track >= kTracks) return 0;
     const u32 inherited[8] = {128, 8, 0, 4}; // stock's doubled buckets; the second page is continuous
@@ -336,6 +373,8 @@ u32 sdk_player_substitute(u32 selected) {
     // instrument (Controls.instrument) is published by track_instrument.cpp.
     refresh_keyboard_octaves();
     gui_frames = gui_frames + 1;
+    sdk_player_global_frame();
+    sdk_project_notice_frame();
     shift_published = shift_held() ? 1 : 0;
     player_page_selected = selected;
     if (selected != kMaestroPage) return 0;

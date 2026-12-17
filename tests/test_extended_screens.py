@@ -222,6 +222,30 @@ class Previews(unittest.TestCase):
         self.assertTrue(preview.drawing_bindings(native.display_ids(m.prefix, m.definition['resources']['display']),
                                                  m.definition['resources']['display'])['fullCanvas'])
 
+    @unittest.skipUnless(shutil.which('clang++'), 'WASM compiler required')
+    def test_a_drawing_player_declaring_encoder_turns_previews(self):
+        # SDK 1.44 encoderTurns: the browser preview compiles the player with the device unit's
+        # Controls (Controls.turns and turned, native.controls_defines), its turns_only included.
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp) / 'probeplayer'
+            shutil.copytree(FOLDER / 'probeplayer', folder)
+            machine = json.loads((folder / 'machine.json').read_text(encoding='utf-8'))
+            machine['sdk'] = '1.44'
+            (folder / 'machine.json').write_text(json.dumps(machine), encoding='utf-8')
+            definition = json.loads((folder / 'definition.json').read_text(encoding='utf-8'))
+            definition['resources']['encoderTurns'] = 1
+            definition['resources']['trackInstrument'] = 1  # its page reads it, which 1.31 on declares
+            (folder / 'definition.json').write_text(json.dumps(definition), encoding='utf-8')
+            with (folder / 'player.cpp').open('a', encoding='utf-8') as source:
+                source.write('namespace probeplayer {\n'
+                             'opxy::u32 turns_only(const State&, const opxy::player::Controls& c) {\n'
+                             '    return c.turns[0] != 0 || c.turned[0] != 0 ? 1u : 0u;\n}\n}\n')
+            m = machine_at(folder)
+            self.assertIn(native.PLAYER_TURNS_DEFINE, native.controls_defines(m))
+            out = Path(temp) / 'preview'
+            preview.build('clang++', m, out)
+            self.assertIn(b'opxy_player_press', (out / 'engine.wasm').read_bytes())
+
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM compiler and Node.js required')
     def test_a_drawing_players_page_previews_silently(self):
         # tools/check_player_preview.mjs runs inside the build: valid frames over a held key.
