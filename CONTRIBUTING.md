@@ -125,6 +125,16 @@ version gates. Each drawing ABI appends to `draw::Input`
 after the previous one's last field, at the previous input's size, and its
 `PreviewDisplay.tick` argument follows the previous last argument.
 
+SDK 2.0 follows [Semantic Versioning](https://semver.org) for the machine
+contract: a minor version adds API and only appends to ABI structures, a patch
+fixes behavior without changing the contract, and only a major version may
+break machines. What a machine may use is named by capabilities, each
+documented, rather than by a minor number. Once 2.0 reaches beta, SDK 1.x takes
+fixes only: new features land in 2.x. Three months after 2.0's release, new and
+updated catalog submissions target 2.x; six months after it, SDK 1.x support
+is removed, and the maintainers migrate any published machine still on 1.x
+before then.
+
 In a PR, explain the behavior, how to try it, compatibility changes and checks
 run. For a device observation, include the exact image/asset hashes and what you
 actually exercised. Build success is not a hardware timing measurement. New or changed catalog
