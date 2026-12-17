@@ -74,6 +74,10 @@ void extensions_usb_host_ready(const usb::Registry& registry);
 // calls usb_host_start each time the host starts.
 void usb_host_start();
 
+// A message from the computer with an extension type: every extension that takes the
+// event sees it, with the services the 1.2.1 adapter's hook (opxy-1.2.1/host_message.cpp) gives.
+void extensions_host_message(const extensions::HostMessage& message, const extensions::HostServices& services);
+
 // An instrument track's pattern, as notes are written to it.
 struct TrackPattern { u32 pattern, length, scale; bool editable; };
 TrackPattern extension_pattern(u32 track);
