@@ -286,7 +286,7 @@ class Sites(unittest.TestCase):
         header = API.read_text()
         self.assertIn('pool_capacity = 0x03f00000u, pool_headroom = 8u << 20;', header)
         self.assertIn('typedef draw::Frame<surface_paths, surface_points, surface_nodes, surface_texts, surface_palette> Surface;',
-                      header)
+                      ' '.join(header.split()))
 
 
 class Tooling(unittest.TestCase):
