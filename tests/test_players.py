@@ -1,4 +1,5 @@
 """Player ABI and integration contracts; musical tests live with each player."""
+from tooling import platform_files
 from dataclasses import replace
 import json
 import os
@@ -31,7 +32,7 @@ PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 def vtable():
     """The template's method table as a player declaring none of the lifecycle options (SDK 1.38)
     has it: +0x0c and +0x2c are macros, whose last definitions (the #else branches) are its."""
-    source = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
+    source = (PLATFORM / 'player/player_object.cpp.in').read_text(encoding='utf-8')
     start = source.index('_player_vtable[16] = {')
     body = source[start:source.index('};', start)].split('{', 1)[1]
     for macro in ('OPXY_PLAYER_ROUTING', 'OPXY_PLAYER_ACTIVE'):
@@ -197,7 +198,7 @@ class PlayerContracts(unittest.TestCase):
         self.assertIn('probeplayer_key_127', first)
         self.assertIn('probeplayer_played_127', first)
         self.assertIn('player_output(object, shown)', first)
-        source = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8')
         self.assertLess(source.index('refresh_keyboard_octaves()'), source.index('if (selected != kMaestroPage)'))
         self.assertEqual(len(vtable()), 16)
         for i, entry in enumerate(vtable()):
@@ -266,7 +267,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
         binary = self.root / ('adapter.exe' if os.name == 'nt' else 'adapter')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
-                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/player_adapter.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
@@ -275,7 +276,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     def test_player_handoffs_preserve_ownership(self):
         binary = self.root / ('handoffs.exe' if os.name == 'nt' else 'handoffs')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/player_handoffs.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
@@ -284,7 +285,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     def test_live_plan_edits_preserve_queues_and_root_ownership(self):
         binary = self.root / ('plans.exe' if os.name == 'nt' else 'plans')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
-                        '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_plans.cpp'), '-o', str(binary)],
+                        *platform_files.FLAGS, str(ROOT/'tests/fixtures/player_plans.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
 
@@ -292,7 +293,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     def test_player_enum_detents(self):
         binary = self.root / ('controls.exe' if os.name == 'nt' else 'controls')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
-                        '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_controls.cpp'), '-o', str(binary)],
+                        *platform_files.FLAGS, str(ROOT/'tests/fixtures/player_controls.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
 
@@ -326,7 +327,7 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
 ''', encoding='utf-8')
         binary = self.root / ('turn.exe' if os.name == 'nt' else 'turn')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                        '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30)
@@ -358,7 +359,7 @@ template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast
 ''', encoding='utf-8')
         binary = self.root / ('updates.exe' if os.name == 'nt' else 'updates')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
-                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/player_updates.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
@@ -368,18 +369,18 @@ template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast
         binary = self.root / ('activity.exe' if os.name == 'nt' else 'activity')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
-                        '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_activity.cpp'), '-o', str(binary)],
+                        *platform_files.FLAGS, str(ROOT/'tests/fixtures/player_activity.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_real_renderer_draws_either_header_and_fits_output_notes(self):
-        shutil.copy(PLATFORM / 'screen_player.hpp', self.root)
+        shutil.copy(PLATFORM / 'display/screen_player.hpp', self.root)
         shutil.copy(ROOT / 'tests/fixtures/screen_player_host.hpp', self.root / 'screen.hpp')
         binary = self.root / ('screen.exe' if os.name == 'nt' else 'screen')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
-                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/screen_player.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
@@ -451,14 +452,14 @@ class PlayerShiftRow(unittest.TestCase):
                         declarations.append((path.name, line.strip()))
         self.assertEqual(declarations,
                          [('players.cpp', 'opxy::u32 sdk_player_click() __asm__("sdk_player_click");')])
-        source = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^\S.*\bsdk_player_click\(.*\)\s*\{', source, re.M),
                          ['u32 sdk_player_click() {'])
-        hook = (PLATFORM / 'player_hooks.s').read_text(encoding='utf-8')
+        hook = (PLATFORM / 'player/player_hooks.s').read_text(encoding='utf-8')
         self.assertRegex(hook, r'CALL sdk_player_click;\s*\n\s*CC = R0 == 0;')
         # One press dispatch: the press handler calls the players service once, on the
         # player controller only, with the encoder.
-        press = (PLATFORM / 'synth_controls.cpp').read_text(encoding='utf-8')
+        press = (PLATFORM / 'synth/synth_controls.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'.*\bsdk_player_press\(.*', press),
                          ['        sdk_player_press(encoder);'])
         self.assertIn('} else if (controller == kPlayerController && sdk_player_press) {\n'
@@ -467,7 +468,7 @@ class PlayerShiftRow(unittest.TestCase):
     def test_player_without_shift_generates_as_before(self):
         # The source is the template's expansion with the SDK 1.16, 1.39, 1.41 and 1.44 placeholders left out.
         m = self.machine(sdk='1.8')
-        template = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
+        template = (PLATFORM / 'player/player_object.cpp.in').read_text(encoding='utf-8')
         before = template.replace('@SHIFT_TABLE@', '').replace('@SHIFT@', '').replace('@BUTTONS@', '')
         before = before.replace('@SAVED_TABLE@', '').replace('@SAVED@', '').replace('@LOOP@', '')
         before = before.replace('@GLOBAL_TABLE@', '').replace('@GLOBAL@', '')
@@ -551,7 +552,7 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
         binary = self.root / ('shift.exe' if os.name == 'nt' else 'shift')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                        '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+                        '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS,
                         str(ROOT/'tests/fixtures/player_shift.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -561,7 +562,7 @@ def write_players_under_test(root):
     """players.cpp as the GUI-editor fixtures compile it: stock's table of each track's player
     object sits at a fixed device address, so the copy reads the fixture's
     fixture_player_object(track) instead, and the fixtures run on any host."""
-    source = (PLATFORM / 'players.cpp').read_bytes().decode()
+    source = (PLATFORM / 'player/players.cpp').read_bytes().decode()
     table_read = '*reinterpret_cast<void* const volatile*>(kPlayers + 4 * track)'
     assert source.count(table_read) == 1, 'players.cpp reads the player table elsewhere'
     (Path(root) / 'players_under_test.cpp').write_bytes(source.replace(table_read, 'fixture_player_object(track)').encode())
@@ -649,8 +650,8 @@ class PlayerInstrument(unittest.TestCase):
         # Only the header member and the declaring player's controls depend on the define.
         self.assertEqual((ROOT / 'sdk/include/opxy/player/player.hpp').read_text(encoding='utf-8').count(
             '#if OPXY_PLAYER_INSTRUMENT'), 1)
-        self.assertEqual((PLATFORM / 'players.hpp').read_text(encoding='utf-8').count('#if OPXY_PLAYER_INSTRUMENT'), 1)
-        self.assertNotIn('OPXY_PLAYER_INSTRUMENT', (PLATFORM / 'players.cpp').read_text(encoding='utf-8'))
+        self.assertEqual((PLATFORM / 'player/players.hpp').read_text(encoding='utf-8').count('#if OPXY_PLAYER_INSTRUMENT'), 1)
+        self.assertNotIn('OPXY_PLAYER_INSTRUMENT', (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8'))
         # A declaring player's generated adapter is the one any other player gets: only the define differs.
         undeclared = self.player(declared=None, name='padsplain', source=self.unread())
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
@@ -730,8 +731,8 @@ class PlayerInstrument(unittest.TestCase):
         def body(text, name):
             start = text.index(name + ':\n')
             return text[start:text.index('.size ' + name, start)].replace(name, 'HANDLER').splitlines()
-        screen = body((PLATFORM / 'screen_hooks.s').read_text(encoding='utf-8'), 'sdk_screen_advance')
-        instrument = body((PLATFORM / 'track_instrument_hooks.s').read_text(encoding='utf-8'), 'sdk_instrument_advance')
+        screen = body((PLATFORM / 'display/screen_hooks.s').read_text(encoding='utf-8'), 'sdk_screen_advance')
+        instrument = body((PLATFORM / 'player/track_instrument_hooks.s').read_text(encoding='utf-8'), 'sdk_instrument_advance')
         self.assertEqual([line for line in screen if 'CALL sdk_screen_next' not in line],
                          [line for line in instrument if 'CALL sdk_instrument_next' not in line])
         self.assertEqual(sum('CALL sdk_screen_next' in line for line in screen), 1)
@@ -750,11 +751,11 @@ class PlayerInstrument(unittest.TestCase):
         self.assertEqual(sample.kind, 'sample')
         self.assertIsNone(adapters.drum_row(sample))
         self.assertIsNotNone(adapters.sample_row(sample))
-        unit = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
+        unit = (PLATFORM / 'player/track_instrument.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', unit)
         self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', unit)
         # The alias, whole: a drum-table machine is 4, any other engine itself.
-        alias = (PLATFORM / 'drum_machines.cpp').read_text(encoding='utf-8')
+        alias = (PLATFORM / 'drum/drum_machines.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
                          [' return sdk_drum_machine(engine) ? 4 : engine; '])
         lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
@@ -769,7 +770,7 @@ class PlayerInstrument(unittest.TestCase):
                     and start < int(p['address'], 16) + p.get('length', 1)]
         self.assertEqual(within(0x8d5b79f0, 36), [('extensions_drum_classify', 'drums')])
         self.assertEqual(within(0x8d58781c, 18), [])
-        hooks = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
         entry = hooks[hooks.index('extensions_drum_classify:'):]
         self.assertIn('DRUM_ALIAS_R0', entry[:entry.index('.size')])
         macro = hooks[hooks.index('.macro DRUM_ALIAS_R0'):]
@@ -783,10 +784,10 @@ class PlayerInstrument(unittest.TestCase):
         # engine getter and its drum predicate; a declaring player's callbacks read the
         # published byte (tests/fixtures/player_instrument.cpp), beside players.cpp compiled
         # as every build compiles it.
-        stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+        stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
         self.assertEqual(stock.count(TRACK_ENGINE), 1)
-        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'players.cpp').read_bytes())
-        (self.root / 'track_instrument_under_test.cpp').write_bytes((PLATFORM / 'track_instrument.cpp').read_bytes())
+        (self.root / 'players_under_test.cpp').write_bytes((PLATFORM / 'player/players.cpp').read_bytes())
+        (self.root / 'track_instrument_under_test.cpp').write_bytes((PLATFORM / 'player/track_instrument.cpp').read_bytes())
         (self.root / 'keyboard_octaves.hpp').write_text('''#pragma once
 #include <opxy/types.hpp>
 extern opxy::u32 fake_track;
@@ -825,7 +826,7 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
 ''', encoding='utf-8')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         common = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'),
-                  '-I' + str(PLATFORM)]
+                  *platform_files.FLAGS]
         objects = []
         for source, defines in ((self.root / 'players_under_test.cpp', ()),
                                 (self.root / 'track_instrument_under_test.cpp', ()),
@@ -847,11 +848,11 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
         kits = adapters.generate_drum_callbacks(self.root / 'kits', [fixture(name) for name in
                                                                      ('probekit16', 'probekit21', 'probekit23', 'probekit25')])
         objects = objects[:2]
-        for source, defines in ((kits, ()), (PLATFORM / 'drum_machines.cpp', ()),
+        for source, defines in ((kits, ()), (PLATFORM / 'drum/drum_machines.cpp', ()),
                                 (ROOT / 'tests/fixtures/player_instrument_kits.cpp', (native.PLAYER_INSTRUMENT_DEFINE,))):
             obj = self.root / (Path(source).stem + '.o')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                                    '-I' + str(PLATFORM), *defines, '-c', str(source), '-o', str(obj)],
+                                    *platform_files.FLAGS, *defines, '-c', str(source), '-o', str(obj)],
                                    capture_output=True, timeout=120, **flags)
             self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
             objects.append(str(obj))
@@ -986,8 +987,8 @@ class PlayerLifecycle(unittest.TestCase):
         def body(text, name):
             start = text.index(name + ':\n')
             return text[start:text.index('.size ' + name, start)].replace(name, 'HANDLER').splitlines()
-        hooks = (PLATFORM / 'player_hooks.s').read_text(encoding='utf-8')
-        life_hooks = (PLATFORM / 'player_lifecycle_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / 'player/player_hooks.s').read_text(encoding='utf-8')
+        life_hooks = (PLATFORM / 'player/player_lifecycle_hooks.s').read_text(encoding='utf-8')
         for own, entry, own_call, call in (('extensions_player_build', 'sdk_life_player_build', 'sdk_player_build', 'sdk_life_build'),
                                            ('extensions_player_turn', 'sdk_life_player_turn', 'sdk_player_turn', 'sdk_life_turn')):
             stock, mine = body(hooks, own), body(life_hooks, entry)
@@ -1120,7 +1121,7 @@ class PlayerLifecycle(unittest.TestCase):
             binary = folder / ('timed_tap_test.exe' if os.name == 'nt' else 'timed_tap_test')
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
                        *defines, '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
+                       *platform_files.FLAGS, str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
             built = subprocess.run(command, capture_output=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
             subprocess.run([str(binary)], check=True, timeout=30)
@@ -1141,7 +1142,7 @@ class PlayerLifecycle(unittest.TestCase):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
-                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                 str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
                 result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -1159,7 +1160,7 @@ class PlayerLifecycle(unittest.TestCase):
         source = adapters.generate_player_object(folder, replace(plain, display='stock'))
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
-                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+                                 *platform_files.FLAGS, str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         text = result.stdout.decode(errors='replace')
         for absent in ('saved_shift_controls', 'keeps_running', 'note_read', 'u32 active(', 'player_keep_state(object',
@@ -1173,13 +1174,13 @@ class PlayerLifecycle(unittest.TestCase):
     def test_the_service_keeps_states_and_saves_the_shift_row(self):
         folder = self.root / 'service'
         folder.mkdir()
-        (folder / 'lifecycle_under_test.cpp').write_bytes((PLATFORM / 'player_lifecycle.cpp').read_bytes())
+        (folder / 'lifecycle_under_test.cpp').write_bytes((PLATFORM / 'player/player_lifecycle.cpp').read_bytes())
         (folder / 'stock.hpp').write_text(SERVICE_STOCK, encoding='utf-8')
         (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
         binary = folder / ('service.exe' if os.name == 'nt' else 'service')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                        '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                         str(ROOT / 'tests/fixtures/player_lifecycle_service.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -1197,7 +1198,7 @@ class PlayerLifecycle(unittest.TestCase):
         unit = adapters.generate_player_object(folder, replace(player, display='stock'))
         adapter, service = folder / 'adapter.o', folder / 'service.o'
         native.compile_cxx(compiler, assembler, unit, adapter, native.includes(player), native.own_unit_defines(player))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', service, native.includes())
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', service, native.includes())
         for obj in (adapter, service):
             obj.write_bytes(native.normalize_object(obj.read_bytes()))
         result = subprocess.run([str(linker), '-r', str(adapter), str(service), '-o', str(folder / 'tap.o')],
@@ -1213,7 +1214,7 @@ class PlayerLifecycle(unittest.TestCase):
         folder.mkdir()
         source = adapters.generate_player_object(folder, replace(life, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(life), native.own_unit_defines(life))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_lifecycle.cpp', folder / 'service.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_lifecycle.cpp', folder / 'service.o',
                            native.includes())
         for name in ('adapter.o', 'service.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
@@ -1521,7 +1522,7 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
             folder.mkdir()
             source = adapters.generate_player_object(folder, replace(m, display='stock'))
             native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(m), native.own_unit_defines(m))
-            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'service.o',
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'service.o',
                                native.includes(), native.project_state_sizes([m]))
             return tuple(object_memory((folder / name).read_bytes())[1] for name in ('adapter.o', 'service.o'))
         def adapter_and_service_state(_test, _compiler, folder, m, _machines):
@@ -1620,12 +1621,12 @@ int main() {
         source = adapters.generate_player_object(folder, replace(saved, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(saved), native.own_unit_defines(saved))
         for unit in ('player_project', 'player_lifecycle', 'project_companion'):
-            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
                                native.includes())
         # With a player declaring more room (projectStateBytes, SDK 1.44).
         resources = dict(saved.definition['resources'], projectStateBytes=2048)
         roomy = replace(saved, definition={**saved.definition, 'resources': resources})
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_room.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'player_room.o',
                            native.includes(), native.project_state_sizes([roomy]))
         # With a player declaring extra state (stateExtraBytes) and a big room: its adapter (the banks,
         # the buffers and state_extra) and the service listing it.
@@ -1639,7 +1640,7 @@ int main() {
         (folder / 'extra' / 'other.cpp').write_text('#include "opxy/player.hpp"\nint other_unit() { return 1; }\n', encoding='utf-8')
         native.compile_cxx(compiler, assembler, folder / 'extra' / 'other.cpp', folder / 'other_extra.o', native.includes(extra),
                            native.own_unit_defines(extra))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_project.cpp', folder / 'player_extra.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_project.cpp', folder / 'player_extra.o',
                            native.includes(), native.project_state_sizes([extra]))
         for name in ('adapter.o', 'player_project.o', 'player_room.o', 'player_lifecycle.o', 'project_companion.o',
                      'adapter_extra.o', 'player_extra.o'):
@@ -1734,7 +1735,7 @@ class PlayerLoopDeclaration(unittest.TestCase):
         source = adapters.generate_player_object(folder, replace(looping, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(looping), native.own_unit_defines(looping))
         for unit in ('player_loops', 'lock_handles'):
-            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/%s.cpp' % unit, folder / (unit + '.o'),
+            native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/' + platform_files.relative(unit + '.cpp'), folder / (unit + '.o'),
                                native.includes())
         for name in ('adapter.o', 'player_loops.o', 'lock_handles.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
@@ -1839,7 +1840,7 @@ class PlayerGlobalState(unittest.TestCase):
         folder.mkdir()
         source = adapters.generate_player_object(folder, replace(mine, display='stock'))
         native.compile_cxx(compiler, assembler, source, folder / 'adapter.o', native.includes(mine), native.own_unit_defines(mine))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_global.cpp', folder / 'player_global.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_global.cpp', folder / 'player_global.o',
                            native.includes())
         self.assertGreater((folder / 'player_global.o').stat().st_size, 0)
 
@@ -2064,7 +2065,7 @@ class PlayerShiftButtons(unittest.TestCase):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
-                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                 str(ROOT / 'tests/fixtures/player_buttons.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
                 result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -2084,7 +2085,7 @@ class PlayerShiftButtons(unittest.TestCase):
         self.assertRegex(text, r'_player_vtable, nullptr, nullptr, \{[0-9, ]+\}, false, false\};')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
-                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+                                 *platform_files.FLAGS, str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         preprocessed = result.stdout.decode(errors='replace')
         self.assertNotIn('controls_with_presses(object)', preprocessed)
@@ -2102,14 +2103,14 @@ class PlayerShiftButtons(unittest.TestCase):
     def test_the_service_takes_only_its_players_presses(self):
         folder = self.root / 'service'
         folder.mkdir()
-        (folder / 'buttons_under_test.cpp').write_bytes((PLATFORM / 'player_buttons.cpp').read_bytes())
+        (folder / 'buttons_under_test.cpp').write_bytes((PLATFORM / 'player/player_buttons.cpp').read_bytes())
         (folder / 'stock.hpp').write_text(BUTTONS_STOCK, encoding='utf-8')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         for name, defines in (('stock', ()), ('extensions', ('-DFIXTURE_EXTENSIONS=1',))):
             with self.subTest(next_step=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
-                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                 str(ROOT / 'tests/fixtures/player_buttons_service.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
                 result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -2125,7 +2126,7 @@ class PlayerShiftButtons(unittest.TestCase):
                   self.player(name='buttonsinst', extra=dict(trackInstrument=1), shift=2)):
             source = adapters.generate_player_object(folder, replace(m, display='stock'))
             native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player_buttons.cpp', folder / 'service.o',
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/player_buttons.cpp', folder / 'service.o',
                            native.includes())
         for name in ('probebuttons.o', 'buttonsinst.o', 'service.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
@@ -2246,7 +2247,7 @@ class PlayerEncoderTurns(unittest.TestCase):
         # The fixture's display() look stands for the player's page, which hands display the same
         # controls (player_page.cpp.in).
         self.assertIn('display(state(object), OPXY_PLAYER_CONTROLS(object), shown)',
-                      (PLATFORM / 'player_page.cpp.in').read_text(encoding='utf-8'))
+                      (PLATFORM / 'player/player_page.cpp.in').read_text(encoding='utf-8'))
         folder = self.root / 'adapter'
         folder.mkdir()
         adapters.generate_player_object(folder, replace(m, display='stock'))
@@ -2270,7 +2271,7 @@ class PlayerEncoderTurns(unittest.TestCase):
                     self.assertIn('saved_shift_controls', source.read_text(encoding='utf-8'))
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
                 subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
-                                '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                 str(ROOT / 'tests/fixtures/player_turns.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
                 result = subprocess.run([str(binary)], capture_output=True, timeout=30, **flags)
@@ -2286,7 +2287,7 @@ class PlayerEncoderTurns(unittest.TestCase):
         source = adapters.generate_player_object(folder, replace(plain, display='stock'))
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
-                                 '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
+                                 *platform_files.FLAGS, str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         preprocessed = result.stdout.decode(errors='replace')
         self.assertNotIn('->turns_seen', preprocessed)
@@ -2307,7 +2308,7 @@ class PlayerEncoderTurns(unittest.TestCase):
                            (self.player(name='turnspage', extra=dict(lifecycle=1, saveShift=1), shift=True), 'player')):
             source = adapters.generate_player_object(folder, replace(m, display=display))
             native.compile_cxx(compiler, assembler, source, folder / (m.id + '.o'), native.includes(m), native.own_unit_defines(m))
-        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/players.cpp', folder / 'players.o', native.includes())
+        native.compile_cxx(compiler, assembler, 'sdk/platform/opxy-1.2.1/player/players.cpp', folder / 'players.o', native.includes())
         for name in ('probeturns.o', 'turnsinst.o', 'turnspage.o', 'players.o'):
             self.assertGreater((folder / name).stat().st_size, 0)
 
@@ -2388,7 +2389,7 @@ class PlayerTrackMute(unittest.TestCase):
                 (folder / 'player.cpp').write_text(text, encoding='utf-8')
                 binary = folder / ('mute.exe' if os.name == 'nt' else 'mute')
                 built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
-                                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                        '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                         str(ROOT / 'tests/fixtures/player_mute.cpp'), '-o', str(binary)],
                                        capture_output=True, timeout=120, **flags)
                 self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
@@ -2396,7 +2397,7 @@ class PlayerTrackMute(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
 
     def test_every_step_runs_the_gate_before_stock_plays_and_the_gate_asks_stocks_scene_flags(self):
-        adapter = (PLATFORM / 'player_object.cpp.in').read_text(encoding='utf-8')
+        adapter = (PLATFORM / 'player/player_object.cpp.in').read_text(encoding='utf-8')
         body = adapter[adapter.index('static void step_player(void* object) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('apply_updates(object);'), body.index('player_mute_gate(object);'))
@@ -2406,9 +2407,9 @@ class PlayerTrackMute(unittest.TestCase):
                       '(opxy::platform::kMaestroStep)(object)\n', adapter)
         self.assertIn('#define OPXY_PLAYER_STOCK_STEP(object) opxy::platform::tone_step(object)\n', adapter)
         self.assertIn('    stock<void(void*)>(kMaestroStep)(object);\n',
-                      (PLATFORM / 'tone_pitch.cpp').read_text(encoding='utf-8'))
+                      (PLATFORM / 'player/tone_pitch.cpp').read_text(encoding='utf-8'))
         # players.cpp hands stock's getter to the decision the host test runs (player_plans.hpp).
-        players = (PLATFORM / 'players.cpp').read_text(encoding='utf-8')
+        players = (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8')
         self.assertIn('const u32 kTrackSceneFlags = 0x8d584474;', players)
         self.assertIn('player_mute_gate_at(object, [](u32 track) { return stock<u32(u32)>(kTrackSceneFlags)(track); });',
                       players)
@@ -2423,7 +2424,7 @@ class StockPlayer(unittest.TestCase):
         from tooling.formats import sha
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
         self.assertEqual(sha(data), config()['stock_sha256'])
-        source = (PLATFORM / 'track_instrument.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'player/track_instrument.cpp').read_text(encoding='utf-8')
         self.assertIn('stock<u32(u32)>(kDrumPredicate)(track_engine(track))', source)
         self.assertIn('const u32 kDrumPredicate = 0x8d5b79f0;', source)
         image = ldr(data)
@@ -2440,7 +2441,7 @@ class StockPlayer(unittest.TestCase):
         hook = [p for p in config()['patches'] if p.get('symbol') == 'extensions_drum_classify']
         self.assertEqual([(p['address'], p['before'], p['service']) for p in hook],
                          [('0x8d5b79f0', '980d00e80000', 'drums')])
-        asm = (PLATFORM / 'drum_hooks.s').read_text(encoding='utf-8')
+        asm = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
         self.assertIn('extensions_drum_classify:\n    DRUM_ALIAS_R0\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
                       '    JUMP.L stock_drum_classify_tail;', asm)
 
@@ -2512,7 +2513,7 @@ class StockPlayer(unittest.TestCase):
         from tooling.formats import sha
         data = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
         self.assertEqual(sha(data), config()['stock_sha256'])
-        source = (PLATFORM / 'keyboard_octaves.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'synth/keyboard_octaves.cpp').read_text(encoding='utf-8')
         self.assertIn('stock<i32(u32)>(0x8d58f65c)(track)', source)
         at = mapped_offset(ldr(data), 0x8d58f67c, 10)
         # The stock getter selects a multiplier of one or two by instrument
@@ -2525,7 +2526,7 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual(sha(data), config()['stock_sha256'])
         records, held, limit = (int(value, 0) for value in re.search(
             r'kRecords = (0x[0-9a-f]+), kHeld = (0x[0-9a-f]+), kMaxHeld = (\d+)',
-            (PLATFORM / 'players.cpp').read_text(encoding='utf-8')).groups())
+            (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8')).groups())
         self.assertEqual(held - records, limit * 72)
 
         def instruction(address, opcode, immediate):
@@ -2610,7 +2611,7 @@ class StockPlayer(unittest.TestCase):
         for i, entry in enumerate(vtable()):
             if i not in {2, 3, 5, 6, 7, 10, 13}:
                 self.assertEqual(int(entry.split('(')[1].rstrip(')'), 16), words[i])
-        header = (PLATFORM / 'players.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'player/players.hpp').read_text(encoding='utf-8')
         for index, name in ((6, 'Release'), (7, 'Reset'), (10, 'AllOff'), (11, 'Active'), (13, 'Step')):
             address = int(re.search(r'kMaestro'+name+r' = (0x[0-9a-f]+)', header)[1], 16)
             self.assertEqual(address, words[index])

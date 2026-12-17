@@ -1,5 +1,6 @@
 """The audio loop's per-track mixing without stock's dead weight: the five bus mixes
 that skip silence (sdk_track_mix, track_hooks.s)."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import re
@@ -47,14 +48,14 @@ class TrackHooks(unittest.TestCase):
         self.assertNotIn('profiling', p)
         self.assertIn('track_hooks', native.SDK_UNITS)
         self.assertEqual(native.UNIT_SERVICES['track_hooks'], 'block_trims')
-        source = (PLATFORM / 'track_hooks.s').read_text()
+        source = (PLATFORM / 'track/track_hooks.s').read_text()
         # The hook jumps back to 8d511182, stock's code after the five mixes.
         self.assertEqual(source.count('P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);'), 1)
 
     def test_the_silence_scan_reads_all_128_words(self):
         # Both halves of the 128-word track buffer (11903600: I0 the first 64 words, I1 the second), every word
         # once: the loop count times the loads a pass makes from each half covers 64 words of each.
-        source = (PLATFORM / 'track_hooks.s').read_text()
+        source = (PLATFORM / 'track/track_hooks.s').read_text()
         head, body = source.split('LSETUP (.Lscan, .Lscan_end) LC0 = P1;\n')
         count = int(re.findall(r'P1 = (\d+);\n\s*$', head)[0])
         body = body.split('.Lscan_end:')[0]
@@ -120,10 +121,10 @@ def run_simulator(stock_os, out=None):
         regions = stock_regions(stock_os.read_bytes())
         (folder / 'mix.bin').write_bytes(stock_bytes(regions, 0x8d511014, 0x8d511182 - 0x8d511014))
         (folder / 'tap.bin').write_bytes(stock_bytes(regions, 0x8d510f04, 0x8d511014 - 0x8d510f04))
-        hooks = (PLATFORM / 'track_hooks.s').read_text()
+        hooks = (PLATFORM / 'track/track_hooks.s').read_text()
         hooks = hooks.replace('    P1.L = 0x1182; P1.H = 0x8d51;\n    JUMP (P1);', '    JUMP.L mix_return;')
         (folder / 'track_hooks.s').write_text(hooks)
-        run([compiler, *flags, f'-I{PLATFORM}', '-S', SIM / 'harness.cpp', '-o', 'harness.s'])
+        run([compiler, *flags, *platform_files.FLAGS, '-S', SIM / 'harness.cpp', '-o', 'harness.s'])
         for source, obj in (('harness.s', 'harness.o'), ('track_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(

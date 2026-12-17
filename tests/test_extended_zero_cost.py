@@ -124,8 +124,8 @@ class ExtendedZeroCost(unittest.TestCase):
         # The extended renderer mirrors screen_drawing.hpp's input fill. A statement a later SDK adds
         # there (a member, a loop, a call taking the input) must be added here too, or extended
         # screens would read zero for it; only the differences listed above are allowed.
-        plain = (PLATFORM / 'screen_drawing.hpp').read_text(encoding='utf-8')
-        extended = (PLATFORM / 'extended_drawing.hpp').read_text(encoding='utf-8')
+        plain = (PLATFORM / 'display/screen_drawing.hpp').read_text(encoding='utf-8')
+        extended = (PLATFORM / 'display/extended_drawing.hpp').read_text(encoding='utf-8')
         self.assertEqual(unexpected(plain, extended), ([], []))
         a, b = input_fill(plain), input_fill(extended)
         self.assertTrue(PLAIN_ONLY <= set(a) and EXTENDED_ONLY <= set(b), 'An allowed difference is stale')

@@ -3,6 +3,7 @@ supplies: the shared hooks and the service's own against host doubles, with the
 service and without (M3's filter and filter envelope words stay stock's in both);
 how an extension's declaration turns the service on and becomes its page; and the
 stock sites the service relies on."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -83,7 +84,7 @@ class Drumline(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='drumline-') as folder:
             folder = Path(folder)
             # Stock's addresses reach host doubles, as test_drum_services maps them.
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -91,9 +92,9 @@ class Drumline(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((PLATFORM / header).read_text())
+                (folder / header).write_text((PLATFORM / platform_files.relative(header)).read_text())
             # The dbox objects live at stock's addresses on the device; here, the fixture's.
-            unit = (PLATFORM / 'drumline.cpp').read_text()
+            unit = (PLATFORM / 'drum/drumline.cpp').read_text()
             index = 'dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)))'
             self.assertEqual(unit.count(index), 1)
             unit = unit.replace(index, 'host_dbox_index(self)').replace(
@@ -102,13 +103,13 @@ class Drumline(unittest.TestCase):
             sources = [str(folder / 'drumline.cpp')]
             for name in ('drum_locks.cpp', 'drum_machines.cpp', 'synth_controls.cpp', 'drum_synthesis_stock.cpp',
                          'drum_values_stock.cpp'):
-                (folder / name).write_text((PLATFORM / name).read_text())
+                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
                 sources.append(str(folder / name))
             for linked, expected in ((True, 'render ok'), (False, 'stock behaviour ok')):
                 with self.subTest(linked=linked):
                     binary = folder / (('on' if linked else 'off') + ('.exe' if os.name == 'nt' else ''))
                     built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                                 '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                  *(['-DDRUMLINE_ON'] if linked else []),
                                  str(ROOT / 'tests/fixtures/drumline.cpp'), *sources, '-o', str(binary)], timeout=180)
                     self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -124,7 +125,7 @@ class Drumline(unittest.TestCase):
             self.assertIn(USER, services[name], name)
         hooks = {p['address']: p for p in PROFILE['patches'] if p.get('service') == 'drumline'}
         self.assertEqual(set(hooks), set(SITES))
-        stubs = (PLATFORM / 'drumline_hooks.s').read_text(encoding='utf-8')
+        stubs = (PLATFORM / 'drum/drumline_hooks.s').read_text(encoding='utf-8')
         for address, (symbol, before, offset) in SITES.items():
             patch_ = hooks[address]
             self.assertEqual((patch_['kind'], patch_['symbol'], patch_['before'], patch_['call'], patch_['length'],
@@ -143,7 +144,7 @@ class Drumline(unittest.TestCase):
         body = body[:body.index('.size')]
         self.assertIn('    R0 = P4;\n    CALL sdk_drumline_page;\n    HOOK_RESTORE\n    R0 = B[P4 + 0xb4] (Z);\n    RTS;\n',
                       body)
-        self.assertIn('0x11a06d28', (PLATFORM / 'drumline.cpp').read_text(encoding='utf-8'))
+        self.assertIn('0x11a06d28', (PLATFORM / 'drum/drumline.cpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['drumline'], 'drumline')
         self.assertEqual(native.UNIT_SERVICES['drumline_hooks'], 'drumline')
 
@@ -201,10 +202,10 @@ class Drumline(unittest.TestCase):
         # startup's import of it resolves to kit_absent, so the accessor answers null.
         self.assertEqual(native.service_fallbacks({'drumline'})['drumline'], {'sdk_drumline_service': 'kit_absent'})
         self.assertNotIn('drumline', native.service_fallbacks({'drums', 'drum_sends', 'drum_locks'}))
-        header = (PLATFORM / 'drumline.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'drum/drumline.hpp').read_text(encoding='utf-8')
         self.assertIn('const void* sdk_drumline_get() __asm__("sdk_drumline_get");', header)
         self.assertIn('sdk_drumline_page_extension() __asm__("sdk_drumline_page_extension");', header)
-        self.assertNotIn('sdk_drumline_page_extension', (PLATFORM / 'drum_locks.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('sdk_drumline_page_extension', (PLATFORM / 'drum/drum_locks.cpp').read_text(encoding='utf-8'))
 
     def test_a_page_declaration_is_checked_and_packed(self):
         rows = extensions.drumline_page_of('pagetwo', PAGE)
@@ -297,7 +298,7 @@ class Drumline(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='drumline-page-') as folder:
             page = extensions.extension_at(page_extension(folder))
             source = extensions.generate_drumline_page(page)
-            self.assertIn('#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drumline_page.hpp').as_posix() + '"', source)
+            self.assertIn('#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/drumline_page.hpp').as_posix() + '"', source)
             self.assertIn('const char* const sdk_drumline_choices_0[] = {%s};' % ', '.join('"%s"' % c for c in FILTER), source)
             self.assertIn('const char* const sdk_drumline_choices_1[] = {%s};' % ', '.join('"%s"' % c for c in SRR), source)
             self.assertIn('const char* const sdk_drumline_choices_3[] = {"TRK", "0", "17", "33", "50", "67", "83", "100"};',

@@ -2,7 +2,7 @@
 #include "queue.hpp"
 #include "ring_cursors.hpp"
 #if defined(OPXY_HOT_CODE)
-#include "../stock.hpp"
+#include "../runtime/stock.hpp"
 #endif
 
 // Only include in the authenticated XY 1.2.1 native adapter. This header neither

@@ -288,7 +288,7 @@ class DrumNoteStart(unittest.TestCase):
         self.assertEqual(hooks[0]['symbol'], 'extensions_drum_note_region')
         self.assertEqual(hooks[0]['service'], 'drums')
         self.assertEqual(hooks[0]['before'], '22601008')  # R2 = 4; CC = R0 == R2
-        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         self.assertIn('extensions_drum_note_region:', stub)
 
     def test_project_load_gives_owned_kits_neutral_track_offsets(self):
@@ -299,7 +299,7 @@ class DrumNoteStart(unittest.TestCase):
         self.assertEqual(hooks[0]['symbol'], 'extensions_drum_load_parameters')
         self.assertEqual(hooks[0]['service'], 'drums')
         self.assertEqual(hooks[0]['before'], '88a10808')  # R0 = [P1 + 0x18]; CC = R0 == R1
-        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         self.assertIn('extensions_drum_load_parameters:', stub)
 
 

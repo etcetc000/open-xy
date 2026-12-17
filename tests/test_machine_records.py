@@ -1,6 +1,7 @@
 """Machine records (tooling/records.py, machine_record.hpp, machine_tables.cpp): each machine's
 record holds its rows, and startup copies them into the shared tables, so no object but the
 selection's records object depends on which machines a build holds."""
+from tooling import platform_files
 import copy
 import dataclasses
 import json
@@ -186,9 +187,9 @@ class RecordTables(unittest.TestCase):
         binary = folder / ('check.exe' if os.name == 'nt' else 'check')
         command = [HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-Wno-unused-function',
                    '-D__builtin_bfin_ssync()=__sync_synchronize()',
-                   '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                   '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                    *map(str, sources), str(folder / 'records.cpp'), str(folder / 'stubs.cpp'), str(folder / 'check.cpp'),
-                   str(PLATFORM / 'machine_tables.cpp'), '-o', str(binary)]
+                   str(PLATFORM / 'runtime/machine_tables.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         result = subprocess.run([str(binary)], capture_output=True, text=True, **HIDDEN)

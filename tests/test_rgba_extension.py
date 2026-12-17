@@ -1,4 +1,5 @@
 """Opt-in RGBA paint: bounded native records and real WASM/browser flow."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -83,7 +84,7 @@ int main() {
             folder = Path(temp); path = folder / 'test.cpp'; path.write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                              '-I'+str(ROOT/'sdk/include'), '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'), path, '-o', binary])
+                              '-I'+str(ROOT/'sdk/include'), *platform_files.FLAGS, path, '-o', binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'), 'WASM compiler and Node required')

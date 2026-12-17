@@ -524,10 +524,10 @@ that mark, and browser kits refuse such a capability ([builder](builder.md#capab
 
 **Add an action** with a registry entry (and its `requires`, if one claim must
 grant it), a bit in
-[`extension_runtime.hpp`](../sdk/platform/extension_runtime.hpp) in registry
+[`extension_runtime.hpp`](../sdk/platform/common/extension/extension_runtime.hpp) in registry
 order (a test keeps them in step), its function appended to `Actions`, and its
 stock work in the version adapter,
-[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension_stock.cpp), never
+[`extension_stock.cpp`](../sdk/platform/opxy-1.2.1/extension/extension_stock.cpp), never
 in the extension. The runtime already decides when it is granted. An action that drives a stock path the SDK hooks (playing a
 note reaches the live-note sites) says how it avoids re-entry: events raised
 during a callback are dropped. An action that changes stock state uses one

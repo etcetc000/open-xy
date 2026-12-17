@@ -23,12 +23,12 @@ def constants(path):
 
 def shimmed_stock(folder):
     """stock.hpp with every stock address resolved through host_stock_address."""
-    stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+    stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    (folder / 'send_fade.hpp').write_text((PLATFORM / 'send_fade.hpp').read_text(encoding='utf-8'), encoding='utf-8')
+    (folder / 'send_fade.hpp').write_text((PLATFORM / 'audio/send_fade.hpp').read_text(encoding='utf-8'), encoding='utf-8')
 
 
 def run_host(folder, source):
@@ -46,7 +46,7 @@ def run_host(folder, source):
 class StockWords(unittest.TestCase):
     def test_the_fade_gain_and_effect_words_are_stocks(self):
         # The same words the send hook (send_fx.cpp) and the ABI notes name.
-        fade, send = constants(PLATFORM / 'send_fade.hpp'), constants(PLATFORM / 'send_fx.cpp')
+        fade, send = constants(PLATFORM / 'audio/send_fade.hpp'), constants(PLATFORM / 'audio/send_fx.cpp')
         self.assertEqual(fade['kGain'], 0x8404caf8)
         self.assertEqual(fade['kRequested'], 0x84042700)
         self.assertEqual(fade['kCurrent'], 0x8404cb38)
@@ -59,7 +59,7 @@ class StockWords(unittest.TestCase):
 
     def test_no_word_is_in_a_block_fast_memory_moves(self):
         # Read at stock's address in every build: none may move with fast_memory.
-        for name, address in constants(PLATFORM / 'send_fade.hpp').items():
+        for name, address in constants(PLATFORM / 'audio/send_fade.hpp').items():
             for block in data_moves.BLOCKS.values():
                 self.assertFalse(block.start <= address + 4 * 15 and address < block.end, (name, block.name))
 

@@ -31,7 +31,7 @@ from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
-from . import boundary
+from . import boundary, platform_files
 from .contributors import validate_source_boundary
 from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
@@ -1058,7 +1058,7 @@ def includes(m=None):
     """Include path for firmware-compiler units: SDK headers, then the machine's own folders."""
     support = 'sdk/platform/blackfin/freestanding'
     if m is None:
-        return ['.', 'sdk/include', 'sdk/platform', 'sdk/platform/opxy-1.2.1', support]
+        return ['.', 'sdk/include', 'sdk/platform', *[str(p.relative_to(ROOT)) for p in platform_files.INCLUDES], support]
     return MachineIncludes(m, ['sdk/include', m.source(), support, *(m.source(extra) for extra in m.includes)])
 
 
@@ -2407,7 +2407,7 @@ def l2_loader_replaced(directory, units_dir, tools, larger, definitions, machine
 
 # The SDK units a build offering hot_code compiles one section per function (sdk_unit_source): the
 # audio snapshot transport, which every block's audio of a machine with audioTransport calls.
-SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry_native.cpp'}
+SPLIT_UNITS = {'telemetry_protocol': TEMPLATES + 'telemetry/protocol.cpp', 'telemetry_native': TEMPLATES + 'telemetry/telemetry_native.cpp'}
 
 
 def sdk_unit_source(machines, defines, headers, services, version, chosen_sources=None, *, input_features=None,
@@ -2435,16 +2435,16 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         def extension_cxx(path, extra=()):
             return 'cxx', str(path), includes() + list(extra), extension_defines
         if not overlay and step == 'aux_tracks':
-            return 'cxx', TEMPLATES + 'aux_tracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
+            return 'cxx', TEMPLATES + 'track/aux_tracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
         if not overlay and step == 'aux_hooks':
-            return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
+            return 'as', TEMPLATES + 'track/aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
             return cxx(TEMPLATES + 'telemetry/protocol.cpp')
         data = (L2_DATA_DEFINE,) if l2_loader.DATA_SERVICE in services else ()
         if step == 'benchmark' and mix:
             return 'cxx', str(benchmark.mix_unit(folder, l2_loader.SERVICE in services)), includes(), (*defines, *data)
         if step == 'benchmark' and data:
-            return 'cxx', TEMPLATES + 'benchmark.cpp', includes(), (*defines, *data)
+            return 'cxx', TEMPLATES + 'benchmark/benchmark.cpp', includes(), (*defines, *data)
         if step == 'synth_controls' and 'control_interaction' in headers:
             return cxx(control_interaction_unit(folder))
         if step.startswith('extension:'):
@@ -2455,9 +2455,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
-            return extension_cxx('sdk/platform/extension_runtime.cpp')
+            return extension_cxx('sdk/platform/common/extension/extension_runtime.cpp')
         if step == 'extension_stock':
-            return extension_cxx(TEMPLATES + 'extension_stock.cpp')
+            return extension_cxx(TEMPLATES + 'extension/extension_stock.cpp')
         if step == 'extension_collection':
             members = linked_extensions(machines)
             if not input_features:
@@ -2484,19 +2484,20 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
                                         monitor=input_features and 'input_monitor' in services, aux_menu=overlay,
                                         checkpoint='checkpoint' in services))
         if step == 'output_slack' and LATE_BLOCKS in services:
-            return 'cxx', TEMPLATES + 'output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
+            return 'cxx', TEMPLATES + 'runtime/output_slack.cpp', includes(), (*defines, LATE_BLOCKS_DEFINE)
         if step == 'player_project' and project_state_sizes(machines):
-            return 'cxx', TEMPLATES + 'player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
+            return 'cxx', TEMPLATES + 'player/player_project.cpp', includes(), (*defines, *project_state_sizes(machines))
         if step == 'l2_loader' and data:
             return 'cxx', str(l2_data_unit(folder, machines)), includes(), (
                 *defines, L2_WIDE_DEFINE, *((L2_PLACEMENT_DEFINE,) if mix else ()), *data)
         if step == 'l2_loader' and (l2_loader.WIDE_SERVICE in services or mix):
-            return 'cxx', TEMPLATES + 'l2_loader.cpp', includes(), (
+            return 'cxx', TEMPLATES + 'runtime/l2_loader.cpp', includes(), (
                 *defines, *((L2_WIDE_DEFINE,) if l2_loader.WIDE_SERVICE in services else ()),
                 *((L2_PLACEMENT_DEFINE,) if mix else ()))
-        if (ROOT / TEMPLATES / (step + '.cpp')).is_file():
-            return cxx(TEMPLATES + step + '.cpp')
-        return 'as', TEMPLATES + step + '.s'
+        source = platform_files.relative(step + '.cpp')
+        if (ROOT / TEMPLATES / source).is_file():
+            return cxx(TEMPLATES + source)
+        return 'as', TEMPLATES + platform_files.relative(step + '.s')
     return source
 
 

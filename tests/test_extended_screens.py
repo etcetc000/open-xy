@@ -2,6 +2,7 @@
 declaration, the generated renderer and player unit, a whole-screen kit's display file
 in the SDK and the builder, the kit renderer over host doubles, and the previews.
 The fixtures are tests/fixtures/machines/probekitcanvas and probeplayer."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -110,7 +111,7 @@ class KitScreen(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             probe = Path(temp) / 'header.mjs'
             probe.write_text(script, encoding='utf-8', newline='\n')
-            result = subprocess.run(['node', str(probe), str(PLATFORM / 'screen.svg')], capture_output=True,
+            result = subprocess.run(['node', str(probe), str(PLATFORM / 'display/screen.svg')], capture_output=True,
                                     timeout=60, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, screen.kit_header(screen.template()))
@@ -125,13 +126,13 @@ class KitScreen(unittest.TestCase):
             with self.subTest(kit=kit, canvas=canvas), tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
                 for name in ('extended_drawing.hpp', 'kit_screen.hpp'):
-                    shutil.copy(PLATFORM / name, folder)
+                    shutil.copy(PLATFORM / platform_files.relative(name), folder)
                 for name in ('screen', 'screen_header', 'note_activity', 'amp_envelope', 'drum_send', 'extended_retained'):
                     shutil.copy(ROOT / 'tests/fixtures/extended_kit_host.hpp', folder / (name + '.hpp'))
                 binary = folder / ('kit.exe' if os.name == 'nt' else 'kit')
                 built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
                                         f'-DOPXY_TEST_CANVAS={canvas}', '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
-                                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/extended_kit.cpp'), '-o', str(binary)],
+                                        *platform_files.FLAGS, str(ROOT / 'tests/fixtures/extended_kit.cpp'), '-o', str(binary)],
                                        capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
                 ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **HIDDEN)
@@ -139,8 +140,8 @@ class KitScreen(unittest.TestCase):
 
     def test_the_renderer_frames_a_kit_as_the_plain_one(self):
         # The plain renderer's frame: kit_cells after refresh_controls, the strip after the page.
-        plain = (PLATFORM / 'screen_drawing.hpp').read_text(encoding='utf-8')
-        extended = (PLATFORM / 'extended_drawing.hpp').read_text(encoding='utf-8')
+        plain = (PLATFORM / 'display/screen_drawing.hpp').read_text(encoding='utf-8')
+        extended = (PLATFORM / 'display/extended_drawing.hpp').read_text(encoding='utf-8')
         for text in (plain, extended):
             frame = text[text.index('static void frame('):]
             self.assertLess(frame.index('kit_cells(&o->base, controls);'), frame.index('animate(o, controls);'))
@@ -175,7 +176,7 @@ class PlayerPage(unittest.TestCase):
                 m = machine_at(root)
                 unit = adapters.generate_player_object(Path(temp), m)
                 self.assertIn(f'static const bool full_canvas = {"true" if canvas else "false"};', unit.read_text(encoding='utf-8'))
-                includes = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform', PLATFORM, root,
+                includes = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform', *platform_files.INCLUDES, root,
                             ROOT / 'sdk/platform/blackfin/freestanding']
                 result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', DEVICE_STD,
                                          '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics',

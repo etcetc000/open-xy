@@ -13,7 +13,7 @@ DRAW = 0x8c0b7078
 BEFORE = bytes.fromhex('32e412000207ffe34bf5')
 OBJECT = 'sdk/startup_label.o'
 SYMBOL = 'kit_startup_label'
-TEMPLATE = 'sdk/platform/opxy-1.2.1/startup_label.s.in'
+TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup_label.s.in'
 # Packages built before releases were versioned showed this label's version.
 UNVERSIONED = '0.0.1'
 

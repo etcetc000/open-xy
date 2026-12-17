@@ -80,10 +80,10 @@ class AudioTransport(unittest.TestCase):
             for key in ('audioTransport','audioMode','audioReset'): plain['resources']['display'].pop(key,None)
             with self.assertRaises(ValueError): definitions.validate_definition(plain,'synth')
             # The receive hook consumes only a full SDK header, forwards the rest, and returns 0 when it consumes.
-            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry_native.cpp').read_text(encoding='utf-8')
+            receive=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/telemetry_native.cpp').read_text(encoding='utf-8')
             body=receive[receive.index('bool receive('):]
             self.assertTrue(body.split('\n')[1].strip().startswith('if (!wire::extension(bytes, length)) return false;'))
-            hooks_s=(ROOT/'sdk/platform/opxy-1.2.1/telemetry_hooks.s').read_text(encoding='utf-8')
+            hooks_s=(ROOT/'sdk/platform/opxy-1.2.1/telemetry/telemetry_hooks.s').read_text(encoding='utf-8')
             self.assertIn('IF CC JUMP .Lforward_stock;\n    R0 = 0;\n    HOOK_RESULT R0\n    HOOK_RESTORE;\n    RTS;',hooks_s)
 
     @unittest.skipUnless(HOST_CXX,'No working host C++ compiler')

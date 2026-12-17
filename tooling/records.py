@@ -1,4 +1,4 @@
-"""Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp).
+"""Machine records (sdk/platform/opxy-1.2.1/runtime/machine_record.hpp).
 
 Each machine's generated record.cpp defines <prefix>_record: its registration
 entry points, its numbers and its row in every shared table it takes part in.

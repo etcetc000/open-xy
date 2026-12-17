@@ -610,7 +610,7 @@ class DataLayout(unittest.TestCase):
                 self.assertEqual(len(records), 5 + len(fills))
 
     def test_every_link_defines_the_data_symbols_where_its_selection_keeps_the_data(self):
-        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/stock.hpp): a
+        # The SDK names stock data through link-time symbols (sdk/platform/opxy-1.2.1/runtime/stock.hpp): a
         # link with fast_memory places them where the moves put the data, any other at stock's addresses.
         from tooling import data_moves
         for capabilities, moved in (([], False), (['block_trims'], False), (['fast_memory'], True)):

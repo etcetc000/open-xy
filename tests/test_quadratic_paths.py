@@ -1,4 +1,5 @@
 """Variable-count M/L/Q streams with fixed native storage and exact Q10."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -114,7 +115,7 @@ int main(){
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp);source_path=folder/'test.cpp';source_path.write_text(source);binary=folder/'test.exe'
             self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
-                              '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),source_path,'-o',binary])
+                              *platform_files.FLAGS,source_path,'-o',binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')

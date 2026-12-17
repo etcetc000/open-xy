@@ -1,6 +1,7 @@
 """A note player's note source and tone pitch (SDK 1.46, resources.noteSource and
 resources.tonePitch): declared opt-ins whose services, hooks and header members exist only in a
 build with a declaring player, the host execution of both, and the stock bytes they stand on."""
+from tooling import platform_files
 import json
 import os
 import shutil
@@ -118,8 +119,8 @@ class Declarations(unittest.TestCase):
         header = (ROOT / 'sdk/include/opxy/player/player.hpp').read_text(encoding='utf-8')
         self.assertEqual(header.count('#if OPXY_PLAYER_NOTE_SOURCE'), 1)
         self.assertEqual(header.count('#if OPXY_PLAYER_TONE_PITCH'), 1)
-        self.assertNotIn('OPXY_PLAYER_NOTE_SOURCE', (PLATFORM / 'players.cpp').read_text(encoding='utf-8'))
-        self.assertNotIn('OPXY_PLAYER_TONE_PITCH', (PLATFORM / 'players.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('OPXY_PLAYER_NOTE_SOURCE', (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8'))
+        self.assertNotIn('OPXY_PLAYER_TONE_PITCH', (PLATFORM / 'player/players.cpp').read_text(encoding='utf-8'))
         # A declaring player's generated adapter is any other player's: only the defines differ.
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             new = adapters.generate_player_object(a, tones).read_text(encoding='utf-8')
@@ -220,7 +221,7 @@ int main() { return platform::controls_with_presses(input).note_source == player
         defines = ('-DOPXY_PLAYER_INSTRUMENT=1', native.PLAYER_BUTTONS_DEFINE, native.PLAYER_TURNS_DEFINE,
                    native.PLAYER_NOTE_SOURCE_DEFINE)
         binary = self.root / 'all.exe'
-        code, text = run([HOST_CXX, PORTABLE_STD, '-Wall', '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+        code, text = run([HOST_CXX, PORTABLE_STD, '-Wall', '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                           *defines, str(probe), '-o', str(binary)])
         self.assertEqual(code, 0, text)
         self.assertEqual(run([str(binary)])[0], 0)
@@ -236,8 +237,8 @@ class HostExecution(unittest.TestCase):
     def test_tone_pitch_service(self):
         # tests/fixtures/tone_pitch_service.cpp: the GUI's records and messages, the audio side's
         # offsets and every voice-pitch call, and a fixture kit's phase following the moved pitch.
-        (self.root / 'tone_pitch_under_test.cpp').write_bytes((PLATFORM / 'tone_pitch.cpp').read_bytes())
-        (self.root / 'tone_voices_under_test.cpp').write_bytes((PLATFORM / 'tone_voices.cpp').read_bytes())
+        (self.root / 'tone_pitch_under_test.cpp').write_bytes((PLATFORM / 'player/tone_pitch.cpp').read_bytes())
+        (self.root / 'tone_voices_under_test.cpp').write_bytes((PLATFORM / 'player/tone_voices.cpp').read_bytes())
         (self.root / 'stock.hpp').write_text(LIFE_STOCK.replace('extern bool fake_gui;\n', '').replace(
             'inline bool gui_role() { return fake_gui; }\n',
             'template<class F, u32 kAddress> F* stock_whole() { return stock<F>(kAddress); }\n'), encoding='utf-8')
@@ -245,7 +246,7 @@ class HostExecution(unittest.TestCase):
             '#include "%s"\n' % (ROOT / 'tests/fixtures/machines/probekittone/engine.cpp').as_posix(), encoding='utf-8')
         binary = self.root / 'tones.exe'
         code, text = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', native.PLAYER_TONE_PITCH_DEFINE,
-                          '-I' + str(self.root), '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
+                          '-I' + str(self.root), *platform_files.FLAGS, '-I' + str(ROOT / 'sdk/include'),
                           '-I' + str(ROOT / 'tests/fixtures/machines/probekit23'),
                           str(ROOT / 'tests/fixtures/tone_pitch_service.cpp'), '-o', str(binary)])
         self.assertEqual(code, 0, text)
@@ -263,7 +264,7 @@ class HostExecution(unittest.TestCase):
         (self.root / 'player.cpp').write_bytes(Path(m.source('player.cpp')).read_bytes())
         binary = self.root / 'source.exe'
         code, text = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *native.own_unit_defines(m),
-                          '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                          '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                           str(ROOT / 'tests/fixtures/player_source.cpp'), '-o', str(binary)])
         self.assertEqual(code, 0, text)
         code, text = run([str(binary)], 30)
@@ -271,8 +272,8 @@ class HostExecution(unittest.TestCase):
         self.assertIn('player note source passed', text)
 
     def test_the_tone_stubs_read_and_replay_as_documented(self):
-        stub = (PLATFORM / 'tone_pitch_hooks.s').read_text(encoding='utf-8') + \
-            (PLATFORM / 'tone_voices_hooks.s').read_text(encoding='utf-8')
+        stub = (PLATFORM / 'player/tone_pitch_hooks.s').read_text(encoding='utf-8') + \
+            (PLATFORM / 'player/tone_voices_hooks.s').read_text(encoding='utf-8')
 
         def body(name):
             text = stub[stub.index(name + ':\n'):stub.index('.size ' + name)]
@@ -292,7 +293,7 @@ class HostExecution(unittest.TestCase):
         # The stub's decision, as the docs give it: source 0 is the pattern's, source 1 without an
         # event the OP-XY's keyboard, with one MIDI in, anything else other. It reads note start's
         # frame, writes one byte and goes on to stock's call with the registers stock set.
-        stub = (PLATFORM / 'player_source_hooks.s').read_text(encoding='utf-8')
+        stub = (PLATFORM / 'player/player_source_hooks.s').read_text(encoding='utf-8')
         body = stub[stub.index('sdk_player_source_call:\n'):stub.index('.size sdk_player_source_call')]
         lines = [line.split('/*')[0].strip() for line in body.splitlines()[1:]]
         self.assertEqual([line for line in lines if line], [

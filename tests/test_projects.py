@@ -846,7 +846,7 @@ class PlayerProjectWorstCase(unittest.TestCase):
 
     def test_notices_fit_the_screen(self):
         # Each notice no longer than the longest text stock's popup shows (21 characters).
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/project_companion.cpp').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/project/project_companion.cpp').read_text(encoding='utf-8')
         texts = re.findall(r'const char k(?:PlayersNotSaved|OtherPlayersLost)\[\] = "([^"]*)";', source)
         self.assertEqual(texts, ['players not saved', 'players overwritten'])
         for text in texts:

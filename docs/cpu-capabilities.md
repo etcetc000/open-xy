@@ -450,7 +450,7 @@ block after the module, so the new ranges are zero before any code runs, as stoc
 left the old ones.
 
 SDK code names an address in either block through link-time data symbols
-(`sdk/platform/opxy-1.2.1/stock.hpp`; the firmware profile's `data_symbols`): every
+(`sdk/platform/opxy-1.2.1/runtime/stock.hpp`; the firmware profile's `data_symbols`): every
 link defines them, at stock's address, or at the moved one in a link with `fast_memory`. So
 the same objects serve both, and the builder places them per selection as `sdk.py build`
 does. Only the deprecated `idle` send hook keeps stock's literal addresses, so a build refuses

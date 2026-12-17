@@ -54,7 +54,7 @@ async function capsuleOf(name, owner, symbol, imports = []) {
 async function siteFixture() {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   k.objects = [await capsuleOf('a/voice.o', 'a', 'entry'), await capsuleOf('sdk/memory.o', null, 'share'),
     await capsuleOf('sdk/startup.o', null, 'start')];
   return k;
@@ -187,7 +187,7 @@ const capsule = (name, bytes, extra = {}) => ({name, owner:null, ...extra, bytes
 test('a kit carries a capability only with what the browser needs for it', async () => {
   const k = fixture();
   Object.assign(k, {format:'opxy-browser-kit/1', profileSource:profileBytes.toString('base64'), notices:'SDK',
-    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg', import.meta.url), 'utf8')});
+    stockCatalog:'', screenTemplate:readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg', import.meta.url), 'utf8')});
   const objects = [capsule('a.o', elf(), {owner:'a'})];
   for (const o of objects) o.sha256 = await sha256(Buffer.from(o.bytes, 'base64'));
   k.objects = objects;
@@ -1055,7 +1055,7 @@ test('call relocation uses the instruction start and rejects odd or out-of-range
 test('curated profile and object authentication reject modified input', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   await openKit(k);
   const template=k.screenTemplate;
   for(const changed of [template.replace('id="values"','id="wrong"'),null,'']) {
@@ -1076,7 +1076,7 @@ test('curated profile and object authentication reject modified input', async ()
 test('a Sample Studio extension carries its artwork, checked by its hash, and is never a master processor', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   const artwork=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>');
   const studio={asset:'sample_studio.svg', artwork:artwork.toString('base64'), sha256:await sha256(artwork)};
   k.extensions=[{id:'studio', name:'Sample Studio', description:'An editor.', origin:'personal', claims:[], actions:[],
@@ -1094,7 +1094,7 @@ test('a Sample Studio extension carries its artwork, checked by its hash, and is
 test('SDK 1.5 machines ask for no numbers and the selection gives them', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
   k.objects=[{name:'a.o',owner:'a',bytes:Buffer.from(elf()).toString('base64'),sha256:await sha256(elf())}];
-  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   // a has fixed numbers yet asks for none; a sample engine names only its base's page.
   k.machines=[{...machine('a',null,null)},{...machine('b',null,null)},
     {id:'d',prefix:'d',kind:'sample',identity:{engine:null,page:7},origin:'personal'},
@@ -1131,7 +1131,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
   // Community machines start unselected; Open-XY's own and the user's start selected.
   assert.deepEqual(['official', 'catalog', 'personal'].map(origin => chosenByDefault({origin})), [true, false, true]);
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   Object.assign(k.machines[0], {origin:'catalog', source}); k.fixed={}; await openKit(k);
   // A machine with fixed numbers (kit.fixed), from wherever it comes, uses exactly those.
   k.fixed={a:{engine:34,page:82}}; await openKit(k);
@@ -1148,7 +1148,7 @@ test('a machine says where it comes from: a catalog release or a personal folder
 });
 test('a kit with a machine named after stock content is refused when it opens', async () => {
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.fixed={}; await openKit(k);
   // A kit exported before the profile listed stock's names carries that older profile.
   const older = JSON.parse(profileBytes); delete older.stock_content;
@@ -1571,7 +1571,7 @@ test('a machine is named to people by its title, else its name, and by both titl
   assert.equal(machineLabel({id:'pad', name:'pad'}), 'pad');
   // An error that needs the exact ID names the machine by both.
   const k=fixture(); k.format='opxy-browser-kit/1'; k.profileSource=profileBytes.toString('base64');
-  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/screen.svg',import.meta.url),'utf8');
+  k.objects=[]; k.stockCatalog=''; k.screenTemplate=readFileSync(new URL('../sdk/platform/opxy-1.2.1/display/screen.svg',import.meta.url),'utf8');
   k.machines[0].title = 'Alpha Synth'; k.fixed={a:{engine:35,page:83}};
   await assert.rejects(openKit(k), /^Error: Fixed machine numbers differ: Alpha Synth \(a\)$/);
   // So does a layout conflict; a machine without a title, or one not in the kit, keeps its ID alone.

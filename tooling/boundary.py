@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 
+from . import platform_files
 from .formats import require
 from .pipeline import ROOT, NO_WINDOW
 
@@ -109,7 +110,7 @@ def internal_includes(source, platform):
     text = source.read_text(encoding='utf-8')
 
     def replace(match):
-        header = platform / match[1]
+        header = platform / platform_files.relative(match[1])
         if not header.is_file():
             return match[0]
         try:

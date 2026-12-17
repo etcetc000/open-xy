@@ -63,11 +63,11 @@ void display(DisplayState& s, const opxy::draw::TYPE& input, Frame& f) {
                 self.run_command(['node',ROOT/'tools/check_encoder_activity.mjs',wasm,extension,size,words])
 
     def test_native_getter_read_only_and_frame_order(self):
-        source = (ROOT/'sdk/platform/opxy-1.2.1/encoder_activity.hpp').read_text()
+        source = (ROOT/'sdk/platform/opxy-1.2.1/telemetry/encoder_activity.hpp').read_text()
         self.assertIn('0x8d51f1beu', source)
         self.assertIn('getter(i, 0)', source)
         self.assertNotIn('0x0803be8c', source)
-        frame = (ROOT/'sdk/platform/opxy-1.2.1/extended_drawing.hpp').read_text()
+        frame = (ROOT/'sdk/platform/opxy-1.2.1/display/extended_drawing.hpp').read_text()
         self.assertLess(frame.index('snapshot_encoders(extended_input)'),frame.index('display_render(&extended_state'))
 
 if __name__ == '__main__': unittest.main()

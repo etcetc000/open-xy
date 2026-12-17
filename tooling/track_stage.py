@@ -23,7 +23,7 @@ UNBOUNDED = 0xffffffff
 # Blocks of margin after a stage's tail before it sleeps, as for idle sends.
 MARGIN = 64
 # The adapter's stage code (voice.cpp.in's TRACK_STAGE).
-TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/track_stage_voice.cpp.in'
+TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/synth/track_stage_voice.cpp.in'
 
 
 def track_stage(m):

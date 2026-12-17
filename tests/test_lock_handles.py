@@ -2,6 +2,7 @@
 and the limit, loads with a missing or mismatched companion, handles following stock's step
 operations and the step hook (tests/fixtures/lock_handles.cpp), the build wiring, and the
 stock sites the design relies on, read from the profile's stock bytes."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -32,7 +33,7 @@ def run(command, **kwargs):
 
 def host_stock(folder):
     """stock.hpp whose addresses reach the fixture's host doubles."""
-    stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+    stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -48,10 +49,10 @@ class LockHandles(unittest.TestCase):
             folder = Path(folder)
             host_stock(folder)
             for name in ('project_companion.cpp', 'lock_handles.cpp'):
-                (folder / name).write_bytes((PLATFORM / name).read_bytes())
+                (folder / name).write_bytes((PLATFORM / platform_files.relative(name)).read_bytes())
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                         '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM), '-I' + str(ROOT / 'tests/fixtures'),
+                         '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, '-I' + str(ROOT / 'tests/fixtures'),
                          str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'lock_handles.cpp'),
                          '-o', str(binary)], timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -67,9 +68,9 @@ class LockHandles(unittest.TestCase):
         # A site shared with players' pattern loops (SDK 1.44): the handles' entry with them linked.
         self.assertEqual(patch['symbols'], {'drum_locks': symbol, 'player_loops': 'sdk_loop_step'})
         self.assertEqual(decode_branch(int(address, 16), bytes.fromhex(before)), (target, True))
-        source = (PLATFORM / 'lock_handles.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/lock_handles.cpp').read_text(encoding='utf-8')
         self.assertIn('(0x%08x)' % target, source)
-        self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'lock_handles.hpp').read_text(encoding='utf-8'))
+        self.assertIn('__asm__("%s")' % symbol, (PLATFORM / 'drum/lock_handles.hpp').read_text(encoding='utf-8'))
         self.assertEqual(native.UNIT_SERVICES['lock_handles'], 'drum_locks')
         with_mix, plain = test_drum_locks.kit(), test_drum_locks.kit(0)
         self.assertIn('drum_locks', active_services(PROFILE, native.service_users([with_mix])))

@@ -1,4 +1,5 @@
 """Internal stock selector behavior with two independent GUI clients."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +17,7 @@ class StockBrowser(unittest.TestCase):
     def test_clients_validation_modal_lifetime_and_stock_callbacks(self):
         with tempfile.TemporaryDirectory(prefix='stock-browser-') as directory:
             folder = Path(directory)
-            stock = (PLATFORM / 'stock.hpp').read_text().replace(
+            stock = (PLATFORM / 'runtime/stock.hpp').read_text().replace(
                 'typedef __UINTPTR_TYPE__ Address;',
                 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -24,7 +25,7 @@ class StockBrowser(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for name in ('stock_browser.hpp', 'stock_browser.cpp'):
-                (folder / name).write_bytes((PLATFORM / name).read_bytes())
+                (folder / name).write_bytes((PLATFORM / platform_files.relative(name)).read_bytes())
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),

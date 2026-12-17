@@ -1,0 +1,20 @@
+"""All domain units are accounted for and each domain documents responsibility."""
+import unittest
+from tooling import platform_files as files
+
+
+class PlatformFiles(unittest.TestCase):
+    def test_each_source_has_one_domain(self):
+        self.assertEqual(sum(map(len, files.DOMAINS.values())), len(files.PATHS))
+        actual = {p.relative_to(files.PLATFORM).as_posix() for p in files.PLATFORM.rglob('*')
+                  if p.is_file() and p.name != 'README.md'}
+        protocol = {'telemetry/' + name for name in ('protocol.cpp', 'protocol.hpp', 'queue.hpp',
+                                                      'ring_cursors.hpp', 'xy_stock.hpp')}
+        self.assertEqual(actual, set(files.PATHS.values()) | protocol)
+
+    def test_domain_ownership(self):
+        for folder in files.INCLUDES[1:]:
+            with self.subTest(folder=folder):
+                readme = (folder / 'README.md').read_text(encoding='utf-8')
+                self.assertIn('maintainers', readme)
+                self.assertIn('internal', readme)

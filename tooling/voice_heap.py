@@ -33,7 +33,7 @@ STOCK_SLOTS = 27
 # stays well below the 2 MiB the transient sample analysis budgets may use.
 VOICE_HEAP_LIMIT = 1024 * 1024
 # The arena's code in a heap synth's adapter (voice.cpp.in's VOICE_ARENA).
-ARENA_TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/voice_heap_arena.cpp.in'
+ARENA_TEMPLATE = ROOT / 'sdk/platform/opxy-1.2.1/audio/voice_heap_arena.cpp.in'
 
 
 def pool_bytes(resources):

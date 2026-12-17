@@ -84,7 +84,7 @@ def without_whole_loads(target):
     """
     target = Path(target)
     shutil.copytree(ROOT, target, ignore=IGNORED)
-    stock = target / native.TEMPLATES / 'stock.hpp'
+    stock = target / native.TEMPLATES / 'runtime/stock.hpp'
     text, count = re.subn(
         r'template <class Function, u32 kAddress> Function\* stock_whole\(\) \{\n.*?\n\}',
         'template <class Function, u32 kAddress> Function* stock_whole() {\n'
@@ -94,7 +94,7 @@ def without_whole_loads(target):
         raise AssertionError('ordinary-load reference: stock_whole helper changed')
     stock.write_text(text, encoding='utf-8', newline='\n')
 
-    profiling = target / native.TEMPLATES / 'profiling.s'
+    profiling = target / native.TEMPLATES / 'runtime/profiling.s'
     text = profiling.read_text(encoding='utf-8')
     def halves(match):
         register, address = match[1], int(match[2], 16)
@@ -137,7 +137,7 @@ def fixed_units():
                 units.append((name, native.TEMPLATES + name + suffix))
                 break
     return units + [('divide', native.RUNTIME_ASM), ('memory', native.RUNTIME_CXX),
-                    ('extension_runtime', 'sdk/platform/extension_runtime.cpp')]
+                    ('extension_runtime', 'sdk/platform/common/extension/extension_runtime.cpp')]
 
 
 class StockL1Loads(unittest.TestCase):
@@ -158,12 +158,12 @@ class StockL1Loads(unittest.TestCase):
         gcc = native.compiler_paths(home)
         pages = l1_pages(PROFILE)
         units = fixed_units()
-        self.assertIn(('profiling', native.TEMPLATES + 'profiling.s'), units)
-        self.assertIn(('drum_controls_stock', native.TEMPLATES + 'drum_controls_stock.cpp'), units)
-        self.assertIn(('drumline', native.TEMPLATES + 'drumline.cpp'), units)
-        self.assertIn(('master_filter_stock', native.TEMPLATES + 'master_filter_stock.cpp'), units)
-        self.assertIn(('master_bus', native.TEMPLATES + 'master_bus.cpp'), units)
-        self.assertIn(('sample_studio_audio', native.TEMPLATES + 'sample_studio_audio.cpp'), units)
+        self.assertIn(('profiling', native.TEMPLATES + 'runtime/profiling.s'), units)
+        self.assertIn(('drum_controls_stock', native.TEMPLATES + 'drum/drum_controls_stock.cpp'), units)
+        self.assertIn(('drumline', native.TEMPLATES + 'drum/drumline.cpp'), units)
+        self.assertIn(('master_filter_stock', native.TEMPLATES + 'extension/master_filter_stock.cpp'), units)
+        self.assertIn(('master_bus', native.TEMPLATES + 'audio/master_bus.cpp'), units)
+        self.assertIn(('sample_studio_audio', native.TEMPLATES + 'extension/sample_studio_audio.cpp'), units)
         with tempfile.TemporaryDirectory() as work:
             def build(unit):
                 name, source = unit

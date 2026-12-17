@@ -1,4 +1,4 @@
-"""The late-block counter's report on the host (sdk/platform/opxy-1.2.1/late_blocks.hpp,
+"""The late-block counter's report on the host (sdk/platform/opxy-1.2.1/runtime/late_blocks.hpp,
 docs/profiling.md#late-blocks-while-you-play): a hardware-profiling build sends it after each of
 the DSP board's live stage reports while the host subscribes there (command 0x93, route 0x25), every 200 ms
 or so.

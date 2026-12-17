@@ -125,7 +125,7 @@ class PadSetupStock(unittest.TestCase):
             offset = mapped_offset(blocks, address, 4)
             return int.from_bytes(stock[offset:offset + 4], 'little')
 
-        header = (ROOT / 'sdk/platform/opxy-1.2.1/drum_storage.hpp').read_text(encoding='utf-8')
+        header = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_storage.hpp').read_text(encoding='utf-8')
         ready = int(re.search(r'kDrumPadReady = (0x[0-9a-f]+);', header).group(1), 16)
 
         def is_ready(value):

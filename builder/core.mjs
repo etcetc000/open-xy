@@ -1122,7 +1122,7 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
-// Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp, tooling/records.py). Each
+// Machine records (sdk/platform/opxy-1.2.1/runtime/machine_record.hpp, tooling/records.py). Each
 // machine's own objects define its record; a selection's one object of its own lists the
 // selected machines' records by kind, then ID, and reserves the space startup builds the
 // shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp

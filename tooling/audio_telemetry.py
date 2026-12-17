@@ -94,6 +94,6 @@ def generate_registry(directory, machines):
     path = host_tables(Path(directory) / 'telemetry_registry.cpp', ('audio_transport_native.hpp',),
                        [('opxy::platform::telemetry::Owner', 'sdk_audio_owners', 'sdk_audio_owner_count', owner_row)],
                        machines)
-    lookup = (ROOT / 'sdk/platform/opxy-1.2.1/telemetry_registry.cpp').read_text(encoding='utf-8')
+    lookup = (ROOT / 'sdk/platform/opxy-1.2.1/telemetry/telemetry_registry.cpp').read_text(encoding='utf-8')
     path.write_text(path.read_text(encoding='utf-8') + lookup, encoding='utf-8', newline='\n')
     return path

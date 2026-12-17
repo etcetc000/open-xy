@@ -25,7 +25,7 @@ class MachineBoundary(unittest.TestCase):
             root = Path(tmp) / 'machine'
             root.mkdir()
             generated = Path(tmp) / 'adapter.cpp'
-            internal = ROOT / native.TEMPLATES / 'player_controls.hpp'
+            internal = ROOT / native.TEMPLATES / 'player/player_controls.hpp'
             # A player display depends on declarations in the preceding player source.
             (root / 'player.cpp').write_text('struct PlayerState { int note; };\n')
             (root / 'display.cpp').write_text('int draw(PlayerState s) { return s.note; }\n')

@@ -1,4 +1,5 @@
 """zero_voice: a new owner's voice cleared by words, by bytes, or only its declared prefix."""
+from tooling import platform_files
 from pathlib import Path
 import subprocess
 import tempfile
@@ -57,7 +58,7 @@ class VoiceZero(unittest.TestCase):
             source, program = Path(directory) / 'zero.cpp', Path(directory) / 'zero'
             source.write_text(text, encoding='utf-8')
             built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
-                                    '-I', str(PLATFORM), str(source), '-o', str(program)], capture_output=True, text=True)
+                                    *platform_files.FLAGS, str(source), '-o', str(program)], capture_output=True, text=True)
             if not run or built.returncode:
                 return built
             return subprocess.run([str(program)])
@@ -73,7 +74,7 @@ class VoiceZero(unittest.TestCase):
     def test_both_voice_adapters_use_it(self):
         for template, call in (('voice.cpp.in', 'zero_voice(@VOICE_OF_SLOT@);'), ('drum_voice.cpp.in', 'zero_voice(slot->voice);')):
             with self.subTest(template=template):
-                text = (PLATFORM / template).read_text(encoding='utf-8')
+                text = (PLATFORM / platform_files.relative(template)).read_text(encoding='utf-8')
                 self.assertIn('#include "voice_zero.hpp"', text)
                 self.assertIn('opxy::platform::' + call, text)
                 self.assertNotIn('bytes[i] = 0', text)

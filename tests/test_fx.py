@@ -1,4 +1,5 @@
 """Send effects: generated adapters and catalog entries."""
+from tooling import platform_files
 import json
 import os
 import re
@@ -161,7 +162,7 @@ int main() {
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(folder / 'test.cpp'), '-o', str(binary)]
+                       *platform_files.FLAGS, str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -250,7 +251,7 @@ int main() {
                               'void up(i32* l, i32* r) { opxy::platform::send_bus::raise<9>(l, r); }\n'
                               'i32 one(i32 x, opxy::u32 n) { return opxy::q31::shift_left(x, n); }\n')
             subprocess.run([str(blackfin_compiler()), *CXX_FLAGS, '-I', str(ROOT / 'sdk/include'),
-                            '-I', str(ROOT / 'sdk/platform/opxy-1.2.1'), '-S', str(source), '-o', str(listing)], check=True)
+                            *platform_files.FLAGS, '-S', str(source), '-o', str(listing)], check=True)
             text = listing.read_text()
         self.assertEqual(len(re.findall(r'ASHIFT R\d BY R\d\.L \(S\)', text)), 3)  # two channels, and one()
         self.assertNotIn('call', text)
@@ -286,7 +287,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                 command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DSHIFT={n}', f'-DIDLE={int(idle)}',
                            f'-DHOLD={adapters.send_hold(m.definition)}u',
-                           '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                           '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                            str(folder / 'test.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -305,7 +306,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
             self.assertNotIn('control_tenths', body)
 
     def test_device_and_browser_name_divisions_alike(self):
-        native = (ROOT / 'sdk/platform/opxy-1.2.1/synth_controls.cpp').read_text()
+        native = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_controls.cpp').read_text()
         browser = (ROOT / 'sdk/browser/controls.mjs').read_text()
         names = lambda text, pattern: re.findall(r'"([^"]+)"', re.search(pattern, text, re.S).group(1).replace("'", '"'))
         self.assertEqual(names(native, r'names\[8\] = \{(.*?)\};'), names(browser, r'DIVISIONS = \[(.*?)\];'))

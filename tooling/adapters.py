@@ -14,6 +14,7 @@ import math
 from pathlib import Path
 from typing import NamedTuple
 
+from . import boundary, platform_files
 from . import audio_telemetry
 from .benchmark import append_callback
 from .definitions import (output_gain, output_level, KIT_CONTROLS_SDK, PLAYER_LIFECYCLE_OPTIONS, SDK_1_25, SHIFT_BUTTONS, TRACK_INSTRUMENT_SDK, extended_display, ROOT, STOCK_VOICES, SYNTH_POSITIONS, SYNTH_SHIFT_ENTRIES, control_positions, hidden_pages, paged,
@@ -35,6 +36,8 @@ DEFAULT_PRESET_TEMPLATE = json.loads((Path(__file__).parent / 'default_preset.js
 
 
 def expand(template, values, destination, root=TEMPLATES):
+    if root == TEMPLATES:
+        template = platform_files.relative(template)
     source = (root / template).read_text(encoding='utf-8')
     for key, value in values.items():
         source = source.replace('@' + key + '@', str(value))
@@ -744,7 +747,7 @@ def generate_effect_preview(directory, m):
     values = effect_bus_values(m)
     bus = resources.get('busShift', 0)
     values.update(NAMESPACE=definition['id'], PARAMETER_COUNT=12 if shift else 8, BUS_SHIFT=bus,
-                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/send_bus.hpp").as_posix()}"\n' if bus else ''),
+                  BUS_INCLUDE=(f'#include "{(ROOT / "sdk/platform/opxy-1.2.1/audio/send_bus.hpp").as_posix()}"\n' if bus else ''),
                   STATE_LIMIT='opxy::effect_buffered_state_bytes' if buffer_bytes is not None else 'opxy::effect_state_bytes',
                   BUFFER_WORDS=buffer_bytes // 4 if buffer_bytes is not None else 0,
                   HAS_TRANSPORT=int(bool(resources.get('transport'))),
@@ -1227,7 +1230,7 @@ def sample_callbacks(m):
 
 def sample_refusal(prefix, stereo):
     """The inert voice object and refusal counter of a sample adapter below 256 voices."""
-    source = (TEMPLATES / 'sample_voice_refusal.cpp.in').read_text(encoding='utf-8')
+    source = (TEMPLATES / 'sample/sample_voice_refusal.cpp.in').read_text(encoding='utf-8')
     return source.replace('@PREFIX@', prefix).replace('@STEREO@', str(int(bool(stereo))))
 
 
@@ -1810,7 +1813,7 @@ def generate_player_object(directory, m):
             # SDK 1.28 an extended display's frame, input and renderer (extended_retained.hpp).
             from .native import display_ids
             display = m.definition['resources']['display']
-            page = (TEMPLATES / 'player_drawing.cpp.in').read_text(encoding='utf-8')
+            page = (TEMPLATES / 'player/player_drawing.cpp.in').read_text(encoding='utf-8')
             ids = display_ids(p, display)
             extended, encoders = extended_display(display), bool(display.get('encoderActivity'))
             fields.update(FRAME=player_frame(display), INPUT=display_input_type(m.definition),
@@ -1823,7 +1826,7 @@ def generate_player_object(directory, m):
                           STATE_BYTES=str(display['stateBytes']), STATE_ALIGNMENT=str(display['stateAlignment']),
                           SCREEN_BYTES=str(screen_bytes(m)))
         else:
-            page = (TEMPLATES / 'player_page.cpp.in').read_text(encoding='utf-8')
+            page = (TEMPLATES / 'player/player_page.cpp.in').read_text(encoding='utf-8')
             # A paged player's page also drives the two-row header in its artwork (native.page_artwork).
             ids = player_page_ids(p) + (player_header_ids(p + '_header') if paged(m.definition) else [])
         fields.update(IDS='\n'.join(f'    "{name}",' for name in ids), ID_COUNT=str(len(ids)))
@@ -1833,7 +1836,8 @@ def generate_player_object(directory, m):
                       PAGE_DECLARATIONS='\n'.join([f'extern const char {p}_page_id[] __asm__("{p}_page_id");',
                                                     f'int {p}_screen_register() __asm__("{p}_screen_register");',
                                                     f'int {p}_screen_ready() __asm__("{p}_screen_ready");']))
-    return expand('player_object.cpp.in', values, Path(directory) / f'player_object_{m.prefix}.cpp')
+    source = expand('player_object.cpp.in', values, Path(directory) / f'player_object_{m.prefix}.cpp')
+    return boundary.internal_includes(source, TEMPLATES)
 
 
 def player_shift_row(m):
@@ -2046,4 +2050,3 @@ def preset_files(m):
     for name, preset in presets.items():
         files[f'content/presets/{m.id}/{name}.json'] = preset
     return files
-
