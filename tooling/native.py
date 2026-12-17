@@ -1144,6 +1144,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'device_identity_hooks', 'sample_studio_host', 'sample_studio_hooks', 'sample_studio_audio', 'master_bus',
              'track_instrument', 'track_instrument_hooks', 'player_lifecycle', 'player_lifecycle_hooks', 'player_buttons', 'player_project', 'player_loops', 'player_global',
              'player_source_hooks', 'tone_pitch', 'tone_pitch_hooks', 'tone_voices', 'tone_voices_hooks',
+             'bend_latch',
              rom_float.UNIT, 'l2_loader', 'l2_loader_hooks')
 # SDK units that exist only for a profile service, linked when a machine needs it.
 UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callbacks', 'sample_cache',
@@ -1195,6 +1196,10 @@ UNIT_SERVICES.update(dict.fromkeys(('player_lifecycle', 'player_lifecycle_hooks'
 # A note player's Shift buttons (SDK 1.39, player_buttons.cpp): the queued key dispatch's entry,
 # only with a player declaring shiftButtons.
 UNIT_SERVICES['player_buttons'] = 'player_buttons'
+# Bend mode (bend_latch.cpp): a Shift double-tap latch and the take of the -/+ keys while it
+# is set. Stock's own pitch contact does the bending, so no audio-side unit is needed. Only a
+# build with the bend_keys capability links it.
+UNIT_SERVICES['bend_latch'] = 'bend_keys'
 # Players' project state (SDK 1.41, player_project.cpp): what each track's player keeps in the
 # companion's open-xy.players, only with a player declaring projectState.
 UNIT_SERVICES['player_project'] = 'player_project'
@@ -1549,6 +1554,12 @@ def service_fallbacks(services, shared=False):
         # (device_identity.cpp): the master bus's (a master processor's or Sample
         # Studio's); kit_absent tells it to call stock's own setter instead.
         fallbacks.setdefault('master_bus', {})['sdk_master_receive'] = 'kit_absent'
+    if 'extensions' in services:
+        # Bend mode's two call sites in the extensions' router (extension_stock.cpp): a
+        # collection without the bend_keys capability links no bend unit, so kit_absent
+        # answers them 0 (not taken, nothing to tick).
+        fallbacks.setdefault('bend_keys', {}).update(dict.fromkeys(
+            ('sdk_bend_latch_take', 'sdk_bend_latch_tick'), 'kit_absent'))
     if 'player_buttons' in services:
         # The queued key dispatch's next step after a player's Shift buttons (player_buttons.cpp):
         # the extensions' router when the build links it; kit_absent tells it to call stock's
