@@ -53,18 +53,19 @@ const opxy::live_input::Controls* sdk_live_input_controls() {
     static const char* speeds[] = {"smooth", "hard"};
     static constexpr const char* amounts[] = {"0%", "7%", "13%", "20%", "27%", "33%", "40%", "47%", "53%", "60%", "67%", "73%", "80%", "87%", "93%", "100%"};
     static const char* choices[] = {"off", "on"};
-    static const char* harmonies[] = {"off", "one", "two", "three", "four", "five", "six", "seven"};
+    static const char* harmonies[] = {"off", "keys", "two", "three", "four", "five", "six", "seven"};
     static const live_input::Controls first = {
         {{"tune", modes, 3, 0}, {"retune", speeds, 2, 0}, {"amount", amounts, 16, 15}},
-        nullptr, nullptr,
+        nullptr, nullptr, nullptr,
     };
+    static const live_input::Performance live = {3, 1, [](const u32*, u32) { return 0xfffffu; }};
     static const live_input::Controls both = {
         {
             {"tune", modes, 3, 0}, {"retune", speeds, 2, 0}, {"amount", amounts, 16, 15},
             {"harmony", harmonies, 8, 0}, {"blend", choices, 2, 0},
             {"compress", choices, 2, 0}, {"de-ess", choices, 2, 0},
         },
-        "m1 > quick", "m1 > vocal fx",
+        "m1 > quick", "m1 > vocal fx", &live,
     };
     return extra_installed ? &both : &first;
 }
@@ -177,4 +178,11 @@ int main() {
     const auto roundtrip = parameters(controls, packed);
     for (u32 row = 0; row < live_input::row_count; ++row) CHECK(roundtrip.choices[row] == choices[row]);
     CHECK((packed & ~option_mask) == 0 && roundtrip.brain == 0xd9au);
+    sdk_aux_shift_m1();
+    for (int i = 0; i < 6; ++i) CHECK(sdk_live_input_turn(0, &down));
+    CHECK(!std::strcmp(sdk_live_input_caption(0, false), "keys"));
+    const auto live = parameters(controls, gui_word | 63u);
+    CHECK(live.choices[3] == 1 && live.performance == 0xfffffu && (gui_word & ~option_mask) == tag);
+    CHECK(sdk_live_input_turn(0, &down));
+    CHECK(parameters(controls, gui_word).choices[3] == 0 && brain(gui_word) == 0xcd6u);
 }
