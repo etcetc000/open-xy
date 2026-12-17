@@ -139,23 +139,6 @@ class PackageVerification(unittest.TestCase):
             owner_of.update(dict.fromkeys(defined, name))
         return owner_of
 
-    def test_device_test_objects_and_usb_patch_require_opt_in(self):
-        enabled = any(e.root == native.DEVICE_TESTS for e in native.linked_extensions(self.machines))
-        self.assertEqual('host_message' in self.report['services'], enabled)
-        for name in ('sdk/host_message.o', 'sdk/extension_opxy_dev.o'):
-            self.assertEqual(name in self.report['objects'], enabled)
-        _, symbols = elf32(self.elf)
-        for symbol in ('sdk_extensions_host_message', 'sdk_extension_opxy_dev_hooks'):
-            self.assertEqual(symbol in symbols, enabled)
-        if not enabled:
-            self.assertFalse(any('extensions_host_message' in s or 'opxy_dev' in s for s in symbols))
-        hook = next(p for p in self.report['patches'] if p.get('service') == 'host_message')
-        start = int(hook['file_offset'], 16)
-        site = slice(start, start + hook['length'])
-        actual = read(self.package / 'candidate/os.ldr')[site]
-        self.assertEqual(actual, bytes.fromhex(hook['after']))
-        self.assertEqual(actual != self.stock[site], enabled)
-
     def test_service_hooks_live_in_their_units_and_only_their_users_reach_them(self):
         services = native.object_services(self.machines)
         # A build capability a settings extension selects counts as each machine's use only if it is one of

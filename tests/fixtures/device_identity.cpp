@@ -34,7 +34,7 @@ unsigned long long now_us;
 std::vector<Call> sent, set, master;
 u32 clock_calls;
 
-void fake_clock(u32* time) {
+void clock(u32* time) {
     ++clock_calls;
     time[0] = static_cast<u32>(now_us);
     time[1] = static_cast<u32>(now_us >> 32);
@@ -57,7 +57,7 @@ const bool kMaster = true;
 
 Address opxy::platform::host_stock_address(Address address) {
     if (address == 0x86c05ca4) return reinterpret_cast<Address>(&role);
-    if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&fake_clock);
+    if (address == 0x8d5be3a0) return reinterpret_cast<Address>(&clock);
     if (address == 0x8d4dc84c) return reinterpret_cast<Address>(&stock_send);
     if (address == 0x8d50eb8c) return reinterpret_cast<Address>(&stock_set);
     if (address == 0x08010e68 && ++marker_reads == torn_at) return reinterpret_cast<Address>(&torn_marker);

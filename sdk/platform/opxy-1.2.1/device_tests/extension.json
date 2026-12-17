@@ -1,7 +1,0 @@
-{
-  "id": "opxy_dev",
-  "name": "Dev mod",
-  "description": "For mod developers: a computer running opxy-dev reads the screen and the OS's state, and presses keys, over USB MIDI.",
-  "claims": [],
-  "actions": []
-}

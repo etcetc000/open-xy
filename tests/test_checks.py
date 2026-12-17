@@ -100,14 +100,14 @@ class FreshPackageTests(unittest.TestCase):
     RECORD = {'tree': 'c' * 40, 'base': 'b' * 40, 'stock_os': 'os', 'stock_content': 'content', 'toolchain': 't',
               'compiler': 'c', 'host_cxx': 'g++'}
 
-    def check(self, fresh_package=True, saved=None, current=RECORD, reuse=True, env=None):
+    def check(self, fresh_package=True, saved=None, current=RECORD, reuse=True):
         with tempfile.TemporaryDirectory() as temp:
             record = Path(temp) / 'native-suite.json'
             if saved is not None:
                 record.write_text(json.dumps(saved), encoding='utf-8')
             with patch.object(checks, 'RECORD', record), \
                  patch('tooling.checks.resolve_toolchain', return_value=(Path('t'), Path('c'))), \
-                 patch('tooling.checks.fixture_environment', return_value=(env or {}, True)), \
+                 patch('tooling.checks.fixture_environment', return_value=({}, True)), \
                  patch('tooling.checks.require_release_host'), patch('builtins.print'), \
                  patch('tooling.checks.suite_record', return_value=current), \
                  patch('tooling.checks.subprocess.run') as run:
@@ -145,22 +145,6 @@ class FreshPackageTests(unittest.TestCase):
         self.assertTrue(any('verify' in command for command in commands))
         self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
         self.assertEqual(written, self.RECORD)
-
-    def test_simulator_waiver_neither_reuses_nor_records_a_release_pass(self):
-        status, commands, written = self.check(fresh_package=False, reuse=False, saved=self.RECORD,
-                                               env={'OPXY_ALLOW_UNLICENSED_SIMULATOR': '1'})
-        self.assertEqual(status, 0)
-        self.assertTrue(any('verify' in command for command in commands))
-        self.assertEqual(whole_suite(commands[-1]), ['_suite', '--require-all', '--reuse'])
-        self.assertIsNone(written)
-
-    def test_release_kit_refuses_the_local_simulator_waiver_even_with_a_saved_pass(self):
-        for reuse in (False, True):
-            with self.subTest(reuse=reuse):
-                status, commands, _ = self.check(reuse=reuse, saved=self.RECORD,
-                                                  env={'OPXY_ALLOW_UNLICENSED_SIMULATOR': '1'})
-                self.assertEqual(status, 1)
-                self.assertEqual(commands, [])
 
     def test_local_changes_are_neither_reused_nor_recorded(self):
         status, commands, written = self.check(saved=self.RECORD, current=None)

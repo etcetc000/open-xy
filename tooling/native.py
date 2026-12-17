@@ -57,8 +57,6 @@ DEFINITIONS = dict(stock_catalog_insert=0x8d5bd928, stock_gui_role=0x8d5c3eac, s
 # 'telemetry'); defined only for a build that links them.
 TELEMETRY_DEFINITIONS = dict(stock_telemetry_tick=0x8d4d6a10, stock_telemetry_receive=0x8d4d669e)
 TEMPLATES = 'sdk/platform/opxy-1.2.1/'
-DEVICE_TESTS = (ROOT / TEMPLATES / 'device_tests').resolve()
-HOST_MESSAGES_DEFINE = '-DOPXY_HOST_MESSAGES'
 RUNTIME_ASM, RUNTIME_CXX = 'sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp'
 # The sample kernel (opxy/sample_kernel.hpp): linked only for a machine that includes it.
 KERNEL_ASM = 'sdk/platform/blackfin/sample_kernel.s'
@@ -165,11 +163,6 @@ def hot_code_offered(machines, profile):
             hot_code.SERVICE in collection_inputs(machines))
 
 
-def device_tests_enabled(machines):
-    """Only the SDK's own OS-specific test adapter selects the USB hook."""
-    return any(e.root == DEVICE_TESTS for e in linked_extensions(machines))
-
-
 def sdk_unit_defines(profile, machines):
     """The defines every SDK unit of a build compiles with (machines' own units take none of them): with
     HOT_CODE_DEFINE last in a collection offering hot_code (hot_code_offered), so a kit's objects are built as the
@@ -177,8 +170,6 @@ def sdk_unit_defines(profile, machines):
     # The drum-kit controls' calls: in a collection with such a kit, or a site that declares them (site_features).
     kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
-    if device_tests_enabled(machines):
-        defines += (HOST_MESSAGES_DEFINE,)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 
@@ -671,8 +662,6 @@ def own_unit_defines(m):
     """The defines machine `m`'s own units compile with, whatever else its build holds: a
     player's Controls defines (controls_defines); a player's lifecycle options
     (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
-    if isinstance(m, extensions.Extension) and m.root == DEVICE_TESTS:  # host tests
-        return (HOST_MESSAGES_DEFINE,)
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
     # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
@@ -1141,7 +1130,7 @@ SDK_UNITS = ('divide', 'sample_kernel', 'memory', 'registration', 'registration_
              'screen_hooks', 'synth_controls', 'machine_tables', 'note_activity', 'project_companion',
              'profiling', 'lfo', 'lfo_stock', 'lfo_hooks', 'dsp_block', 'dsp_block_hooks', 'output_slack', 'output_slack_hooks', 'late_blocks', 'aux_brain', 'aux_brain_hooks',
              'stock_browser',
-             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'host_message', 'checkpoint', 'checkpoint_control', 'track_control',
+             'extension_runtime', 'extension_collection', 'extension_stock', 'usb_host', 'checkpoint', 'checkpoint_control', 'track_control',
              'input_monitor_stock', 'input_monitor_absent', 'live_input_stock', 'live_input_menu', 'live_input_hooks',
              'input_monitor_audio', 'input_monitor_hooks', 'input_monitor_ui', 'aux_menu', 'aux_menu_hooks',
              'track_control_hooks', 'track_control_project',
@@ -1176,7 +1165,6 @@ UNIT_HOST = {'sample_kernel': 'sdk/host/sample_kernel.cpp'}
 # compiles synth_controls with the last control touched (control_interaction_unit).
 SHARED_HEADERS = tuple(sorted({*UNIT_HEADERS.values(), 'control_interaction'}))
 UNIT_SERVICES.update(dict.fromkeys(('extension_runtime', 'extension_collection', 'extension_stock', 'usb_host'), 'extensions'))
-UNIT_SERVICES['host_message'] = 'host_message'
 UNIT_SERVICES['input_monitor_stock'] = 'input_monitor'
 UNIT_SERVICES['input_monitor_absent'] = 'motion_runtime'
 UNIT_SERVICES.update(dict.fromkeys(('live_input_stock', 'live_input_menu', 'live_input_hooks'), 'live_input'))
@@ -1348,7 +1336,6 @@ def service_users(machines):
             ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
-            (['deviceTests'] if device_tests_enabled(machines) else []) +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
             (['live_input'] if any(e.live_input for e in extensions_of(machines)) else []) +
@@ -2421,10 +2408,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     if input_features is None:
         input_features = 'motion_runtime' in services
     overlay = input_features and 'input_overlay' in services
-    plain = () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',)
-    extension_defines = tuple(defines) + plain
-    # The optional callback changes Hooks, so all subscribers and the SDK must agree.
-    subscriber_defines = plain + ((HOST_MESSAGES_DEFINE,) if 'host_message' in services else ())
+    extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
     def source(folder, step):
         def cxx(path):
@@ -2450,7 +2434,7 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             chosen = step.removeprefix('extension:')
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
-                    subscriber_defines)
+                    () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
@@ -3376,13 +3360,7 @@ def add_collection_arguments(parser):
 
 
 def selected_collection(args):
-    entries = read_collection(args.collection, args.machine, args.extension)
-    # A shared collection must never silently enable USB control of the device.
-    require(not any(Path(e['extension']) == DEVICE_TESTS for e in entries if 'extension' in e),
-            'Remove the device test extension from the collection and use --device-tests on a local build.')
-    if getattr(args, 'device_tests', False):
-        entries.append({'extension': str(DEVICE_TESTS)})
-    return entries
+    return read_collection(args.collection, args.machine, args.extension)
 
 
 COMMANDS = {
@@ -3421,8 +3399,6 @@ def main(argv=None, command=None):
                                      'default: on with profiling). Off with --mix off, a profiling build is the image '
                                      'the browser builder links with profiling')
         add_collection_arguments(parser)
-        parser.add_argument('--device-tests', action='store_true',
-                            help='include opxy-dev USB screen, state and input control for a local test device')
         parser.add_argument('--layout', type=Path,
                             help="the machine numbers your OP-XY's projects use: the layout.json of your last build")
         parser.add_argument('--memory', choices=MEMORY_CHOICES,

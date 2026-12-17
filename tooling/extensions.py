@@ -475,7 +475,7 @@ def check_profile(profile):
     buttons also need) is theirs through its `symbols`."""
     known, fed = set(events()), set()
     for patch in profile['patches']:
-        if patch.get('service') in ('extensions', 'host_message') or 'extensions' in patch.get('symbols', {}):
+        if patch.get('service') == 'extensions' or 'extensions' in patch.get('symbols', {}):
             listed = patch.get('events')
             require(patch['kind'] == 'hook' and isinstance(listed, list) and listed and
                     len(set(listed)) == len(listed) and set(listed) <= known,

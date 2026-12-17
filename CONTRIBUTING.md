@@ -98,11 +98,9 @@ not run. With `--jobs 1`, unittest stops at the first failing test.
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles
-and runs them with the machine's other checks.
-
-Build native changes locally. A licensed BF707 simulator is optional for local
-development. Run the complete [release verification](docs/build.md#release-verification)
-before publishing firmware or browser kits.
+and runs them with the machine's other checks. Native
+changes also require the complete [release verification](docs/build.md#release-verification); its
+required checks and private fixtures cannot be skipped.
 
 Work is tracked as issues. Each release has a milestone and a matching
 [project board](https://github.com/etcetc000/open-xy/projects) named after its

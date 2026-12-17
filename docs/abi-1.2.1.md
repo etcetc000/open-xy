@@ -383,40 +383,6 @@ callback, offers the control, `SET_INTERFACE` and transfer services above, and s
 line, format, ...)` (level 3, as most of the stock's own calls), where it appears tagged
 `usb_host_ext`.
 
-## Host messages and the screen
-
-The [device test build](build.md#device-tests) enables this hook on OS 1.2.1.
-An ordinary build keeps the stock dispatcher call and the original extension table layout.
-The adapter comes from [Jeff Way's SDK fork](https://github.com/trappar/open-xy/pull/10).
-The [device commands](../sdk/platform/opxy-1.2.1/device_tests/extension.cpp) are adapted from
-[opxy-dev](https://github.com/trappar/opxy-dev/tree/d32889be52659b2403f098b710f0515fd077b2e9/extension)
-under its [MIT license](../sdk/platform/opxy-1.2.1/device_tests/LICENSE).
-
-**Messages.** te-serial frames from USB MIDI are queued for the MIDI command handler, whose update
-(`0x8d5774b8`) runs in the GUI main loop just before the controller update. It takes each frame off
-the queue into a stack buffer (`[route, number, type, length, payload, CRC]`), runs its own
-handlers for types `0xba`–`0xc2` through a table, and calls the common dispatcher
-`0x8d5aeb58(handler, frame)` for every other type. The dispatcher handles types 1–14, `0x70`,
-`0x71`, `0x73`, `0x93`, `0xb0`, `0xbd` and `0xc8`; anything else only reaches a log line. The
-`host_message` hook replaces that call at `0x8d577530` (a 4-byte relative call): types
-`0xd0`–`0xdf` go to the extensions, every other frame to the dispatcher as before.
-
-**Replies.** Stock answers by filling a frame in the handler and passing it to `0x11a00cbc(link,
-frame)` with the handler's link at `handler + 4`. That call numbers the frame with its own
-per-destination counter, fills a zero route byte with the link's reply route (`0x12` on USB) and
-sends it. The SDK sends replies the same way, from its own frame. The adapter limits the payload to 248 bytes, the largest reply reported by the upstream implementation.
-
-**The screen.** The display task (`0x8c0b5888`) draws into two framebuffers in turn, whose
-addresses are the words at `0x84017a60` (`0x8c000000`) and `0x84017a64` (`0x88000000`). Each
-frame it flips the byte at `0x8400e6f0`, stores the buffer it is about to draw into at
-`0x08035d44`, draws, flushes the cache over the frame and presents it, then clears the byte at
-`0x8400e6f1`. The display's vsync callback (`0x8c0b5994`, registered at `0x8c0b9178`) sets that
-byte and wakes the task when no frame is pending. So while `0x8400e6f1` is clear the buffer at
-`0x08035d44` is the one on the screen; while it is set, the other buffer holds the last finished
-frame. Each buffer is `0x3c000` bytes: 480 columns stored right to left, each 256 RGB565 pixels
-from the top, of which the first 216 are visible (the same layout XY Forever's menu draws for the
-same display driver).
-
 ## Extension events
 
 The [extension runtime](extensions.md) shares these hooks among the statically
