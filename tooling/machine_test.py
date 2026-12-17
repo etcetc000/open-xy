@@ -53,9 +53,7 @@ def host_tests(m, host_cxx, scratch):
                 require(result.returncode == 0, f'{m.id}: {test.name} does not compile:\n{result.stdout}{result.stderr}')
                 objects.append(obj)
             imports = boundary.host_imports(m.id, objects)
-            providers = boundary.host_providers(imports)
-            if 'opxy::draw::sine_q10' in imports:
-                providers.append(str(ROOT / 'sdk/src/sine_q10.cpp'))
+            providers = boundary.host_providers(imports) + boundary.host_tables(imports)
             command = [*flags, *map(str, objects), *providers]
         else:
             command = [*flags, *map(str, sources)]

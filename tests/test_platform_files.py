@@ -12,6 +12,16 @@ class PlatformFiles(unittest.TestCase):
                                                       'ring_cursors.hpp', 'xy_stock.hpp')}
         self.assertEqual(actual, set(files.PATHS.values()) | protocol)
 
+    def test_sdk_domain_ownership(self):
+        api = files.ROOT / 'sdk/include/opxy'
+        folders = [files.ROOT / sub for sub in ('sdk/src', 'tooling/machines', 'tooling/adapters',
+                                                'tooling/adapters/templates', 'tooling/native')]
+        for folder in [*folders, *(p for p in api.rglob('*') if p.is_dir())]:
+            with self.subTest(folder=folder):
+                readme = (folder / 'README.md').read_text(encoding='utf-8')
+                self.assertIn('maintainers', readme)
+                self.assertRegex(readme, r'(?i)public|internal')
+
     def test_domain_ownership(self):
         for folder in files.INCLUDES[1:]:
             with self.subTest(folder=folder):

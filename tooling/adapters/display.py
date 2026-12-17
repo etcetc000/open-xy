@@ -6,7 +6,7 @@ from ..definitions import extended_display, validate_definition
 from ..stock_tables import REGISTRATION as RELOCATED
 from .common import stock_identity
 from .drum import kit_controls, played_pad, selected_key
-from .render import render
+from .render import render, template
 
 
 def drawing_layout(display):
@@ -175,12 +175,7 @@ def audio_binding(definition, prefix, effect=False):
     if not audio_telemetry.words(definition):
         return host
     wide = audio_telemetry.wide(definition)
-    metadata = ('''    input.audio_sequence = snapshot.sequence;
-    input.audio_requested_command = snapshot.requested;
-    input.audio_applied_command = snapshot.applied;
-    input.audio_reset_request = 0;
-    input.audio_reset_supported = %d;
-''' % int(bool(audio_telemetry.display(definition).get('audioReset')))) if wide else ''
+    metadata = (template('audio_binding_body') + '\n' % int(bool(audio_telemetry.display(definition).get('audioReset')))) if wide else ''
     symbol = prefix + ('_fx_id' if effect else '_engine_id')
     key = 'platform::telemetry::effect_key | ' if effect else ''
     return render('audio_binding',
@@ -195,30 +190,14 @@ def audio_binding(definition, prefix, effect=False):
 def encoder_binding(display):
     if not display.get('encoderActivity'):
         return 'namespace opxy { namespace binding { inline void snapshot_encoders(DisplayInput&) {} }}\n'
-    return '''#if defined(__bfin__)
-#include "encoder_activity.hpp"
-namespace opxy { namespace binding {
-inline void snapshot_encoders(DisplayInput& input) { input.encoders = platform::encoder_activity(); }
-}}
-#else
-namespace opxy { namespace binding { inline void snapshot_encoders(DisplayInput&) {} }}
-#endif
-'''
+    return template('encoder_binding_body') + '\n'
 
 
 def levels_binding(display):
     """Stock's output and input levels on an extended display's input (outputLevels)."""
     if not display.get('outputLevels'):
         return 'namespace opxy { namespace binding { inline void snapshot_levels(DisplayInput&) {} }}\n'
-    return '''#if defined(__bfin__)
-#include "output_levels.hpp"
-namespace opxy { namespace binding {
-inline void snapshot_levels(DisplayInput& input) { input.levels = platform::output_levels(); }
-}}
-#else
-namespace opxy { namespace binding { inline void snapshot_levels(DisplayInput&) {} }}
-#endif
-'''
+    return template('levels_binding_body') + '\n'
 
 
 def generate_screen_order(directory, *, input_overlay=False):

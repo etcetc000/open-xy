@@ -75,7 +75,8 @@ def check_symbols(machine, symbols):
     for symbol in symbols:
         if symbol.startswith(machine + '_native_'):
             continue
-        if symbol.startswith(('sdk_', 'opxy_')) or INTERNAL_NAMES.search(symbol):
+        if (symbol.startswith(('sdk_', 'opxy_')) or INTERNAL_NAMES.search(symbol) or
+                re.search(r'@(?:platform|detail)@opxy@@', symbol)):
             require(symbol in allowed_symbols(), f'{machine}: private SDK symbol {symbol}')
 
 
@@ -97,6 +98,14 @@ def host_imports(machine, objects):
                 symbols.add(symbol)
     check_symbols(machine, symbols)
     return symbols
+
+
+def host_tables(imports):
+    """LLVM includes the type when demangling a Microsoft C++ data symbol."""
+    name = 'opxy::draw::sine_q10'
+    if any(s == name or s.endswith(' ' + name) or s.startswith('?sine_q10@draw@opxy@@') for s in imports):
+        return [str(ROOT / 'sdk/src/sine_q10.cpp')]
+    return []
 
 
 def host_providers(imports):

@@ -2630,7 +2630,7 @@ effect numbers (34..62 among them), which effects have to themselves apart
 from three fixed machines' numbers. Four core machines, which the
 first Open-XY firmware shipped, have fixed numbers held in every firmware
 whether it includes them or not
-(`FIXED_NUMBERS` in [`tooling/machines.py`](../tooling/machines.py)); three of
+(`FIXED_NUMBERS` in [`tooling/machines/layout.py`](../tooling/machines/layout.py)); three of
 them are the only engines on effect numbers (26, 34 and 35), apart from an
 engine an existing layout holds on an effect number below 34, outside the engine pool, which keeps it.
 Every other machine is numbered by the firmware's **layout**: its record of

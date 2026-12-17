@@ -94,7 +94,7 @@ checkout with the CPU capabilities taken out of it. `tests/test_off_path_code.py
 builds every fixture collection, with profiling off and on, from this checkout and from a
 copy of it without the capabilities (`tests/off_path_code.py` `without_capabilities`: their
 registry entries, profile services and edits, units, template placeholders and the two
-places `tooling/native.py` names them), and compares the two modules function by
+places `tooling/native/` names them), and compares the two modules function by
 function. `tests/test_off_unless_asked.py` compares the stock edits and units the same way
 without the toolchain. Nothing is stored, so a change elsewhere in the SDK cannot fail them;
 a change to a capability that the copy no longer matches fails, naming the step. By hand:
@@ -748,7 +748,7 @@ from the export's links of that layout. The kit links the loader's units where
 
 The reservation's top: with it on, the moved log ring owns the reservation's top 64 KiB
 (`8d4bc354`..`8d4cc364`), and the module must end below it. The ring is the loader's claim
-on the free tail (`tooling/native.py` `TAIL_CLAIMS`, carried to the builder as `kit.tailClaims`):
+on the free tail (`tooling/native/package.py` `TAIL_CLAIMS`, carried to the builder as `kit.tailClaims`):
 anything another capability places there at run time goes around it, in both builders.
 
 What it does: copies the audio code (and small constant tables) of the machines the
@@ -763,7 +763,7 @@ What it changes in stock:
   whole (`R0 = imm32` or `R1 = imm32`, the 64-bit form) at the eight sites in the table
   above; each edit changes only that immediate. The reservation's zero fill covers the new
   home, so the ring starts zeroed as it did in L2. A module with the capability on must end
-  below the ring's home (`tooling/native.py` `check_module`).
+  below the ring's home (`tooling/native/objects.py` `check_module`).
 - The arena is `08025000`..`08034c00` (64,512 bytes, guards of 780 and 260 bytes against
   the ring's neighbours). Stock's page tables map it cacheable on both the instruction and
   the data side (checked against a stock image: `tooling/l2_loader.py` `check_pages`).
@@ -801,7 +801,7 @@ Off: the eight ring sites and the two hook sites hold stock's bytes, the shared 
 enters the transport's handler alone (or stays stock's), and none of its units or records
 is linked.
 
-What the build does: `tooling/native.py` `l2_loader_step` links the module once with an
+What the build does: `tooling/native/loader.py` `l2_loader_step` links the module once with an
 empty records table, finds each served machine's hot set (`tooling/l2_hot.py`: the
 functions reachable from its vtable's audio slots, as whole input sections), lays out its
 blob (`tooling/l2_loader.py`: DDR segments keeping their address modulo a cache line, the
@@ -917,7 +917,7 @@ repository.**
 Send effects' buffers ([`bufferBytes`](api.md#effect-buffers)) in the on-chip L2 that stock neither uses nor maps,
 placed at run time when a send selects the effect, cached. An effect whose buffer does not fit keeps stock's per-send
 scratch, as without it. No machine names, lists or annotations: every linked effect that declares `bufferBytes` is a
-candidate (the loader unit's generated table, `tooling/native.py` `l2_data_unit`), and an effect needs nothing new.
+candidate (the loader unit's generated table, `tooling/native/units.py` `l2_data_unit`), and an effect needs nothing new.
 Step 1 of the data loader: synth voices and track states stay in DDR. Without it the image is byte for byte the one
 without it (its units, adapters and edits are taken only with it).
 
@@ -1038,7 +1038,7 @@ Each works alone, and the two together, from the same profile: neither edits a s
 other). They share three things, each settled one way:
 - The module's link. With both on, `hot_code`'s placement relinks the module with its placed script first; the
   loader's two links (empty records, then the records last) then use that script, so the blobs name the code where
-  the placed link put it and the second link still leaves code where the first did (`tooling/native.py`
+  the placed link put it and the second link still leaves code where the first did (`tooling/native/loader.py`
   `l2_loader_step`, `script`). The builder does the same: `linkKit` orders the objects as the placed script does
   before both of the loader's links.
 - The reservation's free tail. The loader's moved log ring is its claim there (`TAIL_CLAIMS`), so `hot_code`'s home

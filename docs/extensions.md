@@ -516,7 +516,7 @@ least one has no `choices` and differs from stock: that edit tells the builder a
 `sdk.py settings` from an image whether the capability is on, even when a setting's
 bytes equal stock's. Each capability also brings an audit module (like
 [`tooling/release_floor.py`](../tooling/release_floor.py)) that checks its sites and
-encodings, called from `configuration()` in `tooling/native.py`. A build capability
+encodings, called from `configuration()` in `tooling/native/settings.py`. A build capability
 whose service changes the code generated for every machine (as `idle` changes the
 voice and effect adapters) says so with `"adapters": true`: a test compares every
 fixture machine's generated sources with and without each build capability against

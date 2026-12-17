@@ -2966,7 +2966,7 @@ it through `startup.cpp`'s `sdk_project_players_*` calls. `startup.cpp` calls
 the service's `sdk_player_project_*` entry points in every build, so it is the
 same object whether or not a machine declares the option (a sealed site bundle
 may add SDK objects, never change one); a selection without the service
-resolves each entry point to `kit_absent` (`tooling/native.py`
+resolves each entry point to `kit_absent` (`tooling/native/services.py`
 `service_fallbacks`, in every collection), which answers 0, so the companion
 writes no section and builds restore nothing. A declaring player's `Player` ends with a pointer to
 its machine ID and its adapter's calls of its own `save` and `load` on a
@@ -3020,7 +3020,7 @@ its machine ID and its adapter's calls of its own `save` and `load` on a
   12.3 KiB of the service's own data.
 - **More room** (SDK 1.44, `projectStateBytes`). A build with a player declaring
   a room other than 1024 compiles the service alone with `OPXY_PLAYER_PROJECT_SIZES`
-  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native.py`
+  (each such player's ID and room, `OPXY_PROJECT_BIG` above 1024; `tooling/native/services.py`
   `project_state_sizes`); its own buffers stay at 1024. A player declaring more compiles
   its own units with `OPXY_PLAYER_PROJECT_ROOM` and its adapter holds the service's
   buffers for it (`project_room_bytes(n)`: eight entries, the output, the kept copy
@@ -3111,7 +3111,7 @@ next event of that button, pressed or not, is then neither counted nor given to
 stock, and its release resets the route. Every other event goes to `sdk_extensions_key` (the extensions'
 router, which forwards to `8c0b5d58` itself) in a build with extensions, and to
 `8c0b5d58` in one without: there the link resolves `sdk_extensions_key` to
-`kit_absent` (`tooling/native.py` `service_fallbacks`), which the entry
+`kit_absent` (`tooling/native/services.py` `service_fallbacks`), which the entry
 recognises by address.
 
 In `8c0b5d58` a press with Shift held goes to the top controller's shifted key

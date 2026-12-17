@@ -71,7 +71,7 @@ Check in particular:
   `HOOK_RESULT_R3` in `hook.inc`).
 - **Hooks that replay displaced instructions**, such as the profiling bypasses
   in `profiling.s`: compare the code between each site and its continuation.
-- **Generated code**: [`tooling/adapters.py`](../tooling/adapters.py) and other
+- **Generated code**: [`tooling/adapters/`](../tooling/adapters/README.md) and other
   generators emit stock calls; the scan covers all of `tooling/`.
 - **Protected ranges** in [`tooling/pipeline.py`](../tooling/pipeline.py).
 - **Stock object layouts** the platform layer reads (the screen object, SVG

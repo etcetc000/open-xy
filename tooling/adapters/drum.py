@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 from ..definitions import KIT_CONTROLS_SDK
 from .common import DEFAULT_PRESET_TEMPLATE, Row, host_tables
-from .render import render
+from .render import render, template
 
 
 def drum_transport(m):
@@ -165,14 +165,4 @@ def generate_drum_callbacks(directory, machines):
 # A drum kit's keys and names, as the device's adapter reads them (drum_voice.cpp.in),
 # for the builder's audition and screen header: a key's default model and eight
 # controls (nine bytes), a model's name, a slot's label and the slots it uses.
-DRUM_KEYS = '''static opxy::u8 drum_key[9];
-const opxy::u8* opxy_drum_defaults(opxy::u32 key) {
-    drum_key[0] = 0; drum_key[1] = 0; drum_key[2] = 0; drum_key[3] = 0; drum_key[4] = 0;
-    drum_key[5] = 0; drum_key[6] = 0; drum_key[7] = 0; drum_key[8] = 0;
-    @NAMESPACE@::drum_defaults(key, &drum_key[0], &drum_key[1]);
-    return drum_key;
-}
-const char* opxy_drum_model_name(opxy::u32 model) { return @NAMESPACE@::model_name(model); }
-const char* opxy_drum_label(opxy::u32 model, opxy::u32 slot) { return @NAMESPACE@::parameter_name(model, slot); }
-opxy::u32 opxy_drum_count(opxy::u32 model) { return @NAMESPACE@::parameter_count(model); }
-'''
+DRUM_KEYS = template('drum_keys') + '\n'

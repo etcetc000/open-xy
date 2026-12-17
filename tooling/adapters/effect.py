@@ -3,7 +3,7 @@ from pathlib import Path
 from .. import audio_telemetry
 from ..benchmark import append_callback
 from ..definitions import ROOT, shift_parameters, validate_definition
-from .render import render
+from .render import render, template
 
 
 EFFECT_PREVIEW_BUFFER = '''// Stock's scratch memory, as it is when this effect takes the send: other words, never zero.
@@ -14,12 +14,7 @@ EFFECT_PREVIEW_FILL = '''    for (opxy::u32 i = 0; i < {words}u; ++i) fx_buffer[
 EFFECT_PREVIEW_TRANSPORT = '''// The audio clock as the device reads it: ticks advance 96 per quarter note while there is a tempo.
 opxy::u32 fx_ticks96, fx_tick_remainder;
 '''
-EFFECT_PREVIEW_TICKS = '''    // 64 frames at bpm_x10 / 10 beats per minute, in 96ths of a quarter note, at 44.1 kHz.
-    fx_tick_remainder += 64u * 96u * bpm_x10;
-    fx_ticks96 += fx_tick_remainder / (600u * 44100u);
-    fx_tick_remainder %= 600u * 44100u;
-    const opxy::Transport transport = {bpm_x10, fx_ticks96, bpm_x10 != 0};
-'''
+EFFECT_PREVIEW_TICKS = template('effect_preview_ticks') + '\n'
 
 
 def effect_preview_audio(definition):
@@ -80,10 +75,7 @@ FX_BUFFER_INIT = '''    // Stock's per-send scratch memory, which stock delay an
 
 # With l2_data (l2_data.hpp): the region the on-chip loader offered this send for this effect, taken at init (a
 # lookup in the loader's state, nothing allocated, copied or zeroed on the audio task), else stock's scratch.
-FX_BUFFER_INIT_L2 = '''    // l2_data: the send's buffer in spare on-chip L2 when the loader offered one to this send for this effect, else
-    // stock's per-send scratch memory, which stock delay and reverb use (l2_loader.cpp sdk_l2_data_buffer).
-    object->buffer = slot == 14 || slot == 15
-        ? sdk_l2_data_buffer(slot, {prefix}_fx_id, {bytes}u) : nullptr;'''
+FX_BUFFER_INIT_L2 = template('fx_buffer_init_l2')
 FX_BUFFER_DECLS_L2 = '''extern "C" opxy::i32* sdk_l2_data_buffer(opxy::u32, const char*, opxy::u32) __asm__("sdk_l2_data_buffer");
 extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
 '''
@@ -91,17 +83,7 @@ extern "C" const char {prefix}_fx_id[] __asm__("{prefix}_fx_id");
 
 # An effect's shift row (SDK 1.7): its choices, packed into the send track's
 # word shift_row::kWord, reach the DSP as enum words 8..11 after the eight.
-SHIFT_DECLS = '''static const opxy::u8 kShiftChoices[{count}] = {{{choices}}};
-static void shift_words(opxy::u32 slot, const opxy::i32* parameters, opxy::i32* words) {{
-    namespace row = opxy::platform::shift_row;
-    for (opxy::u32 i = 0; i < 8; ++i) words[i] = parameters[i];
-    const opxy::i32 packed = slot == 14 || slot == 15
-        ? static_cast<opxy::i32>(opxy::platform::word(row::kAudioWords + slot * row::kTrackBytes + row::kWord * 4)) : 0;
-    opxy::u32 fields[{count}];
-    row::decode(packed, kShiftChoices, {count}, fields);
-    for (opxy::u32 i = 0; i < row::kControls; ++i)
-        words[8 + i] = i < {count} ? row::midpoint(fields[i], kShiftChoices[i]) : 0;
-}}'''
+SHIFT_DECLS = template('shift_decls')
 SHIFT_PRELUDE = '''    opxy::i32 words[12];
     shift_words(object->slot, parameters, words);'''
 

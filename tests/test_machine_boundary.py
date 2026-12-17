@@ -61,6 +61,14 @@ class MachineBoundary(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
                 boundary.check_symbols('demo', [symbol])
 
+    def test_table_selection_on_gnu_and_microsoft_hosts(self):
+        name = 'opxy::draw::sine_q10'
+        for symbol in (name, 'unsigned short const *const ' + name, '?sine_q10@draw@opxy@@3QBGB'):
+            self.assertEqual(boundary.host_tables([symbol]), [str(ROOT / 'sdk/src/sine_q10.cpp')])
+        self.assertEqual(boundary.host_tables(['other::' + name]), [])
+        with self.assertRaisesRegex(ValueError, 'private SDK symbol'):
+            boundary.check_symbols('demo', ['?turn@platform@opxy@@YAHXZ'])
+
     def test_real_undefined_import_and_legacy_override(self):
         with tempfile.TemporaryDirectory() as tmp:
             obj = Path(tmp) / 'test.o'

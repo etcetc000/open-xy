@@ -34,7 +34,7 @@ class PublicHeaders(unittest.TestCase):
 
     def test_target_code_stays_behind_the_interface(self):
         for h in API.rglob('*.hpp'):
-            if h.relative_to(API).parts[0] in ('testing', 'detail', 'v1'):
+            if h.relative_to(API).parts[0] == 'detail':
                 continue
             source = re.sub(r'//.*', '', h.read_text(encoding='utf-8'))
             self.assertNotRegex(source, r'__bfin__|__wasm__|__asm__|\basm\s*\(|extern\s+"C"', str(h))
