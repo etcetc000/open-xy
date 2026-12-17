@@ -31,6 +31,7 @@ from .adapters import (kit_controls, model_edit, pad_mix, player_buttons, player
                        check_aux_presets, check_track_controls, generate_control, generate_display, generate_fx_object,
                        generate_player_object, generate_registration, generate_registration_stock, generate_sample_voice,
                        generate_screen, generate_screen_order, generate_voice, preset_files, track_control)
+from . import boundary
 from .contributors import validate_source_boundary
 from .definitions import PLAYER_TIMED_STEP_SDK, device_identity as declares_device_identity, extended_display, paged, shift_parameters, synth_shift
 from .firmware import active_services, assemble, hook_instruction, hook_symbol, hook_target, patch_active
@@ -558,7 +559,10 @@ def check_sources(machines):
     for m in machines:
         for path in tree(m.root):
             if path.suffix in ('.cpp', '.cc', '.h', '.hpp', '.inc') and 'vendor' not in path.relative_to(m.root).parts:
-                validate_source_boundary(path.read_text(encoding='utf-8'), m.source(path.relative_to(m.root).as_posix()))
+                source = path.read_text(encoding='utf-8')
+                name = m.source(path.relative_to(m.root).as_posix())
+                validate_source_boundary(source, name)
+                boundary.warn_qualified(source, name)
 
 
 # Defined for every SDK unit of a build with a kit declaring the drum-kit controls
@@ -971,9 +975,12 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
     restored, found = kept.restore(obj)
     if restored:
         return obj if hot is None else found
-    subprocess.run([str(cxx), *flags, '-S', str(name), '-o', str(assembly)],
-                   cwd=cwd, check=True, capture_output=True, text=True,
-                   timeout=300, creationflags=NO_WINDOW)
+    tracing = isinstance(includes, MachineIncludes)
+    result = subprocess.run([str(cxx), *flags, *(['-H'] if tracing else []), '-S', str(name), '-o', str(assembly)],
+                            cwd=cwd, check=True, capture_output=True, text=True,
+                            timeout=300, creationflags=NO_WINDOW)
+    if tracing:
+        boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, obj.parent.glob('*.hpp'))
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
     kept.keep(obj, found)
@@ -1049,13 +1056,16 @@ def check_hot_functions(m, found, functions):
 
 def includes(m=None):
     """Include path for firmware-compiler units: SDK headers, then the machine's own folders."""
-    paths = ['.', 'sdk/include', 'sdk/platform', 'sdk/platform/opxy-1.2.1']
-    if m is not None:
-        paths.append(m.source())
-    paths.append('sdk/platform/blackfin/freestanding')
-    if m is not None:
-        paths += [m.source(extra) for extra in m.includes]
-    return paths
+    support = 'sdk/platform/blackfin/freestanding'
+    if m is None:
+        return ['.', 'sdk/include', 'sdk/platform', 'sdk/platform/opxy-1.2.1', support]
+    return MachineIncludes(m, ['sdk/include', m.source(), support, *(m.source(extra) for extra in m.includes)])
+
+
+class MachineIncludes(list):
+    def __init__(self, machine, paths):
+        super().__init__(paths)
+        self.root = machine.root
 
 
 def shared_headers(machines):
@@ -1901,8 +1911,9 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
     capabilities (tests/test_off_unless_asked.py)."""
     def display_unit():
         generate_display(folder, machine=m)
+        boundary.internal_includes(folder / 'display_binding.hpp', ROOT / TEMPLATES)
         return folder / 'display_binding.cpp'
-    return {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
+    source = {'voice': lambda: generate_voice(folder, m, sweep, idle='idle' in services, memory=memory), 'display': display_unit,
             'screen': lambda: generate_screen(folder, m),
             'fx_object': lambda: generate_fx_object(folder, m, benchmark=True, idle='idle' in services,
                                                     l2_data=l2_loader.DATA_SERVICE in services),
@@ -1911,6 +1922,7 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
             'sample_voice': lambda: generate_sample_voice(folder, m, benchmark=True),
             'player_object': lambda: generate_player_object(folder, m),
             'record': lambda: records.generate(folder, m, sweep)}[step]()
+    return boundary.internal_includes(source, ROOT / TEMPLATES)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,

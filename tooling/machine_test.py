@@ -20,7 +20,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from . import cpu
+from . import boundary, cpu
 from .formats import require
 from .machines import machine_at
 from .memory import CHOICES as MEMORY_CHOICES, STANDARD
@@ -38,14 +38,23 @@ def host_tests(m, host_cxx, scratch):
         includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
         from .native import own_unit_defines
-        command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
-                   *('-I' + str(path) for path in includes),
-                   # Only a drum kit's tests link its extra sources: other machines' tests
-                   # include what they need, and linking them as well defines it twice.
-                   str(test), *(str(m.root / source) for source in (m.sources if getattr(m, 'kind', None) == 'drum' else ())),
-                   # The host build of an SDK unit the machine's own C++ uses (the sample kernel).
-                   *(str(path) for path in host_units(m)),
-                   '-o', str(binary)]
+        flags = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
+                 *('-I' + str(path) for path in includes)]
+        # Drum tests link their extra units. The other kinds include the sources they exercise.
+        sources = [test, *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
+        if getattr(m, 'kind', None) in ('synth', 'drum', 'sample', 'effect', 'player'):
+            objects = []
+            for n, source in enumerate(sources):
+                obj = scratch / f'{test.stem}-{n}.o'
+                result = subprocess.run([*flags, '-c', str(source), '-o', str(obj)], capture_output=True,
+                                        text=True, timeout=300, creationflags=NO_WINDOW)
+                require(result.returncode == 0, f'{m.id}: {test.name} does not compile:\n{result.stdout}{result.stderr}')
+                objects.append(obj)
+            providers = boundary.host_providers(boundary.host_imports(m.id, objects))
+            command = [*flags, *map(str, objects), *providers]
+        else:
+            command = [*flags, *map(str, sources)]
+        command += [*map(str, host_units(m)), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
         require(result.returncode == 0, f'{m.id}: {test.name} does not compile:\n{result.stdout}{result.stderr}')
         result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)

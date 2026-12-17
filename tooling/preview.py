@@ -98,7 +98,7 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     extended = extended_display(display)
     units += [out / 'display_binding.cpp',
               ROOT / ('sdk/host/display_preview_extended.cpp' if extended else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', root,
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', root,
              *(root / extra for extra in includes), out]
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
@@ -135,7 +135,7 @@ def compile_effect_preview(compiler, m, out):
         generate_display(out, definition=definition, kind='effect')
         units += [out / 'display_binding.cpp',
                   ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root,
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root,
              *(m.root / extra for extra in m.includes), out]
     exports = effect_exports(definition)
     link_wasm(compiler, out, units, paths, exports)
