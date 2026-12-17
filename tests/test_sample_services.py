@@ -11,6 +11,7 @@ from tooling.adapters import generate_sample_callbacks, generate_screen_order
 from tooling.firmware import absolute_call
 from tooling.startup import generate as generate_startup
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -110,7 +111,7 @@ class SampleServices(unittest.TestCase):
             if name == 'startup':
                 generate_startup(folder, control=True)
             # A fixture that includes barrier.hpp supplies host_barrier for the Blackfin SSYNC.
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
                        *('-D' + define for define in defines), '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(ROOT / 'tests/fixtures' / (name + '.cpp')),
                        *(str(ROOT / path) for path in extra), '-o', str(binary)]
@@ -127,7 +128,7 @@ class SampleServices(unittest.TestCase):
                 (Path(folder) / f'refusal_{name}.inc').write_text(sample_refusal(name, stereo), encoding='utf-8')
             binary = Path(folder) / ('refusal' + ('.exe' if os.name == 'nt' else ''))
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + folder, '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + folder, '-I' + str(ROOT / 'sdk/include'),
                        str(ROOT / 'tests/fixtures/sample_voice_refusal.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

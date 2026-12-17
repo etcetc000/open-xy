@@ -16,6 +16,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.startup import render
 from test_sample_services import HOST_CXX
 import test_drum_locks
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -49,7 +50,7 @@ class LockHandles(unittest.TestCase):
             for name in ('project_companion.cpp', 'lock_handles.cpp'):
                 (folder / name).write_bytes((PLATFORM / name).read_bytes())
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
-            built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM), '-I' + str(ROOT / 'tests/fixtures'),
                          str(ROOT / 'tests/fixtures/lock_handles.cpp'), str(folder / 'lock_handles.cpp'),
                          '-o', str(binary)], timeout=180)

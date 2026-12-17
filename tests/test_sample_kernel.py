@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from tooling import native
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL = ROOT / 'sdk/platform/blackfin/sample_kernel.s'
@@ -174,7 +175,7 @@ def run_reference(host_cxx, value):
     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
     with tempfile.TemporaryDirectory(prefix='sample-kernel-') as folder:
         binary = Path(folder) / ('kernel' + ('.exe' if os.name == 'nt' else ''))
-        subprocess.run([host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+        subprocess.run([host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
                         str(ROOT / 'tests/fixtures/sample_kernel.cpp'), str(ROOT / 'sdk/host/sample_kernel.cpp'),
                         '-o', str(binary)], check=True, capture_output=True, **hidden)
         ran = subprocess.run([str(binary)], input=encode(value), capture_output=True, text=True, check=True, **hidden)

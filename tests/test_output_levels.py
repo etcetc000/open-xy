@@ -12,6 +12,7 @@ from tooling import adapters, definitions, native, preview
 from tooling.machines import machine_at
 import test_display_extension as fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -109,7 +110,7 @@ class OutputLevels(unittest.TestCase):
             (folder / 'output_levels.hpp').write_bytes((platform / 'output_levels.hpp').read_bytes())
             (folder / 'test.cpp').write_text(HOST)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                               '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform), folder / 'test.cpp', '-o', binary])
             self.run_command([binary])
 

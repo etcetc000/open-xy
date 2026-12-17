@@ -24,6 +24,7 @@ from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
 import test_synth_release
 import test_voices
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
@@ -226,7 +227,7 @@ class HostTraces(unittest.TestCase):
             (folder / 'engine.cpp').write_text(engine, encoding='utf-8')
             (folder / 'test.cpp').write_text(with_prelude(source, prelude), encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                        *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)

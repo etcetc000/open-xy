@@ -18,6 +18,7 @@ COMMANDS = '''Commands:
   settings  Settings extensions on an existing OS image: python sdk.py settings show --image os.ldr | apply --image os.ldr --extension ../mysettings [--set release_floor=-40] --out <dir>
   toolchain Install the pinned Blackfin tools: python sdk.py toolchain fetch
   device    Copy a build to a connected OP-XY (Windows, macOS, Linux): python sdk.py device push <build>/candidate | list | pull
+  docs      SDK reference with Doxygen: python sdk.py docs [--internal] [--strict]
   doctor    Check tools: python sdk.py doctor --preview | --toolchain [<dir>]
 Preview server: python tools/serve_harness.py --preview local/preview-001'''
 
@@ -58,6 +59,9 @@ if __name__ == '__main__':
         raise SystemExit(main(argv))
     if command == 'device':
         from tooling.device import main
+        raise SystemExit(main(argv))
+    if command == 'docs':
+        from tooling.docs import main
         raise SystemExit(main(argv))
     if command == 'check':
         from tooling.checks import main

@@ -11,6 +11,7 @@ from tooling.firmware import decode_branch
 from tooling.pipeline import config
 from test_sample_services import HOST_CXX
 from test_divide import blackfin_compiler
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -50,7 +51,7 @@ class SendFx(unittest.TestCase):
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             # send_fx_scan.cpp includes send_fx.cpp itself.
             units = [str(ROOT / 'tests/fixtures' / fixture)] + ([] if fixture == 'send_fx_scan.cpp' else [str(source)])
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                        '-I' + str(ROOT / 'sdk/include'), *units, '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -82,7 +83,7 @@ class SendFx(unittest.TestCase):
         # the input before the call; the effect's left and right output and the result after it.
         with tempfile.TemporaryDirectory(prefix='send-fx-device-') as folder:
             listing = Path(folder) / 'send_fx.s'
-            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding',
+            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
                             '-fno-exceptions', '-fno-rtti', '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
                             '-S', str(PLATFORM / 'send_fx.cpp'), '-o', str(listing)], check=True, capture_output=True)
             text = re.sub(r'//[^\n]*', '', listing.read_text())

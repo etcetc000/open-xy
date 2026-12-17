@@ -29,6 +29,7 @@ from machine_fixtures import FOLDER, NAMES, fixture
 from test_site_bundle import site_kit_controls
 from test_sample_services import HOST_CXX
 from test_service_links import TOOLS, run, symbols
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HEADER = ROOT / 'sdk/include/opxy/device_identity.hpp'
@@ -256,7 +257,7 @@ class Host(unittest.TestCase):
             (Path(folder) / 'stock.hpp').write_text(stock, encoding='utf-8')
             shutil.copy(PLATFORM / 'device_identity.cpp', Path(folder) / 'device_identity_unit.cpp')
             binary = Path(folder) / ('device_identity' + ('.exe' if os.name == 'nt' else ''))
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
                        '-I' + folder, '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                        str(ROOT / 'tests/fixtures/device_identity.cpp'), '-o', str(binary)]
             # With the master processor's receiver, and with kit_absent in its place.
@@ -289,7 +290,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='device-identity-header-') as folder:
             (Path(folder) / 'main.cpp').write_text(source, encoding='utf-8')
             binary = Path(folder) / ('main' + ('.exe' if os.name == 'nt' else ''))
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                      str(Path(folder) / 'main.cpp'), '-o', str(binary)],
                                     capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

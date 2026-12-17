@@ -10,6 +10,7 @@ from tooling import native
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 
 class NoteActivity(unittest.TestCase):
@@ -29,7 +30,7 @@ class NoteActivity(unittest.TestCase):
             (folder / 'note_activity.cpp').write_bytes((platform / 'note_activity.cpp').read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                 str(ROOT / 'tests/fixtures/note_activity.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)

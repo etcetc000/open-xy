@@ -1,11 +1,21 @@
 """Exported objects: what both linkers receive after normalization."""
+import json
+import os
+from pathlib import Path
 import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from tooling.formats import elf_sections
-from tooling.native import global_definitions, normalize_object, one_definition, readable_symbol
+from tooling.pipeline import NO_WINDOW, ROOT
+from tooling.toolchain import TOOLCHAIN_HOME
+from tooling.native import (global_definitions, localize_inline_definitions, normalize_object, one_definition,
+                            readable_symbol)
 
-ALLOC, MERGE_STRINGS, GROUP = 0x2, 0x30, 0x200
+ALLOC, MERGE_STRINGS, GROUP, WRITE = 0x2, 0x30, 0x200, 0x1
+SYMTAB = object()
 
 
 def obj(sections, symbols):
@@ -19,15 +29,17 @@ def obj(sections, symbols):
     def symbol(binding, section, symbol_name='', kind=2):
         return struct.pack('<IIIBBH', name(symbol_name) if symbol_name else 0, 0, 0, binding << 4 | kind, 0, section)
     table = b'\0' * 16 + b''.join(symbol(*s) for s in symbols)
-    entries = [(name(n), kind, flags, data, 0, 0) for n, kind, flags, data in sections]
-    symtab = len(entries) + 1
+    symtab = len(sections) + 1
+    # A section may give its link and info: SYMTAB for the symbol table's index.
+    entries = [(name(n), kind, flags, data, *([symtab if v is SYMTAB else v for v in rest] or (0, 0)))
+               for n, kind, flags, data, *rest in sections]
     entries.append((name('.symtab'), 2, 0, table, symtab + 1, 1))
     entries.append((name('.shstrtab'), 3, 0, None, 0, 0))
     body, headers = bytearray(), [b'\0' * 40]
     for n, kind, flags, data, link, info in entries:
         data = names if data is None else data
         headers.append(struct.pack('<10I', n, kind, flags, 0, 52 + len(body), len(data), link, info, 1,
-                                   16 if kind == 2 else 0))
+                                   {2: 16, 4: 12, 9: 8}.get(kind, 0)))
         body += data
     header = bytearray(52)
     header[:6] = b'\x7fELF\x01\x01'
@@ -124,6 +136,93 @@ class OneDefinition(unittest.TestCase):
                         ('mdkit', obj(TEXT, [(1, 1, ROTATION)])), ('mdkit', obj(TEXT, [(1, 1, ROTATION)])),
                         (None, obj(TEXT, [(1, 1, '_moth_register')]))],
                        {'moth': 'Moth', 'mdkit': 'MD KIT'})
+
+
+def symbols_of(data):
+    """(name offset, binding, visibility, section) of each symbol after the null one, and the table's first global."""
+    headers = [h for _at, h in elf_sections(data)]
+    table = next(h for h in headers if h[1] == 2)
+    entries = [struct.unpack_from('<IIIBBH', data, table[4] + 16 * i) for i in range(1, table[5] // 16)]
+    return [(e[0], e[3] >> 4, e[4] & 3, e[5]) for e in entries], table[7]
+
+
+def relocation_symbols(data, index):
+    header = [h for _at, h in elf_sections(data)][index]
+    return [struct.unpack_from('<I', data, header[4] + at + 4)[0] >> 8 for at in range(0, header[5], 12)]
+
+
+GAIN = '__ZN10probesynth6Tables5kGainE'
+
+
+class InlineDefinitions(unittest.TestCase):
+    """A machine's read-only inline definitions are its units' own."""
+
+    def grouped(self, writable=False, extra=()):
+        # .group naming the constant, its .rodata.* member, .text referring to it, and the relocations.
+        flags = ALLOC | GROUP | (WRITE if writable else 0)
+        return obj([('.group', 17, 0, struct.pack('<II', 1, 2), SYMTAB, 2),
+                     ('.rodata._ZN10probesynth6Tables5kGainE', 1, flags, b'\0' * 16),
+                     ('.text', 1, ALLOC | 0x4, b'\0' * 8),
+                     ('.rela.text', 4, 0, struct.pack('<IIi', 0, 2 << 8 | 6, 0) + struct.pack('<IIi', 4, 1 << 8 | 6, 0),
+                      SYMTAB, 3)],
+                    [(1, 3, '_render'), (2, 2, GAIN, 1), *extra])
+
+    def test_a_read_only_inline_definition_becomes_a_marked_local_before_the_globals(self):
+        data = self.grouped()
+        out = localize_inline_definitions(data)
+        before, _ = symbols_of(data)
+        after, first_global = symbols_of(out)
+        self.assertEqual(first_global, 2, 'the null symbol, then the localized definition')
+        self.assertEqual(after, [(before[1][0], 0, 2, 2), (before[0][0], 1, 0, 3)])
+        # The relocation naming the constant follows it to its new index; the one naming render too.
+        self.assertEqual(relocation_symbols(data, 4), [2, 1])
+        self.assertEqual(relocation_symbols(out, 4), [1, 2])
+        self.assertEqual([h for _at, h in elf_sections(out)][1][7], 1, 'the group names its signature anew')
+        self.assertEqual(len(out), len(data))
+        self.assertEqual(localize_inline_definitions(out), out)
+
+    def test_normalizing_keeps_the_local_and_its_mark(self):
+        out = normalize_object(localize_inline_definitions(self.grouped()))
+        self.assertEqual(symbols_of(out)[0][0][1:3], (0, 2))
+        self.assertEqual(global_definitions(out), {'_render', GAIN})
+
+    def test_a_writable_inline_definition_stays_weak(self):
+        # A static inside an inline function: one object, so two copies must fail the link.
+        data = self.grouped(writable=True)
+        self.assertEqual(localize_inline_definitions(data), data)
+
+    def test_an_object_without_inline_definitions_is_unchanged(self):
+        data = obj(TEXT, [(1, 1, '_render'), (2, 1, '_weak_without_group')])
+        self.assertEqual(localize_inline_definitions(data), data)
+
+    def test_one_machine_may_repeat_an_inline_definition_two_machines_may_not(self):
+        engine = normalize_object(localize_inline_definitions(self.grouped()))
+        display = normalize_object(localize_inline_definitions(self.grouped()))
+        one_definition([('probesynth', engine), ('probesynth', display)], {'probesynth': 'Probe'})
+        with self.assertRaises(ValueError) as caught:
+            one_definition([('probesynth', engine), ('other', display)], {'probesynth': 'Probe', 'other': 'Other'})
+        self.assertIn("can't be in one OS: both define", str(caught.exception))
+
+
+TOOLS = Path(os.environ.get('OPXY_TEST_COMPILER') or ROOT / TOOLCHAIN_HOME) / 'bin'
+
+
+@unittest.skipUnless((TOOLS / ('bfin-elf-g++' + ('.exe' if os.name == 'nt' else ''))).is_file(),
+                     'Needs the pinned Blackfin toolchain (python sdk.py toolchain fetch)')
+class NativeInlineDefinitions(unittest.TestCase):
+    """A machine whose units each define one inline constant links (probeinline)."""
+
+    def test_a_constant_both_units_index_links_once_per_unit(self):
+        with tempfile.TemporaryDirectory(prefix='inline-') as folder:
+            out = Path(folder) / 'module'
+            result = subprocess.run([sys.executable, ROOT / 'sdk.py', 'compile', '--profiling', 'off',
+                                     '--machine', ROOT / 'tests/fixtures/machines/probeinline',
+                                     '--machine', ROOT / 'tests/fixtures/machines/probesynth',
+                                     '--toolchain', TOOLS, '--compiler', TOOLS.parent, '--out', out],
+                                    capture_output=True, text=True, timeout=900, creationflags=NO_WINDOW)
+            self.assertEqual(result.returncode, 0, result.stdout[-4000:] + result.stderr[-4000:])
+            report = json.loads((out / 'compile-report.json').read_text(encoding='utf-8'))
+            self.assertIn('probeinline', json.dumps(report))
 
 
 if __name__ == '__main__':

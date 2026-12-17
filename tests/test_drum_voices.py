@@ -10,6 +10,7 @@ import unittest
 from tooling.adapters import generate_voice
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = '''#pragma once
@@ -871,7 +872,7 @@ inline opxy::u32 edit_parameter(opxy::u32 model, opxy::u32 slot, opxy::u32 value
                 (folder / name).write_text(content, encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                        *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)

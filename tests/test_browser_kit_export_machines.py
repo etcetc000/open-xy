@@ -23,6 +23,12 @@ class BrowserKitExport(KitExport, unittest.TestCase):
             kit_folder(kit, {'padMix': 1})
             self.export(kit, FIXTURES / 'probesynth')
 
+    def test_a_machine_with_inline_definitions_in_two_units_links_alike_in_both_linkers(self):
+        # probeinline's engine and screen each define one static constexpr table, local to each unit
+        # (tooling/native.py localize_inline_definitions): the export's check links each selection in the
+        # browser and with GNU ld and requires the same module.
+        self.export(FIXTURES / 'probeinline', FIXTURES / 'probesynth')
+
     def test_sdk_1_25_machines_export_beside_older_ones(self):
         # A player reading Controls.instrument and a modelEdit kit, beside an older player and kit:
         # the kit's check links each alone and all together (tools/check_browser_kit.mjs), so

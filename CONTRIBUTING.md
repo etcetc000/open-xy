@@ -95,6 +95,11 @@ job object, so a program whose parent already exited is ended too), and the
 summary lists the modules that finished, failed, were ended unfinished or were
 not run. With `--jobs 1`, unittest stops at the first failing test.
 
+New C++ files in the SDK follow the [C++ style](docs/style.md); CI checks them
+with `python tools/style_check.py`. `python sdk.py docs` builds the Doxygen
+reference of the public headers into `local/docs/public` and lists every
+undocumented symbol; `--internal` adds the platform sources.
+
 SDK checks cover declared interfaces, storage, generated bindings and packaging.
 Sound correctness is the machine maintainer's responsibility: keep sound tests
 in the machine's `tests/`, where `python sdk.py test --machine <folder>` compiles
@@ -107,6 +112,8 @@ Work is tracked as issues. Each release has a milestone and a matching
 version; maintainers assign new issues to both. Pick an open issue or open one
 before larger work, and write `Closes #<issue>` in the pull request. A release merges `staging`, or a `release/<version>` branch cut from it when staging carries later work, into `main`,
 is tagged `v<milestone>` with generated release notes, and closes its milestone.
+Before it merges, the [catalog canary](docs/catalog.md#catalog-canary) passes on
+the commit it ships, and each encrypted bundle's owner reports theirs.
 
 The SDK version (`tooling/machines.py` `SDK_VERSION`) and the drawing ABI
 (`draw::Input`, `sdk/browser/display.mjs`) are numbered at merge: a pull request
@@ -117,6 +124,16 @@ when they rebase it), together with its "From SDK 1.x" documentation and
 version gates. Each drawing ABI appends to `draw::Input`
 after the previous one's last field, at the previous input's size, and its
 `PreviewDisplay.tick` argument follows the previous last argument.
+
+SDK 2.0 follows [Semantic Versioning](https://semver.org) for the machine
+contract: a minor version adds API and only appends to ABI structures, a patch
+fixes behavior without changing the contract, and only a major version may
+break machines. What a machine may use is named by capabilities, each
+documented, rather than by a minor number. Once 2.0 reaches beta, SDK 1.x takes
+fixes only: new features land in 2.x. Three months after 2.0's release, new and
+updated catalog submissions target 2.x; six months after it, SDK 1.x support
+is removed, and the maintainers migrate any published machine still on 1.x
+before then.
 
 In a PR, explain the behavior, how to try it, compatibility changes and checks
 run. For a device observation, include the exact image/asset hashes and what you

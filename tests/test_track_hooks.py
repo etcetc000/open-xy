@@ -13,6 +13,7 @@ from tooling.formats import ldr
 from tooling.pipeline import config
 from test_divide import blackfin_compiler
 import test_floor_hooks
+from tooling.language import DEVICE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -102,7 +103,7 @@ def run_simulator(stock_os, out=None):
     compiler = blackfin_compiler()
     def tool(name):
         return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections']

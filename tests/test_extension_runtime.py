@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import unittest
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -20,7 +21,7 @@ def build_and_run(test, source, folder, includes=()):
     """Compile one host test program with the SDK's include paths and run it."""
     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
     binary = Path(folder) / ('test.exe' if os.name == 'nt' else 'test')
-    command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Wextra', '-Werror',
+    command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Wextra', '-Werror',
                *('-I' + str(path) for path in (folder, *includes, ROOT / 'sdk/include', ROOT / 'sdk/platform', PLATFORM)),
                str(source), '-o', str(binary)]
     built = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)

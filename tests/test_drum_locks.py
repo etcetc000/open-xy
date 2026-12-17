@@ -19,6 +19,7 @@ from tooling import native
 from machine_fixtures import fixture
 import test_drum_preview
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -66,7 +67,7 @@ class DrumLocks(unittest.TestCase):
                 (folder / name).write_text((PLATFORM / name).read_text())
                 sources.append(str(folder / name))
             binary = folder / ('drum_locks.exe' if os.name == 'nt' else 'drum_locks')
-            built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                          str(ROOT / 'tests/fixtures/drum_locks.cpp'), *sources, '-o', str(binary)], timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

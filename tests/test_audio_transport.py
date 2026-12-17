@@ -10,6 +10,7 @@ from tooling import audio_telemetry, definitions, native, preview
 from tooling.machines import machine_at
 import test_display_extension as fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -40,7 +41,7 @@ class AudioTransport(unittest.TestCase):
             folder=Path(temp)
             for optimization in ('-O0','-O2'):
                 binary=folder/('protocol'+optimization[1:]+('.exe' if os.name=='nt' else ''))
-                self.run_command([HOST_CXX,'-std=c++11',optimization,'-Wall','-Wextra','-Werror','-pedantic',
+                self.run_command([HOST_CXX,PORTABLE_STD,optimization,'-Wall','-Wextra','-Werror','-pedantic',
                                   ROOT/'sdk/platform/opxy-1.2.1/telemetry/protocol.cpp',
                                   ROOT/'tests/telemetry_protocol.cpp','-o',binary])
                 self.run_command([binary])
@@ -115,7 +116,7 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp); p=folder/'test.cpp';p.write_text(source)
             binary=folder/('test.exe' if os.name=='nt' else 'test')
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),p,'-o',binary])
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),p,'-o',binary])
             self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')

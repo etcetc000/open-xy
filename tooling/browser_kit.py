@@ -625,7 +625,7 @@ def main(argv=None):
     parser.add_argument('--toolchain', help='pinned binutils directory (default: local/toolchain/bin)')
     parser.add_argument('--compiler', help='pinned Blackfin GCC bundle root (default: local/toolchain)')
     parser.add_argument('--preview-cxx', default='clang++', help='Clang++ with wasm32/wasm-ld')
-    parser.add_argument('--host-cxx', default='g++', help='host C++11 compiler for the release fixtures')
+    parser.add_argument('--host-cxx', default='g++', help='host C++17 compiler for the release fixtures')
     parser.add_argument('--reuse-check', action='store_true',
                         help='if the native check last passed on this clean tree with the same stock files, '
                              'Blackfin tools and --host-cxx, run only the package tests; you vouch that nothing '

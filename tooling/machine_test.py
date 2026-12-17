@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +25,7 @@ from .formats import require
 from .machines import machine_at
 from .native import check_sources, host_units
 from .pipeline import NO_WINDOW, ROOT
+from .language import PORTABLE_STD
 
 
 def host_tests(m, host_cxx, scratch):
@@ -35,7 +37,7 @@ def host_tests(m, host_cxx, scratch):
         includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
         from .native import own_unit_defines
-        command = [host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', *own_unit_defines(m),
+        command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
                    *('-I' + str(path) for path in includes),
                    # Only a drum kit's tests link its extra sources: other machines' tests
                    # include what they need, and linking them as well defines it twice.
@@ -71,7 +73,7 @@ int main() {{
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drum-storage' + ('.exe' if os.name == 'nt' else ''))
     includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
-    command = [host_cxx, '-std=c++11', '-O2', *('-I' + str(path) for path in includes), str(probe),
+    command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes), str(probe),
                *(str(m.root / source) for source in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its models\' control counts do not compile:\n{result.stdout}{result.stderr}')
@@ -154,7 +156,7 @@ int main() {{
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drawn-page' + ('.exe' if os.name == 'nt' else ''))
     # The device unit's warnings, and its Controls (native.controls_defines: instrument, shift_presses).
-    command = [host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
+    command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                *controls_defines(m),
                '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root), str(probe), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
@@ -213,23 +215,49 @@ def captured(work):
             return output.getvalue(), f'{Path(rest[0]).name}: {error}'
 
 
+def write_report(path, results):
+    """Each checked folder's result, as `--report` keeps it: the SDK it was checked against, the totals and one
+    record per folder (kind, ID, folder, pass or fail and its error)."""
+    if path is None:
+        return
+    from .machines import SDK_VERSION
+    failed = sum(r['status'] == 'fail' for r in results)
+    document = {'schema': 1, 'sdk': '.'.join(map(str, SDK_VERSION)), 'passed': len(results) - failed,
+                'failed': failed, 'results': results}
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
     parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum, effect and drawing-player previews')
-    parser.add_argument('--host-cxx', default='c++', help='host C++11 compiler for tests/*.cpp')
+    parser.add_argument('--host-cxx', default='c++', help='host C++17 compiler for tests/*.cpp')
     parser.add_argument('--no-cpu', action='store_true', help='skip the CPU estimate')
     parser.add_argument('--jobs', type=int, default=1,
                         help='folders checked at once (default: 1); CPU estimates are host-timed, so use --no-cpu with more')
     parser.add_argument('--firmware', action='store_true',
                         help='also compile these folders together with the pinned Blackfin tools')
+    parser.add_argument('--keep-going', action='store_true',
+                        help='check every folder even after one fails, then fail if any did')
+    parser.add_argument('--report', type=Path,
+                        help='write each folder\'s result to this JSON file (the catalog canary\'s matrix)')
     args = parser.parse_args(argv)
     if not args.machine and not args.extension:
         parser.error('pass --machine or --extension')
     try:
         from .extensions import check_collection, extension_at
-        machines = [machine_at(folder) for folder in args.machine]
+        # With --keep-going, a folder whose records don't load is a failed result, not the end of the run.
+        machines, results = [], []
+        for folder in args.machine:
+            try:
+                machines.append(machine_at(folder))
+            except (ValueError, OSError, KeyError, TypeError) as error:
+                if not args.keep_going:
+                    raise
+                results.append({'kind': 'machine', 'id': Path(folder).name, 'root': str(folder),
+                                'status': 'fail', 'error': f'{Path(folder).name}: {error}'})
         extensions = check_collection([extension_at(folder) for folder in args.extension])
         require(len({m.id for m in machines}) == len(machines), 'Each machine folder needs its own ID')
         check_sources([m for m in machines if m.kind not in ('synth', 'drum', 'effect')])  # previews check their own sources
@@ -239,16 +267,29 @@ def main(argv=None):
             scratch = Path(scratch)
             work = [(check_machine, m.root, args.cxx, host_cxx, args.no_cpu, scratch / m.id) for m in machines]
             work += [(check_extension, e.root, host_cxx, scratch / ('extension-' + e.id)) for e in extensions]
-            if args.jobs == 1:
+            subjects = [('machine', m) for m in machines] + [('extension', e) for e in extensions]
+            if args.jobs == 1 and not args.keep_going and not args.report:
                 for check, *rest in work:
                     print(check(*rest))
             else:
-                # Each folder in its own process, its report printed whole and in order.
-                with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-                    for output, error in pool.map(captured, work):
+                # Each folder's report printed whole and in order; with more jobs, each in its own process.
+                with (ProcessPoolExecutor(max_workers=args.jobs) if args.jobs > 1
+                      else contextlib.nullcontext()) as pool:
+                    outcomes = pool.map(captured, work) if pool else map(captured, work)
+                    for (kind, subject), (output, error) in zip(subjects, outcomes):
                         print(output, end='')
-                        if error:
+                        results.append({'kind': kind, 'id': subject.id, 'root': str(subject.root),
+                                        'status': 'fail' if error else 'pass',
+                                        **({'error': error} if error else {})})
+                        if error and not args.keep_going:
+                            write_report(args.report, results)
                             raise ValueError(error)
+            write_report(args.report, results)
+            failed = [r for r in results if r['status'] == 'fail']
+            if failed:
+                for r in failed:
+                    print(f"FAIL: {r['kind']} {r['id']}: {r['error']}", file=sys.stderr)
+                raise ValueError(f'{len(failed)} of {len(results)} folders failed')
             if args.firmware:
                 command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(scratch / 'module')]
                 for m in machines:

@@ -10,6 +10,7 @@ import unittest
 from tooling import records
 from tooling.benchmark import cases, decode
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def generate(folder, machines, sweep=False):
@@ -377,7 +378,7 @@ opxy::PadSettings {machine.prefix}_sample_assign(const opxy::SampleAssignment* i
 ''')
                 append_callback(generated, machine)
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                            '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                            '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
                            '-DBENCHMARK=' + name + '_benchmark',

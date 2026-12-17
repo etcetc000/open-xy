@@ -18,6 +18,7 @@ from tooling.machines import record_order
 from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -183,7 +184,7 @@ class RecordTables(unittest.TestCase):
         (folder / 'check.cpp').write_text(CHECK.replace('@TABLES@', tables).replace('@COUNT@', str(len(machines) + 1)),
                                           encoding='utf-8')
         binary = folder / ('check.exe' if os.name == 'nt' else 'check')
-        command = [HOST_CXX, '-std=c++11', '-O1', '-Wall', '-Werror', '-Wno-unused-function',
+        command = [HOST_CXX, PORTABLE_STD, '-O1', '-Wall', '-Werror', '-Wno-unused-function',
                    '-D__builtin_bfin_ssync()=__sync_synchronize()',
                    '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                    *map(str, sources), str(folder / 'records.cpp'), str(folder / 'stubs.cpp'), str(folder / 'check.cpp'),

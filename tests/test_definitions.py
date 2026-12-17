@@ -15,6 +15,7 @@ from tooling.adapters import (catalog_defaults, catalog_entry, control_cycles, d
 from tooling.definitions import ROOT, control_positions, extended_display, paged, validate_definition
 from machine_fixtures import FOLDER, fixture
 from tooling.native import display_ids
+from tooling.language import DEVICE_STD
 
 
 def layout_compiler():
@@ -436,7 +437,7 @@ class Definitions(unittest.TestCase):
                 if LAYOUT_CXX:
                     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                     result = subprocess.run(
-                        [LAYOUT_CXX, '-m32', '-std=gnu++11', '-fsyntax-only', '-Wall', '-Werror', '-ffreestanding',
+                        [LAYOUT_CXX, '-m32', DEVICE_STD, '-fsyntax-only', '-Wall', '-Werror', '-ffreestanding',
                          *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1',
                                                          FOLDER / 'probesynth')), source.name],
                         cwd=directory, capture_output=True, text=True, timeout=120, **hidden)

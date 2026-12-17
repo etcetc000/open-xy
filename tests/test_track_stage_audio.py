@@ -18,6 +18,7 @@ from tooling.machines import machine_at
 from tooling.pipeline import ROOT
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -154,7 +155,7 @@ class TrackStageAudio(unittest.TestCase):
             shutil.copy(ROOT / 'tests/fixtures/track_stage_audio.cpp', folder / 'test.cpp')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             for level in ('-O0', '-O2'):
-                command = [HOST_CXX, '-std=c++11', level, '-Wall', '-Werror', '-Wno-unused-function',
+                command = [HOST_CXX, PORTABLE_STD, level, '-Wall', '-Werror', '-Wno-unused-function',
                            '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                            str(folder / 'test.cpp'), str(platform / 'telemetry/protocol.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)

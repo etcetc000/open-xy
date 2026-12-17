@@ -17,6 +17,7 @@ from tooling.pipeline import ROOT, config
 from machine_fixtures import NAMES, fixture
 from tooling.projects import (FALLBACK, LIMIT, MACHINE_LIMIT, MACHINES, aux_kept, binding, canonical, companion,
                               companion_path, kept_data, main, parse, saved_numbers, translation)
+from tooling.language import PORTABLE_STD
 
 PROJECT = bytes(range(256)) * 4
 SAVED = {'karplus': {'engine': 36, 'page': 84}, 'pingpong': {'effect': 40, 'page': 21},
@@ -109,7 +110,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
                  'player_loops.cpp', 'player_global.cpp'):
         (folder / name).write_bytes((platform / name).read_bytes())
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
-    result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+    result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                              '-I' + str(ROOT / 'tests/fixtures'), *flags,
                              str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],

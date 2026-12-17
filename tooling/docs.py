@@ -1,0 +1,57 @@
+"""Build the SDK reference with Doxygen (the root Doxyfile).
+
+The public headers by default; --internal adds the platform sources and private members.
+--strict fails on any warning, as CI will once the headers are documented (docs/style.md).
+"""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+
+from .formats import require
+from .machines import SDK_VERSION
+from .pipeline import ROOT
+
+OUT = ROOT / 'local/docs'
+INTERNAL_INPUT = ('sdk/include/opxy', 'sdk/platform')
+
+
+def configuration(out, internal, strict):
+    """The Doxyfile with this build's settings after it: later settings win."""
+    settings = {
+        'PROJECT_NUMBER': '.'.join(map(str, SDK_VERSION)),
+        'OUTPUT_DIRECTORY': str(out),
+        'WARN_LOGFILE': str(out / 'warnings.log'),
+        'WARN_AS_ERROR': 'FAIL_ON_WARNINGS' if strict else 'NO',
+    }
+    if internal:
+        settings.update({'INPUT': ' '.join(INTERNAL_INPUT), 'FILE_PATTERNS': '*.hpp *.h *.cpp',
+                         'EXTRACT_PRIVATE': 'YES', 'EXTRACT_ANON_NSPACES': 'YES', 'PROJECT_BRIEF': '"SDK internals"'})
+    text = (ROOT / 'Doxyfile').read_text(encoding='utf-8')
+    return text + ''.join(f'{key} = {value}\n' for key, value in settings.items())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='sdk.py docs', description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--internal', action='store_true', help='also document the platform sources and private members')
+    parser.add_argument('--strict', action='store_true', help='fail on any Doxygen warning')
+    parser.add_argument('--out', type=Path, help='output folder (default: local/docs/public or local/docs/internal)')
+    parser.add_argument('--doxygen', default='doxygen', help='Doxygen 1.9 or later')
+    args = parser.parse_args(argv)
+    out = (args.out or OUT / ('internal' if args.internal else 'public')).resolve()
+    try:
+        doxygen = shutil.which(args.doxygen)
+        require(doxygen is not None, f'No {args.doxygen}; install Doxygen 1.9 or later (https://www.doxygen.nl)')
+        out.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run([doxygen, '-'], input=configuration(out, args.internal, args.strict), text=True,
+                                cwd=ROOT, timeout=600)
+        log = out / 'warnings.log'
+        warnings = sum(1 for line in log.read_text(encoding='utf-8').splitlines()
+                       if ' warning: ' in line or ' error: ' in line) if log.is_file() else 0
+        require(result.returncode == 0, f'Doxygen failed; {warnings} warnings in {log}')
+        print(f'PASS: {out / "html/index.html"}; {warnings} warnings in {log}')
+        return 0
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print('FAIL: ' + str(error))
+        return 1

@@ -21,6 +21,7 @@ import subprocess
 from .definitions import shift_field, shift_q31, shift_words, synth_shift
 from .formats import require
 from .pipeline import NO_WINDOW, ROOT
+from .language import PORTABLE_STD
 
 GUIDE = 'docs/api.md#cpu'
 # Estimated Blackfin instructions per 64-sample block: the cost to aim under, and
@@ -159,7 +160,7 @@ def reference_cost(host_cxx, scratch):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'reference.cpp').write_text(REFERENCE, encoding='utf-8')
         binary = folder / ('reference.exe' if os.name == 'nt' else 'reference')
-        result = subprocess.run([host_cxx, '-std=c++11', '-O2', '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([host_cxx, PORTABLE_STD, '-O2', '-I' + str(ROOT / 'sdk/include'),
                                  str(folder / 'reference.cpp'), '-o', str(binary)],
                                 capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
         require(result.returncode == 0, 'The CPU reference does not compile:\n' + result.stdout + result.stderr)
@@ -242,7 +243,7 @@ def block_cost(m, host_cxx, scratch):
     (folder / 'bench.cpp').write_text(source, encoding='utf-8')
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
     includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in m.includes)]
-    command = [host_cxx, '-std=c++11', '-O2', *('-I' + str(path) for path in includes),
+    command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes),
                str(folder / 'bench.cpp'), *(str(m.root / s) for s in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: the CPU estimate does not compile:\n{result.stdout}{result.stderr}')

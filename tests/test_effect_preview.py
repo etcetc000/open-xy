@@ -12,6 +12,7 @@ from tooling.adapters import generate_effect_preview
 from tooling.machines import machine_at
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -146,7 +147,7 @@ class HostWrapper(unittest.TestCase):
         generate_effect_preview(source, fixture('probefxpage'))
         (source / 'main.cpp').write_text(MAIN)
         cls.binary = cls.folder / ('test.exe' if os.name == 'nt' else 'test')
-        built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+        built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                 str(source / 'main.cpp'), '-o', str(cls.binary)], capture_output=True, text=True, **HIDDEN)
         if built.returncode:
             shutil.rmtree(cls.folder, ignore_errors=True)

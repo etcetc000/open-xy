@@ -6,6 +6,7 @@ import unittest
 
 from tooling.definitions import ROOT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 
@@ -55,7 +56,7 @@ class VoiceZero(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, program = Path(directory) / 'zero.cpp', Path(directory) / 'zero'
             source.write_text(text, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
                                     '-I', str(PLATFORM), str(source), '-o', str(program)], capture_output=True, text=True)
             if not run or built.returncode:
                 return built

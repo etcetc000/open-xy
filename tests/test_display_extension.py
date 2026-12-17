@@ -12,6 +12,7 @@ from tooling import adapters, definitions, native, preview, screen
 from tooling.machines import machine_at
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -110,7 +111,7 @@ int main() {
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp); path = folder / 'test.cpp'; path.write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
-            self.run_command([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                               '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
                               path, '-o', binary])
             self.run_command([binary])

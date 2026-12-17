@@ -55,6 +55,15 @@ jobs:
       - run: python -m pip install numpy==2.3.5
       - name: Source checks
         run: python sdk.py check
+      - name: Style of new SDK C++ files
+        # docs/style.md: files a pull request adds under sdk/ are formatted and pass clang-tidy;
+        # existing files keep their style until they are rewritten.
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          python -m pip install clang-format==22.1.8 clang-tidy==22.1.8
+          python tools/style_check.py --base "origin/$BASE"
       - name: First machine
         timeout-minutes: 5
         # The first-machine walkthrough end to end: scaffold, C++/Wasm preview,

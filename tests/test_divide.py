@@ -9,6 +9,7 @@ import unittest
 from tooling.definitions import ROOT
 from tooling.native import CXX_FLAGS
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PROGRAM = r'''
 #include <opxy/divide.hpp>
@@ -47,7 +48,7 @@ class DivideTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source, program = Path(directory) / 'divide.cpp', Path(directory) / 'divide'
             source.write_text(PROGRAM)
-            subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I', str(ROOT / 'sdk/include'),
                             str(source), '-o', str(program)], check=True)
             self.assertEqual(subprocess.run([str(program)]).returncode, 0)
 

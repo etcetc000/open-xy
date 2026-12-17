@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 import test_sample_services as services
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -25,7 +26,7 @@ class StockBrowser(unittest.TestCase):
             for name in ('stock_browser.hpp', 'stock_browser.cpp'):
                 (folder / name).write_bytes((PLATFORM / name).read_bytes())
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
-            command = [services.HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        str(ROOT / 'tests/fixtures/stock_browser.cpp'), str(folder / 'stock_browser.cpp'),
                        '-o', str(binary)]
