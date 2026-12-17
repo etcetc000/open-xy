@@ -455,6 +455,20 @@ buses. Stock controls source selection, monitoring, feedback protection and
 routing. This capability covers the Aux 5 monitoring path. The raw sampler
 input uses its own path.
 
+### Optional live input performance setting
+
+The last member of `live_input::Controls` can point to a
+`live_input::Performance` with a zero-based row, a choice index in that
+row and a bounded GUI callback. When selected, the callback receives all
+choice indices and the Brain code (0 unavailable, 1–12 major, 13–24 minor,
+starting at C). Use the existing input activity hook for live notes.
+
+Encode the complete audio state in the low 20 bits of the return value.
+On the audio side, `Parameters.performance` carries those bits and
+`choices[row]` identifies the selected choice. The remaining rows and
+`brain` are zero. Other choices use the ordinary encoding. Omit the
+pointer to retain the default behavior.
+
 ## Drumline page
 
 A [Drumline-page extension](drumline-page.md) gives stock Drumline a second page
@@ -552,13 +566,3 @@ data, every hook's events, stale-context and unauthorized edits, and the
 adapter end to end with stock boundary doubles and the SDK's probe extension
 ([`tests/fixtures/extension_probe`](../tests/fixtures/extension_probe/extension.cpp)). Device scheduling still requires
 testing the exact built image.
-
-### Optional live input performance setting
-
-A Controls instance can designate an existing row and choice for performance
-input with a GUI encoder callback. Its callback gets the
-selection array and Brain code (0 unavailable, 1–12 major, 13–24 minor,
-starting at C). Encode the complete audio state in the low 20 bits. Audio
-receives that value in Parameters.performance with other rows and brain
-zeroed. Ordinary settings retain their original encoding. Keep callbacks
-bounded and use the existing input activity hook for live notes.
