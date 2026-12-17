@@ -2306,6 +2306,42 @@
     },
     {
       "kind": "hook",
+      "name": "Name editor refresh keeps the start of a rolled draft visible",
+      "address": "0x8c09524c",
+      "file_offset": "0xcc488",
+      "length": 8,
+      "before": "00de568da0cf0000",
+      "symbol": "sdk_name_editor_render",
+      "call": true,
+      "service": "extensions",
+      "events": ["name_editor_command"]
+    },
+    {
+      "kind": "hook",
+      "name": "Project Rename and Save As name-editor command",
+      "address": "0x8d572378",
+      "file_offset": "0x1a95d4",
+      "length": 8,
+      "before": "00de098c68550000",
+      "symbol": "sdk_project_name_editor_key",
+      "call": true,
+      "service": "extensions",
+      "events": ["name_editor_command"]
+    },
+    {
+      "kind": "hook",
+      "name": "User sample Rename name-editor command",
+      "address": "0x8c0a2a56",
+      "file_offset": "0xd9c92",
+      "length": 12,
+      "before": "82ce06c029910000ffe38595",
+      "symbol": "sdk_sample_name_editor_key",
+      "call": true,
+      "service": "extensions",
+      "events": ["name_editor_command"]
+    },
+    {
+      "kind": "hook",
       "address": "0x8c0baaf0",
       "file_offset": "0xf1d2c",
       "length": 8,

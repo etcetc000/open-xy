@@ -150,7 +150,8 @@ class Runtime(unittest.TestCase):
             (folder / 'extension_stock.cpp').write_text((PLATFORM / 'extension_stock.cpp').read_text().replace(
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
             probe = replace(extension_at(PROBE), motion=True)
-            generate_collection(folder, [probe])
+            name_probe = replace(probe, id='nameprobe', claims=(), actions=(), motion=False)
+            generate_collection(folder, [probe, name_probe])
             generate_extension(folder, probe)
         self.run_fixture('extension_stock', prepare)
 

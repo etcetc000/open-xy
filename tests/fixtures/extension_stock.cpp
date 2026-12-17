@@ -1,6 +1,21 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
 #include <extension_runtime.cpp>
+namespace {
+using namespace opxy;
+using namespace opxy::extensions;
+u32 name_commands;
+NameRequest last_name_command;
+NameDraft proposed_name;
+NameDraft name_editor_command(const NameRequest& request) {
+    ++name_commands;
+    last_name_command = request;
+    return proposed_name;
+}
+constexpr Hooks name_hooks = Hooks().with_name_editor_command(name_editor_command);
+}
+extern "C" const opxy::extensions::Hooks* sdk_extension_nameprobe_hooks() __asm__("sdk_extension_nameprobe_hooks");
+extern "C" const opxy::extensions::Hooks* sdk_extension_nameprobe_hooks() { return &name_hooks; }
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
 #include <extension_stock.cpp>
@@ -48,6 +63,23 @@ i32 get_position(u32 controller, u32 t) {
 u32 scaled_delta(u32 t, u32 delta) { failed |= t != selected; return scale == 5 ? delta / 2 : delta; }
 u32 shift_down() { return shift; }
 u32 key_down(u32 key) { return other_held && key == other_held; }
+i32 rtc[6] = {0, 0, 0, 10, 11, 126};
+u32 name_key_calls, name_refreshes, date_popups, name_hint_popups;
+alignas(void*) char name_field[0x14 + sizeof(void*)];
+alignas(void*) char name_label[0x70 + sizeof(registry::StockString)];
+void set_name_label(void* label, const char* text) {
+    auto& shown = *reinterpret_cast<registry::StockString*>(static_cast<char*>(label) + 0x70);
+    shown.capacity = 15;
+    shown.length = 0;
+    while (*text) shown.text[shown.length++] = *text++;
+    shown.text[shown.length] = 0;
+}
+void stock_name_renderer(void*, const void* update) {
+    const auto& view = *static_cast<const NameFieldUpdate*>(update);
+    set_name_label(name_label, view.text + 1);
+}
+void refresh_name(void*) { ++name_refreshes; }
+u32 forward_name_key(void*, u32) { ++name_key_calls; return 4; }
 void get_clock(extensions::Time* out) { *out = clock_time; }
 u32 get_input(u32 project,u32 track,u32 index) {
     failed |= project != 0x86bd027c || track != 12 || index != 0;
@@ -121,6 +153,19 @@ __UINT64_TYPE__ insert(void* c, const PatternNote* note, i32 radius) {
 }
 void publish(u32 t) { failed |= t != last_track; ++publishes; }
 void popup(const char* text,u32 a,u32 b,u32 duration) {
+    if (text[0] == 'W') {
+        const char expected[] = "WHITE: ROLL   GRAY: DATE ON/OFF";
+        for (u32 i = 0; i < sizeof(expected); ++i) failed |= text[i] != expected[i];
+        failed |= a != 1 || b || duration != 0x40400000u;
+        ++name_hint_popups;
+        return;
+    }
+    if (text[0] == 'd') {
+        const char expected[] = "date on";
+        for (u32 i = 0; i < sizeof(expected); ++i) failed |= text[i] != expected[i];
+        ++date_popups;
+        return;
+    }
     const char expected[]="probed";
     for (u32 i=0;i<sizeof(expected);++i) failed |= text[i]!=expected[i];
     failed |= a!=1 || b || duration!=0x3f000000u; ++popups;
@@ -167,6 +212,11 @@ Address host_stock_address(Address address) {
         case 0x8d5950e0: return reinterpret_cast<Address>(&scaled_delta);
         case 0x8d51f184: return reinterpret_cast<Address>(&shift_down);
         case 0x8d5b7d7c: return reinterpret_cast<Address>(&key_down);
+        case 0x08010e88: return reinterpret_cast<Address>(rtc);
+        case 0x8d56cfa0: return reinterpret_cast<Address>(&stock_name_renderer);
+        case 0x8d6011f0: return reinterpret_cast<Address>(&set_name_label);
+        case 0x8c095198: return reinterpret_cast<Address>(&refresh_name);
+        case 0x8c095568: return reinterpret_cast<Address>(&forward_name_key);
         case 0x8d5be3a0: return reinterpret_cast<Address>(&get_clock);
         case 0x8d5986b8: return reinterpret_cast<Address>(&forward_loop);
         case 0x8d590b0a: return reinterpret_cast<Address>(&forward_tick);
@@ -208,6 +258,51 @@ int main() {
     CHECK(c.editable && c.recordable && !seen.context.playing);
     CHECK(seen.motions == 1 && seen.motion.x == 100 && seen.motion.y == -200 && seen.motion.z == 300);
     CHECK(seen.motion.valid && seen.motion.time == clock_time && seen.monitor.available && !monitor_writes);
+
+    struct NameEditor {
+        u32 field;
+        registry::StockString draft, original;
+        u32 cursor;
+        u8 active;
+        u32 limit;
+    } editor{0, {0, "before", 6, 15}, {0, "before", 6, 15}, 4, 0, 15};
+    static_assert(__builtin_offsetof(NameEditor, limit) == 0x44, "stock layout");
+    proposed_name = {"dim air", 7, extensions::NameFeedback::none};
+    CHECK(sdk_project_name_editor_key(&editor, 13) == 4 && !name_commands);
+    editor.active = 1;
+    shift = 1;
+    CHECK(sdk_project_name_editor_key(&editor, 13) == 4 && !name_commands);
+    shift = 0;
+    CHECK(sdk_name_editor_key(&editor, 11, 1) == 4 && !name_commands);
+    CHECK(sdk_project_name_editor_key(&editor, 13) == 4 && name_commands == 1);
+    CHECK(last_name_command.target == extensions::NameTarget::project && last_name_command.date.year == 2026);
+    CHECK(editor.draft.length == 7 && editor.original.length == 6 && editor.cursor == editor.draft.length && editor.draft.text[0] == 'd' && name_refreshes == 1);
+    proposed_name = {"bad/name", 8, extensions::NameFeedback::none};
+    CHECK(sdk_project_name_editor_key(&editor, 12) == 4 && name_commands == 2);
+    CHECK(last_name_command.command == extensions::NameCommand::toggle_date && name_refreshes == 1);
+    proposed_name = {"261211 dim air", 14, extensions::NameFeedback::date_on};
+    CHECK(sdk_project_name_editor_key(&editor, 12) == 1 && date_popups == 1 && name_key_calls == 5);
+    CHECK(editor.draft.text[0] == '2' && editor.draft.text[14] == 0 && name_refreshes == 2 && editor.cursor == 14);
+    proposed_name = {"tin tap", 7, extensions::NameFeedback::none};
+    CHECK(sdk_name_editor_key(&editor, 13, 1) == 4 && name_commands == 4 && name_key_calls == 6);
+    CHECK(last_name_command.target == extensions::NameTarget::sample && last_name_command.date.year == 2026);
+    CHECK(editor.draft.text[0] == 't' && editor.original.text[0] == 'b' && name_refreshes == 3 && editor.cursor == 7 && !failed);
+
+    char* label = name_label;
+    __builtin_memcpy(name_field + 0x14, &label, sizeof(label));
+    auto& shown = *reinterpret_cast<registry::StockString*>(name_label + 0x70);
+    NameFieldUpdate view{1, 0, 0, editor.draft.text};
+    sdk_name_editor_render(name_field, &view);
+    CHECK(shown.text[0] == 't' && shown.length == 7);
+    view.cursor = 3;
+    sdk_name_editor_render(name_field, &view);
+    CHECK(shown.text[0] == 'i' && shown.length == 6 && name_hint_popups == 1);
+    view.active = 0;
+    sdk_name_editor_render(name_field, &view);
+    view.active = 1;
+    view.cursor = 0;
+    sdk_name_editor_render(name_field, &view);
+    CHECK(shown.text[0] == 'i' && shown.length == 6 && name_hint_popups == 2);
 
     // Live input is forwarded unchanged; while stopped it is only activity.
     note(64,91);
