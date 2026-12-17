@@ -38,14 +38,6 @@ jobs:
         run: |
           # The runner image may already carry Clang and wasm-ld.
           if ! command -v clang++ >/dev/null || ! command -v wasm-ld >/dev/null; then
-            # The runner image can also configure Microsoft's package feed;
-            # this job only needs Ubuntu's clang/lld packages.
-            for source in /etc/apt/sources.list.d/*; do
-              [ -f "$source" ] || continue
-              if grep -q 'packages.microsoft.com' "$source"; then
-                sudo mv "$source" "$source.disabled"
-              fi
-            done
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y clang lld
           fi

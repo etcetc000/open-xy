@@ -23,7 +23,7 @@ version is rejected. The output differs from stock in exactly these places:
 
 | Change | Edits | Purpose |
 | --- | --- | --- |
-| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.8 MiB option writes 16592 KiB instead (profile `experimental_memory`: reservation 3888 KiB from `0x8d104380`; [builder](builder.md#capacity-and-machine-numbers)) |
+| Reservation | 2 | Shrinks the application heap by 2 MiB (20 MiB to 18 MiB); the module lives in the freed tail. The builder's experimental 3.84 MiB option writes 16544 KiB instead (profile `experimental_memory`: reservation 3936 KiB from `0x8d0f8380`; [builder](builder.md#capacity-and-machine-numbers)) |
 | Boot log | 1 | The GUI board's log-sink switch (`8400ea65`, a data byte) goes from 1 to 0, so its log lines are not forwarded over the SPI bridge to the audio board. With forwarding on, a slow audio board at boot lets the GUI's log fill the bridge's 32 KB ring, and stock asserts in `comm_spibridge.cpp` on the splash (seen on several builds, intermittently). The only loss is that diagnostic log copy; not yet shown on a device to stop the crash |
 | Hooks | 5 | Branches from the synth initializer, both screen factories and both catalog-insertion calls into SDK startup code |
 | Sample dispatch | 2 | Recognizes owned SDK sample registrations and selects the stock sampler's (page 2) or multisampler's (page 7) audio payload |
@@ -663,7 +663,8 @@ Stock asks the factory for a voice object per voice index and calls
 it through an 11-entry method table (for sample engines the index is a voice
 wrapper's number, 0..26, see [sample engines](#sample-engines); the synth
 adapter answers any index from 0 to 255 and does not rely on that): render once per 64-sample block, start on
-a note, and unchanged stock defaults for the rest (see
+a note, and unchanged stock defaults for the rest, except the last entry with an
+[output gain](api.md#output-gain) (see
 [`voice.cpp.in`](../sdk/platform/opxy-1.2.1/voice.cpp.in)). It never checks
 for a missing object, so the factory gives every index a small handle. Stock
 asks for an index's object again before each note it starts there, renders the
@@ -731,7 +732,7 @@ cut from its tail; stock's data page table (DCPLB, `0x840af2f0`) maps all of
 DDR as identical 64 MiB pages, write-back and cached in L1 (with the experimental
 `l2_data` capability, one 256 MiB page with the same attributes), so heap and module
 voices are cached alike. A collection's heap arenas take at most 1 MiB. The
-builder's experimental 3.8 MiB memory takes that heap's room for module memory
+builder's experimental 3.84 MiB memory takes that heap's room for module memory
 instead, so there the synth keeps its voices in module memory, as the adapter
 does for any smaller pool: the browser kit carries the synth's voice and
 registration units built that way (`layoutObjects`), linked in place of the
@@ -741,6 +742,19 @@ same units for that memory, so its module equals the builder's.
 Render receives 64 output words and 8 parameter words. The SDK adds the stock
 per-sample pitch increments. Output is mono Q31 peaking at most at half scale. Stock
 velocity, envelope, filter and mixing run afterwards.
+
+### Engine level
+
+The method table's last entry is the voice's engine level. Both of stock's voice
+renderers, the normal one and the drum renderer, call it once per voice per
+block and multiply the voice by the Q31 word it returns, together with
+velocity, the amplitude envelope, pan and gain. The normal renderer first
+shifts the render's samples down 3 bits; the drum renderer shifts the level
+down 3 bits instead, so the two scale a voice alike. Stock's default for that
+entry, used by its synths, its drum sampler and every SDK adapter, returns a
+constant 0x03ffffff (1/32). A machine declaring `outputGainDb` gets the
+adapter's own function there, returning that constant raised by the gain and
+capped at 0x7fffffff (`tooling/definitions.py` `output_level`).
 
 ## Screens
 

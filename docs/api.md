@@ -37,11 +37,11 @@ The [firmware contract](abi-1.2.1.md) explains where each rule comes from.
 
 Every selected machine and the SDK share **one 2032 KiB module region**: code,
 constant data and zero-initialized state together. It is the 2 MiB the
-firmware reserves from its heap, minus 16 KiB of relocated stock tables (3872 KiB
-with the builder's [experimental 3.8 MiB option](builder.md#capacity-and-machine-numbers), which
+firmware reserves from its heap, minus 16 KiB of relocated stock tables (3920 KiB
+with the builder's [experimental 3.84 MiB option](builder.md#capacity-and-machine-numbers), which
 `sdk.py build --memory expanded` offers too). There
 is no per-machine allowance: a build that does not fit names each machine's
-share, and `sdk.py compile` and the builder's memory meter report the same
+share (the builder draws the shares in its memory bar and says only how far over), and `sdk.py compile` and the builder's memory meter report the same
 figures for standard memory. State usually dominates, since a synth's voice pool is
 `voiceBytes × (min(voiceCapacity, 27) + 1)`: stock never sounds more than 27
 notes, and one spare voice serves a note that ended as another starts. The SDK
@@ -66,7 +66,7 @@ memory. The 1 MiB is checked over the whole collection a build or browser kit
 is made from, not each selection. Should the heap refuse at boot, that synth
 plays silence.
 
-The builder's experimental 3.8 MiB option shrinks the stock heap to make room in
+The builder's experimental 3.84 MiB option shrinks the stock heap to make room in
 module memory, so with it a large pool stays in module memory like any other:
 the memory meter counts the voices, and a selection they do not fit is refused,
 saying the voices are in module memory with this option. The browser kit
@@ -83,7 +83,7 @@ selection that doesn't fit.
 | Limit | Value | Why |
 | --- | --- | --- |
 | Module memory | 2032 KiB for the selected machines | Firmware heap reservation minus the relocated tables |
-| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 3.8 MiB option | Stock heap held from boot; its headroom is unmeasured |
+| Heap voices | Pools over 128 KiB (SDK 1.19); 1 MiB for a collection; in module memory with the experimental 3.84 MiB option | Stock heap held from boot; its headroom is unmeasured |
 | Voices | 1..256 per machine | Stock voice indices |
 | Effect state | 476 bytes | The 480-byte stock FX slot minus its object header |
 | Synth controls | 4 positions, at most 8 parameters, and a Shift row of at most 8 (SDK 1.13) | The stock four-knob page and eight-word parameter vector; the row takes two spare track words |
@@ -463,6 +463,7 @@ A synth declares:
 | `trackStage` | Optional (SDK 1.24): the [track stage](#track-stage)'s `stateBytes`, `stateAlignment` and `tailFrames`, and from SDK 1.27 an optional `audio` |
 | `deviceIdentity` | Optional integer 0/1 (SDK 1.30, the key itself, even as 0): read the [device identity](#device-identity); any kind may declare it |
 | `romFloat` | Optional integer 0/1 (SDK 1.34, the key itself, even as 0): the machine's own single-precision float add, subtract, multiply, divide and integer conversions, and four maths functions, run in the chip's [boot ROM](#rom-float); any kind may declare it |
+| `outputGainDb` | Optional number of dB, 0 to 30.1 (SDK 1.47, the key itself, even as 0): raise the level stock gives each voice after `render` ([output gain](#output-gain)); drum kits and sample engines may declare it too |
 
 The SDK never runs constructors or destructors for `Voice`, `Shared` or
 `DisplayState`: their storage starts zeroed and the callbacks set it up.
@@ -563,6 +564,34 @@ Callbacks perform bounded work without allocation, blocking, file access,
 logging or graphics. Device amplitude envelopes, filters and mixing follow the
 oscillator callback; the browser supplies a simpler audition gate and mixer.
 
+### Output gain
+
+`render`'s samples are where a voice is tightest: a sample past full scale
+clips there. After the render stock scales every voice, a synth's, a drum
+kit's or a sample engine's, SDK machine or stock engine alike: it scales the
+samples by an eighth and by an engine level, 1/32 for stock's
+synths and samplers and for SDK machines, together with velocity, the
+amplitude envelope, pan and the track's gain. So a full-scale voice reaches
+its track's sum about 48 dB below full scale, and eight in phase about 30 dB
+below; from there to the main mix every stage saturates at full scale.
+
+A machine that should play louder than its render's full scale allows
+declares `"outputGainDb"` in `resources` (SDK 1.47): a number of dB from 0 to
+30.1. Stock asks each voice's method table once a block for its engine level;
+the SDK answers with stock's level raised by that gain, so the voice is louder
+from there on while its samples keep their own scale. Clipping a hot render
+to get the same loudness loses peaks; this does not, and costs nothing per
+sample. Keep the render at most half scale, leaving room for its own peaks,
+and set the loudness here.
+
+At 30.1 dB the level is unity: a full-scale voice then reaches the track's sum
+18 dB below full scale, and eight in phase reach it. Below that, with at most
+eight voices on the track (stock's limit) and velocity, pan and the track's
+gain at or below unity, nothing after the render can clip on the track. A louder track drives the main mix, the
+sends and the master chain harder, as a loud stock track does. The browser's
+audition does not apply the gain. A machine without the key, or with 0, keeps
+stock's level, and its adapter is the same as before.
+
 ## Lifecycle
 
 Every synth implements four callbacks in its declared namespace:
@@ -660,8 +689,9 @@ The sum holds every voice of the track after stock's per-voice filter,
 amplitude envelope, pan and gain. Everything else comes after the stage: the
 track's volume, scene mute and group level, its meter, and the main mix, tape,
 aux output and both sends, which all get the processed sum, as from an insert
-before the fader. Stock keeps a synth voice 3 bits below the scale `render`
-writes, so eight voices at half scale sum to about half scale. Keep the stage's
+before the fader. Stock mixes each voice about 48 dB below the full scale
+`render` writes (less by the synth's [output gain](#output-gain)), so the sum
+has ample headroom: eight voices at half scale sum to about -36 dBFS. Keep the stage's
 nominal gain at unity, saturate (the [Q31 helpers](../sdk/include/opxy/q31.hpp)),
 and do not rely on the absolute level. A synth's [audio
 snapshots](display.md#audio-snapshots) come from its voices' `render`, before the
@@ -1634,6 +1664,7 @@ means 0. Callbacks are functions in the machine's namespace.
 | `globalState` | 0 or 1; note players declaring `projectState`, SDK 1.44 | The player keeps up to 2048 device-wide bytes in user storage, the same on every track and in every project ([global state](#a-players-global-state-sdk-144)) | `save_global`, `load_global` |
 | `noteSource` | 0 or 1; note players, SDK 1.46 | `Controls.note_source` in `press`: whether the note came from the track's pattern, the OP-XY's own keys, MIDI in or elsewhere ([note source](#a-players-note-source-sdk-146)) | |
 | `tonePitch` | 0 or 1; note players and drum kits, SDK 1.46 | A player: `Plan.offset`, each tone's sound moved by up to ±48 semitones while the instrument still chooses the sound by the tone's pitch ([tone pitch](#a-players-tone-pitch-sdk-146)). A drum kit: `opxy::tone_offset(owner)`, the offset its voice's note took ([kit's tone offsets](#a-kits-tone-offsets-sdk-146)) | |
+| `outputGainDb` | A number of dB, 0 to 30.1; synths, drum kits and sample engines, SDK 1.47 | Stock gives each of the machine's voices that much more level after `render` ([output gain](#output-gain)) | |
 | `padSettings` | 0 or 1; drum sampler base | The SDK saves 18 machine-defined bits with each pad | `sample_defaults`, `sample_assign` |
 | `drumControls` | 0 or 1; needs `padSettings` | The drum page's machine encoders and panel | `drum_control`, `drum_panel` |
 | `sliceTiming` | 0 or 1; needs `drumControls` and SDK 1.7 | Lazy-chop audition through the machine, with a matching source-frame tap clock | `slice_clock` |
