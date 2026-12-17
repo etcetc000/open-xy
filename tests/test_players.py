@@ -16,6 +16,7 @@ from tooling.machines import machine_at, assign_numbers, number_layout
 from tooling.pipeline import config
 from test_sample_services import HOST_CXX
 from test_divide import blackfin_compiler
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -264,7 +265,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
 ''', encoding='utf-8')
         binary = self.root / ('adapter.exe' if os.name == 'nt' else 'adapter')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_adapter.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
@@ -273,7 +274,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_player_handoffs_preserve_ownership(self):
         binary = self.root / ('handoffs.exe' if os.name == 'nt' else 'handoffs')
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_handoffs.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
@@ -282,7 +283,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_live_plan_edits_preserve_queues_and_root_ownership(self):
         binary = self.root / ('plans.exe' if os.name == 'nt' else 'plans')
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
                         '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_plans.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
@@ -290,7 +291,7 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_player_enum_detents(self):
         binary = self.root / ('controls.exe' if os.name == 'nt' else 'controls')
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
                         '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_controls.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30)
@@ -324,7 +325,7 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
 }}
 ''', encoding='utf-8')
         binary = self.root / ('turn.exe' if os.name == 'nt' else 'turn')
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                         '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_turn.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
@@ -356,7 +357,7 @@ template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast
 }}
 ''', encoding='utf-8')
         binary = self.root / ('updates.exe' if os.name == 'nt' else 'updates')
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_updates.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120)
@@ -366,7 +367,7 @@ template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast
     def test_activity_and_keyboard_range(self):
         binary = self.root / ('activity.exe' if os.name == 'nt' else 'activity')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
                         '-I'+str(PLATFORM), str(ROOT/'tests/fixtures/player_activity.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
         subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
@@ -377,7 +378,7 @@ template<class F> F* stock(u32 address) { return reinterpret_cast<F*>(const_cast
         shutil.copy(ROOT / 'tests/fixtures/screen_player_host.hpp', self.root / 'screen.hpp')
         binary = self.root / ('screen.exe' if os.name == 'nt' else 'screen')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(self.root),
                         '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/screen_player.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
@@ -513,7 +514,7 @@ int main() {
 ''', encoding='utf-8')
         binary = self.root / ('clock.exe' if os.name == 'nt' else 'clock')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I'+str(ROOT/'sdk/include'),
                         str(self.root / 'clock.cpp'), '-o', str(binary)], check=True, capture_output=True, timeout=120, **flags)
         self.assertEqual(subprocess.run([str(binary)], timeout=30, **flags).returncode, 0)
 
@@ -549,7 +550,7 @@ namespace registry { struct StockString { char text[16]; u32 length,capacity; };
 ''', encoding='utf-8')
         binary = self.root / ('shift.exe' if os.name == 'nt' else 'shift')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                         '-I'+str(self.root), '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
                         str(ROOT/'tests/fixtures/player_shift.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
@@ -705,13 +706,13 @@ class PlayerInstrument(unittest.TestCase):
                          'static_assert(sizeof(opxy::player::Controls) == SIZE, "Controls size");\n', encoding='utf-8')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
         for defines, size in (((), 112), (('-DOPXY_PLAYER_INSTRUMENT=1',), 116)):
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-fsyntax-only', '-I' + str(ROOT / 'sdk/include'),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-fsyntax-only', '-I' + str(ROOT / 'sdk/include'),
                                      *defines, '-DSIZE=%d' % size, str(check)], capture_output=True, timeout=60, **flags)
             self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         # The fixture player reads Controls.instrument: it compiles only with the define.
         source = (ROOT / 'tests/fixtures/machines/probepads') / 'player.cpp'
         for defines, ok in (((), False), (('-DOPXY_PLAYER_INSTRUMENT=1',), True)):
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-fsyntax-only', '-I' + str(ROOT / 'sdk/include'),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-fsyntax-only', '-I' + str(ROOT / 'sdk/include'),
                                      *defines, str(source)], capture_output=True, timeout=60, **flags)
             self.assertEqual(result.returncode == 0, ok, result.stderr.decode(errors='replace'))
 
@@ -823,7 +824,7 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
 }}
 ''', encoding='utf-8')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        common = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'),
+        common = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'),
                   '-I' + str(PLATFORM)]
         objects = []
         for source, defines in ((self.root / 'players_under_test.cpp', ()),
@@ -849,7 +850,7 @@ template<class F> F* stock(u32 a) { return reinterpret_cast<F*>(const_cast<void*
         for source, defines in ((kits, ()), (PLATFORM / 'drum_machines.cpp', ()),
                                 (ROOT / 'tests/fixtures/player_instrument_kits.cpp', (native.PLAYER_INSTRUMENT_DEFINE,))):
             obj = self.root / (Path(source).stem + '.o')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                     '-I' + str(PLATFORM), *defines, '-c', str(source), '-o', str(obj)],
                                    capture_output=True, timeout=120, **flags)
             self.assertEqual(built.returncode, 0, built.stderr.decode(errors='replace'))
@@ -1117,7 +1118,7 @@ class PlayerLifecycle(unittest.TestCase):
             # Not plain 'timed': that is macOS's clock daemon, and endpoint security flags a
             # binary of that name running from a temporary folder as one disguised as Apple's.
             binary = folder / ('timed_tap_test.exe' if os.name == 'nt' else 'timed_tap_test')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-DTEST_TIMED_TAP',
                        *defines, '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)]
             built = subprocess.run(command, capture_output=True, timeout=120)
@@ -1139,7 +1140,7 @@ class PlayerLifecycle(unittest.TestCase):
                               ('shift', ('-DOPXY_PLAYER_SAVE_SHIFT=2',))):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
-                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                 str(ROOT / 'tests/fixtures/player_lifecycle.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
@@ -1157,7 +1158,7 @@ class PlayerLifecycle(unittest.TestCase):
         folder.mkdir()
         source = adapters.generate_player_object(folder, replace(plain, display='stock'))
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
                                  '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         text = result.stdout.decode(errors='replace')
@@ -1177,7 +1178,7 @@ class PlayerLifecycle(unittest.TestCase):
         (folder / 'machine_record.hpp').write_text('#pragma once\nvoid sdk_machine_tables();\n', encoding='utf-8')
         binary = folder / ('service.exe' if os.name == 'nt' else 'service')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+        subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                         '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                         str(ROOT / 'tests/fixtures/player_lifecycle_service.cpp'), '-o', str(binary)],
                        check=True, capture_output=True, timeout=120, **flags)
@@ -1604,7 +1605,7 @@ int main() {
 }
 """, encoding='utf-8')
         binary = self.root / ('extra_host' + ('.exe' if os.name == 'nt' else ''))
-        result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DOPXY_PLAYER_STATE_EXTRA=100',
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-DOPXY_PLAYER_STATE_EXTRA=100',
                                  '-I' + str(ROOT / 'sdk/include'), str(probe), '-o', str(binary)], capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(subprocess.run([str(binary)], capture_output=True, text=True, timeout=60).stdout.strip(), 'ok')
@@ -2062,7 +2063,7 @@ class PlayerShiftButtons(unittest.TestCase):
                               ('updates', native.own_unit_defines(m))):
             with self.subTest(defines=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
-                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                 str(ROOT / 'tests/fixtures/player_buttons.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
@@ -2082,7 +2083,7 @@ class PlayerShiftButtons(unittest.TestCase):
         text = source.read_text(encoding='utf-8')
         self.assertRegex(text, r'_player_vtable, nullptr, nullptr, \{[0-9, ]+\}, false, false\};')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
                                  '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         preprocessed = result.stdout.decode(errors='replace')
@@ -2107,7 +2108,7 @@ class PlayerShiftButtons(unittest.TestCase):
         for name, defines in (('stock', ()), ('extensions', ('-DFIXTURE_EXTENSIONS=1',))):
             with self.subTest(next_step=name):
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
-                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                 str(ROOT / 'tests/fixtures/player_buttons_service.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
@@ -2268,7 +2269,7 @@ class PlayerEncoderTurns(unittest.TestCase):
                     source = adapters.generate_player_object(folder, replace(saved, display='stock'))
                     self.assertIn('saved_shift_controls', source.read_text(encoding='utf-8'))
                 binary = folder / (name + ('.exe' if os.name == 'nt' else ''))
-                subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                 '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                 str(ROOT / 'tests/fixtures/player_turns.cpp'), '-o', str(binary)],
                                check=True, capture_output=True, timeout=120, **flags)
@@ -2284,7 +2285,7 @@ class PlayerEncoderTurns(unittest.TestCase):
         folder.mkdir()
         source = adapters.generate_player_object(folder, replace(plain, display='stock'))
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        result = subprocess.run([HOST_CXX, '-std=c++11', '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
+        result = subprocess.run([HOST_CXX, PORTABLE_STD, '-E', '-P', '-I' + plain.source(), '-I' + str(ROOT / 'sdk/include'),
                                  '-I' + str(PLATFORM), str(source)], capture_output=True, timeout=120, **flags)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors='replace'))
         preprocessed = result.stdout.decode(errors='replace')
@@ -2320,7 +2321,7 @@ def player_trace(m, folder, defines=()):
                        f'#include "{(ROOT / "tests/fixtures/player_parity.cpp").as_posix()}"' + chr(10), encoding='utf-8')
     binary = folder / ('trace.exe' if os.name == 'nt' else 'trace')
     flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-    subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-I' + str(ROOT / 'sdk/include'), '-I' + m.source(),
+    subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-I' + str(ROOT / 'sdk/include'), '-I' + m.source(),
                     *('-I' + m.source(extra) for extra in m.includes), *defines, str(wrapper), '-o', str(binary)],
                    check=True, capture_output=True, timeout=300, **flags)
     return subprocess.run([str(binary)], check=True, capture_output=True, timeout=120, **flags).stdout
@@ -2386,7 +2387,7 @@ class PlayerTrackMute(unittest.TestCase):
                 (folder / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
                 (folder / 'player.cpp').write_text(text, encoding='utf-8')
                 binary = folder / ('mute.exe' if os.name == 'nt' else 'mute')
-                built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
+                built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(folder),
                                         '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                         str(ROOT / 'tests/fixtures/player_mute.cpp'), '-o', str(binary)],
                                        capture_output=True, timeout=120, **flags)

@@ -14,6 +14,7 @@ from tooling import late_blocks, native
 from tooling.firmware import absolute_target, decode_branch, patch_active
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the wrapper the hook enters, the stock function the replaced call reached, which the wrapper calls).
@@ -37,7 +38,7 @@ class Counting(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='late-blocks-') as folder:
             binary = Path(folder) / ('late.exe' if os.name == 'nt' else 'late')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/late_blocks.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

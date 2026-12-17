@@ -13,6 +13,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 
 def with_control(definition, control):
@@ -319,7 +320,7 @@ class TrackControl(unittest.TestCase):
             (folder / 'track_control.cpp').write_bytes((platform / 'track_control.cpp').read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                 str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
@@ -344,7 +345,7 @@ class TrackControl(unittest.TestCase):
                 (folder / 'stock_browser.hpp').write_bytes((platform / 'stock_browser.hpp').read_bytes())
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+                result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                     '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                     str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)

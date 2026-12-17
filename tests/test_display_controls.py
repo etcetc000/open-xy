@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 import unittest
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -63,7 +64,7 @@ int main() {
             path, binary = folder / 'test.cpp', folder / ('test.exe' if os.name == 'nt' else 'test')
             path.write_text(source, encoding='utf-8')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            for command in ([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            for command in ([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
                              path, '-o', binary], [binary]):
                 result = subprocess.run(list(map(str, command)), capture_output=True, text=True, timeout=120, **hidden)

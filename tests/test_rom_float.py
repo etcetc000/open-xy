@@ -28,6 +28,7 @@ from machine_fixtures import FOLDER, fixture
 from test_native_stack import BASE, SYMBOLS, MACHINE, disassembly, image
 from test_sample_services import HOST_CXX
 from test_service_links import TOOLS, run, symbols
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 HAS_TOOLS = (TOOLS / ('bfin-elf-g++' + ('.exe' if os.name == 'nt' else ''))).is_file()
@@ -230,7 +231,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='float-maths-') as folder:
             source, binary = Path(folder) / 'probe.cpp', Path(folder) / ('probe.exe' if os.name == 'nt' else 'probe')
             source.write_text(probe, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', str(source), '-o', str(binary)],
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', str(source), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(built.returncode, 0, built.stderr)
             lines = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN).stdout.split('\n')
@@ -259,7 +260,7 @@ int main() {
         with tempfile.TemporaryDirectory(prefix='rom-float-host-') as folder:
             source, binary = Path(folder) / 'probe.cpp', Path(folder) / ('probe.exe' if os.name == 'nt' else 'probe')
             source.write_text(probe, encoding='utf-8')
-            built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                                     str(source), '-o', str(binary)], capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(built.returncode, 0, built.stderr)
             lines = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, **HIDDEN).stdout.split('\n')

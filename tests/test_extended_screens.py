@@ -16,6 +16,7 @@ from tooling.machines import machine_at
 from machine_fixtures import FOLDER, fixture
 from test_sample_services import HOST_CXX
 from test_stock_content import STOCK_MENU
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -128,7 +129,7 @@ class KitScreen(unittest.TestCase):
                 for name in ('screen', 'screen_header', 'note_activity', 'amp_envelope', 'drum_send', 'extended_retained'):
                     shutil.copy(ROOT / 'tests/fixtures/extended_kit_host.hpp', folder / (name + '.hpp'))
                 binary = folder / ('kit.exe' if os.name == 'nt' else 'kit')
-                built = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
+                built = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DOPXY_TEST_KIT={kit}',
                                         f'-DOPXY_TEST_CANVAS={canvas}', '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),
                                         '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/extended_kit.cpp'), '-o', str(binary)],
                                        capture_output=True, text=True, timeout=120, **HIDDEN)
@@ -176,7 +177,7 @@ class PlayerPage(unittest.TestCase):
                 self.assertIn(f'static const bool full_canvas = {"true" if canvas else "false"};', unit.read_text(encoding='utf-8'))
                 includes = [ROOT, ROOT / 'sdk/include', ROOT / 'sdk/platform', PLATFORM, root,
                             ROOT / 'sdk/platform/blackfin/freestanding']
-                result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', '-std=gnu++11',
+                result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', DEVICE_STD,
                                          '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics',
                                          '-nostdinc++', '-nostdinc', '-Wall', '-Werror', '-Wno-unused-variable',
                                          '-Wno-unused-template',

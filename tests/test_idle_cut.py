@@ -11,6 +11,7 @@ from tooling.firmware import decode_branch
 from tooling.pipeline import config
 from test_sample_services import HOST_CXX
 from test_divide import blackfin_compiler
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -50,7 +51,7 @@ class IdleCut(unittest.TestCase):
             source, listing = Path(folder) / 'peak.cpp', Path(folder) / 'peak.s'
             source.write_text('#include "idle_cut.hpp"\n'
                               'opxy::i32 block_peak(const opxy::i32* x) { return opxy::platform::idle_cut::peak(x, 64); }\n')
-            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding',
+            subprocess.run([str(blackfin_compiler()), '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding',
                             '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'), '-S', str(source), '-o', str(listing)],
                            check=True, capture_output=True)
             text = listing.read_text().upper()
@@ -72,7 +73,7 @@ class IdleCut(unittest.TestCase):
             source.write_text((PLATFORM / 'idle_cut.cpp').read_text())
             binary = folder / ('idle_cut.exe' if os.name == 'nt' else 'idle_cut')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder), '-I' + str(PLATFORM),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder), '-I' + str(PLATFORM),
                        '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/idle_cut.cpp'), str(source),
                        '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)

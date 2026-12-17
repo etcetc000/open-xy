@@ -8,6 +8,7 @@ import unittest
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 
 class AmpEnvelope(unittest.TestCase):
@@ -27,7 +28,7 @@ class AmpEnvelope(unittest.TestCase):
             (folder / 'amp_envelope.hpp').write_bytes((platform / 'amp_envelope.hpp').read_bytes())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                 str(ROOT / 'tests/fixtures/amp_envelope.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)

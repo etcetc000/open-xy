@@ -24,6 +24,7 @@ from .formats import require
 from .machines import machine_at
 from .native import check_sources, host_units
 from .pipeline import NO_WINDOW, ROOT
+from .language import PORTABLE_STD
 
 
 def host_tests(m, host_cxx, scratch):
@@ -35,7 +36,7 @@ def host_tests(m, host_cxx, scratch):
         includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
         from .native import own_unit_defines
-        command = [host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', *own_unit_defines(m),
+        command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
                    *('-I' + str(path) for path in includes),
                    # Only a drum kit's tests link its extra sources: other machines' tests
                    # include what they need, and linking them as well defines it twice.
@@ -71,7 +72,7 @@ int main() {{
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drum-storage' + ('.exe' if os.name == 'nt' else ''))
     includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
-    command = [host_cxx, '-std=c++11', '-O2', *('-I' + str(path) for path in includes), str(probe),
+    command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes), str(probe),
                *(str(m.root / source) for source in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its models\' control counts do not compile:\n{result.stdout}{result.stderr}')
@@ -154,7 +155,7 @@ int main() {{
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drawn-page' + ('.exe' if os.name == 'nt' else ''))
     # The device unit's warnings, and its Controls (native.controls_defines: instrument, shift_presses).
-    command = [host_cxx, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
+    command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                *controls_defines(m),
                '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root), str(probe), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
@@ -218,7 +219,7 @@ def main(argv=None):
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
     parser.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth, drum, effect and drawing-player previews')
-    parser.add_argument('--host-cxx', default='c++', help='host C++11 compiler for tests/*.cpp')
+    parser.add_argument('--host-cxx', default='c++', help='host C++17 compiler for tests/*.cpp')
     parser.add_argument('--no-cpu', action='store_true', help='skip the CPU estimate')
     parser.add_argument('--jobs', type=int, default=1,
                         help='folders checked at once (default: 1); CPU estimates are host-timed, so use --no-cpu with more')

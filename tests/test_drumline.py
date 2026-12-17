@@ -16,6 +16,7 @@ from tooling.formats import ldr, mapped_offset, sha
 from tooling.machines import read_collection
 from machine_fixtures import FOLDER, fixture_entries
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -106,7 +107,7 @@ class Drumline(unittest.TestCase):
             for linked, expected in ((True, 'render ok'), (False, 'stock behaviour ok')):
                 with self.subTest(linked=linked):
                     binary = folder / (('on' if linked else 'off') + ('.exe' if os.name == 'nt' else ''))
-                    built = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                    built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                                  '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                                  *(['-DDRUMLINE_ON'] if linked else []),
                                  str(ROOT / 'tests/fixtures/drumline.cpp'), *sources, '-o', str(binary)], timeout=180)

@@ -17,6 +17,7 @@ from tooling.machines import machine_at
 from tooling.pipeline import config
 
 from test_players import HOST_CXX, LIFE_STOCK, PLATFORM, ROOT, ldr
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 SERVICES = {'player_source': ('player_source_hooks',), 'tone_pitch': ('tone_pitch', 'tone_pitch_hooks'),
@@ -191,7 +192,7 @@ class Declarations(unittest.TestCase):
         sizes = {}
         for defines in ((), (native.PLAYER_NOTE_SOURCE_DEFINE,), (native.PLAYER_TONE_PITCH_DEFINE,)):
             binary = self.root / ('sizes%d.exe' % len(sizes))
-            code, text = run([HOST_CXX, '-std=c++11', '-I' + str(ROOT / 'sdk/include'), *defines, str(probe), '-o', str(binary)])
+            code, text = run([HOST_CXX, PORTABLE_STD, '-I' + str(ROOT / 'sdk/include'), *defines, str(probe), '-o', str(binary)])
             self.assertEqual(code, 0, text)
             sizes[defines] = tuple(int(x) for x in run([str(binary)])[1].split())
         self.assertEqual(sizes[()], (112, 36))
@@ -219,7 +220,7 @@ int main() { return platform::controls_with_presses(input).note_source == player
         defines = ('-DOPXY_PLAYER_INSTRUMENT=1', native.PLAYER_BUTTONS_DEFINE, native.PLAYER_TURNS_DEFINE,
                    native.PLAYER_NOTE_SOURCE_DEFINE)
         binary = self.root / 'all.exe'
-        code, text = run([HOST_CXX, '-std=c++11', '-Wall', '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+        code, text = run([HOST_CXX, PORTABLE_STD, '-Wall', '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                           *defines, str(probe), '-o', str(binary)])
         self.assertEqual(code, 0, text)
         self.assertEqual(run([str(binary)])[0], 0)
@@ -243,7 +244,7 @@ class HostExecution(unittest.TestCase):
         (self.root / 'kit_tone_engine.hpp').write_text(
             '#include "%s"\n' % (ROOT / 'tests/fixtures/machines/probekittone/engine.cpp').as_posix(), encoding='utf-8')
         binary = self.root / 'tones.exe'
-        code, text = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', native.PLAYER_TONE_PITCH_DEFINE,
+        code, text = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', native.PLAYER_TONE_PITCH_DEFINE,
                           '-I' + str(self.root), '-I' + str(PLATFORM), '-I' + str(ROOT / 'sdk/include'),
                           '-I' + str(ROOT / 'tests/fixtures/machines/probekit23'),
                           str(ROOT / 'tests/fixtures/tone_pitch_service.cpp'), '-o', str(binary)])
@@ -261,7 +262,7 @@ class HostExecution(unittest.TestCase):
         (self.root / 'stock.hpp').write_text(LIFE_STOCK, encoding='utf-8')
         (self.root / 'player.cpp').write_bytes(Path(m.source('player.cpp')).read_bytes())
         binary = self.root / 'source.exe'
-        code, text = run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *native.own_unit_defines(m),
+        code, text = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *native.own_unit_defines(m),
                           '-I' + str(self.root), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                           str(ROOT / 'tests/fixtures/player_source.cpp'), '-o', str(binary)])
         self.assertEqual(code, 0, text)

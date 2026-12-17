@@ -18,6 +18,7 @@ from test_sample_services import HOST_CXX
 from tooling import extensions, l2_hot, l2_loader, pipeline
 from tooling.formats import elf32, ldr
 from tooling.pipeline import config, document
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -661,7 +662,7 @@ class Loader(unittest.TestCase):
         for defines in ((), ('-DOPXY_L2_WIDE=1',), ('-DOPXY_L2_PLACEMENT=1',), ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_PLACEMENT=1')):
             with self.subTest(defines=defines), tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
                 binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
                            str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -689,7 +690,7 @@ class Loader(unittest.TestCase):
             (Path(folder) / 'l2_loader.hpp').write_text(source.replace(
                 honest, 'inline bool usable(const State&, u32) { return true; }'), encoding='utf-8')
             binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-DOPXY_L2_WIDE=1', '-I' + folder,
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-DOPXY_L2_WIDE=1', '-I' + folder,
                        str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -971,7 +972,7 @@ def run_simulator(out=None):
 
     def tool(name):
         return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections']

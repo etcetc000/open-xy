@@ -32,6 +32,7 @@ from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 import test_floor_hooks
 import test_service_links
+from tooling.language import DEVICE_STD, PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -320,7 +321,7 @@ class Adapter(unittest.TestCase):
 
 def host_run(test, folder, sources, includes=()):
     binary = Path(folder) / ('test.exe' if os.name == 'nt' else 'test')
-    command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+    command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM, *includes)), *map(str, sources),
                '-o', str(binary)]
     built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
@@ -470,7 +471,7 @@ def run_simulator(out=None):
 
     def tool(name):
         return compiler.with_name('bfin-elf-' + name + compiler.suffix)
-    flags = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+    flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
              '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', f'-I{PLATFORM}']

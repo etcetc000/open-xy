@@ -19,6 +19,7 @@ from tooling.adapters import generate_voice
 from tooling.definitions import validate_definition
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / 'tests/fixtures'
@@ -68,7 +69,7 @@ class VoiceChords(unittest.TestCase):
         (folder / 'core.h').write_text(CORE, encoding='utf-8')
         (folder / 'engine.cpp').write_text(ENGINE.replace('@RELEASE@', RELEASE if release else ''), encoding='utf-8')
         binary = folder / ('chords.exe' if os.name == 'nt' else 'chords')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-Wno-unused-function',
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
                    *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
                    '-include', str(folder / 'core.h'), str(FIXTURES / 'voice_chords.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=180, **HIDDEN)

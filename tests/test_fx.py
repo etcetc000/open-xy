@@ -15,6 +15,7 @@ from test_divide import blackfin_compiler
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
 from test_send_fade import shimmed_stock
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -71,7 +72,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
                 (folder / 'test.cpp').write_text(source.replace('@SLOT@', str(-1 if slot is None else slot)))
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                            '-I' + str(ROOT / 'sdk/include'), str(folder / 'test.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -103,7 +104,7 @@ void process(State&, opxy::Buffer buffer, opxy::Channel left, opxy::Channel, opx
             (folder / 'test.cpp').write_text((ROOT / 'tests/fixtures/fx_buffer.cpp').read_text())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                        '-I' + str(ROOT / 'sdk/include'), str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -159,7 +160,7 @@ int main() {
             (folder / 'test.cpp').write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -283,7 +284,7 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
                 (folder / 'test.cpp').write_text((ROOT / 'tests/fixtures/fx_bus_shift.cpp').read_text())
                 binary = folder / ('test.exe' if os.name == 'nt' else 'test')
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-                command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', f'-DSHIFT={n}', f'-DIDLE={int(idle)}',
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', f'-DSHIFT={n}', f'-DIDLE={int(idle)}',
                            f'-DHOLD={adapters.send_hold(m.definition)}u',
                            '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
                            str(folder / 'test.cpp'), '-o', str(binary)]

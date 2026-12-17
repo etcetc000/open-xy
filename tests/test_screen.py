@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from tooling import native, screen
 from tooling.pipeline import ROOT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 # hide() parks off screen and keeps the frame valid.
 DRAWING = r'''
@@ -64,7 +65,7 @@ class DrawingContract(unittest.TestCase):
             self.skipTest('No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
         with tempfile.TemporaryDirectory(prefix='screen-header-') as folder:
             binary = os.path.join(folder, 'header.exe')
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                                      '-I', str(ROOT / 'sdk/include'),
                                      '-I', str(ROOT / 'sdk/platform/opxy-1.2.1'),
                                      str(ROOT / 'tests/fixtures/screen_header.cpp'), '-o', binary],
@@ -80,7 +81,7 @@ class DrawingContract(unittest.TestCase):
             source, binary = os.path.join(folder, 'drawing.cpp'), os.path.join(folder, 'drawing.exe')
             with open(source, 'w', encoding='utf-8') as file:
                 file.write(DRAWING)
-            subprocess.run([HOST_CXX, '-std=c++11', '-I', str(ROOT / 'sdk/include'), source, '-o', binary],
+            subprocess.run([HOST_CXX, PORTABLE_STD, '-I', str(ROOT / 'sdk/include'), source, '-o', binary],
                            check=True, capture_output=True, timeout=120, **hidden)
             self.assertEqual(subprocess.run([binary], timeout=30, **hidden).returncode, 0)
 

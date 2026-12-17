@@ -11,6 +11,7 @@ from tooling import definitions,native,preview
 from tooling.machines import machine_at
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 ROOT=Path(__file__).resolve().parents[1]
 HIDDEN=dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name=='nt' else {}
 
@@ -119,7 +120,7 @@ int main(){
 '''.replace('#include <cstring>','#include <cstring>\n#include <initializer_list>')
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp);cpp=folder/'test.cpp';cpp.write_text(source);binary=folder/'test.exe'
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
                               '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),cpp,'-o',binary]);self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')

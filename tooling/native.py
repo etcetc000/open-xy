@@ -43,6 +43,7 @@ from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_p
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
 from .startup import LOCK_CALLS, PLAYER_CALLS, generate as generate_startup
+from .language import DEVICE_STD
 
 LINKER = 'linker/opxy-1.2.1.ld'
 TARGET = 'opxy-1.2.1'
@@ -64,7 +65,7 @@ ALLOWED_SECTIONS = {'.text', '.rodata', '.data', '.bss'}
 MAX_COMPILER_FILE = 64 << 20
 ANALYSIS = ['analysis/compile-report.json']
 # Freestanding: no C++ runtime, no static constructors, no unwind tables.
-CXX_FLAGS = ['-mcpu=bf707', '-O2', '-std=gnu++11', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+CXX_FLAGS = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables',
              '-fno-unwind-tables', '-fno-common', '-fno-tree-loop-distribute-patterns',
              '-fomit-frame-pointer', '-nostdinc++', '-Wall', '-Werror', '-Wno-unused-variable']
@@ -892,8 +893,9 @@ def finish_machine_object(data, m, step):
     functions (rom_float.rename_imports): every object of it, audio code included, so its audio follows the
     ROM's results (docs/api.md#rom-float, which states how they differ from a host's). Its native routines
     keep libgcc's helpers and have no maths functions: nothing checks that they leave the argument area the
-    ROM's functions write. compile_collection and layout_objects both finish machine objects with it."""
-    data = normalize_object(data)
+    ROM's functions write. compile_collection and layout_objects both finish machine objects with it.
+    Before normalizing, its read-only inline definitions become local to the unit (localize_inline_definitions)."""
+    data = normalize_object(localize_inline_definitions(data))
     if rom_float.declares(m.definition) and not step.startswith('native:'):
         data = rom_float.rename_imports(data)
     return data
@@ -2527,9 +2529,75 @@ def normalize_object(data):
     return bytes(out)
 
 
+STB_LOCAL, STB_GLOBAL, STB_WEAK = 0, 1, 2
+SHF_WRITE, SHF_GROUP = 0x1, 0x200
+SHT_RELA, SHT_REL, SHT_GROUP = 4, 9, 17
+# The visibility a localized inline definition carries (localize_inline_definitions): STV_HIDDEN, which
+# no symbol of a machine unit has otherwise, so one_definition still sees it after the link ignores it.
+INLINE_MARK = 2
+
+
+def localize_inline_definitions(data):
+    """A machine unit's read-only inline definitions made local to it, before normalize_object.
+
+    GCC emits an inline function it keeps out of line, a template instance and, from C++17, a
+    `static constexpr` member or inline variable that is ODR-used, as a weak symbol in a COMDAT
+    group. C++ defines it in every unit that uses it, so another unit never needs this one's copy:
+    a definition in a section that is not writable (code or constant data) becomes local, marked
+    INLINE_MARK, and two of a machine's units can each keep their own. A writable one (a static
+    inside an inline function, a mutable inline variable) stays weak, then global, so the link
+    still refuses two copies of what must be one object. ELF keeps local symbols first: the symbol
+    table is reordered and every relocation and group renumbered. An object without such a
+    definition comes back unchanged.
+    """
+    sections = elf_sections(data)
+    headers = [h for _at, h in sections]
+    tables = [i for i, h in enumerate(headers) if h[1] == 2]
+    if not tables:
+        return data
+    require(len(tables) == 1, 'Expected one symbol table')
+    table = tables[0]
+    offset, size, first_global = headers[table][4], headers[table][5], headers[table][7]
+    count = size // 16
+    require(offset + size <= len(data) and 0 < first_global <= count, 'Invalid object symbol table')
+
+    def localized(index):
+        at = offset + 16 * index
+        info, section = data[at + 12], struct.unpack_from('<H', data, at + 14)[0]
+        if info >> 4 != STB_WEAK or not section or section >= 0xff00 or section >= len(headers):
+            return False
+        flags = headers[section][2]
+        return bool(flags & SHF_GROUP) and not flags & SHF_WRITE
+
+    moved = [i for i in range(first_global, count) if localized(i)]
+    if not moved:
+        return data
+    order = [*range(first_global), *moved, *(i for i in range(first_global, count) if i not in set(moved))]
+    renumbered = {old: new for new, old in enumerate(order)}
+    out = bytearray(data)
+    for new, old in enumerate(order):
+        entry = bytearray(data[offset + 16 * old:offset + 16 * old + 16])
+        if old in moved:
+            entry[12] = STB_LOCAL << 4 | entry[12] & 15
+            entry[13] = entry[13] & ~3 | INLINE_MARK
+        out[offset + 16 * new:offset + 16 * new + 16] = entry
+    struct.pack_into('<I', out, sections[table][0] + 28, first_global + len(moved))
+    for at, (_name, kind, _flags, _addr, start, length, link, info, _align, stride) in sections:
+        if kind in (SHT_REL, SHT_RELA) and link == table:
+            require(stride in (8, 12) and length % stride == 0, 'Invalid relocation table')
+            for entry in range(start, start + length, stride):
+                value = struct.unpack_from('<I', out, entry + 4)[0]
+                struct.pack_into('<I', out, entry + 4, renumbered[value >> 8] << 8 | value & 0xff)
+        elif kind == SHT_GROUP and link == table:
+            struct.pack_into('<I', out, at + 28, renumbered[info])
+    return bytes(out)
+
+
 def global_definitions(data):
     """The names one object defines for the link, as both linkers read them (builder/core.mjs
-    linkKit): defined, global or weak, named, and not a file symbol."""
+    linkKit): defined, global or weak, named, and not a file symbol; and its inline definitions
+    localized by localize_inline_definitions, which one machine may repeat in its units but two
+    machines may not share (one_definition)."""
     headers = [h for _at, h in elf_sections(data)]
     names = set()
     for _name, kind, _flags, _addr, offset, size, link, *_rest in headers:
@@ -2539,8 +2607,10 @@ def global_definitions(data):
         strings = headers[link]
         text = data[strings[4]:strings[4] + strings[5]]
         for at in range(offset, offset + size, 16):
-            name, _value, _size, info, _other, section = struct.unpack_from('<IIIBBH', data, at)
-            if name and section and info >> 4 in (1, 2) and info & 15 != 4:
+            name, _value, _size, info, other, section = struct.unpack_from('<IIIBBH', data, at)
+            linked = info >> 4 in (STB_GLOBAL, STB_WEAK)
+            inline = info >> 4 == STB_LOCAL and other & 3 == INLINE_MARK
+            if name and section and (linked or inline) and info & 15 != 4:
                 end = text.find(b'\0', name)
                 names.add(text[name:end if end >= 0 else len(text)].decode('ascii'))
     return names

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from tooling.adapters import generate_drum_callbacks
 
 from test_sample_services import HOST_CXX, ROOT
+from tooling.language import PORTABLE_STD
 
 
 @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
@@ -21,7 +22,7 @@ class DrumServices(unittest.TestCase):
             generated = generate_drum_callbacks(folder, [machine])
             binary = folder / ('classification.exe' if os.name == 'nt' else 'classification')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
                        str(generated), str(platform / 'drum_machines.cpp'),
                        str(ROOT / 'tests/fixtures/drum_classification.cpp'), '-o', str(binary)]
@@ -89,7 +90,7 @@ class DrumServices(unittest.TestCase):
                 sources.append(str(target))
             binary = folder / ('drum_gui.exe' if os.name == 'nt' else 'drum_gui')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *(['-DOPXY_KIT_CONTROLS=1'] if kit_controls else []),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *(['-DOPXY_KIT_CONTROLS=1'] if kit_controls else []),
                        *(['-DOPXY_MODEL_EDIT=1'] if model_edit else []),
                        '-I' + str(folder),
                        '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),

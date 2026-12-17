@@ -14,6 +14,7 @@ from .svg_safety import ARTWORK_LIMIT
 from .definitions import EXTENDED_KEYS, ROOT, extended_display, shift_parameters, synth_shift
 from .machines import long_path, machine_at
 from .pipeline import NO_WINDOW, add_overwrite_argument, fresh_output
+from .language import PORTABLE_STD
 
 
 VOICE_EXPORTS = ('opxy_preview_abi', 'opxy_state_bytes', 'opxy_state_alignment', 'opxy_parameter_count',
@@ -54,7 +55,7 @@ SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/ch
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
 SDK_FOLDERS = ('sdk/include', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
-FLAGS = ['--target=wasm32', '-std=c++11', '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+FLAGS = ['--target=wasm32', PORTABLE_STD, '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
          '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-c++-static-destructors', '-nostdlib',
          '-Wall', '-Werror', '-Wno-unused']
 # Fixed browser allowance for code/data/state; no memory growth during audio.

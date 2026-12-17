@@ -711,7 +711,7 @@ def main(argv=None):
                          help='keep each catalog repository in this folder between fetches and take a pinned commit '
                               f'over the network only when it lacks it (default: ${REPOSITORIES_VARIABLE}, else none)')
     testing.add_argument('--cxx', default='clang++', help='Clang++ with wasm32/wasm-ld, for synth previews')
-    testing.add_argument('--host-cxx', default='c++', help="host C++11 compiler for each machine's tests")
+    testing.add_argument('--host-cxx', default='c++', help="host C++17 compiler for each machine's tests")
     testing.add_argument('--changed-from', metavar='REVISION',
                          help='test only the entries that differ from the catalog at this git revision '
                               '(every entry is still fetched and in the collection)')

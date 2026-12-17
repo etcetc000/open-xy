@@ -12,6 +12,7 @@ from tooling.firmware import active_services
 from tooling.pipeline import ROOT, config
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 DISPLAY = dict(stateBytes=4, stateAlignment=4, paths=0, points=0, nodes=1, texts=0, palette=0, affine=1,
@@ -144,7 +145,7 @@ class EffectAudio(unittest.TestCase):
             (folder / 'test.cpp').write_text((ROOT / 'tests/fixtures/effect_audio.cpp').read_text())
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             for level in ('-O0', '-O2'):
-                command = [HOST_CXX, '-std=c++11', level, '-Wall', '-Werror', '-I' + str(folder),
+                command = [HOST_CXX, PORTABLE_STD, level, '-Wall', '-Werror', '-I' + str(folder),
                            '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform), str(folder / 'test.cpp'),
                            str(platform / 'telemetry/protocol.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)

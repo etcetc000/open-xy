@@ -8,6 +8,7 @@ import unittest
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import config
 import test_sample_services as services
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -192,7 +193,7 @@ class MasterFilter(unittest.TestCase):
                 (folder / name).write_bytes((PLATFORM / name).read_bytes())
             (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'master_filter_stock.cpp').read_bytes())
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
-            command = [services.HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror',
+            command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
                        str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
                        str(PLATFORM / 'master_filter_state.cpp'),
@@ -272,7 +273,7 @@ class MasterFilter(unittest.TestCase):
                 source=extensions.generate_extension(folder,entry);obj=folder/(name+'.o');objects.append(obj)
                 panel=folder/('panel_'+name)/'panel.cpp'
                 panel.write_text(panel.read_text().replace((PLATFORM/'master_processor_panel.hpp').as_posix(),(folder/'master_processor_panel.hpp').as_posix()))
-                result=subprocess.run([services.HOST_CXX,'-std=c++11','-O2','-Wall','-Werror',
+                result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
                     '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -289,7 +290,7 @@ class MasterFilter(unittest.TestCase):
                     'if(!registration(1).display || registration(0).processor)return 3;\n'+
                     ('' if omitted else 'if(registration(1).display==registration(2).display)return 4;\n')+'return 0;}\n')
                 binary=folder/('registry.exe' if os.name=='nt' else 'registry')
-                result=subprocess.run([services.HOST_CXX,'-std=c++11','-O2','-Wall','-Werror',
+                result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
                     '-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),str(main),str(registry),
                     str(PLATFORM/'master_filter_state.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
                     capture_output=True,text=True,timeout=120)

@@ -10,6 +10,7 @@ from pathlib import Path
 from tooling import adapters, data_moves
 from test_sample_services import HOST_CXX
 from machine_fixtures import fixture
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -33,7 +34,7 @@ def shimmed_stock(folder):
 def run_host(folder, source):
     binary = folder / ('test.exe' if os.name == 'nt' else 'test')
     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-    command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+    command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                '-I' + str(ROOT / 'sdk/include'), str(source), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
     if result.returncode:

@@ -125,30 +125,30 @@ assets are reproducible from the same inputs.
 Each of these has failed a build that passed somewhere else first.
 
 - **One definition for shared code.** The native build compiles each source
-  file on its own and turns its weak definitions into global ones
-  ([`normalize_object`](../tooling/native.py)), so nothing is merged at link
-  time. An inline function the compiler keeps out of line, or a static inside
-  one, is then defined once per file that uses it, and two of them fail to
-  link: a machine's `engine.cpp` and `display.cpp`, or two machines in one
-  firmware sharing a header. `draw.hpp`'s free helpers, such as
-  `opxy::draw::sine`, are `static inline`, so each file keeps its own copy.
-  The arithmetic headers' helpers (`q15.hpp`, `q31.hpp`, `divide.hpp` and
-  the like) are still plain `inline`; none clashes today. Make a free helper in your own shared
-  headers `static inline`, and move a static out of an inline function to
-  one definition at file scope. A class's member functions can't be
-  file-local, so they still need care. A build fails, naming both machines
-  and the symbol, when two machines in its collection define the same one.
-  Check a set links with `sdk.py compile`, giving every machine that will
-  share the firmware.
+  file on its own, and nothing is merged at link time. Read-only inline
+  definitions a machine's file keeps out of line (inline functions, member
+  functions defined in a class, `static constexpr` members, `inline`
+  constants) become local to that file
+  ([`localize_inline_definitions`](../tooling/native.py)), so a machine's
+  `engine.cpp` and `display.cpp` can share a header; each file keeps its
+  own copy. Writable inline data, such as a static inside an inline function
+  or a non-`const` `inline` variable, stays global and fails to link when two
+  files define it: move it to one definition at file scope. A build also fails,
+  naming both machines and the symbol, when two machines in its collection
+  define the same inline or global symbol, so keep a machine's code in its own
+  namespace. Check a set links with `sdk.py compile`, giving every machine
+  that will share the firmware.
 - **Define tables once.** A `static` table in a header is copied into every
   file that includes it: one machine's memory fell from 242 to 139 KiB when
   its tables became one `extern` definition in one file.
-- **No 64-bit or bit-count helpers.** A 64-bit multiply or divide, including
-  a widening `(long long)a * b`, and `__builtin_clz` call libgcc helpers
-  (`__muldi3`, `__divdi3`, `__clzsi2`) that the module doesn't have, so the
-  link fails with `undefined reference`. 32-bit `/` and `%` link, from the
-  SDK's [own helpers](../sdk/platform/blackfin/divide.s), but are slow
-  ([CPU](api.md#cpu)). Keep products in 32 bits or split them, as
+- **Avoid 64-bit and bit-count helpers.** A 64-bit multiply or divide,
+  including a widening `(long long)a * b`, and `__builtin_clz` call libgcc
+  helpers (`__muldi3`, `__divdi3`, `__clzsi2`). They come from the
+  [arithmetic runtime](#hosts), so they are slow
+  ([CPU](api.md#cpu)), and a build with the macOS compiler profile fails with
+  `no authenticated arithmetic runtime`. 32-bit `/` and `%` link from the
+  SDK's [own helpers](../sdk/platform/blackfin/divide.s) but are slow too.
+  Keep products in 32 bits or split them, as
   [`q31.hpp`](../sdk/include/opxy/q31.hpp) does, and find a top bit with a
   table or a binary search.
 - **Unused functions fail.** Native builds and `sdk.py test`'s host tests use

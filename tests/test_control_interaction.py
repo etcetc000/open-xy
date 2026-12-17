@@ -7,6 +7,7 @@ import unittest
 from test_sample_services import HOST_CXX
 import test_display_extension as fixture
 from tooling import preview
+from tooling.language import PORTABLE_STD
 ROOT=Path(__file__).resolve().parents[1]
 
 HOST=r'''#include <opxy/control_interaction.hpp>
@@ -41,7 +42,7 @@ class ControlInteraction(unittest.TestCase):
             # -O0 too: every service synth_controls.cpp references must be in the fixture, whatever
             # a host compiler's inlining happens to drop at -O2.
             for opt in ('-O0', '-O2'):
-                self.run_command([HOST_CXX,'-std=c++11',opt,'-Wall','-Werror','-I'+str(folder),'-I'+str(ROOT/'sdk/include'),
+                self.run_command([HOST_CXX,PORTABLE_STD,opt,'-Wall','-Werror','-I'+str(folder),'-I'+str(ROOT/'sdk/include'),
                                   '-I'+str(platform),ROOT/'tests/fixtures/control_interaction.cpp','-o',exe])
                 self.run_command([exe])
     def test_default_build_has_no_capture(self):
@@ -70,7 +71,7 @@ class ControlInteraction(unittest.TestCase):
     def test_host_baselines_bounds_order_and_wrap(self):
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp);(folder/'test.cpp').write_text(HOST);exe=folder/('test.exe' if os.name=='nt' else 'test')
-            self.run_command([HOST_CXX,'-std=c++11','-O2','-I'+str(ROOT/'sdk/include'),folder/'test.cpp','-o',exe]);self.run_command([exe])
+            self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-I'+str(ROOT/'sdk/include'),folder/'test.cpp','-o',exe]);self.run_command([exe])
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')
     def test_actual_wasm_event_boundary(self):
         with tempfile.TemporaryDirectory() as temp:

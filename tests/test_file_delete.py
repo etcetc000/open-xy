@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -39,7 +40,7 @@ class CardDelete(unittest.TestCase):
             (folder / 'file_delete.hpp').write_bytes((PLATFORM / 'file_delete.hpp').read_bytes())
             binary = folder / ('delete.exe' if os.name == 'nt' else 'delete')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(folder),
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                                      '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/file_delete.cpp'),
                                      '-o', str(binary)], capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

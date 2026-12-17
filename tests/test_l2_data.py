@@ -15,6 +15,7 @@ from test_sample_services import HOST_CXX
 from tooling import l2_loader
 from tooling.formats import ldr
 from tooling.pipeline import config
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
@@ -27,7 +28,7 @@ def run_fixture(header_dir, wide_bytes=None):
     wide_bytes = l2_loader.blob_limit(l2_loader.DATA) if wide_bytes is None else wide_bytes
     with tempfile.TemporaryDirectory(prefix='l2-data-') as folder:
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
-        command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
+        command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
                    '-I' + str(header_dir),
                    '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)

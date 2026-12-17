@@ -13,6 +13,7 @@ from tooling.definitions import validate_definition
 from tooling.preview import VOICE_EXPORTS, FLAGS, MEMORY
 from machine_fixtures import fixture
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
@@ -116,7 +117,7 @@ class SynthRelease(unittest.TestCase):
             for name,source in [('native',NATIVE),('host',HOST)]:
                 (p/(name+'.cpp')).write_text(source)
                 binary=p/(name+('.exe' if os.name=='nt' else ''))
-                self.run_command([HOST_CXX,'-std=c++11','-O2','-Wall','-Werror','-Wno-unused',
+                self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-Wno-unused',
                     '-I'+str(ROOT/'sdk/include'),'-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),p/(name+'.cpp'),'-o',binary])
                 self.run_command([binary])
 

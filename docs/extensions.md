@@ -8,7 +8,7 @@ their own and reach builds through the catalog
 ([`catalog/extensions.json`](../catalog/extensions.json)). Capture is the first,
 in [open-xy-core-machines](https://github.com/etcetc000/open-xy-core-machines/tree/main/extensions/capture), and the worked example for the next.
 
-An extension is ordinary C++11 compiled into the firmware. It has no firmware
+An extension is ordinary C++17 compiled into the firmware. It has no firmware
 addresses, assembly, platform conditionals or OS headers. The SDK installs each
 authenticated hook once and forwards stock input unchanged. This interface is
 experimental and source-level; it is not a dynamic loader or binary ABI.

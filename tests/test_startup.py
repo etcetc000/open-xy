@@ -15,6 +15,7 @@ from tooling.native import DEFINITIONS
 from tooling.startup import generate, render
 from tooling.stock_tables import EFFECT_COUNT, ENGINE_COUNT
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 
 class Startup(unittest.TestCase):
@@ -60,7 +61,7 @@ class Startup(unittest.TestCase):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (Path(folder) / 'stock.hpp').write_text(stock)
-            result = subprocess.run([HOST_CXX, '-std=c++11', '-Wall', '-Werror', '-fsyntax-only', '-I' + folder,
+            result = subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-fsyntax-only', '-I' + folder,
                                      '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
                                      str(Path(folder) / 'startup.cpp')], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

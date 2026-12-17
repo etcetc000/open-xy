@@ -15,6 +15,7 @@ from tooling.extensions import extension_at
 from tooling.firmware import active_services, patch_active
 from tooling.pipeline import ROOT, config, document
 from test_sample_services import HOST_CXX
+from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
 # Site -> (the stub its CALL enters, the SP offset of the record's pitch byte stock loads into R1, the track register).
@@ -123,7 +124,7 @@ class Latch(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='aux-brain-') as folder:
             binary = Path(folder) / ('aux_brain.exe' if os.name == 'nt' else 'aux_brain')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-            command = [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
+            command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
                        '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/aux_brain.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
