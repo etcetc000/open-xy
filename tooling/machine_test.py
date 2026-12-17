@@ -43,6 +43,8 @@ def host_tests(m, host_cxx, scratch):
         # Drum tests link their extra units. The other kinds include the sources they exercise.
         sources = [test, *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
         if getattr(m, 'kind', None) in ('synth', 'drum', 'sample', 'effect', 'player'):
+            from . import runtime
+            flags.append(runtime.TABLES)
             objects = []
             for n, source in enumerate(sources):
                 obj = scratch / f'{test.stem}-{n}.o'
@@ -50,7 +52,10 @@ def host_tests(m, host_cxx, scratch):
                                         text=True, timeout=300, creationflags=NO_WINDOW)
                 require(result.returncode == 0, f'{m.id}: {test.name} does not compile:\n{result.stdout}{result.stderr}')
                 objects.append(obj)
-            providers = boundary.host_providers(boundary.host_imports(m.id, objects))
+            imports = boundary.host_imports(m.id, objects)
+            providers = boundary.host_providers(imports)
+            if 'opxy::draw::sine_q10' in imports:
+                providers.append(str(ROOT / 'sdk/src/sine_q10.cpp'))
             command = [*flags, *map(str, objects), *providers]
         else:
             command = [*flags, *map(str, sources)]

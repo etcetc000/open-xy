@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from test_sample_services import HOST_CXX
 import test_display_extension as fixture
 from tooling import preview
@@ -38,7 +39,7 @@ class ControlInteraction(unittest.TestCase):
                 stock=stock.replace('reinterpret_cast<'+pointer+'>(address)','reinterpret_cast<'+pointer+'>(host_stock_address(address))')
             (folder/'stock.hpp').write_text(stock,encoding='utf-8')
             for name in ('synth_controls.cpp','drum_lock_store.hpp','control_interaction_native.inc'):
-                (folder/name).write_bytes((platform / platform_files.relative(name)).read_bytes())
+                copy_unit(folder, name)
             exe=folder/('test.exe' if os.name=='nt' else 'test')
             # -O0 too: every service synth_controls.cpp references must be in the fixture, whatever
             # a host compiler's inlining happens to drop at -O2.

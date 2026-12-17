@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from types import SimpleNamespace
 
 from tooling.adapters import generate_synth_controls
@@ -80,7 +81,7 @@ class SynthSteps(unittest.TestCase):
             (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
             (folder / 'synth_controls.cpp').write_bytes((platform / platform_files.relative('synth_controls.cpp')).read_bytes())
             # The lock store's inline stock calls belong beside the substituted header too.
-            (folder / 'drum_lock_store.hpp').write_bytes((platform / platform_files.relative('drum_lock_store.hpp')).read_bytes())
+            copy_unit(folder, 'drum_lock_store.hpp')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',

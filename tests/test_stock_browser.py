@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 import test_sample_services as services
 from tooling.language import PORTABLE_STD
 
@@ -25,7 +26,7 @@ class StockBrowser(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for name in ('stock_browser.hpp', 'stock_browser.cpp'):
-                (folder / name).write_bytes((PLATFORM / platform_files.relative(name)).read_bytes())
+                copy_unit(folder, name)
             binary = folder / ('fixture.exe' if os.name == 'nt' else 'fixture')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                        '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'),

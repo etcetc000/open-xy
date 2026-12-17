@@ -10,6 +10,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native
 from tooling.firmware import active_services, decode_branch
@@ -49,7 +50,7 @@ class LockHandles(unittest.TestCase):
             folder = Path(folder)
             host_stock(folder)
             for name in ('project_companion.cpp', 'lock_handles.cpp'):
-                (folder / name).write_bytes((PLATFORM / platform_files.relative(name)).read_bytes())
+                copy_unit(folder, name)
             binary = folder / ('lock_handles.exe' if os.name == 'nt' else 'lock_handles')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                          '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, '-I' + str(ROOT / 'tests/fixtures'),

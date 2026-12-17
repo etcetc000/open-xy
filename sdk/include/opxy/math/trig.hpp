@@ -1,14 +1,8 @@
 #pragma once
+#include <opxy/detail/ui/sine_q10.hpp>
 #include <opxy/ui/Frame.hpp>
 
 namespace opxy { namespace draw {
-// sin of 0..90 degrees, Q10.
-static const u16 sine_q10[91] = {
-    0, 18, 36, 54, 71, 89, 107, 125, 143, 160, 178, 195, 213, 230, 248, 265, 282, 299, 316, 333, 350, 367, 384,
-    400, 416, 433, 449, 465, 481, 496, 512, 527, 543, 558, 573, 587, 602, 616, 630, 644, 658, 672, 685, 698, 711,
-    724, 737, 749, 761, 773, 784, 796, 807, 818, 828, 839, 849, 859, 868, 878, 887, 896, 904, 912, 920, 928, 935,
-    943, 949, 956, 962, 968, 974, 979, 984, 989, 994, 998, 1002, 1005, 1008, 1011, 1014, 1016, 1018, 1020, 1022,
-    1023, 1023, 1024, 1024};
 // sin of a tenth-degree angle, Q10, interpolated between whole degrees.
 static inline i32 sine(i32 tenths) {
     tenths %= 3600;

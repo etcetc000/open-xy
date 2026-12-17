@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import native
 from tooling.firmware import decode_branch
@@ -47,7 +48,7 @@ class SendFx(unittest.TestCase):
             source = folder / 'send_fx.cpp'
             source.write_text((PLATFORM / 'audio/send_fx.cpp').read_text())
             for name in ('send_bus.hpp', 'idle_cut.hpp'):
-                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
+                copy_unit(folder, name)
             binary = folder / ('send_fx.exe' if os.name == 'nt' else 'send_fx')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             # send_fx_scan.cpp includes send_fx.cpp itself.

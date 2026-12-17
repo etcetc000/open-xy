@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from tooling.language import PORTABLE_STD
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +38,7 @@ class CardDelete(unittest.TestCase):
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'file_delete.hpp').write_bytes((PLATFORM / 'project/file_delete.hpp').read_bytes())
+            copy_unit(folder, 'file_delete.hpp')
             binary = folder / ('delete.exe' if os.name == 'nt' else 'delete')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

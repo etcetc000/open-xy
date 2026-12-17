@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import adapters, native, preview, screen
 from tooling.definitions import EXTENDED_SCREENS_SDK, extended_display
@@ -126,7 +127,7 @@ class KitScreen(unittest.TestCase):
             with self.subTest(kit=kit, canvas=canvas), tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
                 for name in ('extended_drawing.hpp', 'kit_screen.hpp'):
-                    shutil.copy(PLATFORM / platform_files.relative(name), folder)
+                    copy_unit(folder, name)
                 for name in ('screen', 'screen_header', 'note_activity', 'amp_envelope', 'drum_send', 'extended_retained'):
                     shutil.copy(ROOT / 'tests/fixtures/extended_kit_host.hpp', folder / (name + '.hpp'))
                 binary = folder / ('kit.exe' if os.name == 'nt' else 'kit')
@@ -153,7 +154,12 @@ class PlayerPage(unittest.TestCase):
         m = fixture('probeplayer')
         display = m.definition['resources']['display']
         with tempfile.TemporaryDirectory() as temp:
-            text = adapters.generate_player_object(temp, m).read_text(encoding='utf-8')
+            source = adapters.generate_player_object(temp, m)
+            text = source.read_text(encoding='utf-8')
+            for name in ('extended_retained.hpp', 'encoder_activity.hpp', 'screen_player_drawing.hpp'):
+                header = PLATFORM / platform_files.relative(name)
+                path = Path(os.path.relpath(header, source.parent)).as_posix()
+                text = text.replace(f'#include "{path}"', f'#include "{name}"')
         self.assertIn(f'typedef {adapters.extended_frame(display)} Frame;', text)
         self.assertIn('typedef opxy::draw::EncoderInput Input;', text)
         self.assertIn('typedef opxy::screen::ExtendedRetained<Frame> Retained;', text)
@@ -195,7 +201,12 @@ class PlayerPage(unittest.TestCase):
             definition['resources']['display'] = dict(stateBytes=8, stateAlignment=4, paths=0, points=0, nodes=2,
                                                       texts=1, palette=1)
             (root / 'definition.json').write_text(json.dumps(definition), encoding='utf-8', newline='\n')
-            text = adapters.generate_player_object(Path(temp), machine_at(root)).read_text(encoding='utf-8')
+            source = adapters.generate_player_object(Path(temp), machine_at(root))
+            text = source.read_text(encoding='utf-8')
+            for name in ('extended_retained.hpp', 'encoder_activity.hpp', 'screen_player_drawing.hpp'):
+                header = PLATFORM / platform_files.relative(name)
+                path = Path(os.path.relpath(header, source.parent)).as_posix()
+                text = text.replace(f'#include "{path}"', f'#include "{name}"')
         self.assertIn('typedef opxy::draw::Frame<0, 0, 2, 1, 1> Frame;', text)
         self.assertIn('typedef opxy::draw::Input Input;', text)
         self.assertIn('typedef opxy::screen::RetainedDrawing<Frame> Retained;', text)

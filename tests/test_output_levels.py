@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from tooling import adapters, definitions, native, preview
 from tooling.machines import machine_at
 import test_display_extension as fixture
@@ -108,7 +109,7 @@ class OutputLevels(unittest.TestCase):
                 stock = stock.replace(f'reinterpret_cast<{pointer}>(address)',
                                       f'reinterpret_cast<{pointer}>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
-            (folder / 'output_levels.hpp').write_bytes((platform / platform_files.relative('output_levels.hpp')).read_bytes())
+            copy_unit(folder, 'output_levels.hpp')
             (folder / 'test.cpp').write_text(HOST)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),

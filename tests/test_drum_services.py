@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from types import SimpleNamespace
 
 from tooling.adapters import generate_drum_callbacks
@@ -82,7 +83,7 @@ class DrumServices(unittest.TestCase):
             (folder / 'stock.hpp').write_text(stock)
             # Keep the shared inline decoder beside the mocked stock header.
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((platform / platform_files.relative(header)).read_text())
+                copy_unit(folder, header)
             sources = []
             units = ('synth_controls.cpp', 'drum_synthesis_stock.cpp', 'drum_values_stock.cpp', 'drum_machines.cpp')
             for name in units + (('drum_kit_controls.cpp',) if kit_controls else ()):
@@ -202,7 +203,7 @@ class DrumHookUnits(unittest.TestCase):
             if patch.get('service') != 'drums' or patch['kind'] != 'hook':
                 continue
             symbol = patch['symbol']
-            defining = [f.stem for f in sorted(platform.iterdir()) if f.suffix in ('.cpp', '.s') and
+            defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix in ('.cpp', '.s') and
                         re.search(r'^\.global %s$|^[\w:* ]*\b%s\([^;]*\)\s*\{' % (symbol, symbol),
                                   f.read_text(encoding='utf-8'), re.M)]
             with self.subTest(symbol=symbol):
@@ -221,7 +222,7 @@ class DrumHookUnits(unittest.TestCase):
         from tooling.pipeline import config
         from machine_fixtures import fixture
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
-        defining = [f.stem for f in sorted(platform.iterdir()) if f.suffix == '.cpp' and
+        defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix == '.cpp' and
                     re.search(r'^void sdk_drum_trigger\(', f.read_text(encoding='utf-8'), re.M)]
         self.assertEqual(defining, ['drum_trigger'])
         synth, shift = fixture('probesynth'), fixture('probeshift')

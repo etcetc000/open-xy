@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import extensions, native, startup
 from tooling.firmware import active_services, decode_branch, patch_active
@@ -92,7 +93,7 @@ class Drumline(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((PLATFORM / platform_files.relative(header)).read_text())
+                copy_unit(folder, header)
             # The dbox objects live at stock's addresses on the device; here, the fixture's.
             unit = (PLATFORM / 'drum/drumline.cpp').read_text()
             index = 'dbox_index(static_cast<u32>(reinterpret_cast<Address>(self)))'
@@ -103,7 +104,7 @@ class Drumline(unittest.TestCase):
             sources = [str(folder / 'drumline.cpp')]
             for name in ('drum_locks.cpp', 'drum_machines.cpp', 'synth_controls.cpp', 'drum_synthesis_stock.cpp',
                          'drum_values_stock.cpp'):
-                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
+                copy_unit(folder, name)
                 sources.append(str(folder / name))
             for linked, expected in ((True, 'render ok'), (False, 'stock behaviour ok')):
                 with self.subTest(linked=linked):

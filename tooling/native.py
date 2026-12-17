@@ -66,7 +66,7 @@ ALLOWED_SECTIONS = {'.text', '.rodata', '.data', '.bss'}
 MAX_COMPILER_FILE = 64 << 20
 ANALYSIS = ['analysis/compile-report.json']
 # Freestanding: no C++ runtime, no static constructors, no unwind tables.
-CXX_FLAGS = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
+CXX_FLAGS = [runtime.TABLES, '-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables',
              '-fno-unwind-tables', '-fno-common', '-fno-tree-loop-distribute-patterns',
              '-fomit-frame-pointer', '-nostdinc++', '-Wall', '-Werror', '-Wno-unused-variable']
@@ -505,7 +505,7 @@ def sdk_sources():
     """The SDK's own inputs to every build, by path: profiles, linker script, headers, platform
     sources and tooling (which pins the compiler)."""
     paths = {PROFILE, LINKER, extensions.PROFILE}
-    folders = ('sdk/include', 'sdk/platform', 'tooling')
+    folders = ('sdk/include', 'sdk/src', 'sdk/platform', 'tooling')
     # A checkout's tracked files alone, so a stray local file changes nothing (.gitattributes
     # keeps their line endings LF); a release archive, which holds only those, is read whole.
     tracked = None
@@ -1461,11 +1461,34 @@ def data_symbols(profile, services):
     return data_moves.symbols(profile, services)
 
 
-def runtime_objects(directory, gcc, units, definitions):
+def selected_members(directory, machines, profile, members):
+    """A kit can contain a library member only another selection imports."""
+    if not runtime.LIBRARY.keys() & set(members):
+        return members
+    objects = (read(Path(directory) / name) for name, _m, _step in plan(machines, profile))
+    needed = runtime.library_needed(objects)
+    return [m for m in members if m not in runtime.LIBRARY or m in needed]
+
+
+def runtime_objects(directory, gcc, tools, units, definitions):
+    inputs = [read(Path(directory) / name) for name, _m, _step in units]
+    members = arithmetic_objects(directory, gcc, inputs, definitions)
+    for member in runtime.library_needed(inputs):
+        source, symbol = runtime.LIBRARY[member]
+        obj = Path(directory) / runtime.object_name(member)
+        obj.parent.mkdir(exist_ok=True)
+        compile_cxx(gcc['cxx'], tools['as'], source, obj, ('sdk/include',))
+        data = normalize_object(read(obj))
+        require(runtime.symbols(data) == ({symbol}, set()), 'Unexpected library exports or dependencies: ' + source)
+        obj.write_bytes(data)
+        members.append(member)
+    return sorted(members)
+
+
+def arithmetic_objects(directory, gcc, inputs, definitions):
     """The authenticated arithmetic runtime members the compiled units need, written beside
     them in `directory`. The archive path is returned only after compiler_paths
     authenticates it; integer-only builds never parse it or gain runtime objects."""
-    inputs = [read(Path(directory) / name) for name, _m, _step in units]
     if not runtime.needs_runtime(inputs, definitions):
         return []
     require(gcc['runtime'] is not None, 'This compiler profile has no authenticated arithmetic runtime')
@@ -1637,6 +1660,7 @@ def link(directory, tools, profile, definitions, machines, selected, name='modul
     (all of them by default), compiled in `directory` for the whole collection, as the
     builder does; None, or how they overflow the shared module memory."""
     chosen = subset(machines, selected, chosen_extensions)
+    runtime_members = selected_members(directory, chosen, profile, runtime_members)
     absent = [m for m in machines if m not in selected]
     records_object(directory, tools, chosen)
     aliases = {}
@@ -2067,10 +2091,12 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                    {m.id: m.name for m in machines})
     stack_usage(directory)
     loader_on = l2_loader.SERVICE in data_services
-    runtime_members = runtime_objects(directory, gcc, plan(machines, profile), definitions)
+    runtime_members = runtime_objects(directory, gcc, tools, plan(machines, profile), definitions)
     if loader_on:
         write_l2_records(directory, tools, [], l2_wide_on(profile, machines))   # the first link's empty table
+    available_members = runtime_members
     linked = linked_machines(directory, tools, profile, machines, definitions, runtime_members)
+    runtime_members = selected_members(directory, linked, profile, available_members)
     placement = place_audio_code(directory, tools, profile, machines, linked, definitions, runtime_members) if placing else None
     # Both on: the on-chip loader's records are finalized from the placed link and linked again with its script, so
     # the placement stands and the blobs name the code where the placed link put it (l2_loader_step).
@@ -2094,8 +2120,8 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   hardware_tested=False, cpu_timing_measured=False)
     if memory == EXPANDED:
         report['module_memory'] = EXPANDED  # reserved_bytes names its size; 'memory' is each owner's share
-    if runtime_members:
-        report['runtime'] = runtime_members
+    if available_members:
+        report['runtime'] = available_members
     if loader is not None:
         # Every machine the run-time loader can serve, its blob's code and copied tables, and why the others have none.
         report['l2_loader'] = loader
@@ -2156,6 +2182,7 @@ def l2_loader_view(directory, tools, profile, machines, runtime_members, name='m
     """The linked module (module.elf, module.map) as the l2_loader capability reads it: its program (every object
     and the assembly of its GCC units), its link view (tooling/l2_loader.py Link) and its disassembly."""
     directory = Path(directory)
+    runtime_members = selected_members(directory, machines, profile, runtime_members)
     names = [name for name, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
     objects = l2_hot.read_objects(directory, names, ())
     # A GCC-compiled unit keeps its assembly beside its object (compile_cxx); hand-written ones are read whole.
@@ -2189,6 +2216,7 @@ def loader_reads(directory, profile, machines, runtime_members, name='module'):
     """The files of `directory` l2_loader_view reads for the link `name`: its objects, the assembly beside them and
     the linked module and map."""
     directory = Path(directory)
+    runtime_members = selected_members(directory, machines, profile, runtime_members)
     names = [n for n, _m, _step in plan(machines, profile)] + [runtime.object_name(m) for m in runtime_members]
     assembly = [Path(n).with_suffix('.s').as_posix() for n in names if (directory / n).with_suffix('.s').is_file()]
     return [*names, *assembly, name + '.elf', name + '.map']
@@ -3401,7 +3429,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
                                                              patch_profile, machines, child(package, HOT_CODE_PLAN))
         expected = {'candidate/' + name: data for name, data in expected_assets.items()}
         expected.update(hot_files)
-        if report.get('runtime'):
+        if runtime.uses_archive(report.get('runtime', ())):
             expected['runtime.LICENSE'] = read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE')
         expected['analysis/module.bin'] = module
         expected['analysis/module.elf'] = read(temporary / 'module.elf')
@@ -3473,7 +3501,7 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
         child(output, name).write_bytes(data)
     tracked = (['candidate/' + name for name in prepared] + ['analysis/module.bin', 'analysis/module.elf'] + ANALYSIS +
                list(hot_files))
-    if report.get('runtime'):
+    if runtime.uses_archive(report.get('runtime', ())):
         (output / 'runtime.LICENSE').write_bytes(read(ROOT / 'sdk/platform/blackfin/runtime.LICENSE'))
         tracked.append('runtime.LICENSE')
     save_json(output / 'manifest.json', dict(schema=1, target=TARGET, version=version, collection=entries, profiling=profiling,

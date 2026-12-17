@@ -1,8 +1,6 @@
 // Stock OS 1.2.1 functions and globals that more than one platform unit uses.
 // Addresses used by a single unit stay beside that unit's code.
-// Host fixtures can supply the same ABI with a substituted address boundary.
-#ifndef OPXY_PLATFORM_STOCK_HPP
-#define OPXY_PLATFORM_STOCK_HPP
+#pragma once
 #include <opxy/transport.hpp>
 #include <opxy/types.hpp>
 
@@ -145,5 +143,3 @@ inline u32 drum_edit_key(u32 track) {
 inline void set_text(void* node, const char* text) { stock<void(void*, const char*)>(0x8d6011f0)(node, text); }
 inline void* find_node(void* page, const char* id) { return stock<void*(void*, const char*, u32)>(0x8d520308)(page, id, 1); }
 }}
-
-#endif // OPXY_PLATFORM_STOCK_HPP

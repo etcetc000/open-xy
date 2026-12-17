@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from dataclasses import replace
 from tooling.adapters import generate_sample_callbacks, generate_screen_order
 from tooling.firmware import absolute_call
@@ -76,10 +77,10 @@ class SampleServices(unittest.TestCase):
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/keyboard_octaves.cpp', Path(folder))
                 elif name in ('benchmark', 'benchmark_mix'):  # beside the host stock.hpp, which its quoted include then finds
                     for unit in ('benchmark.cpp', 'benchmark_mix.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder))
+                        copy_unit(folder, unit)
                 elif name == 'drum_trigger':
                     for unit in ('drum_values.hpp', 'drum_trigger.cpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder) / unit)
+                        copy_unit(folder, unit)
             if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
@@ -95,14 +96,13 @@ class SampleServices(unittest.TestCase):
                         (ROOT / 'sdk/platform/opxy-1.2.1/sample/sample_overview.cpp').read_text())
                 if name == 'presets':  # beside the host stock.hpp, so their includes reach it
                     for unit in ('presets.cpp', 'registration.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder) / unit)
+                        copy_unit(folder, unit)
             if name == 'screen_order':
                 generate_screen_order(folder)
             if name == 'screen_drawing':
                 # Copy the unchanged renderer so its quoted stock-header include
                 # can resolve to a host boundary double instead of a 32-bit ABI.
-                (Path(folder) / 'screen_drawing.hpp').write_bytes(
-                    (ROOT / 'sdk/platform/opxy-1.2.1/display/screen_drawing.hpp').read_bytes())
+                copy_unit(folder, 'screen_drawing.hpp')
                 (Path(folder) / 'retained_drawing.hpp').write_bytes(
                     (ROOT / 'sdk/platform/opxy-1.2.1/display/retained_drawing.hpp').read_bytes())
                 (Path(folder) / 'screen.hpp').write_bytes(

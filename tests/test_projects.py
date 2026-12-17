@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling.machines import LAYOUT_FORMAT
 from tooling import native, projects
@@ -109,7 +110,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
     for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp',
                  'player_loops.cpp', 'player_global.cpp'):
-        (folder / name).write_bytes((platform / platform_files.relative(name)).read_bytes())
+        copy_unit(folder, name)
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,

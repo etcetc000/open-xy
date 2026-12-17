@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from test_sample_services import HOST_CXX
 from tooling.language import PORTABLE_STD
 
@@ -115,7 +116,7 @@ class Runtime(unittest.TestCase):
                                   'reinterpret_cast<T*>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for name in ('input_monitor_ui.cpp', 'input_monitor_popup.hpp'):
-                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
+                copy_unit(folder, name)
         self.run_fixture('input_monitor_ui', prepare)
 
     def test_input_monitor_opt_in_persistence_and_lease(self):
@@ -127,7 +128,7 @@ class Runtime(unittest.TestCase):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
-            (folder / 'stock_browser.hpp').write_text((PLATFORM / 'sample/stock_browser.hpp').read_text())
+            copy_unit(folder, 'stock_browser.hpp')
             (folder / 'input_monitor_stock.cpp').write_text((PLATFORM / 'extension/input_monitor_stock.cpp').read_text().replace(
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
         self.run_fixture('input_monitor_controls', prepare)
@@ -146,7 +147,7 @@ class Runtime(unittest.TestCase):
         from tooling.extensions import extension_at, generate_collection, generate_extension
         def prepare(folder):
             map_stock(folder)
-            (folder / 'stock_browser.hpp').write_text((PLATFORM / 'sample/stock_browser.hpp').read_text())
+            copy_unit(folder, 'stock_browser.hpp')
             (folder / 'input_monitor_stock.cpp').write_text((PLATFORM / 'extension/input_monitor_stock.cpp').read_text().replace(
                 '#include "../extension_runtime.hpp"', '#include <extension_runtime.hpp>'))
             (folder / 'extension_stock.cpp').write_text((PLATFORM / 'extension/extension_stock.cpp').read_text().replace(
@@ -160,5 +161,5 @@ class Runtime(unittest.TestCase):
         def prepare(folder):
             map_stock(folder)
             for name in ('stock_browser.hpp', 'live_input_menu.cpp', 'live_input_stock.cpp', 'aux_menu.cpp'):
-                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
+                copy_unit(folder, name)
         self.run_fixture('live_input', prepare)

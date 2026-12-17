@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import config
@@ -191,7 +192,7 @@ class MasterFilter(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for name in ('stock_browser.hpp', 'stock_browser.cpp'):
-                (folder / name).write_bytes((PLATFORM / platform_files.relative(name)).read_bytes())
+                copy_unit(folder, name)
             (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'extension/master_filter_stock.cpp').read_bytes())
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',

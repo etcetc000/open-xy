@@ -5,6 +5,7 @@ the parallel suite runs the parts side by side. Their helpers are in browser_kit
 import base64
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,19 @@ from tooling.pipeline import ROOT
 
 @needs_tools
 class BrowserKitExport(KitExport, unittest.TestCase):
+    def test_shared_display_table_links_once_and_only_with_a_user(self):
+        # export checks each subset against GNU ld, including the plain machine alone.
+        other = self.work() / 'probesynth'
+        shutil.copytree(FIXTURES / 'probesynth', other)
+        source = other / 'display.cpp'
+        text = source.read_text(encoding='utf-8')
+        source.write_text(text.replace('    place(frame, 1,', '    turn(frame, 0, sweep(input.parameters[0], 900));\n    place(frame, 1,'),
+                          encoding='utf-8')
+        out = self.export(FIXTURES / 'probesources', other, FIXTURES / 'probeinline')
+        kit = json.loads((out / 'kit.json').read_bytes())
+        tables = [o['name'] for o in kit['objects'] if o.get('runtime') and '_opxy_' in o['name']]
+        self.assertEqual(tables, ['sdk/runtime/_opxy_sine_q10.o'])
+
     def test_a_public_kit_collection_exports(self):
         with tempfile.TemporaryDirectory(prefix='kit-src-') as folder:
             kit = Path(folder) / 'probekit'

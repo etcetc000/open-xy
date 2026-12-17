@@ -54,7 +54,7 @@ SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/ch
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
-SDK_FOLDERS = ('sdk/include', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
+SDK_FOLDERS = ('sdk/include', 'sdk/src', 'sdk/browser', 'sdk/platform/blackfin/freestanding')
 FLAGS = ['--target=wasm32', PORTABLE_STD, '-O2', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
          '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-c++-static-destructors', '-nostdlib',
          '-Wall', '-Werror', '-Wno-unused']
@@ -70,7 +70,10 @@ def float_maths(definition):
 
 def link_wasm(compiler, out, units, paths, exports, defines=()):
     """Compile and link units into out/engine.wasm: self-contained, in the fixed allowance, with these exports."""
-    command = [compiler, *FLAGS, *defines, *('-I' + str(path) for path in paths), *units, '-o', out / 'engine.wasm',
+    from . import runtime
+    tables = [ROOT / source for source, _symbol in runtime.LIBRARY.values()]
+    command = [compiler, *FLAGS, runtime.TABLES, *defines, *('-I' + str(path) for path in paths),
+               *units, *tables, '-o', out / 'engine.wasm',
                '-Wl,--no-entry', '-Wl,-z,stack-size=16384', f'-Wl,--initial-memory={MEMORY}',
                f'-Wl,--max-memory={MEMORY}', *('-Wl,--export=' + name for name in exports)]
     result = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=120,

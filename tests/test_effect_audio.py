@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from tooling import adapters, audio_telemetry, definitions, native, records
 from tooling.firmware import active_services
 from tooling.pipeline import ROOT, config
@@ -133,7 +134,7 @@ class EffectAudio(unittest.TestCase):
             # substituted one.
             for name in ('audio_transport_native.hpp', 'audio_telemetry.hpp', 'telemetry/protocol.hpp', 'send_fade.hpp'):
                 (folder / name).parent.mkdir(exist_ok=True)
-                (folder / name).write_bytes((platform / platform_files.relative(name)).read_bytes())
+                copy_unit(folder, name)
             # A link-time number is a symbol's address on the device; the host maps the symbol to it.
             transport = (folder / 'audio_transport_native.hpp').read_text()
             for text in ('inline u32 link_number(const char* symbol) {',):

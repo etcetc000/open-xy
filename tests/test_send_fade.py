@@ -4,6 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def shimmed_stock(folder):
                           'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     stock = stock.replace('reinterpret_cast<T*>(address)', 'reinterpret_cast<T*>(host_stock_address(address))')
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-    (folder / 'send_fade.hpp').write_text((PLATFORM / 'audio/send_fade.hpp').read_text(encoding='utf-8'), encoding='utf-8')
+    copy_unit(folder, 'send_fade.hpp')
 
 
 def run_host(folder, source):

@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+from platform_fixture import copy_unit
 from unittest.mock import patch
 
 from tooling.adapters import default_preset, generate_synth_controls
@@ -62,10 +63,10 @@ class DrumLocks(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((PLATFORM / platform_files.relative(header)).read_text())
+                copy_unit(folder, header)
             sources = []
             for name in ('drum_locks.cpp', 'drum_machines.cpp'):
-                (folder / name).write_text((PLATFORM / platform_files.relative(name)).read_text())
+                copy_unit(folder, name)
                 sources.append(str(folder / name))
             binary = folder / ('drum_locks.exe' if os.name == 'nt' else 'drum_locks')
             built = run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
