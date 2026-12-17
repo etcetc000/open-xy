@@ -1,0 +1,85 @@
+// The pattern_cc capability (docs/extensions.md#patterns-on-midi-cc): a MIDI
+// control change selects a pattern on a track, so any controller that can send a
+// CC can call any existing pattern.
+//
+// The hook runs on the MIDI task, and stock's paste is a project edit, so the hook
+// only leaves one request behind and the paste runs from the controller update,
+// where stock runs the same paste.
+//
+// The paste is one 33-byte scene record: byte `track` is that track's pattern. On
+// the device the record changes, stock's current pattern follows it, and the
+// screen does not move.
+#include "pattern_cc.hpp"
+#include "stock.hpp"
+
+// The hooks the assembly stubs call (pattern_cc_hooks.s).
+extern "C" {
+void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value)
+    __asm__("sdk_pattern_cc_control_change");
+void sdk_pattern_cc_controller_update(opxy::u32 controller)
+    __asm__("sdk_pattern_cc_controller_update");
+}
+
+namespace opxy { namespace platform { namespace pattern_cc {
+namespace {
+const u32 kProject = 0x840a0524;
+const u32 kPatternsOffset = 0xd7c, kTrackBytes = 0x53f44, kPatternBytes = 0x53f4;
+const u32 kSceneOffset = 0x98, kSceneBytes = 33, kSceneByte = 6;
+const u32 kPaste = 0x8d585b90, kRefresh = 0x8d587668, kPublish = 0x8d597730;
+
+// One request is enough: a controller repeats a press, and a second request
+// would only paste the same pattern twice. The MIDI task sets this flag last and
+// the controller path clears it first, so a request is never read half written.
+volatile bool waiting;
+u32 pending_track, pending_index;
+
+u32 block(u32 project, u32 track) { return project + kPatternsOffset + track * kTrackBytes; }
+// How many patterns the track holds: the count word after its 16 records.
+u32 count(u32 project, u32 track) { return word(block(project, track) + kPatterns * kPatternBytes); }
+
+void launch(u32 controller, u32 project, u32 track, u32 index) {
+    const u32 live = project + kSceneOffset + byte(project + kSceneByte) * kSceneBytes;
+    if (byte(live + track) == index) return;  // already playing: no paste, no re-trigger
+    u8 record[kSceneBytes];
+    for (u32 i = 0; i < kSceneBytes; ++i) record[i] = byte(live + i);
+    record[track] = static_cast<u8>(index);
+    stock<void(const void*)>(kPaste)(record);
+    stock<void(u32)>(kRefresh)(track);
+    // The same refresh stock runs after pasting a pattern: publish sound, sample
+    // assignments and sequencer iterators at the current clock time.
+    stock<void(u32, u32)>(kPublish)(controller, track);
+}
+}
+
+void control_change(u32 number, u32 value) {
+    Request request;
+    if (!request_for(number, value, request)) return;
+    if (waiting) return;
+    pending_track = request.track;
+    pending_index = request.index;
+    waiting = true;
+}
+
+void controller_update(u32 controller) {
+    if (!waiting) return;
+    waiting = false;
+    const u32 project = word(kProject);
+    // No project, or one still loading: the record the paste writes is not there.
+    if (!project || word(kProject + 4)) return;
+    // A pattern the track does not hold is ignored. The paste would not refuse it:
+    // it clamps to the last pattern, which would play the wrong one.
+    if (!holds(pending_index, count(project, pending_track))) return;
+    launch(controller, project, pending_track, pending_index);
+}
+
+}}}
+
+// 8d58e712, stock's control-change handler: the CC number and its value.
+void sdk_pattern_cc_control_change(opxy::u32 number, opxy::u32 value) {
+    opxy::platform::pattern_cc::control_change(number, value);
+}
+
+// 8d5986c0, stock's controller update: one paste a frame, if a launch waits.
+void sdk_pattern_cc_controller_update(opxy::u32 controller) {
+    opxy::platform::pattern_cc::controller_update(controller);
+}

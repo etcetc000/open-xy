@@ -378,6 +378,7 @@ value (one without a value chooses the default); a capability without a setting,
 | `fast_memory` | | Stock's mix buses and engine state in L1 data memory instead of cached DDR ([CPU capabilities](cpu-capabilities.md#fast_memory)). Experimental; a build capability: chosen by `sdk.py build` or the builder, never by `settings apply`. |
 | `aux_brain` | | The Brain also transposes and snaps the notes of the MIDI and CV aux tracks, as it does an instrument track's: sequenced steps, keys and MIDI in, at each note's start ([Aux Brain](#aux-brain)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 | `fast_helpers` | | The faster fill, copy and divide routines every native machine calls ([CPU capabilities](cpu-capabilities.md#fast_helpers)): on, the build links hand-written versions in place of the plain ones. Experimental; a build capability with no image site: chosen by `sdk.py build` or the builder, never by `settings apply`, and `settings show` cannot read it. |
+| `pattern_cc` | | A MIDI control change, 108 to 123, plays pattern 1 to 16 on track 1 to 16, and a value above the track's pattern count is ignored ([Patterns on MIDI CC](#patterns-on-midi-cc)). A build capability: `sdk.py build` or the builder, never `settings apply`. |
 
 `python sdk.py settings show --image os.ldr` lists the capabilities an OS image
 has on; `python sdk.py settings apply --image os.ldr --extension <folder>
@@ -438,6 +439,33 @@ A settings extension turns it on:
 Off, its three sites keep stock's bytes and its units (`aux_brain`, `aux_brain_hooks`)
 are not linked. The sites, and why each is where it is, are in
 [the firmware contract](abi-1.2.1.md#aux-brain). OS 1.2.1 only.
+
+## Patterns on MIDI CC
+
+The `pattern_cc` build capability plays a pattern on a track from a MIDI control
+change, so any controller that can send a CC can call any pattern that exists.
+CC 108 plays track 1 and CC 123 plays track 16; the value, 1 to 16, is the
+pattern. The channel does not matter.
+
+A message that names a pattern the track does not hold is ignored. Stock's paste
+would not refuse it: it clamps the value to the last pattern and plays the wrong
+one. Value 0 does nothing, and a pattern that is already playing is not pasted
+again. A launch writes the current scene's pattern choice, exactly as changing a
+scene's patterns on the XY does: the screen does not move, and the change is
+saved with the project. Stock acts on no CC above 107, so a launch changes no
+other setting.
+
+A settings extension turns it on:
+
+```json
+{"id": "pattern_cc", "name": "Patterns on MIDI CC",
+ "description": "CC 108 to 123 play pattern 1 to 16 on track 1 to 16.",
+ "claims": [], "actions": [], "capabilities": ["pattern_cc"]}
+```
+
+Off, its two sites keep stock's bytes and its units (`pattern_cc`,
+`pattern_cc_hooks`) are not linked. The sites, and why each is where it is, are
+in [the firmware contract](abi-1.2.1.md#patterns-on-midi-cc). OS 1.2.1 only.
 
 ## Master processor
 
