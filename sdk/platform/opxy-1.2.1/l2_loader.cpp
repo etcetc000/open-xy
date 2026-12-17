@@ -1,0 +1,454 @@
+// The l2_loader capability's run-time loader (l2_loader.hpp; tooling/l2_loader.py). Experimental. It serves the DSP
+// board's selections, and on either board the benchmark's synchronous loads (the GUI board runs the USB diagnostic).
+//
+// sdk_l2_request: called by the hook on stock's engine-change function 8d50e740 (l2_loader_hooks.s) before stock
+//   stores the new number: records the slot's selection and posts at most one job to stock's background job
+//   queue (8d4dd728; the job runs in bg_worker, stock's lowest-priority task). Called from stock's benchmark-one
+//   routine (8d57c848, which then renders its case with interrupts off, so no job could run before the case), it
+//   instead runs the job itself, so the case measures the machine as it runs when selected.
+// sdk_l2_job: that job: steps until done; while a step waits for the audio task's block flag it re-reads the flag
+//   for at most kWaitCycles, then gives up (a timeout; the next request's job continues the wait). In the
+//   benchmark's synchronous run a wait that sees no flip in that time completes the drain instead (forced): the
+//   flag only stops flipping when the audio task produces no blocks, and this thread, below the audio task, only
+//   runs between its blocks, so no block that read an old word can still be running.
+// sdk_l2_step: one step (the simulator calls it between blocks; it never waits by itself).
+// sdk_l2_tick: the DSP board's background service tick (l2_loader_hooks.s sdk_l2_tick_hook, after stock's): compares each
+//   slot's selection with stock's own engine and effect words and requests a difference seen on two ticks in a row
+//   (l2_loader.hpp reconcile), and posts a job again for a drain still waiting on a machine in use (kick).
+//
+// In use (read from the 1.2.1 image, not measured): stock's voice pool is 27 voice wrappers (pointers at
+// 84c69838, stock_voice_wrappers); a wrapper is taken while its byte +0x50 is not 0xff (it stays taken through release and the steal
+// ramp); its voice start (8d51adf8) stores the track's engine number at +0x114 and the track's effect number at
+// +0x48 (the per-voice effect object it creates from it). An engine's blob is in use while a taken wrapper's +0x114
+// is its number; an effect's while any track's requested (0x84042700) or current (0x8404cb38, the effect still
+// fading out on a send) effect is its number, or a taken wrapper's +0x48 is.
+//
+// The code loader runs nothing in the audio task: the audio task only reads the vtable words this stores (l2_data's
+// sdk_l2_data_buffer is the exception: each buffered effect's init calls it there, a lookup). Only one of the
+// job and a synchronous run works at a time: the job marks itself busy, then checks for a synchronous run; a
+// synchronous run (on a thread above bg_worker, which therefore cannot run until it ends) marks itself, then
+// checks for a busy job and gives up if there is one (the case then measures the machine from DDR).
+//
+// Status: each benchmark case's report carries the loader's state for that case (case_status). Stock's own log (8c042efc) stays on the processor that writes it.
+//
+// l2_data (OPXY_L2_DATA; l2_data.hpp): send effects' buffers in the spare L2. The hook offers the send a region for the
+// effect it selects (DSP board only; data_offer, masked, bookkeeping only), the tick offers a selection the hook did
+// not see and frees regions whose effect is gone (data_release, masked); the effect's init takes its region
+// (sdk_l2_data_buffer, audio task: a lookup, else stock's scratch). The benchmark's effect runs borrow a region the same way
+// (sdk_l2_data_borrow / sdk_l2_data_return, on the board that runs the diagnostic). Nothing is copied or zeroed.
+#include "l2_loader.hpp"
+
+namespace ll = opxy::platform::l2_loader;
+using ll::u32;
+using ll::u16;
+
+extern "C" {
+void sdk_l2_request(u32 track, u32 number, u32 from) __asm__("sdk_l2_request");
+void sdk_l2_job(void* unused) __asm__("sdk_l2_job");
+u32 sdk_l2_step() __asm__("sdk_l2_step");
+void sdk_l2_note() __asm__("sdk_l2_note");
+void sdk_l2_tick() __asm__("sdk_l2_tick");
+extern const ll::Table sdk_l2_table __asm__("sdk_l2_table");   // the generated records
+#ifdef OPXY_L2_DATA
+extern const ll::data::Effects sdk_l2_effects __asm__("sdk_l2_effects");   // generated (tooling/native.py l2_data_unit)
+int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) __asm__("sdk_l2_data_buffer");
+u32 sdk_l2_data_borrow(u32 bytes, u32* status) __asm__("sdk_l2_data_borrow");
+void sdk_l2_data_return(u32 base) __asm__("sdk_l2_data_return");
+// The last borrow's status, address and bytes, for the benchmark's report (benchmark.cpp callback_report).
+u32 sdk_l2_data_case[3] __asm__("sdk_l2_data_case");
+#endif
+ll::State sdk_l2_state __asm__("sdk_l2_state");                       // for diagnostics and the simulator
+// Where the job is posted (stock's 8d4dd728: arg, priority byte, function, completion); a simulator may interpose.
+u32 sdk_l2_post __asm__("sdk_l2_post") = 0x8d4dd728;
+}
+
+namespace {
+// Stock: the processor's role byte (0 = the DSP board); the audio task's block flag (flipped 0 / 0x1000 before
+// every block by the task loop 8d4d247a); the return address of benchmark-one's call of the change function.
+const u32 kRole = 0x86c05ca4, kFlag = 0x84038a1c, kBenchmarkCall = 0x8d57c87e;
+// A wait for the block flag gives up after about 20 ms at 400 MHz (two blocks take about 2.7 ms).
+const u32 kWaitCycles = 8000000;
+
+inline volatile u32& word(u32 address) { return *reinterpret_cast<volatile u32*>(address); }
+inline void barrier() { __asm__ __volatile__("" : : : "memory"); }
+inline u32 cycles() {
+    u32 n;
+    __asm__ __volatile__("%0 = CYCLES;" : "=d"(n) : : "memory");
+    return n;
+}
+
+u32 flag() { return word(kFlag); }
+void store(u32 at, u32 value) {
+    word(at) = value;
+    __asm__ __volatile__("SSYNC;" : : : "memory");
+}
+void copy(u32 to, u32 from, u32 bytes) {
+    volatile u16* d = reinterpret_cast<volatile u16*>(to);
+    const volatile u16* s = reinterpret_cast<const volatile u16*>(from);
+    for (u32 i = 0; i < bytes / 2; ++i) d[i] = s[i];
+}
+void half(u32 at, u16 value) { *reinterpret_cast<volatile u16*>(at) = value; }
+// The Blackfin+ branch predictor remembers branches by address. Code rewritten at an address it has predicted (a
+// blob loaded where another machine's code ran) must not be predicted from the old code: a stale entry sends the new
+// code to the old branch's target with whatever its registers hold (seen on a device: a store through a null pointer
+// in a blob loaded over another). As the vendor's run-time library clears it after changing code
+// (adi_code_cache_invalidate): interrupts off, the predictor enabled while BP_CFG's clear bit is set, then disabled
+// for the clear's 150 cycles, and SYSCFG restored. Costs about 200 cycles per load; a no-op for the predictions of a
+// predictor stock left disabled.
+const u32 kBpCfg = 0x1fc0a000, kClearPredictions = 1, kPredictorEnable = 0x100, kClearCycles = 150;
+void clear_predictor() {
+    u32 mask, syscfg;
+    __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory");
+    __asm__ __volatile__("CSYNC; %0 = SYSCFG;" : "=d"(syscfg) : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg | kPredictorEnable) : "memory");
+    word(kBpCfg) = word(kBpCfg) | kClearPredictions;
+    __asm__ __volatile__("SSYNC;" : : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg & ~kPredictorEnable) : "memory");
+    for (u32 i = 0; i < kClearCycles; ++i) __asm__ __volatile__("NOP;" : : : "memory");
+    __asm__ __volatile__("SYSCFG = %0; CSYNC;" : : "d"(syscfg) : "memory");
+    __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory");
+}
+void flush(u32 first, u32 end) {
+    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
+        __asm__ __volatile__("FLUSHINV [%0];" : : "a"(line) : "memory");
+    __asm__ __volatile__("SSYNC;" : : : "memory");
+    for (u32 line = first & ~(ll::kLine - 1); line < end; line += ll::kLine)
+        __asm__ __volatile__("IFLUSH [%0];" : : "a"(line) : "memory");
+    __asm__ __volatile__("SSYNC; CSYNC;" : : : "memory");
+    clear_predictor();
+}
+// Stock's voice wrapper pointers (84c69838) through a data symbol (the profile's "data_symbols"): stock's
+// address, or where a capability that moves stock data puts them, so the loader never reads a stale copy.
+extern const unsigned char stock_voice_wrappers[] __asm__("stock_voice_wrappers");
+const u32 kVoiceCount = 27, kTaken = 0x50, kVoiceEngine = 0x114, kVoiceEffect = 0x48;
+const u32 kEngines = 0x11b01d48, kRequested = 0x84042700, kCurrent = 0x8404cb38, kTracks = 16;
+bool in_use(const ll::Blob& b) {
+    for (u32 v = 0; v < kVoiceCount; ++v) {
+        const u32 voice = word(reinterpret_cast<u32>(stock_voice_wrappers) + 4 * v);
+        if (voice - 0x80000000u >= 0x10000000u || *reinterpret_cast<const volatile unsigned char*>(voice + kTaken) == 0xff) continue;
+        if (word(voice + (b.cls ? kVoiceEffect : kVoiceEngine)) == b.number) return true;
+    }
+    if (b.cls)
+        for (u32 t = 0; t < kTracks; ++t)
+            if (word(kRequested + 4 * t) == b.number || word(kCurrent + 4 * t) == b.number) return true;
+    return false;
+}
+const ll::Platform platform = {flag, store, copy, half, flush, in_use};
+
+#ifdef OPXY_L2_WIDE
+// l2_wide: the second range (0x08040000, 256 KB, banks 2 and 3 of L2) is used only after this board shows it is there.
+// The image's page tables map it on both boards (tooling/l2_loader.py PAGE_EDITS); the chip of each board is checked
+// here, on the board that runs the loader, once, before its first load, and the range is touched only after every
+// register check passes: the chip's ID names the BF70x family (JTAG ID 0x280A, the vendor's manufacturer code; the
+// revision is ignored; one OP-XY read 0x2280A0CB), both page tables hold the entry, and the L2 controller reports
+// banks 2 and 3 powered (no shut-down bit), writable (no access-control bit) and initialised (their own bits in the
+// initialisation status: no boot-wide "L2 initialised" message and no ECC-off bit stands in for them; the same OP-XY
+// read all eight set). The family ID does not tell a 1 MB part from a 256 KB one: the bank bits do. Then a word
+// written at the range's start and 8 KB in must change nothing at the same offset of stock's boot scratch at
+// 0x08000000, which nothing uses after boot (no alias: a part whose L2 ends at 256 KB would wrap 0x08040000 onto
+// 0x08000000). Any of these failing leaves the second range unused (State::wide 2): the loader then works in the
+// 64 KB arena of the first range alone, as without l2_wide. A few hundred cycles; it holds no thread.
+const u32 kL2Actl = 0x20008004, kL2Istat = 0x20008038, kL2Pctl = 0x2000803c, kIdCode = 0x20048000;
+const u32 kFamilyMask = 0x0fffffffu, kFamily = 0x0280a0cbu;   // JTAG ID and manufacturer bits of the ID code
+const u32 kDcplbAddr = 0x1fc00100, kDcplbData = 0x1fc00200, kIcplbAddr = 0x1fc01100, kIcplbData = 0x1fc01200;
+const u32 kWide = 0x08040000, kWideBanks = 0x0c, kScratch = 0x08000000;
+bool mapped(u32 addresses, u32 data) {
+    for (u32 i = 0; i < 16; ++i)
+        if ((word(data + 4 * i) & 1) && (word(addresses + 4 * i) & ~0x3ffu) == kWide && ((word(data + 4 * i) >> 16) & 15) == 4)
+            return true;
+    return false;
+}
+void line(u32 at) { __asm__ __volatile__("FLUSHINV [%0]; SSYNC;" : : "a"(at) : "memory"); }
+void wide_check() {
+    if (sdk_l2_state.wide) return;
+    const u32 pctl = word(kL2Pctl);
+    bool ok = (word(kIdCode) & kFamilyMask) == kFamily && mapped(kDcplbAddr, kDcplbData) && mapped(kIcplbAddr, kIcplbData) &&
+              !(((pctl >> 16) | pctl) & kWideBanks) && !(word(kL2Actl) & kWideBanks) &&
+              (word(kL2Istat) & kWideBanks) == kWideBanks;
+    static const u32 offsets[2] = {0, 0x1ffc};
+    for (u32 k = 0; ok && k < 2; ++k) {
+        const u32 low = kScratch + offsets[k], high = kWide + offsets[k];
+        line(low);
+        const u32 before = word(low), kept = word(high);
+        word(high) = before ^ 0x5a5aa5a5u;
+        line(high);
+        line(low);
+        ok = word(low) == before && word(high) == (before ^ 0x5a5aa5a5u);
+        word(high) = kept;
+        line(high);
+        if (word(low) != before) { word(low) = before; line(low); }
+    }
+    sdk_l2_state.wide = ok ? 1 : 2;
+}
+#endif
+
+// The request and the tick's reconcile change the same state from two threads (the message thread and the
+// background service): each does it with interrupts masked, so neither sees the other half-done.
+struct Masked {
+    u32 mask;
+    Masked() { __asm__ __volatile__("CLI %0;" : "=d"(mask) : : "memory"); }
+    ~Masked() { __asm__ __volatile__("STI %0;" : : "d"(mask) : "memory"); }
+};
+#ifdef OPXY_L2_DATA
+// l2_data: the spare L2 above the wide range (banks 4-7, 0x08080000-0x080FFFFF) is used only after this board shows it
+// is there, as wide_check shows banks 2-3: the wide range checked usable; the data page table holding the two cached
+// (write-back or write-through L1) 256 KB entries the l2_data edits add; the L2 controller reporting banks 4-7 powered,
+// writable and initialised; and a word written at each bank's start and 8 KB in changing nothing at the same offset of
+// stock's boot scratch at 0x08000000 (no alias: a part with less L2 wraps there); and the records' code ranges ending
+// at or below kFloor (data_split_ok). Refused (ready 2): no data
+// placement; the code loader is unaffected and every effect keeps stock's scratch. Once per board, interrupts masked.
+const u32 kUpperBanks = 0xf0, kBank = 0x20000;
+bool cached_page(u32 start) {
+    for (u32 i = 0; i < 16; ++i) {
+        const u32 d = word(kDcplbData + 4 * i);
+        if ((d & 1) && (word(kDcplbAddr + 4 * i) & ~0x3ffu) == start && ((d >> 16) & 15) == 4 && ((d >> 12) & 1))
+            return true;
+    }
+    return false;
+}
+void data_check() {
+    ll::data::Data& d = sdk_l2_state.data;
+    if (d.ready) return;
+    wide_check();
+    const u32 pctl = word(kL2Pctl);
+    bool ok = sdk_l2_state.wide == 1 && ll::data_split_ok(sdk_l2_table) && cached_page(ll::data::kUpper) && cached_page(ll::data::kUpper + 0x40000) &&
+              !(((pctl >> 16) | pctl) & kUpperBanks) && !(word(kL2Actl) & kUpperBanks) &&
+              (word(kL2Istat) & kUpperBanks) == kUpperBanks;
+    static const u32 offsets[2] = {0, 0x1ffc};
+    for (u32 b = 0; ok && b < 4; ++b)
+        for (u32 k = 0; ok && k < 2; ++k) {
+            const u32 low = kScratch + offsets[k], high = ll::data::kUpper + b * kBank + offsets[k];
+            line(low);
+            const u32 before = word(low), kept = word(high);
+            word(high) = before ^ 0x5a5aa5a5u;
+            line(high);
+            line(low);
+            ok = word(low) == before && word(high) == (before ^ 0x5a5aa5a5u);
+            word(high) = kept;
+            line(high);
+            if (word(low) != before) { word(low) = before; line(low); }
+        }
+    d.ready = ok ? 1 : 2;
+}
+// A send's selection (hook or tick), masked: the board's check first, then the offer.
+void data_select(u32 track, u32 number) {
+    Masked m;
+    data_check();
+    ll::data_offer(sdk_l2_state, sdk_l2_effects, track, number, word(kCurrent + 4 * track));
+}
+// Stock's words: the effect requested or current (still fading out) on the track.
+bool effect_alive(u32 track, u32 number) {
+    return word(kRequested + 4 * track) == number || word(kCurrent + 4 * track) == number;
+}
+// Stock's words: the effect is the send's object (built).
+bool effect_built(u32 track, u32 number) { return word(kCurrent + 4 * track) == number; }
+// A leaving region is freed after a block flag change, or this many cycles (8 blocks), without its effect.
+const u32 kSettle = 8 * 580352;
+#endif
+
+void post_job() { reinterpret_cast<void (*)(void*, u32, void (*)(void*), u32)>(sdk_l2_post)(nullptr, 0, sdk_l2_job, 0); }
+
+// The benchmark case's loader status in its own report. Benchmark-one resets every timing record
+// (8c0c7908) after its change call, so the hook only keeps the status (case_status) and sdk_l2_note, called by
+// benchmark-one's note-on call after that reset and before the case's blocks (l2_loader_hooks.s), writes it into
+// records a synth case leaves at zero (0, 1, 11, 14, 16, 18 and 19, as read on one OP-XY outside this repository).
+// Each value is a record's maximum (words 4-10: maximum, minimum, total low/high, count; the encoded maximum is cycles * 65535 /
+// 580352, rounded down, so a value v is stored as the fewest cycles that encode to v): metric 19 the state (1 the
+// case's machine runs from the arena; 2 DDR: no blob; 3 DDR: it did not fit; 4 DDR: a job was running; 5 DDR: no
+// load finished), 18 the loads so far, 16 the evictions, 14 the misses, 11 the skipped synchronous loads. And on
+// every call, whatever the loader did: metric 0 the hook's calls so far, metric 1 the role byte + 1 (1 the DSP board,
+// 2 the GUI board; 0 in a report means the hook never ran).
+const u32 kRecords = 0x08034f3c, kRecordBytes = 0x2c, kBudget = 580352;
+struct Case { u32 set, state, calls; } kept;
+void put(u32 metric, u32 value) {
+    volatile u32* r = reinterpret_cast<volatile u32*>(kRecords + kRecordBytes * metric);
+    const u32 cycles = (value * kBudget + 65534) / 65535;
+    r[4] = cycles; r[5] = 0; r[6] = cycles; r[7] = 0; r[8] = cycles; r[9] = 0; r[10] = 1;
+}
+void case_status(u32 slot, u32 number, bool skipped) {
+    if (slot == ll::kNone) return;
+    const ll::State& s = sdk_l2_state;
+    const u32 i = ll::find(sdk_l2_table, number, ll::class_of(slot));
+    kept.state = i == ll::kNone ? 2 : s.at[i] && !s.leaving[i] ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
+    kept.set = 1;
+}
+void run(bool sync) {
+#ifdef OPXY_L2_DATA
+    { Masked m; wide_check(); }   // the hook's data_check may run it too (the check only; placement is unchanged)
+#elif defined(OPXY_L2_WIDE)
+    wide_check();
+#endif
+    ++sdk_l2_state.count.jobs;
+    const u32 begin = cycles();
+    for (;;) {
+        const u32 r = sdk_l2_step();
+        if (r == ll::kDone) break;
+        if (r == ll::kAgain) continue;
+        const u32 start = cycles(), seen = flag();
+        bool flipped = true;
+        while (flag() == seen)
+            if (cycles() - start > kWaitCycles) { flipped = false; break; }
+        if (flipped) continue;
+        if (!sync) { ++sdk_l2_state.count.timeouts; break; }
+        sdk_l2_state.flips = 2;   // see the file comment: no block can be running
+        ++sdk_l2_state.count.forced;
+    }
+    const u32 spent = cycles() - begin;
+    if (spent > sdk_l2_state.count.longest) sdk_l2_state.count.longest = spent;
+}
+}
+
+u32 sdk_l2_step() { return ll::step(sdk_l2_state, sdk_l2_table, platform); }
+
+void sdk_l2_job(void*) {
+    sdk_l2_state.pending = 0;
+    sdk_l2_state.busy = 1;
+    barrier();
+    if (!sdk_l2_state.sync) run(false);
+    barrier();
+    sdk_l2_state.busy = 0;
+}
+
+void sdk_l2_note() {
+    put(0, ++kept.calls & 0xffff);
+#ifdef OPXY_L2_WIDE
+    // With l2_wide: + 4 when its range is in use on this board, + 8 when its check refused it (0: not checked yet).
+    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u + 4u * sdk_l2_state.wide);
+#else
+    put(1, *reinterpret_cast<const volatile unsigned char*>(kRole) + 1u);
+#endif
+    if (!kept.set) return;
+    kept.set = 0;
+    const ll::Counters& c = sdk_l2_state.count;
+    put(19, kept.state); put(18, c.loads & 0xffff); put(16, c.evictions & 0xffff); put(14, c.misses & 0xffff);
+    put(11, c.skipped & 0xffff);
+}
+
+void sdk_l2_request(u32 track, u32 number, u32 from) {
+    // The USB-MIDI diagnostic runs on the GUI board (stock's USB device set-up is reached only from its GUI main,
+    // 8c0b7268), so the benchmark's synchronous load runs on either board; jobs and every other request only on the
+    // DSP board, the one that plays.
+    const bool gui = *reinterpret_cast<const volatile unsigned char*>(kRole) != 0;
+    if (gui && from != kBenchmarkCall) return;
+    const u32 slot = ll::slot_of(track);
+    const bool same = slot != ll::kNone && sdk_l2_state.wanted[slot] == number;
+    bool post;
+    { Masked m; post = ll::request(sdk_l2_state, sdk_l2_table, track, number); }
+    if (slot != ll::kNone && !same && ll::find(sdk_l2_table, number, ll::class_of(slot)) == ll::kNone)
+        ++sdk_l2_state.count.no_blob;
+    if (from == kBenchmarkCall) {
+        sdk_l2_state.sync = 1;
+        barrier();
+        const bool skipped = sdk_l2_state.busy != 0;
+        if (!skipped) { sdk_l2_state.focus = slot + 1; run(true); sdk_l2_state.focus = 0; }
+        else ++sdk_l2_state.count.skipped;
+        barrier();
+        sdk_l2_state.sync = 0;
+        case_status(slot, number, skipped);
+        // The synchronous run did the job's work: posting one anyway would leave a job that bg_worker may start
+        // while the benchmark's thread waits (sending a report) and that a later case could find busy.
+        if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }
+    }
+    if (post && gui) { sdk_l2_state.pending = 0; post = false; }
+#ifdef OPXY_L2_DATA
+    // A send's new selection on the board that plays: offer its buffer a region before the audio task builds it.
+    if (!gui && from != kBenchmarkCall && ll::data_wants(sdk_l2_state, track, number)) data_select(track, number);
+#endif
+    if (post) post_job();
+}
+
+#ifdef OPXY_L2_DATA
+// The effect's init on send `track` (audio task; fx_object's l2_data INIT): the region offered to this send for the
+// effect whose number is `id`, else stock's per-send scratch (8d50e048), as an effect without the capability gets.
+int* sdk_l2_data_buffer(u32 track, const char* id, u32 bytes) {
+    if (const u32 at = ll::data_take(sdk_l2_state, track, reinterpret_cast<u32>(id))) return reinterpret_cast<int*>(at);
+    return reinterpret_cast<int* (*)(u32, u32)>(0x8d50e048)(track, bytes);
+}
+u32 sdk_l2_data_borrow(u32 bytes, u32* status) {
+    u32 at;
+    {
+        Masked m;
+        data_check();
+        at = ll::data_borrow(sdk_l2_state, bytes, status);
+    }
+    sdk_l2_data_case[0] = *status; sdk_l2_data_case[1] = at; sdk_l2_data_case[2] = bytes;
+    return at;
+}
+void sdk_l2_data_return(u32 base) {
+    Masked m;
+    ll::data_give_back(sdk_l2_state, base);
+}
+#endif
+
+#ifdef OPXY_L2_PLACEMENT
+// The mixed workload's loads (benchmark_mix.hpp; a profiling build with the mixed workload compiles this, every other
+// build compiles the loader without it). Synchronous, as benchmark-one's: the members' engine numbers go to slots 0..
+// count-1 (the other slots select nothing), every loaded blob is re-pointed to DDR and freed (forced drain: no block
+// runs while the diagnostic does), and the members are loaded in slot order with the cache-aware placement on or off
+// (`spread`), so each group is placed as a project selecting just those machines would place them. The slots' choices
+// are the diagnostic's own: on the board that plays, the background tick's reconcile requests stock's own again.
+// where[2p]: member p's code (case_status's states: 1 the arena; 2 DDR, no blob; 3 DDR, it did not fit; 4 DDR, a job
+// was running; 5 DDR, no load finished); where[2p + 1]: its entry's place modulo 4 KiB plus one (0: not in the arena).
+// Returns the bytes the placement left free (padded) for this group; *fallbacks: its placements that fell back to
+// first fit.
+extern "C" u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks)
+    __asm__("sdk_l2_mix_load");
+u32 sdk_l2_mix_load(const u32* numbers, u32 count, u32 spread, u32* where, u32* fallbacks) {
+    ll::State& s = sdk_l2_state;
+    const u32 padded = s.padded, fell = s.fallbacks;
+    s.sync = 1;
+    barrier();
+    const bool skipped = s.busy != 0;
+    if (!skipped) {
+        {
+            Masked m;
+            for (u32 k = 0; k < ll::kSlots; ++k) s.wanted[k] = k < count ? numbers[k] : ll::kNone;
+            s.generation = s.generation + 1;
+            s.spread = spread;
+            ll::release_all(s, sdk_l2_table, platform);
+        }
+        run(true);
+        s.spread = 0;
+    } else {
+        ++s.count.skipped;
+    }
+    barrier();
+    s.sync = 0;
+    for (u32 p = 0; p < count; ++p) {
+        const u32 i = ll::find(sdk_l2_table, numbers[p], 0);
+        const bool there = i != ll::kNone && s.at[i] && !s.leaving[i];
+        where[2 * p] = i == ll::kNone ? 2 : there ? 1 : skipped ? 4 : s.missed[i] ? 3 : 5;
+        where[2 * p + 1] = there ? ((s.at[i] + (sdk_l2_table.blob[i]->entries ? sdk_l2_table.blob[i]->entry[0].offset : 0))
+                                    & (ll::kWay - 1)) + 1 : 0;
+    }
+    *fallbacks = s.fallbacks - fell;
+    return s.padded - padded;
+}
+#endif
+
+void sdk_l2_tick() {
+    if (*reinterpret_cast<const volatile unsigned char*>(kRole) != 0) return;   // the DSP board only
+    u32 stock[ll::kSlots];
+    for (u32 k = 0; k < ll::kSlots; ++k)
+        stock[k] = k < 8 ? word(kEngines + 4 * k) : word(kRequested + 4 * ll::track_of(k));
+    bool post;
+    // A lingering blob (in use at its drain), or a held machine whose blocker went idle, gets a job every 16th tick.
+    static u32 ticks;
+    {
+        Masked m;
+        post = ll::reconcile(sdk_l2_state, sdk_l2_table, stock);
+        if (!post && (++ticks & 15) == 0) post = ll::kick(sdk_l2_state, sdk_l2_table, platform);
+    }
+#ifdef OPXY_L2_DATA
+    // The sends' selections the hook did not see (the loader's own, after reconcile), then the leaving regions.
+    for (u32 track = 14; track < 16; ++track) {
+        const u32 number = ll::data_late(sdk_l2_state, track);
+        if (number != ll::kNone) data_select(track, number);
+    }
+    {
+        Masked m;
+        ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);
+    }
+#endif
+    if (post) post_job();
+}

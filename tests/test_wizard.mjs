@@ -177,13 +177,30 @@ test('post-install disable runs directly and retries without restarting setup', 
   f.click('Connected and at te-boot'); f.click('menu-yes'); f.click('Dev menu is open');
   f.click('I see "mtp mode active"'); f.click('field-kit-closed'); f.click('mtp-manual');
   f.click('All files copied · Continue');
-  assert.equal(f.$('device-flow').dataset.stage, 'exit-transfer');
-  assert.match(f.$('flow-detail').textContent, /track 2/);
-  f.click('I’m back at the dev menu');
+  // Writing the OS straight from file transfer can fail once soundpacks are
+  // installed, so the guide restarts into the dev menu with COM held first.
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  assert.equal(f.$('flow-title').textContent, 'Restart into the dev menu.');
+  assert.match(f.$('flow-detail').textContent, /soundpacks/);
+  const restartSteps = f.$('flow-instructions').children.map(li => li.children[0].textContent);
+  assert.equal(restartSteps.length, 4);
+  assert.match(restartSteps[0], /finished copying, switch your OP–XY off/);
+  assert.match(restartSteps[1], /^Hold COM while switching it on/);
+  assert.match(restartSteps[2], /Release COM when the te-boot menu appears/);
+  assert.ok(!restartSteps.some(step => /track 2|2\. exit/.test(step)));
+  assert.match(restartSteps[3], /track 3 for “3\. dev menu”.*factory menu/);
+  assert.equal(f.$('flow-install-reminder').hidden, false);
+  f.click('I’m in the dev menu');
   assert.equal(f.$('device-flow').dataset.stage, 'write-os');
   assert.match(f.$('flow-detail').textContent, /track 5/);
   f.click('I pressed track 5');
   assert.equal(f.$('device-flow').dataset.stage, 'write-result');
+  f.click('I see something else');
+  assert.equal(f.$('device-flow').dataset.stage, 'write-help');
+  assert.match(f.$('flow-detail').textContent, /restart into the dev menu with COM held/);
+  f.click('Restart into the dev menu');
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  f.click('I’m in the dev menu'); f.click('I pressed track 5');
   f.click('I see "firmware written ok!"');
   assert.equal(f.$('device-flow').dataset.stage, 'restart');
   assert.deepEqual(calls, []);
@@ -375,9 +392,9 @@ test('installation links preview the edited steps without a build or device acce
   await action('mtp-send').onclick(); // Also guard the handler, independently of the disabled button.
   assert.equal(deviceRequests, 0);
   action('Preview next step').onclick();
-  assert.equal($('device-flow').dataset.stage, 'exit-transfer');
+  assert.equal($('device-flow').dataset.stage, 'restart-com');
   assert.equal($('flow-install-reminder').hidden, false);
-  action('I’m back at the dev menu').onclick();
+  action('I’m in the dev menu').onclick();
   assert.equal($('device-flow').dataset.stage, 'write-os');
   assert.equal($('flow-install-reminder').hidden, false);
   action('I pressed track 5').onclick();
@@ -553,6 +570,7 @@ test('expert build-and-copy chooses USB in the gesture, builds before opening, v
   assert.match(log, /os.ldr.*verified/);
   assert.ok(log.indexOf('Added content/') < log.indexOf('Added os.ldr'));
   assert.match(f.$('flow-title').textContent, /Files verified/);
+  assert.match(f.$('flow-detail').textContent, /^Switch off, hold COM while switching on, open the dev menu \(track 3\), write OS \(track 5\)/);
   assert.equal(f.$('device-flow').dataset.quick, 'true');
   assert.equal(f.$('flow-exit').textContent, 'Back to expert mode');
   assert.equal(fake.state.opened, false);
@@ -628,4 +646,20 @@ test('expert copy without WebUSB never builds or requests a device', async t => 
   assert.equal(f.wizard.supportsQuickInstall(), false);
   await f.wizard.quickInstall(() => { throw new Error('Should not build'); });
   assert.equal(f.requests(), 0);
+});
+
+test('a direct send continues to the COM restart before the OS write', async t => {
+  const fake = fakeDevice(), files = {'os.ldr': Uint8Array.of(1, 2, 3)};
+  const f = sourceFlow(t, {fake, bytes: new Uint8Array(1), hash: '', files});
+  f.$('source-mac').onclick(); f.wizard.navigate(4);
+  f.$('route-mac').onclick({preventDefault() {}});
+  f.click('Connected and at te-boot'); f.click('menu-yes'); f.click('Dev menu is open');
+  f.click('I see "mtp mode active"'); f.click('field-kit-closed');
+  await f.click('mtp-send');
+  assert.deepEqual(fake.state.read('os.ldr'), files['os.ldr']);
+  f.click('Files sent · Continue');
+  assert.equal(f.$('device-flow').dataset.stage, 'restart-com');
+  assert.equal(f.$('flow-title').textContent, 'Restart into the dev menu.');
+  f.click('I’m in the dev menu');
+  assert.equal(f.$('device-flow').dataset.stage, 'write-os');
 });

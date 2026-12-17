@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "sdk": "1.34",
+  "kind": "synth",
+  "description": "Test fixture: a saw whose screen draws with float maths that run in the chip's boot ROM (romFloat)."
+}

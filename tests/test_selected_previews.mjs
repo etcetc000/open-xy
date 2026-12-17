@@ -357,3 +357,12 @@ test('stock-only selections disable bulk actions and keep the installation defau
   assert.equal(h.config.settings([]).graphics, 'colorful');
   assert.equal(h.invalidations(), 0);
 });
+
+test('each machine is headed, and its appearance select labelled, by its builder title, falling back to its name', async () => {
+  const machines = [{...machine, title:'Animated Pad'}, {...machine, id:'second', name:'Second'}];
+  const h = await harness({machines}); h.open(); await h.dialog.settled();
+  assert.deepEqual(h.figures().map(figure => figure.children[0].textContent), ['Animated Pad', 'Second']);
+  assert.deepEqual(h.figures().map(figure => figure.children[3].children[1].attributes['aria-label']),
+    ['Animated Pad screen appearance', 'Second screen appearance']);
+  h.close();
+});

@@ -48,7 +48,12 @@ function svg(markup, viewBox, label) {
 }
 // A machine may supply its own glyph path; otherwise its kind's glyph is used.
 export function icon(kind, path = '') {
-  return svg(`<path d="${path || paths[kind] || paths.firmware}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`, '0 0 46 48');
+  const drawing = svg('', '0 0 46 48'), glyph = document.createElementNS(ns, 'path');
+  for (const [key, value] of Object.entries({d:path || paths[kind] || paths.firmware, fill:'none',
+    stroke:'currentColor', 'stroke-width':'1.7', 'stroke-linecap':'round', 'stroke-linejoin':'round'}))
+    glyph.setAttribute(key, value);
+  drawing.append(glyph);
+  return drawing;
 }
 // Restart only the presentation; navigation and focus never wait on animation.
 export function reveal(container) {
@@ -158,7 +163,7 @@ export function guide(stage, {install, computer, files, disabling = false, recov
   }
   if (stage === 'close-field-kit') return bootGuide('mtp', null, 'Your OP–XY stays in file transfer mode.');
   if (stage === 'transfer') return bootGuide('mtp', null, 'Keep file transfer open until copying finishes.');
-  if (stage === 'exit-transfer') return press('mtp', 2);
+  if (stage === 'restart-com') return bootGuide('boot', 3, 'After switching on with COM held, press track 3.');
   if (stage === 'write-os') return press('factory', 5);
   if (stage === 'write-result') return bootGuide('written', null, 'Once “firmware written ok!” appears, it’s safe to power cycle.', {highlight: 'firmware written ok!'});
   if (stage === 'write-help') return bootGuide('writing', null, '“looking for /os.ldr” alone doesn’t confirm a completed write.', {highlight: 'looking for /os.ldr'});
