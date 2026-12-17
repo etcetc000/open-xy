@@ -10,7 +10,10 @@ class PlatformFiles(unittest.TestCase):
                   if p.is_file() and p.name != 'README.md'}
         protocol = {'telemetry/' + name for name in ('protocol.cpp', 'protocol.hpp', 'queue.hpp',
                                                       'ring_cursors.hpp', 'xy_stock.hpp')}
-        self.assertEqual(actual, set(files.PATHS.values()) | protocol)
+        # One legacy host test reaches through sdk/include to this former path.
+        shim = files.PLATFORM / 'player_controls.hpp'
+        self.assertEqual(shim.read_text(encoding='utf-8').splitlines()[-1], '#include "player/player_controls.hpp"')
+        self.assertEqual(actual, set(files.PATHS.values()) | protocol | {shim.name})
 
     def test_sdk_domain_ownership(self):
         api = files.ROOT / 'sdk/include/opxy'
