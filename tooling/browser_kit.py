@@ -296,8 +296,6 @@ def refuse_adapter_capabilities(extensions_):
     that changes every machine's generated code (extensions.adapter_capabilities: idle, l2_data). Every other
     capability it carries: image edits, and SDK units it links with the capability
     (docs/builder.md#capabilities)."""
-    require(not any(e.root == native.DEVICE_TESTS or e.id == 'opxy_dev' for e in extensions_),
-            'Device tests are for local firmware builds only. Remove opxy_dev from the kit.')
     adapters = sorted({c for e in extensions_ for c in e.capabilities} & set(extensions.adapter_capabilities()))
     require(not adapters, "These capabilities change every machine's generated code, so a browser kit cannot carry "
                           'them; build with sdk.py build, or leave them out of the extension: ' + ', '.join(adapters))

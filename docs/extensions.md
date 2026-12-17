@@ -98,7 +98,6 @@ only for the callback. The SDK does not sandbox native code.
 | `queued_control` | A queued key (not keyboard keys 26–49) after stock handled it or the SDK consumed a registered chord, with a microsecond time. `accepted`: stock took it as input, or the chord was accepted; `unmodified`: no other key or Shift held. `modifier` is the chord's modifier key, otherwise `keys::none`. Key numbers are in `keys` | Key queue |
 | `motion` | Three signed stock motion channels and a monotonic microsecond time, plus live input-monitor status and scoped actions; once after each stock controller update, playing or stopped | Existing controller update |
 | `usb_host_ready` | Once, while the stock USB host stack starts and before any device is enumerated: add USB host class drivers to the `Registry` ([USB host drivers](#usb-host-drivers)). Not on the controller path | Host stack start |
-| `host_message` | Device test builds only. A message from the computer over USB MIDI with an extension type, `0xd0`–`0xdf`, which stock does not handle; with services to reply and to read the screen ([host messages](#host-messages)) | USB MIDI command handler |
 
 Project and pattern IDs are opaque equality tokens. Lengths use pattern ticks;
 scale 1 has 480 ticks per step. Stock's pickup gives negative positions near
@@ -136,38 +135,6 @@ device answers; a copy of the `Device` that `probe` received stays usable with t
 task, until `remove` runs for it. How the stack works is in
 [the firmware contract](abi-1.2.1.md#usb-host-drivers).
 
-
-## Host messages
-
-Only [device test builds](build.md#device-tests) compile this event. The test adapter reserves
-types `0xd0` through `0xd3` for screenshots, key control, state and patterns.
-A computer reaches the running OS over its USB MIDI port with
-te-serial frames in SysEx (`F0 00 20 76 21 66`: route, number, type, length, payload and CRC-8,
-COBS-encoded and 7-bit packed; `tools/benchmark.py` has the codec). Stock's command handler takes
-route `0x21`; a frame there with a type from `host_first_type` to `host_last_type` (`0xd0`–`0xdf`)
-goes to every extension that takes `host_message` instead, in collection order, on the controller
-path. Stock has no handler for those types, so taking them changes nothing it does. Every
-subscriber sees every such message and keeps to the types it owns; pick one and say so in your
-README.
-
-```cpp
-void host_message(const HostMessage& message, const HostServices& services);
-```
-
-`message` has the type and the payload (0–255 bytes, borrowed for the callback). The services work
-only inside the callback:
-
-- `reply(type, payload, bytes)` sends one frame back on the reply route, `0x12`, with up to
-  `host_reply_bytes` (248) payload bytes: the OS's MIDI output drops a longer frame. A stock
-  frame's number, not the request's, goes with it. Nothing tells the
-  computer that a message arrived unless the extension replies, so a request that wants an answer
-  should get one. Keep a callback to one reply or a few: the OS's MIDI output is not unbounded.
-- `screen()` gives the frame the OS finished drawing last, on the screen or about to be:
-  `width` (480) columns stored right to left, each `stride` (256) RGB565 pixels from the top, of
-  which the first `height` (216) are visible. Read it inside the callback; the OS draws into the
-  same buffer again two frames later.
-
-How stock handles these frames and where the screen is: [the firmware contract](abi-1.2.1.md#host-messages-and-the-screen).
 
 ### Subscribe to motion
 

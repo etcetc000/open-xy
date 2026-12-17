@@ -217,9 +217,6 @@
     "aux": [
       "auxTrack"
     ],
-    "host_message": [
-      "deviceTests"
-    ],
     "extensions": [
       "extension",
       "controlNotes"
@@ -2415,20 +2412,6 @@
       "service": "extensions",
       "events": [
         "usb_host_ready"
-      ]
-    },
-    {
-      "kind": "hook",
-      "name": "Host messages: the USB MIDI command handler's call of the common dispatcher (8d5aeb58) for a type it does not switch on itself",
-      "address": "0x8d577530",
-      "file_offset": "0x1ae78c",
-      "length": 4,
-      "before": "01e314bb",
-      "symbol": "sdk_extensions_host_message",
-      "call": true,
-      "service": "host_message",
-      "events": [
-        "host_message"
       ]
     },
     {

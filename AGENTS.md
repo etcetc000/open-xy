@@ -76,10 +76,9 @@ Read README.md and CONTRIBUTING.md. For native changes also read
   output directories and the allowlisted preview server.
 - Run `python sdk.py check` for every change. Machine tests are the machine
   maintainer's responsibility and do not live in this repository.
-  Build native changes locally. Reserve full
-  [release verification](docs/build.md#release-verification) for publishing.
-  Local development can proceed without a licensed BF707 simulator.
-  Checks use `require()`, never `assert` (a test enforces it).
+  Native changes to this repository require the build and
+  [release verification](docs/build.md#release-verification), with no skipped
+  required fixtures. Checks use `require()`, never `assert` (a test enforces it).
 - For mandatory catalog CPU measurements and authorized hardware tests, follow
   [hardware profiling](docs/profiling.md); host estimates cannot fill the catalog field.
 - Build and verification commands are local. Device operations require a separate

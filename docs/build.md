@@ -151,43 +151,6 @@ Use a new `--out` folder for every build, also outside the checkout; a failed
 build leaves none behind. The build fails on any check below; on success it
 prints its results as JSON, then the files to install from `<out>/candidate/`.
 
-### Device tests
-
-For a local OS 1.2.1 test image, add `--device-tests` to `build` or `compile`.
-The flag includes [opxy-dev](https://github.com/trappar/opxy-dev) support in
-the running OS. It works independently of profiling and of the tool used
-to start the image. Omit the flag to build without the USB test handler.
-Browser kits refuse the test extension.
-
-```sh
-python sdk.py build --machine ../open-xy-core-machines/machines/fm2op --device-tests --stock-os <stock-1.2.1>/os.ldr --out <builds>/test-001
-```
-
-Use a trusted USB connection and a disposable project. The test image accepts
-screen and project queries and remote key presses from the connected computer.
-Some actions change the project and the OS can save them. A test image that
-you choose as the startup firmware keeps these commands across restarts.
-
-Install the controller in a Python 3.11+ environment. From a private evidence folder, once the test image is
-running in normal USB MIDI mode, these commands save the current state, open
-the instrument view, and capture the result. Keep the output outside the
-checkout with other private device evidence.
-
-```sh
-python -m pip install git+https://github.com/trappar/opxy-dev@d32889be52659b2403f098b710f0515fd077b2e9
-opxy-dev state > before.json
-opxy-dev key --key KSynth
-opxy-dev state > after.json
-opxy-dev screenshot instrument.png
-```
-
-For automated tests, check the returned screen and track before comparing
-pixels. A key acknowledgement confirms receipt. Allow the UI to settle
-before checking the result. A 480 by 216 capture reads the display in chunks
-and may span several animation frames. See [host messages](extensions.md#host-messages)
-for the protocol and [the controller commands](https://github.com/trappar/opxy-dev#commands)
-for notes, pattern selection and patch dumps.
-
 ## 5. Install
 
 | File under `candidate/` | Device path |
@@ -276,12 +239,6 @@ Host checks do not model device scheduling, interrupts, caches, stock graphics
 or recovery, and do not guarantee a recoverable device.
 
 ## Release verification
-
-Local development requires the SDK checks and a build for native changes.
-For additional local coverage with an expired CrossCore license, set
-`OPXY_ALLOW_UNLICENSED_SIMULATOR=1` for the native check below. It reports
-each skipped simulator test and still requires the other fixtures. This run
-cannot supply a reusable release pass. Unset the variable before publishing.
 
 Published packages and browser kits come from the release host named in
 [`profiles/toolchains.json`](../profiles/toolchains.json), whose compiler
