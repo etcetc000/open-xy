@@ -42,6 +42,16 @@
       "path": "."
     },
     {
+      "id": "master_vibe",
+      "kind": "extension",
+      "maintainer": "kristapskristaps",
+      "status": "published",
+      "repository": "https://github.com/kristapskristaps/xy-machines",
+      "tag": "master-vibe-v1.0.0",
+      "commit": "3618b20bbd33f67bb0def733d10d1a354db64ef8",
+      "path": "extensions/master_vibe"
+    },
+    {
       "id": "tiltmic",
       "kind": "extension",
       "maintainer": "kristapskristaps",
