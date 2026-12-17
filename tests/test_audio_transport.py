@@ -35,6 +35,15 @@ def write_fixture(folder, words=256, mode=0, reset=1):
 class AudioTransport(unittest.TestCase):
     run_command=fixture.DisplayExtension.run_command
 
+    def test_wide_display_emits_the_requested_reset_flag(self):
+        from tooling.adapters import audio_binding
+        for reset in (0, 1):
+            with self.subTest(reset=reset), tempfile.TemporaryDirectory() as temp:
+                machine = write_fixture(Path(temp), reset=reset)
+                source = audio_binding(machine.definition, machine.prefix)
+                self.assertIn(f'input.audio_reset_supported = {reset};', source)
+
+
     @unittest.skipUnless(HOST_CXX,'No working host C++ compiler')
     def test_wire_loss_duplicates_switch_lease_versions_and_queue(self):
         with tempfile.TemporaryDirectory() as temp:

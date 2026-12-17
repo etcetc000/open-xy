@@ -175,7 +175,10 @@ def audio_binding(definition, prefix, effect=False):
     if not audio_telemetry.words(definition):
         return host
     wide = audio_telemetry.wide(definition)
-    metadata = (template('audio_binding_body') + '\n' % int(bool(audio_telemetry.display(definition).get('audioReset')))) if wide else ''
+    metadata = ''
+    if wide:
+        reset = int(bool(audio_telemetry.display(definition).get('audioReset')))
+        metadata = render('audio_binding_body', RESET=reset) + '\n'
     symbol = prefix + ('_fx_id' if effect else '_engine_id')
     key = 'platform::telemetry::effect_key | ' if effect else ''
     return render('audio_binding',
