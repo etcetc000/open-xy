@@ -359,19 +359,21 @@ class KeptRepositories(Fetching):
         slept.assert_not_called()  # a timeout is not tried again
         self.assertIn('http.lowSpeedTime=30', catalog.GIT_SETTINGS)
         # Every git command, local ones too, fits in what is left of the deadline, and none starts after it.
-        calls = []
-        def answer(argv, **options):
-            calls.append(argv)
-            return real([sys.executable, '-c', 'pass'] if argv[0] == 'git' else argv, **options)
+        # The real process timeout is exercised above. Test the deadline arithmetic without
+        # assuming a second Python interpreter starts within one second on a busy build host.
         with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': '1'}), \
-                mock.patch.object(catalog.subprocess, 'Popen', answer):
+                mock.patch.object(catalog, 'time') as clock, mock.patch.object(catalog.subprocess, 'Popen') as launch:
+            clock.monotonic.return_value = 10
+            launch.return_value.returncode = 0
             with catalog.fetch_deadline():
+                clock.monotonic.return_value = 10.25
                 catalog.git('status')
-                time.sleep(1.1)
+                launch.return_value.wait.assert_called_once_with(timeout=0.75)
+                clock.monotonic.return_value = 11.1
                 with self.assertRaisesRegex(catalog.Timeout, 'ran past its 1 s deadline'):
                     catalog.git('status')
             self.assertIsNone(catalog.time_left())
-        self.assertEqual(len(calls), 1)
+            launch.assert_called_once()
         for value in ('0', 'soon'):
             with mock.patch.dict(os.environ, {'OPXY_CATALOG_FETCH_DEADLINE': value}), \
                     self.assertRaisesRegex(ValueError, 'OPXY_CATALOG_FETCH_DEADLINE'):
@@ -413,6 +415,16 @@ class FetchingAll(unittest.TestCase):
         self.assertEqual({m.via for m in found}, {'kept'})
         self.assertEqual(sorted(listed), [('https://github.com/someone/one', ['v1']),
                                           ('https://github.com/someone/two', ['v2', 'v3'])])
+
+    def test_keep_going_checks_later_entries_in_the_same_repository(self):
+        def fetched(entry, cache, repositories):
+            if entry['id'] == 'a':
+                raise ValueError('bad records')
+            return entry['id']
+        with mock.patch.object(catalog, 'fetch', fetched):
+            results = catalog.fetch_all(self.ENTRIES, 'cache', keep_going=True)
+        self.assertIsInstance(results[0], ValueError)
+        self.assertEqual(results[1:], ['b', 'c', 'd'])
 
     def test_the_first_failure_in_entry_order_is_raised(self):
         moved = {'v1': 'a' * 40, 'v2': 'b' * 40, 'v3': 'e' * 40}

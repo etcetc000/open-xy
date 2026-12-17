@@ -23,6 +23,7 @@ import xml.etree.ElementTree as ET
 from . import cpu
 from .formats import require
 from .machines import machine_at
+from .memory import CHOICES as MEMORY_CHOICES, STANDARD
 from .native import check_sources, host_units
 from .pipeline import NO_WINDOW, ROOT
 from .language import PORTABLE_STD
@@ -203,6 +204,9 @@ def check_extension(root, host_cxx, scratch):
     return f'PASS: extension {e.id} ({e.root}); {count} host test{"s" * (count != 1)} passed'
 
 
+ERRORS = (ValueError, OSError, KeyError, TypeError, ET.ParseError, subprocess.SubprocessError)
+
+
 def captured(work):
     """Runs one check in a worker process: what it printed and reported, and its error if it failed."""
     check, *rest = work
@@ -211,11 +215,11 @@ def captured(work):
         try:
             print(check(*rest))
             return output.getvalue(), None
-        except (ValueError, OSError, KeyError, TypeError, ET.ParseError, subprocess.SubprocessError) as error:
+        except ERRORS as error:
             return output.getvalue(), f'{Path(rest[0]).name}: {error}'
 
 
-def write_report(path, results):
+def write_report(path, results, firmware=None, error=None, memory=None):
     """Each checked folder's result, as `--report` keeps it: the SDK it was checked against, the totals and one
     record per folder (kind, ID, folder, pass or fail and its error)."""
     if path is None:
@@ -224,11 +228,17 @@ def write_report(path, results):
     failed = sum(r['status'] == 'fail' for r in results)
     document = {'schema': 1, 'sdk': '.'.join(map(str, SDK_VERSION)), 'passed': len(results) - failed,
                 'failed': failed, 'results': results}
+    if firmware:
+        document['firmware'] = firmware
+        document['memory'] = memory or STANDARD
+    if error:
+        document['error'] = str(error)
+    document['status'] = 'fail' if failed or error else 'pass'
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8')
 
 
-def main(argv=None):
+def main(argv=None, *, fetch_failures=()):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
     parser.add_argument('--extension', type=Path, action='append', default=[], help='extension folder; repeatable')
@@ -239,28 +249,41 @@ def main(argv=None):
                         help='folders checked at once (default: 1); CPU estimates are host-timed, so use --no-cpu with more')
     parser.add_argument('--firmware', action='store_true',
                         help='also compile these folders together with the pinned Blackfin tools')
+    parser.add_argument('--memory', choices=MEMORY_CHOICES,
+                        help='module memory for --firmware (default: standard). Experimental expanded memory '
+                             'reduces the stock application heap.')
     parser.add_argument('--keep-going', action='store_true',
                         help='check every folder even after one fails, then fail if any did')
     parser.add_argument('--report', type=Path,
                         help='write each folder\'s result to this JSON file (the catalog canary\'s matrix)')
     args = parser.parse_args(argv)
-    if not args.machine and not args.extension:
+    if args.memory and not args.firmware:
+        parser.error('--memory requires --firmware')
+    if not args.machine and not args.extension and not fetch_failures:
         parser.error('pass --machine or --extension')
+    results = list(fetch_failures)
+    firmware = 'skipped' if args.firmware else None
     try:
         from .extensions import check_collection, extension_at
-        # With --keep-going, a folder whose records don't load is a failed result, not the end of the run.
-        machines, results = [], []
-        for folder in args.machine:
-            try:
-                machines.append(machine_at(folder))
-            except (ValueError, OSError, KeyError, TypeError) as error:
-                if not args.keep_going:
-                    raise
-                results.append({'kind': 'machine', 'id': Path(folder).name, 'root': str(folder),
-                                'status': 'fail', 'error': f'{Path(folder).name}: {error}'})
-        extensions = check_collection([extension_at(folder) for folder in args.extension])
-        require(len({m.id for m in machines}) == len(machines), 'Each machine folder needs its own ID')
-        check_sources([m for m in machines if m.kind not in ('synth', 'drum', 'effect')])  # previews check their own sources
+        machines, extensions = [], []
+        for kind, folders in (('machine', args.machine), ('extension', args.extension)):
+            for folder in folders:
+                try:
+                    if kind == 'machine':
+                        m = machine_at(folder)
+                        require(all(other.id != m.id for other in machines), 'Each machine folder needs its own ID')
+                        if m.kind not in ('synth', 'drum', 'effect'):
+                            check_sources([m])  # previews check their own sources
+                        machines.append(m)
+                    else:
+                        extension = extension_at(folder)
+                        check_collection([*extensions, extension])
+                        extensions.append(extension)
+                except ERRORS as error:
+                    results.append({'kind': kind, 'id': folder.name, 'root': str(folder),
+                                    'status': 'fail', 'error': f'{folder.name}: {error}'})
+                    if not args.keep_going:
+                        raise
         require(args.jobs >= 1, '--jobs is at least 1')
         host_cxx = shutil.which(args.host_cxx) or args.host_cxx
         with tempfile.TemporaryDirectory(prefix='opxy-machine-test-') as scratch:
@@ -282,9 +305,7 @@ def main(argv=None):
                                         'status': 'fail' if error else 'pass',
                                         **({'error': error} if error else {})})
                         if error and not args.keep_going:
-                            write_report(args.report, results)
                             raise ValueError(error)
-            write_report(args.report, results)
             failed = [r for r in results if r['status'] == 'fail']
             if failed:
                 for r in failed:
@@ -292,13 +313,26 @@ def main(argv=None):
                 raise ValueError(f'{len(failed)} of {len(results)} folders failed')
             if args.firmware:
                 command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(scratch / 'module')]
+                if args.memory:
+                    command += ['--memory', args.memory]
                 for m in machines:
                     command += ['--machine', str(m.root)]
                 for e in extensions:
                     command += ['--extension', str(e.root)]
+                firmware = 'fail'
                 subprocess.run(command, check=True, cwd=ROOT, timeout=1800, creationflags=NO_WINDOW)
-        print('PASS: machine and extension checks; no stock files or device operations.')
-        return 0
-    except (ValueError, OSError, KeyError, TypeError, ET.ParseError, subprocess.SubprocessError) as error:
+                firmware = 'pass'
+    except ERRORS as error:
+        print('FAIL: ' + str(error), file=sys.stderr)
+        failure = error
+    else:
+        failure = None
+    try:
+        write_report(args.report, results, firmware, failure, args.memory)
+    except OSError as error:
         print('FAIL: ' + str(error), file=sys.stderr)
         return 1
+    if failure is not None:
+        return 1
+    print('PASS: machine and extension checks; no stock files or device operations.')
+    return 0
