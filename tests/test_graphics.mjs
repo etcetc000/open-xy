@@ -483,6 +483,12 @@ test('Extensions graphics defaults to original designs without firmware extensio
   assert.equal(previewModes.at(-1), 'colorful');
   assert.equal(invalidations, beforeClick); // Restoring a preview does not rebuild.
   await api.configure(await fixture());
+  // Just browsing is offered only until an OS is loaded: its preview cannot build.
+  assert.equal($('just-browsing').hidden, true);
+  await builder.loadCollection((await fixture()).kit);  // a new collection forgets the OS
+  assert.equal($('just-browsing').hidden, false);
+  await api.configure(await fixture());
+  assert.equal($('just-browsing').hidden, true);
   assert.equal($('preview-selected').disabled, false);
   assert.equal($('extension-count').textContent, 'None selected');
   assert.deepEqual($('build-selection').children.slice(-2).map(e => e.textContent), ['Machine graphics', 'Original designs']);
