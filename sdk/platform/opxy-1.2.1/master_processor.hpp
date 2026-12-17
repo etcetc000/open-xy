@@ -31,6 +31,14 @@ struct Menu {
     void reset(); void show(); void confirm(); void cancel(); void click(u32); u32 signature() const;
 };
 extern Menu menu;
+#ifdef OPXY_M3_ALT_OWNER
+extern Menu insert_menu;
+extern bool insert_page;
+extern State pending_insert;
+u32 insert_index();
+void restore_insert(const State&);
+#endif
+Menu& visible_menu();
 void clear_pending();
 void frame(i32 elapsed); void parameter_reset(u32 slot); void reset_project();
 }}}

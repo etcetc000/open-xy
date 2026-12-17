@@ -409,9 +409,9 @@ are not linked. The sites, and why each is where it is, are in
 ## Master processor
 
 A [master-processor extension](master-filter.md) supplies a stereo audio transform
-and an authored panel through the SDK's shared master-processor capability, with one active processor at a time.
-It uses the stock selector and the project companion service; it does not
-intercept the controller recording events listed above.
+and an authored panel. MIX M2 selects one processor or stock EQ. A collection
+may also provide one independent insert on M3. The insert runs before M2 and
+remains active while switching views.
 
 ## Live input processor
 

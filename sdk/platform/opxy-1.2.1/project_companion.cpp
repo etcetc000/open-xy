@@ -398,7 +398,20 @@ u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
             w.put(i ? ", " : "");w.put("\"");w.put(parameters[i].id);w.put("\": ");
             w.number(static_cast<u32>(controls.values[i]));
         }
-        w.put("}\n    }");
+        w.put("}");
+#ifdef OPXY_M3_ALT_OWNER
+        const auto& insert=master_processor::insert_menu;
+        if(insert.type) {
+            const auto* params=master_processor::parameters(count,insert.type);
+            w.put(",\n      \"" OPXY_M3_ALT_OWNER "\": {");
+            for(u32 i=0;i<count;++i) {
+                w.put(i ? ", " : "");w.put("\"");w.put(params[i].id);w.put("\": ");
+                w.number(static_cast<u32>(insert.values[i]));
+            }
+            w.put("}");
+        }
+#endif
+        w.put("\n    }");
     }
     if (parted) {
         w.put(kPartsOpen);
@@ -994,13 +1007,35 @@ void master_defaults() {
     for(u32 i=0;i<=master_processor::max_processors;++i){parsed_master[i]=master_processor::defaults(i);master_values_ok[i]=true;}
     master_state=master_processor::defaults();
 }
+#ifdef OPXY_M3_ALT_OWNER
+master_processor::State insert_state;
+#endif
 bool master_section(Parser& p,bool& valid) {
+#ifdef OPXY_M3_ALT_OWNER
+    insert_state=master_processor::defaults(master_processor::insert_index());
+#endif
     master_applies=false;master_defaults();valid=false;
     if(p.peek()!='{')return p.skip();
     bool version_ok=false,sweep_ok=false,processor_ok=false,available=false,known_eq=false;
     u32 version=0,sweep=512,type=0;
     const bool read=p.object([&](const Text& key){
         if(key.is("version"))return p.natural(version,version_ok);
+#ifdef OPXY_M3_ALT_OWNER
+        if(key.is(OPXY_M3_ALT_OWNER) && insert_state.type) {
+            if(p.peek()!='{')return p.skip();
+            return p.object([&](const Text& id){
+                u32 count=0;
+                const auto* params=master_processor::parameters(count,insert_state.type);
+                for(u32 i=0;i<count;++i)if(id.is(params[i].id)) {
+                    u32 value=0;bool ok=false;
+                    if(!p.natural(value,ok))return false;
+                    if(ok && value<=0x7fffffffu)insert_state.values[i]=static_cast<i32>(value);
+                    return true;
+                }
+                return p.skip();
+            });
+        }
+#endif
         if(key.is("sweep"))return p.natural(sweep,sweep_ok);
         if(key.is("parameters")) {
             master_defaults();
@@ -1319,6 +1354,16 @@ bool apply_companion(void* project, const char* path) {
         measured_crc != crc)
         return false;
     if(machines_apply)remap(static_cast<unsigned char*>(project));
+#ifdef OPXY_M3_ALT_OWNER
+    if(master_applies) {
+        // Earlier projects used the primary slot for the insert.
+        if(insert_state.type && master_state.type==insert_state.type) {
+            insert_state=master_state;
+            master_state=master_processor::defaults();
+        }
+        master_processor::pending_insert=insert_state;
+    }
+#endif
     if(master_applies)master_processor::loaded_state(static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project)),master_state);
     // Its players in its part: they load only from the part this companion names (its size and
     // CRC-32, as written with it), binding the same project, read whole. Missing, another save's
