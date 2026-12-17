@@ -717,6 +717,9 @@ def main(argv=None):
                               '(every entry is still fetched and in the collection)')
     testing.add_argument('--jobs', type=int, default=1, help='folders checked at once (default: 1)')
     testing.add_argument('--no-cpu', action='store_true', help='skip the CPU estimates')
+    testing.add_argument('--keep-going', action='store_true',
+                         help='test every entry even after one fails, then fail if any did (the catalog canary)')
+    testing.add_argument('--report', type=Path, help="write each entry's result to this JSON file")
     args = parser.parse_args(argv)
     try:
         catalogs = (('machines', CATALOG, load()), ('extensions', EXTENSION_CATALOG, load_extensions()))
@@ -773,7 +776,9 @@ def main(argv=None):
             return test([*(f'--machine={folder}' for folder in tested['machines']),
                          *(f'--extension={folder}' for folder in tested['extensions']),
                          '--cxx', args.cxx, '--host-cxx', args.host_cxx, '--jobs', str(args.jobs),
-                         *(['--no-cpu'] if args.no_cpu else [])])
+                         *(['--no-cpu'] if args.no_cpu else []),
+                         *(['--keep-going'] if args.keep_going else []),
+                         *(['--report', str(args.report)] if args.report else [])])
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('FAIL: ' + str(error), file=sys.stderr)

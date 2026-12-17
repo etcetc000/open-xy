@@ -107,6 +107,8 @@ Work is tracked as issues. Each release has a milestone and a matching
 version; maintainers assign new issues to both. Pick an open issue or open one
 before larger work, and write `Closes #<issue>` in the pull request. A release merges `staging`, or a `release/<version>` branch cut from it when staging carries later work, into `main`,
 is tagged `v<milestone>` with generated release notes, and closes its milestone.
+Before it merges, the [catalog canary](docs/catalog.md#catalog-canary) passes on
+the commit it ships, and each encrypted bundle's owner reports theirs.
 
 The SDK version (`tooling/machines.py` `SDK_VERSION`) and the drawing ABI
 (`draw::Input`, `sdk/browser/display.mjs`) are numbered at merge: a pull request

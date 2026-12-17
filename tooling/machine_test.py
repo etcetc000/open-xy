@@ -11,6 +11,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -214,6 +215,19 @@ def captured(work):
             return output.getvalue(), f'{Path(rest[0]).name}: {error}'
 
 
+def write_report(path, results):
+    """Each checked folder's result, as `--report` keeps it: the SDK it was checked against, the totals and one
+    record per folder (kind, ID, folder, pass or fail and its error)."""
+    if path is None:
+        return
+    from .machines import SDK_VERSION
+    failed = sum(r['status'] == 'fail' for r in results)
+    document = {'schema': 1, 'sdk': '.'.join(map(str, SDK_VERSION)), 'passed': len(results) - failed,
+                'failed': failed, 'results': results}
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(document, indent=1) + '\n', encoding='utf-8')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='sdk.py test', description=__doc__)
     parser.add_argument('--machine', type=Path, action='append', default=[], help='machine folder; repeatable')
@@ -225,12 +239,25 @@ def main(argv=None):
                         help='folders checked at once (default: 1); CPU estimates are host-timed, so use --no-cpu with more')
     parser.add_argument('--firmware', action='store_true',
                         help='also compile these folders together with the pinned Blackfin tools')
+    parser.add_argument('--keep-going', action='store_true',
+                        help='check every folder even after one fails, then fail if any did')
+    parser.add_argument('--report', type=Path,
+                        help='write each folder\'s result to this JSON file (the catalog canary\'s matrix)')
     args = parser.parse_args(argv)
     if not args.machine and not args.extension:
         parser.error('pass --machine or --extension')
     try:
         from .extensions import check_collection, extension_at
-        machines = [machine_at(folder) for folder in args.machine]
+        # With --keep-going, a folder whose records don't load is a failed result, not the end of the run.
+        machines, results = [], []
+        for folder in args.machine:
+            try:
+                machines.append(machine_at(folder))
+            except (ValueError, OSError, KeyError, TypeError) as error:
+                if not args.keep_going:
+                    raise
+                results.append({'kind': 'machine', 'id': Path(folder).name, 'root': str(folder),
+                                'status': 'fail', 'error': f'{Path(folder).name}: {error}'})
         extensions = check_collection([extension_at(folder) for folder in args.extension])
         require(len({m.id for m in machines}) == len(machines), 'Each machine folder needs its own ID')
         check_sources([m for m in machines if m.kind not in ('synth', 'drum', 'effect')])  # previews check their own sources
@@ -240,16 +267,29 @@ def main(argv=None):
             scratch = Path(scratch)
             work = [(check_machine, m.root, args.cxx, host_cxx, args.no_cpu, scratch / m.id) for m in machines]
             work += [(check_extension, e.root, host_cxx, scratch / ('extension-' + e.id)) for e in extensions]
-            if args.jobs == 1:
+            subjects = [('machine', m) for m in machines] + [('extension', e) for e in extensions]
+            if args.jobs == 1 and not args.keep_going and not args.report:
                 for check, *rest in work:
                     print(check(*rest))
             else:
-                # Each folder in its own process, its report printed whole and in order.
-                with ProcessPoolExecutor(max_workers=args.jobs) as pool:
-                    for output, error in pool.map(captured, work):
+                # Each folder's report printed whole and in order; with more jobs, each in its own process.
+                with (ProcessPoolExecutor(max_workers=args.jobs) if args.jobs > 1
+                      else contextlib.nullcontext()) as pool:
+                    outcomes = pool.map(captured, work) if pool else map(captured, work)
+                    for (kind, subject), (output, error) in zip(subjects, outcomes):
                         print(output, end='')
-                        if error:
+                        results.append({'kind': kind, 'id': subject.id, 'root': str(subject.root),
+                                        'status': 'fail' if error else 'pass',
+                                        **({'error': error} if error else {})})
+                        if error and not args.keep_going:
+                            write_report(args.report, results)
                             raise ValueError(error)
+            write_report(args.report, results)
+            failed = [r for r in results if r['status'] == 'fail']
+            if failed:
+                for r in failed:
+                    print(f"FAIL: {r['kind']} {r['id']}: {r['error']}", file=sys.stderr)
+                raise ValueError(f'{len(failed)} of {len(results)} folders failed')
             if args.firmware:
                 command = [sys.executable, str(ROOT / 'sdk.py'), 'compile', '--out', str(scratch / 'module')]
                 for m in machines:
