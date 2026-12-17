@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from tooling import platform_files
 from unittest import mock
 
 from tooling import extensions, native, settings as image_settings
@@ -553,13 +554,13 @@ class StockAddresses(unittest.TestCase):
         hooks = {p['address']: p for p in config()['patches'] if p.get('service') in CPU and p['kind'] == 'hook'}
         checked = set()
         for address, (unit, form) in self.TARGETS.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             want = self.text(form, self.stock_target(hooks[address]))
             with self.subTest(address=address):
                 self.assertIn(want, source)
             checked.add(address)
         for address, (unit, form) in self.RESUMES.items():
-            source = (ROOT / 'sdk/platform/opxy-1.2.1' / unit).read_text(encoding='utf-8')
+            source = (ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit)).read_text(encoding='utf-8')
             after = int(address, 16) + hooks[address]['length']
             with self.subTest(resume=address):
                 self.assertIn(self.text(form, after), source)

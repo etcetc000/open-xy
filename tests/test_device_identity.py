@@ -240,7 +240,9 @@ class Plan(unittest.TestCase):
     def test_the_header_calls_only_the_sdk_unit_on_the_device(self):
         header = HEADER.read_text(encoding='utf-8')
         # On the device the header only calls the SDK unit; elsewhere it gives the preview identity.
-        self.assertIn('return opxy_device_identity(output, size);', header)
+        target = ROOT / 'sdk/include/opxy/detail/target/blackfin/device_identity.hpp'
+        self.assertIn('return detail::device_identity(output, size);', header)
+        self.assertIn('return opxy_device_identity(output, size);', target.read_text(encoding='utf-8'))
         self.assertEqual(re.findall(r'0x([0-9a-f]{2})', header[header.index('preview_device_identity['):])[:18],
                          ['%02x' % (0xa0 + i) for i in range(18)])
 

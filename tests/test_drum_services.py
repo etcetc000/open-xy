@@ -1,4 +1,5 @@
 """Execute drum GUI routing with real SDK controls and stock boundary doubles."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
@@ -23,8 +24,8 @@ class DrumServices(unittest.TestCase):
             binary = folder / ('classification.exe' if os.name == 'nt' else 'classification')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                       '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                       str(generated), str(platform / 'drum_machines.cpp'),
+                       '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                       str(generated), str(platform / platform_files.relative('drum_machines.cpp')),
                        str(ROOT / 'tests/fixtures/drum_classification.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -72,7 +73,7 @@ class DrumServices(unittest.TestCase):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='drum-services-') as folder:
             folder = Path(folder)
-            stock = (platform / 'stock.hpp').read_text()
+            stock = (platform / platform_files.relative('stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -81,19 +82,19 @@ class DrumServices(unittest.TestCase):
             (folder / 'stock.hpp').write_text(stock)
             # Keep the shared inline decoder beside the mocked stock header.
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((platform / header).read_text())
+                (folder / header).write_text((platform / platform_files.relative(header)).read_text())
             sources = []
             units = ('synth_controls.cpp', 'drum_synthesis_stock.cpp', 'drum_values_stock.cpp', 'drum_machines.cpp')
             for name in units + (('drum_kit_controls.cpp',) if kit_controls else ()):
                 target = folder / name
-                target.write_text((platform / name).read_text())
+                target.write_text((platform / platform_files.relative(name)).read_text())
                 sources.append(str(target))
             binary = folder / ('drum_gui.exe' if os.name == 'nt' else 'drum_gui')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *(['-DOPXY_KIT_CONTROLS=1'] if kit_controls else []),
                        *(['-DOPXY_MODEL_EDIT=1'] if model_edit else []),
                        '-I' + str(folder),
-                       '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                       '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/drum_gui.cpp'), *sources, '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -1,4 +1,5 @@
 """SDK display amp envelope: the GUI-side stock read and its bounds."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
@@ -18,18 +19,19 @@ class AmpEnvelope(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='amp-envelope-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'amp_envelope.hpp').write_bytes((platform / 'amp_envelope.hpp').read_bytes())
+            header = (platform / platform_files.relative('amp_envelope.hpp')).read_text(encoding='utf-8')
+            (folder / 'amp_envelope.hpp').write_text(header.replace('../runtime/stock.hpp', 'stock.hpp'))
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/amp_envelope.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -67,19 +67,19 @@ class SampleServices(unittest.TestCase):
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/sample/sample_callbacks.cpp', Path(folder))
                 elif name in ('drum_controls', 'sample_slice_clock'):
                     source = ROOT / 'sdk/platform/opxy-1.2.1' / (
-                        'drum_controls_stock.cpp' if name == 'drum_controls' else 'sample_slice_clock.cpp')
+                        'drum/drum_controls_stock.cpp' if name == 'drum_controls' else 'sample/sample_slice_clock.cpp')
                     if name == 'drum_controls':
-                        shutil.copy(source.with_name('sample_slice_entry.cpp'), folder)
+                        shutil.copy(platform_files.PLATFORM / platform_files.relative('sample_slice_entry.cpp'), folder)
                     (Path(folder) / source.name).write_text(source.read_text())
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/keyboard_octaves.cpp', Path(folder))
                 elif name == 'keyboard_octaves':
                     shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1/synth/keyboard_octaves.cpp', Path(folder))
                 elif name in ('benchmark', 'benchmark_mix'):  # beside the host stock.hpp, which its quoted include then finds
                     for unit in ('benchmark.cpp', 'benchmark_mix.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder))
+                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder))
                 elif name == 'drum_trigger':
                     for unit in ('drum_values.hpp', 'drum_trigger.cpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder) / unit)
+                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder) / unit)
             if name in ('sample_callbacks', 'benchmark', 'benchmark_mix', 'drum_controls', 'presets', 'keyboard_octaves', 'sample_slice_clock', 'startup', 'sample_overview', 'drum_trigger'):
                 # Exercise the real tempo readers and assignment bridge with
                 # host addresses standing in for stock functions and globals.
@@ -95,7 +95,7 @@ class SampleServices(unittest.TestCase):
                         (ROOT / 'sdk/platform/opxy-1.2.1/sample/sample_overview.cpp').read_text())
                 if name == 'presets':  # beside the host stock.hpp, so their includes reach it
                     for unit in ('presets.cpp', 'registration.hpp'):
-                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / unit, Path(folder) / unit)
+                        shutil.copy(ROOT / 'sdk/platform/opxy-1.2.1' / platform_files.relative(unit), Path(folder) / unit)
             if name == 'screen_order':
                 generate_screen_order(folder)
             if name == 'screen_drawing':

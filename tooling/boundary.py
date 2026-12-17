@@ -34,7 +34,7 @@ def public_header(path):
             not ((len(parts) == 1 or parts[0] == 'v1') and path.stem in EXTENSIONS))
 
 
-def check_edges(trace, source, root, generated=()):
+def check_edges(trace, source, root, generated=(), compiler_headers=None):
     """Generated adapters may include platform headers, even before including a machine .cpp."""
     root = Path(root).resolve()
     source = Path(source).resolve()
@@ -52,6 +52,8 @@ def check_edges(trace, source, root, generated=()):
         parent = stack[-1]
         stack.append(path)
         if not parent.is_relative_to(root) or path.is_relative_to(root):
+            continue
+        if compiler_headers and path.is_relative_to(compiler_headers):
             continue
         if public_header(path) or path.is_relative_to(FREESTANDING) or path in generated:
             continue

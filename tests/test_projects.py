@@ -1,4 +1,5 @@
 """Project companions: what each saved machine number meant, by machine ID."""
+from tooling import platform_files
 import base64
 import json
 import zlib
@@ -100,7 +101,7 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     """The real firmware writer and reader built for the host, its stock file calls on host stdio."""
     from test_sample_services import HOST_CXX
     platform = ROOT / 'sdk/platform/opxy-1.2.1'
-    stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+    stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
     stock = stock.replace('typedef __UINTPTR_TYPE__ Address;', 'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
     for pointer in ('T*', 'const volatile u32*'):
         stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
@@ -108,10 +109,10 @@ def host_writer(folder, fixture='project_companion.cpp', flags=()):
     (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
     for name in ('project_companion.cpp', 'track_control_project.cpp', 'project_files.hpp', 'player_project.cpp',
                  'player_loops.cpp', 'player_global.cpp'):
-        (folder / name).write_bytes((platform / name).read_bytes())
+        (folder / name).write_bytes((platform / platform_files.relative(name)).read_bytes())
     binary = folder / (Path(fixture).stem + ('.exe' if os.name == 'nt' else ''))
     result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(folder),
-                             '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                             '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                              '-I' + str(ROOT / 'tests/fixtures'), *flags,
                              str(ROOT / 'tests/fixtures' / fixture), '-o', str(binary)],
                             capture_output=True, text=True, timeout=120)

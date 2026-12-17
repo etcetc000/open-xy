@@ -980,7 +980,8 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
                             cwd=cwd, check=True, capture_output=True, text=True,
                             timeout=300, creationflags=NO_WINDOW)
     if tracing:
-        boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, obj.parent.glob('*.hpp'))
+        boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, obj.parent.glob('*.hpp'),
+                             Path(cxx).resolve().parents[1] / 'lib/gcc/bfin-elf/8.0.0/include')
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])
     kept.keep(obj, found)
