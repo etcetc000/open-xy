@@ -7,7 +7,7 @@ namespace control_interaction {
 static_assert(sizeof(Event) == 24, "Control interaction event layout");
 static inline Event latest(u32 track)
 {
-    return detail::read_latest(track);
+    return detail::readLatest(track);
 }
 } // namespace control_interaction
 } // namespace opxy

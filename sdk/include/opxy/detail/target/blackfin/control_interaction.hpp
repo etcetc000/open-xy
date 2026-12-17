@@ -4,7 +4,7 @@
 namespace opxy {
 namespace control_interaction {
 namespace detail {
-static inline Event read_latest(u32 track)
+static inline Event readLatest(u32 track)
 {
     return native_latest(track);
 }

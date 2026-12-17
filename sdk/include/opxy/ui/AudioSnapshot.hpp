@@ -81,7 +81,7 @@ public:
         const u32 available = count_ - first;
         const u32 count = length < available ? length : available;
         volatile u32* destination = words_ + first;
-        if (opxy::detail::little_endian && samples &&
+        if (opxy::detail::kLittleEndian && samples &&
             !(reinterpret_cast<__UINTPTR_TYPE__>(samples) & 3u)) {
             // memcpy preserves aliasing rules for an int16 source. The tested
             // alignment permits native word loads; the fallback handles 2-byte
