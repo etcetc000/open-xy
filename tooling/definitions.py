@@ -230,6 +230,27 @@ PROJECT_STATE_MOST = 4096
 # it computes from its key; without a declaring player in the build it reads 0 (native.service_fallbacks).
 NOTE_SOURCE_SDK = (1, 46)
 TONE_PITCH_SDK = (1, 46)
+# SDK 1.47: outputGainDb, a number from 0 to OUTPUT_GAIN_MOST, for a synth, drum kit or sample
+# engine: dB added to the level stock multiplies each of its voices by after the render, in place
+# of stock's own engine level (docs/api.md#output-gain). A voice's samples stay in the render's
+# Q31 format; the gain acts after it, where stock mixes voices far below full scale. The method
+# returns STOCK_VOICE_LEVEL x 10^(dB / 20) as a Q31 word, so the most is the gain that takes it to
+# unity, 30.1 dB. A machine without the key, or with 0, keeps stock's method and its adapter
+# exactly as before. A renumber changes this line, SDK_VERSION and its history
+# (tooling/machines.py) and the "1.47" text in the docs and tests.
+OUTPUT_GAIN_SDK = (1, 47)
+STOCK_VOICE_LEVEL = 0x03ffffff
+OUTPUT_GAIN_MOST = 30.1
+
+
+def output_gain(resources):
+    """A machine's declared output gain in dB (outputGainDb), 0 when it declares none."""
+    return resources.get('outputGainDb', 0)
+
+
+def output_level(gain):
+    """The Q31 engine level an output gain of `gain` dB gives a voice."""
+    return min(round(STOCK_VOICE_LEVEL * 10 ** (gain / 20)), 0x7fffffff)
 # SDK 1.44 too: stateExtraBytes, 1 to STATE_EXTRA_MOST, for a note player declaring projectState
 # whose State cannot hold all it keeps: the SDK keeps that many more bytes for it on each
 # instrument track, beside State, which opxy::player::state_extra(&state) gives (player.hpp). They
@@ -352,10 +373,12 @@ def validate_definition(value, kind):
                'synth': ('trackControl', 'stereoOutput', 'releaseCallback', 'trackStage'), 'player': ('display', *PLAYER_OPTIONS)}.get(kind, ())
     if kind != 'master':
         options = (*options, 'deviceIdentity', 'romFloat')
+    if kind in ('synth', 'drum', 'sample'):
+        options = (*options, 'outputGainDb')
     optional = tuple(k for k in options if isinstance(resources, dict) and k in resources)
     keys(resources, (*RESOURCES[kind], *optional), 'resources')
     require(all(type(v) is int for k, v in resources.items() if k not in ('display', 'modelGroups', 'trackControl', 'stockShift', 'padControls',
-                                                                   'tailFrames', 'trackStage', 'shiftButtons')),
+                                                                   'tailFrames', 'trackStage', 'shiftButtons', 'outputGainDb')),
             'Numeric resource requirements must be integers')
     if kind == 'player':
         require(resources.get('trackInstrument', 0) in (0, 1), 'trackInstrument must be 0 or 1')
@@ -401,6 +424,10 @@ def validate_definition(value, kind):
                     'shiftButtons lists the buttons a player takes with Shift, each once: ' + ', '.join(SHIFT_BUTTONS))
     require(resources.get('deviceIdentity', 0) in (0, 1), 'deviceIdentity must be 0 or 1')
     require(resources.get('romFloat', 0) in (0, 1), 'romFloat must be 0 or 1')
+    if 'outputGainDb' in resources:
+        gain = resources['outputGainDb']
+        require(type(gain) in (int, float) and math.isfinite(gain) and 0 <= gain <= OUTPUT_GAIN_MOST,
+                'outputGainDb is a number of dB from 0 to %s' % OUTPUT_GAIN_MOST)
     if kind == 'synth':
         for flag in ('stereoOutput', 'releaseCallback'):
             require(resources.get(flag, 0) in (0, 1), flag + ' must be 0 or 1')
