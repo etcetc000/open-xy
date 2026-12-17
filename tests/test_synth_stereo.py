@@ -60,8 +60,8 @@ int main() {
     // Fill the spare, then take a sounding voice. Both channels fade together.
     void* other = probe_factory(1); probe_start(other); render(other);
     void* next = probe_factory(2); probe_start(next);
-    Slot* taken = pending(static_cast<Handle*>(next)); if (!taken) return 6;
-    void* previous = &handles[taken->owner - 1];
+    Slot* taken = sdk_pool.pending(static_cast<Handle*>(next)); if (!taken) return 6;
+    void* previous = &sdk_pool.handles[taken->owner - 1];
     if (!render(previous) || guarded[1] <= 0 || guarded[2] >= 0 || guarded[127] || guarded[128]) return 7;
     if (!render(previous)) return 8;
     for (unsigned i = 1; i <= 128; ++i) if (guarded[i]) return 9;
@@ -120,7 +120,7 @@ class StereoSynth(unittest.TestCase):
         m = SimpleNamespace(definition=value, prefix='probe', native_name='probe', kind='synth')
         with tempfile.TemporaryDirectory() as folder:
             source = generate_voice(folder, m).read_text()
-            self.assertIn('i < opxy::block_frames;', source)
+            self.assertIn('opxy::u32 outputs() const { return opxy::block_frames; }', source)
             self.assertNotIn('static int stereo()', source)
             value['resources']['stereoOutput'] = 0
             self.assertEqual(source, generate_voice(folder, m).read_text())

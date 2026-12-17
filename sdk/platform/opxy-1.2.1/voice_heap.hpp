@@ -43,7 +43,16 @@ template <class Voice, u32 Count> struct Arena {
     // as module memory starts; a heap stock has not created yet refuses. The
     // status is checked again under the heap's lock, so a second caller (even
     // one that misread the flag) never allocates; it returns the first one's status.
+    // Never cloned: only the standard layout has an arena, and a clone here would take
+    // a number from the counter GCC shares across the unit's clones, renaming the voice
+    // pool's own clones in that layout alone. The on-chip L2 plan names them, and the
+    // kit carries one plan for both layouts (native.l2_loader_layout). GCC's attribute;
+    // the host traces' compiler has no such clones.
+#ifdef __clang__
     u32 reserve(const Heap& heap) {
+#else
+    __attribute__((noclone)) u32 reserve(const Heap& heap) {
+#endif
         static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
         if (status != kPending || heap.gui_role()) return status;
         if (!heap.exists()) return status = kRefused;

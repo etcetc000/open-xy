@@ -793,7 +793,9 @@ that read an old word can still be running there. A machine with a voice or an e
 still alive in stock's state (its voice pool, its effect words) is never evicted; its
 copy lingers and is taken back if it is selected again. A newly selected machine that only a
 live machine's space could take stays in DDR (held) until that machine goes idle; the tick
-then posts a job that loads it. Only the DSP board loads; on the
+then posts a job that loads it. The loaded synths' shared voice pool ([loadable](loadable.md#l2))
+is loaded first while a track selects a loaded synth, and is never evicted for another blob then.
+Only the DSP board loads; on the
 GUI board the hooks change nothing, except that the benchmark's own synchronous load runs
 there (the USB benchmark runs on the GUI board).
 

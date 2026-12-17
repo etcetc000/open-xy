@@ -6,6 +6,8 @@ import {allocatedOrRefused} from '../tools/browser_link_reference.mjs';
 import {KIT_KEYS, kitChoices, kitGroup, kitHeader, kitKey, kitMix, kitModel, kitSelectedKey, kitWord} from '../builder/core.mjs';
 import {l2Lookup, recoveryLooks, RECOVERABLE_LOOK_OWNERS} from '../builder/core.mjs';
 import {RECORD_TABLE_BYTES, RECORDS_OBJECT, recordOrder, recordsObject, MACHINE_KEYWORDS, keywordsByUse, browseMachines, machineNews, NEWS_LIMIT, machineAuthor, CPU_HIGH_PERCENT, cpuWorstCase, cpuHigh, PRESET_NAME_LIMIT, readPresets, savePreset, deletePreset, presetMatches, applyPreset, activeServices, assignNumbers, checkedSelections, chosenByDefault, claimLabel, extensionChoices, extensionSelection, sharedClaim, numberLayout, readLayout, readSelection, bundleSelection, reservationName, offeredMachines, readObject, linkKit, moduleBytes, expandedProfile, memoryKit, LAYOUT_STEP, offersExpandedMemory, openKit, patchFirmware, presentSelections, readLdr, recoverFirmware, imageSettings, unitSettings, RECOVERABLE_ALTERNATIVES, sourceName, sourceUrl, validOrigin, validSource, zipFiles, sha256, hookSymbol, machineTitle, machineLabel, audioSections, graphicsKit} from '../builder/core.mjs';
+import {LOADER_RECORDS_OBJECT, loaderRecordsObject, validateLoadableSelection, planLoadableBuild, buildAssets} from '../builder/core.mjs';
+import {makeXymod} from './fixtures/xymod.mjs';
 
 // Tiny authored ELF fixture, independent of firmware and toolchains: one global per name in
 // `symbol` (a name or a list), all at the start of the same four code bytes, then one undefined
@@ -1735,4 +1737,103 @@ test('recovery says a mix of more than four design machines\' looks could not be
   const mixed = graphicsKit(kit, {graphics:'colorful', graphicsOverrides:{a:'grayscale'}});
   const recovered = await recoverFirmware(kit, await image(mixed));
   assert.deepEqual([recovered.selected, recovered.earlier, recovered.looksUnmatched], [null, true, true]);
+});
+
+test('loader base links empty and built-in selections, installs nothing below content/ for the loader, and validates loadable synth plans', async () => {
+  const {kit, stock} = await profilingFixture();
+  const room = 16384;
+  new DataView(stock.buffer).setUint32(64 + 8, room, true);
+  stock[64 + 2] = 0; stock[64 + 2] = stock.subarray(64, 80).reduce((a, b) => a ^ b, 0);
+  kit.profile.stock_sha256 = await sha256(stock);
+  kit.profile.reserved_bytes = room;
+  kit.profile.heap_fill_bytes = room;
+  const genericSvg = '<svg xmlns="http://www.w3.org/2000/svg"><text id="xymod_name">-</text></svg>\n';
+  const genericHash = await sha256(new TextEncoder().encode(genericSvg));
+  const catalog = new TextEncoder().encode('{"engine_types":[],"fx_types":[],"seq_types":[]}');
+  kit.profile.stock_catalog_sha256 = await sha256(catalog);
+  kit.profile.stock_catalog_inserts = {engine_types: 17, fx_types: 31, seq_types: 46};
+  kit.profile.services = {
+    ...kit.profile.services,
+    loadable: ['loadable'],
+    audio_tick: ['loadable', 'l2_loader'],
+    control: ['trackControl'],
+    aux: ['auxTrack'],
+    aux_menu: ['auxTrack'],
+    drums: ['drum', 'synthShift'],
+    drum_locks: ['synthShift'],
+    step_pass: ['synthShift'],
+    synth_shift: ['synthShift'],
+    players: ['player'],
+  };
+  kit.machines = [
+    {id:'probefx', prefix:'probefx', name:'FX', kind:'effect', catalog:',{"type":"fx","id":25,"default_params":[0,0,0,0,0,0,0,0]}', identity:{effect:25, page:120}, origin:'personal'},
+    {id:'customsynth', prefix:'customsynth', name:'Custom', kind:'synth', catalog:',{"type":"custom","default_params":[0,0,0,0,0,0,0,0]}', identity:{engine:90, page:121}, origin:'personal'},
+  ];
+  kit.objects = [
+    {...readObject(elf(['probefx_record', 'probefx_entry'])), name:'probefx/fx.o', owner:'probefx'},
+    {...readObject(elf(['customsynth_record', 'customsynth_entry'])), name:'customsynth/voice.o', owner:'customsynth'},
+    {...readObject(elf(['entry', 'kit_absent', '_memset', '_opxy_synth_shift'], ['sdk_machine_record_count'])), name:'sdk/startup.o', owner:null},
+    {...readObject(elf(['_sdk_control_display'])), name:'sdk/track_control.o', owner:null, service:'control'},
+    {...readObject(elf(['sdk_loader_event', 'sdk_muldi3'], ['sdk_loader_l2', 'sdk_loader_exports', 'sdk_loader_capabilities'])),
+      name:'sdk/loadable.o', owner:null, service:'loadable'},
+  ];
+  kit.loader = {
+    interface: '0.2', abi: [0, 2], format: 4, device: 'op-xy', os: '1.2.1',
+    slots: 144, heapBudget: 3984588, heapBudgetExpanded: 3984588, guiBudget: 3984588, guiBudgetExpanded: 3984588, heapBudgetReason: 28, rowBytes: 172, companionBytes: 16, asset: 'xymod.svg',
+    genericPage: genericSvg, genericPageSha256: genericHash,
+    capabilities: ['memory.voices', 'memory.shared'],
+    exports: [
+      {name: '_memset', symbol: '_memset'},
+      {name: '_sdk_control_display', symbol: '_sdk_control_display', service: 'control'},
+      {name: '_opxy_synth_shift', symbol: '_opxy_synth_shift'},
+    ],
+  };
+  const pkgA = await makeXymod({id:'additive', name:'Additive'});
+  const pkgB = await makeXymod({id:'gem', name:'Gem'});
+  const pkgOld = await makeXymod({id:'oldabi', name:'Old', iface:'0.1', needs:['service.loadable']});
+  const pkgConductor = await makeXymod({id:'conductor', name:'Conductor', needs:['service.aux', 'service.aux_menu', 'service.control']});
+  const pkgNexus = await makeXymod({id:'nexus', name:'Nexus', needs:['service.drum_locks', 'service.drums', 'service.step_pass', 'service.synth_shift']});
+  const pkgPlayers = await makeXymod({id:'needsplayers', name:'NeedsPlayers', needs:['service.players']});
+  kit.packages = {
+    schema: 'open-xy.catalog-packages', schema_version: 1, device: 'op-xy', os: '1.2.1', format: 4, interface: '0.2',
+    imports: {'open-xy': '0.2'},
+    packages: [pkgA.pkg, pkgB.pkg, pkgOld.pkg, pkgConductor.pkg, pkgNexus.pkg, pkgPlayers.pkg],
+  };
+  // Empty loader base (0 built-ins) links loadable + catalog synth services, installs only stock's catalog below
+  // content/ (the generic page's artwork is the base's own), and recovers.
+  const empty = linkKit(kit, []);
+  for (const s of ['loadable', 'audio_tick', 'control', 'aux', 'aux_menu', 'drums', 'drum_locks', 'step_pass', 'synth_shift']) {
+    assert.ok(empty.services.has(s), `missing loader-base service ${s}`);
+  }
+  assert.ok(empty.objects.some(o => o.name === LOADER_RECORDS_OBJECT));
+  assert.deepEqual(empty.loader.exports, ['_memset', '_sdk_control_display', '_opxy_synth_shift']);
+  const emptyAssets = await buildAssets(kit, [], catalog, empty.numbers);
+  assert.deepEqual(Object.keys(emptyAssets), ['content/op1_factory.json']);
+  assert.deepEqual(emptyAssets['content/op1_factory.json'], catalog);
+  const emptyOs = await patchFirmware(kit, empty, stock);
+  assert.deepEqual((await recoverFirmware(kit, emptyOs)).selected, []);
+
+  // Loadable synth selections (including aux/control and Shift-row synths) contribute zero objects to os.ldr.
+  const artifacts = {'additive.xymod': pkgA.bytes, 'gem.xymod': pkgB.bytes, 'conductor.xymod': pkgConductor.bytes, 'nexus.xymod': pkgNexus.bytes};
+  const plan0 = await planLoadableBuild(kit, {selection:['probefx'], loadable:[], artifacts});
+  const planA = await planLoadableBuild(kit, {selection:['probefx'], loadable:['additive', 'conductor', 'nexus'], artifacts});
+  const planB = await planLoadableBuild(kit, {selection:['probefx'], loadable:['gem'], artifacts});
+  assert.deepEqual(plan0.linked.module, planA.linked.module);
+  assert.deepEqual(plan0.linked.module, planB.linked.module);
+  assert.deepEqual(await patchFirmware(kit, plan0.linked, stock), await patchFirmware(kit, planA.linked, stock));
+  assert.deepEqual(await patchFirmware(kit, plan0.linked, stock), await patchFirmware(kit, planB.linked, stock));
+  assert.deepEqual(planA.packages.map(p => p.id), ['additive', 'conductor', 'nexus']);
+  assert.deepEqual(planB.packages.map(p => p.id), ['gem']);
+
+  // Existing compiled-in path still links local/custom synths not in kit.packages.
+  const custom = linkKit(kit, ['probefx', 'customsynth']);
+  assert.ok(custom.globals.has('customsynth_entry'));
+
+  // Missing package, missing artifact, mismatched interface (!= 0.2), and unmet service needs are rejected.
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['missing']), /missing from this kit/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {}), /missing package artifact additive\.xymod/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['additive'], {'additive.xymod': new Uint8Array(pkgA.bytes.length)}),
+    /SHA-256 mismatch/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['oldabi']), /does not match base interface 0\.2/);
+  await assert.rejects(validateLoadableSelection(kit, plan0.linked, ['needsplayers']), /requires service\.players/);
 });

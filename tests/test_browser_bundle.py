@@ -28,7 +28,7 @@ class BrowserBundleTests(unittest.TestCase):
             self.assertEqual(kit['notices'], 'Test')
             # The offline page must not depend on external visual modules.
             self.assertIn('const Visuals = (() => {', html)
-            self.assertIn('const {presetFiles, sha256} = Core;', html)
+            self.assertIn('const {presetFiles, sha256, transferBuild} = Core;', html)
             self.assertNotRegex(html, r"import \* as \w+ from")
             inline = re.search(r'<script type="module">(.*?)</script>', html, re.S).group(1)
             subprocess.run(['node', '--input-type=module', '--check'], input=inline, text=True, encoding='utf-8',
@@ -65,6 +65,10 @@ if (Core.selectArtwork({artwork:svg, grayscaleArtwork:variant}, 'grayscale') !==
             app = re.sub(r'(^|\s)//.*', r'\1', (ROOT / 'builder/app.mjs').read_text(encoding='utf-8'), flags=re.M)
             used = sorted(set(re.findall(r'\bcore\.(\w+)', app)) - {'mjs'})
             self.assertIn('memoryKit', used)
+            for required in ('allMachines', 'partitionSelection', 'checkLoadableSelection', 'validateLoadableSelection',
+                             'readXymod', 'decodeCont', 'parseSettings', 'mergeSettings', 'transferBuild'):
+                if required not in used:
+                    used.append(required)
             check += 'for (const name of %s) if (!(name in Core)) throw new Error("Offline Core lacks " + name);\n' % json.dumps(used)
             subprocess.run(['node', '--input-type=module'], input=core + check, text=True, encoding='utf-8',
                            check=True, capture_output=True, timeout=30)

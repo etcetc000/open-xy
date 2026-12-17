@@ -193,6 +193,22 @@ class Records(unittest.TestCase):
         self.assertEqual([t['bytes'] for t in wide['tables']], [20000])
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_a_table_off_halfwords_stays_in_ddr(self):
+        # The loader copies halfwords: a table at an odd address (a byte table, say) stays in DDR in both builders.
+        odd = copy.deepcopy(FAKE)
+        odd['sections'][3] = ['m.o', '.rodata.t', 0x8d002005, 0x40]
+        blob, reason = l2_loader.finalize(odd['plan'], odd['verdicts'], FakeLink(odd), 0x08034c00 - 0x08025000)
+        self.assertIsNone(reason)
+        self.assertEqual((blob['tables'], blob['addresses']), ([], []))
+        self.assertEqual(blob['tables_kept'][0]['reason'], 'not on halfwords (the loader copies halfwords)')
+        js = json.dumps({**odd, 'halves': {str(k): v for k, v in odd['halves'].items()},
+                         'words': {str(k): v for k, v in odd['words'].items()}})
+        out = subprocess.run(['node', '--input-type=module', '-e', FAKE_JS, js], cwd=ROOT, capture_output=True,
+                             text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertEqual(out.stdout, l2_loader.records_data([blob], 0x8d0c0000).hex())
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_a_blob_over_64_kib(self):
         # With l2_wide a blob may pass 64 KiB (32-bit record offsets): a 72 KiB code section whose last instruction
         # calls out of the blob (a veneer), and a 48 KiB table after it. The patch, the table and its address records
@@ -504,7 +520,8 @@ class Profile(unittest.TestCase):
         tick = [p for p in profile['patches'] if p['address'] == '0x8c0ba4f4']
         self.assertEqual(len(tick), 1)
         self.assertEqual(tick[0]['service'], 'audio_tick')
-        self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
+        self.assertEqual(tick[0]['symbols'], {'loadable': 'sdk_loader_tick_hook', 'l2_loader': 'sdk_l2_tick_hook',
+                                             'telemetry': 'sdk_telemetry_tick'})
         hooks = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
         body = hooks[hooks.index('sdk_l2_tick_hook:'):]
         # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)
@@ -673,6 +690,8 @@ class Loader(unittest.TestCase):
                 # refused, the same pressure stays in the first range.
                 wide = '-DOPXY_L2_WIDE=1' in defines
                 self.assertIn('wide refused ok:' if wide else 're-adoption ok:', result.stdout)
+                if not wide:
+                    self.assertIn('shared pool ok:', result.stdout)
                 if wide:
                     self.assertIn('wide ok:', result.stdout)
                 if '-DOPXY_L2_PLACEMENT=1' in defines:

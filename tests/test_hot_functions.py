@@ -181,7 +181,7 @@ class Placement(unittest.TestCase):
 
     def test_the_listed_sections_are_placed_with_the_audio_code(self):
         tables = dict(self.OBJECTS)
-        m = mock.Mock(prefix='probe', kind='synth', id='probe')
+        m = mock.Mock(prefix='probe', kind='synth', id='probe', loadable=False)
         with mock.patch.object(native, 'object_tables', side_effect=lambda name: tables[name]):
             self.assertEqual(native.audio_sections([(name, name) for name, _t in self.OBJECTS], [m]), self.HOT)
 

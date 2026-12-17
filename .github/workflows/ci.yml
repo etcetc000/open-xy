@@ -55,6 +55,9 @@ jobs:
       - run: python -m pip install numpy==2.3.5
       - name: Source checks
         run: python sdk.py check
+      - name: Loadable interface layouts
+        if: github.event_name == 'pull_request'
+        run: python -m tooling.loadable_abi --base HEAD^1
       - name: First machine
         timeout-minutes: 5
         # The first-machine walkthrough end to end: scaffold, C++/Wasm preview,

@@ -593,5 +593,63 @@ class FetchedCollection(unittest.TestCase):
         self.assertTrue(hot_code.read_plan(catalog.HOT_CODE_PLAN, profile)['regions'])
 
 
+class CatalogPackaging(unittest.TestCase):
+    """`sdk.py catalog package` builds standalone .xymod files for published catalog synths."""
+
+    def test_package_selects_published_synths_beyond_slot_limit(self):
+        entries = [dict(PUBLISHED, id=f'synth{i}') for i in range(40)] + [
+            dict(PUBLISHED, id='draft_synth', status='draft'),
+            dict(PUBLISHED, id='retired_synth', status='retired'),
+            dict(PUBLISHED, id='fx_one', kind='effect'),
+        ]
+        captured = {}
+
+        def fake_package_synths(out, toolchain, compiler, machines, *, catalog_entries=None, overwrite=False):
+            captured['ids'] = [m.id for m in machines]
+            captured['entries'] = catalog_entries
+            captured['overwrite'] = overwrite
+            return dict(schema='open-xy.catalog-packages', schema_version=1, format=4, interface='0.2',
+                        packages=[{'id': m.id} for m in machines])
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / 'cache'
+            cache.mkdir()
+            with (mock.patch.object(catalog, 'load', lambda: entries),
+                  mock.patch.object(catalog, 'load_extensions', lambda: []),
+                  mock.patch.object(catalog, 'fetch', lambda entry, c: SimpleNamespace(id=entry['id'], root=c / entry['id'])),
+                  mock.patch.object(catalog, 'resolve_toolchain', lambda tc, comp: (root / 'bin', root / 'tc')),
+                  mock.patch('tooling.native.package_synths', side_effect=fake_package_synths)):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'out'), '--overwrite'])
+                self.assertEqual(status, 0, out.getvalue())
+                self.assertEqual(len(captured['ids']), 40)
+                self.assertEqual(captured['ids'], [f'synth{i}' for i in range(40)])
+                self.assertEqual(set(captured['entries']), set(captured['ids']))
+                self.assertTrue(captured['overwrite'])
+                self.assertIn('PASS: packaged 40 synths (format 4, interface 0.2)', out.getvalue())
+
+                # Filtering with --id selects only the named published synths; unknown/non-synth fails.
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'one'), '--id', 'synth3'])
+                self.assertEqual(status, 0, out.getvalue())
+                self.assertEqual(captured['ids'], ['synth3'])
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    status = catalog.main(['package', '--cache', str(cache), '--out', str(root / 'bad'), '--id', 'fx_one'])
+                self.assertEqual(status, 1)
+                self.assertIn('Not a published catalog synth: fx_one', out.getvalue())
+
+    def test_catalog_workflow_packages_verifies_and_uploads_xymod_artifacts(self):
+        workflow = (ROOT / '.github/workflows/catalog.yml').read_text(encoding='utf-8')
+        self.assertIn('python sdk.py catalog package --cache local/catalog --out ${{ runner.temp }}/xymod', workflow)
+        self.assertIn('python -m tooling.loadable verify ${{ runner.temp }}/xymod', workflow)
+        self.assertIn('actions/upload-artifact@v4', workflow)
+        self.assertIn('name: catalog-xymod-packages', workflow)
+
+
 if __name__ == '__main__':
     unittest.main()

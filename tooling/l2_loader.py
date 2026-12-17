@@ -53,8 +53,17 @@ ALIGN = 32                             # a segment keeps its DDR address modulo 
 MERGE_GAP = 64                         # DDR segments closer than this are one segment (the gap is copied too)
 VENEER = (0xe14a, None, 0xe10a, None, 0x0052)   # P2.H = hi; P2.L = lo; JUMP (P2)
 VENEER_BYTES = 10
-INSTRUMENT, SEND = 0, 1
-SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND}
+INSTRUMENT, SEND, SHARED = 0, 1, 2
+SERVED_KINDS = {'synth': INSTRUMENT, 'drum': INSTRUMENT, 'sample': INSTRUMENT, 'effect': SEND, 'pool': SHARED}
+# The loaded synths' shared voice pool (loadable.cpp.in sdk_loaded_vtables): one blob of class SHARED, number
+# sdk_loaded_engine_id, which the loader wants while a slot selects a machine whose blob was added at run time
+# (l2_loader.hpp kShared), so one copy serves every loaded synth.
+POOL = type('Pool', (), dict(id='loaded-pool', kind='pool', prefix='sdk_loaded', loadable=False))()
+
+
+def served(machines):
+    """The machines the loader plans for: these, and the shared pool when a machine is loaded from a file."""
+    return list(machines) + ([POOL] if any(getattr(m, 'loadable', False) for m in machines) else [])
 
 # Stock's debug-log ring (OS 1.2.1): one object in on-chip L2, a FILE* (+0), a 64 KiB text ring indexed & 0xffff (+4)
 # and three words (+0x10004..+0x1000c). Its initialiser (8c0cd794), writer (8c0cd7fa) and "close log file"
@@ -483,7 +492,7 @@ def machine_plan(program, machine, nodes, where):
         groups.append(mine)
     obj, slots = where
     o = program.objects[obj]
-    vtable = l2_hot.audio_vtable(machine.kind)[0].format(machine.prefix)
+    vtable = l2_hot.audio_vtable(machine.kind, bool(getattr(machine, 'loadable', False)))[0].format(machine.prefix)
     found = [s for s in o.symbols if s['name'] == vtable and o.defined(s['section'])]
     if len(found) != 1:
         return None, f'{vtable}: not one definition'
@@ -612,8 +621,10 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
     for obj, name, value, size, label in plan['tables']:
         at = link.section(obj, name)
         tables.append(None if at is None else (at[0] + value, size, obj, label))
-    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take.
+    # Over the cap (TABLE_CAP without l2_wide): kept in DDR, as a table the plan does not take. So is a table at an odd
+    # address or of an odd size (bytes, say): the loader copies halfwords (l2_loader.cpp copy).
     over = {k for k, t in enumerate(tables) if t and t[1] > table_cap}
+    odd = {k for k, t in enumerate(tables) if t and (t[0] | t[1]) & 1}
 
     def table_of(target):
         return next((k for k, t in enumerate(tables) if t and target is not None and t[0] <= target < t[0] + t[1]), None)
@@ -631,7 +642,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
             site = address + off
             k = table_of(target)
             if k is not None:
-                if k in over:
+                if k in over or k in odd:
                     kept.add(k)
                 elif (obj, name) in own and kind in (6, 7) and \
                         link.half(site) == (target >> 16 if kind == 7 else target & 0xffff):
@@ -726,6 +737,7 @@ def finalize(plan, proven, link, capacity, table_cap=TABLE_CAP):
                   tables_kept=[dict(name=plan['tables'][k][4], object=plan['tables'][k][0], bytes=plan['tables'][k][3],
                                     reason=escaped[k] if k in escaped
                                     else f'over {table_cap} bytes' if k in over
+                                    else 'not on halfwords (the loader copies halfwords)' if k in odd
                                     else 'referenced other than by an address pair' if k in kept
                                     else 'the blob would not fit the arena' if k in full
                                     else 'not referenced by the copied code')

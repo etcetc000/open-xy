@@ -113,7 +113,7 @@ class Placement(unittest.TestCase):
                         continue
                     voice = generate_voice(folder, m).read_text(encoding='utf-8')
                     registration = generate_registration(folder, m).read_text(encoding='utf-8')
-                    self.assertIn('struct Slot { Voice voice; opxy::u32 owner', voice)
+                    self.assertIn('struct Slot : opxy::platform::pool::SlotBase { Voice voice; ', voice)
                     self.assertIn('probe::render(slot->voice,', voice)
                     self.assertIn('opxy::platform::zero_voice(slot.voice);', voice)
                     for marker in ('voice_heap', 'voice_arena', 'voice_of'):
@@ -125,15 +125,15 @@ class Placement(unittest.TestCase):
             m = synth(dict(voiceBytes=65536, voiceCapacity=8, releaseCallback=1))
             voice = generate_voice(folder, m).read_text(encoding='utf-8')
             registration = generate_registration(folder, m).read_text(encoding='utf-8')
-        self.assertIn('struct Slot { opxy::u32 owner', voice)
+        self.assertIn('struct Slot : opxy::platform::pool::SlotBase {  };', voice)
         self.assertNotIn('slot.voice', voice)
         self.assertNotIn('slot->voice', voice)
         self.assertIn('== %d, "Heap voice arena' % (65536 * 9 + 3), voice)
-        self.assertIn('if (!voice_arena.voices) return 0;', voice)
+        self.assertIn('return voice_arena.voices != nullptr; }', voice)
         self.assertIn('opxy::platform::zero_voice(voice_of(slot));', voice)
         self.assertIn('return voice_arena.reserve(opxy::platform::voice_heap::kStockHeap); }', voice)
         self.assertNotIn('@', voice)
-        self.assertIn('probe::release(voice_of(*slot), shared, slot->owner);', voice)
+        self.assertIn('probe::release(voice_of(slot), shared, owner);', voice)
         self.assertIn('int probe_register() { return (probe_voice_heap_reserve(), sdk_register_engine(&record)); }',
                       registration)
 
@@ -165,7 +165,7 @@ class Layouts(unittest.TestCase):
             with mock.patch.object(voice_heap, 'STATIC_VOICE_LIMIT', 1 << 30):
                 self.assertFalse(voice_heap.on_heap(m))
                 self.assertEqual(expanded, (text(generate_voice), text(generate_registration)))
-        self.assertIn('struct Slot { Voice voice; opxy::u32 owner', expanded[0])
+        self.assertIn('struct Slot : opxy::platform::pool::SlotBase { Voice voice; ', expanded[0])
         for marker in ('voice_heap', 'voice_arena', 'voice_of'):
             self.assertNotIn(marker, ''.join(expanded))
 
@@ -257,7 +257,7 @@ class HostTraces(unittest.TestCase):
             with self.subTest(heap=heap):
                 self.build(m, test_voices.CORE, test_voices.ENGINE, trace, heap)
         # The release callback's lifecycle (test_synth_release), voices read through voice_in.
-        native, count = re.subn(r'(held\(static_cast<Handle\*>\(h\)\)|started)->voice\.', r'voice_in(*\1).',
+        native, count = re.subn(r'(sdk_pool\.held\(static_cast<Handle\*>\(h\)\)|started)->voice\.', r'voice_in(*\1).',
                                 test_synth_release.NATIVE)
         self.assertEqual(count, 4)
         release = synth(dict(voiceBytes=16, voiceAlignment=4, voiceCapacity=1, sharedBytes=12, releaseCallback=1))

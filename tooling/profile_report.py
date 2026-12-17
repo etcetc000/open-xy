@@ -54,6 +54,8 @@ def aggregate(captures, expected, identity, name, commit, url):
     own = [c for c in expected if c['name'] == name and c['source'] == 'sdk']
     require(own and 'benchmark' in own[0], 'Machine is not in this diagnostic package')
     case = own[0]
+    require(not case.get('loaded'), f'{name} was loaded from its file in this build: its run compares placements '
+            '(tools/cpu_compare.py), it is not a catalog record; measure a build with it built in')
     if case['kind'] == 'drum':
         return aggregate_drum(captures, expected, identity, name, commit, url, own)
     # The stage run is the stage's alone: kept out of the voice runs, published beside them.

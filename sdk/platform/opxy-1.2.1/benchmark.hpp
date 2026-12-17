@@ -3,6 +3,12 @@
 #include <opxy/transport.hpp>
 #include <opxy/sample.hpp>
 extern "C" opxy::u32 sdk_benchmark_cycles() __asm__("sdk_benchmark_cycles");
+// A loaded synth's slot for the benchmark, set by the runtime in a build with
+// --loadable-preload (loadable.cpp.in benchmark_slot), else null: 0 past the last slot;
+// 1 when the slot's machine can be measured now (its ID, engine number and factory written);
+// 2 when it can't. Defined in benchmark.cpp.
+extern "C" int (*volatile sdk_benchmark_loaded)(opxy::u32 slot, const char** id, opxy::u32* engine,
+                                                void* (**factory)(opxy::u32)) __asm__("sdk_benchmark_loaded");
 
 namespace opxy { namespace benchmark {
 struct Stats {

@@ -84,12 +84,12 @@ def check_budget(machines):
 def placement(m, memory=STANDARD):
     """voice.cpp.in's storage placeholders for a layout: the static text, or a heap arena's."""
     if not on_heap(m, memory):
-        return dict(SLOT_VOICE='Voice voice; ', VOICE_ARENA='', VOICE_START_GUARD='',
+        return dict(SLOT_VOICE='Voice voice; ', VOICE_ARENA='', VOICE_STARTABLE='true',
                     VOICE_OF_SLOT='slot.voice', VOICE_OF_HELD='slot->voice')
     arena = ARENA_TEMPLATE.read_text(encoding='utf-8')
     for key, value in (('PREFIX', m.prefix), ('ARENA_BYTES', arena_bytes(m))):
         require(('@%s@' % key) in arena, 'Heap voice template placeholder missing')
         arena = arena.replace('@%s@' % key, str(value))
     return dict(SLOT_VOICE='', VOICE_OF_SLOT='voice_of(slot)', VOICE_OF_HELD='voice_of(*slot)',
-                VOICE_START_GUARD='    if (!voice_arena.voices) return 0;  // no arena: the note stays silent\n',
+                VOICE_STARTABLE='voice_arena.voices != nullptr',  # no arena: a note stays silent
                 VOICE_ARENA=arena)

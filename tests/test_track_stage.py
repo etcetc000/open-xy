@@ -253,7 +253,8 @@ class Plan(unittest.TestCase):
         profile = config()
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'trackStage'])),
                          {'mixer': {'sdk_mixer_begin': 'kit_absent'}, **site_kit_controls(),
-                          'player_project': native.PLAYER_PROJECT_FALLBACKS})
+                          'player_project': native.PLAYER_PROJECT_FALLBACKS,
+                          'loadable': dict.fromkeys(native.LOADER_CONTENT_CALLS, 'kit_absent')})
         # with per-key sends the mixer is linked, so its begin needs no fallback
         self.assertNotIn('mixer', native.service_fallbacks(active_services(profile, ['drum', 'padMix'])))
 

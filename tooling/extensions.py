@@ -652,6 +652,9 @@ def metadata(extensions, origins):
             data = validate_master_artwork(e.root / e.master_processor['artwork'])
             row['master_processor'] = dict(state_id=e.master_processor.get('state_id',e.id), asset=Path(e.master_processor['artwork']).name,
                 artwork=base64.b64encode(data).decode('ascii'), sha256=hashlib.sha256(data).hexdigest())
+        if e.sample_studio or e.master_processor is not None:
+            from . import loadable
+            row['guiPageBytes'] = loadable.extension_gui_bytes(e)
     return rows
 
 

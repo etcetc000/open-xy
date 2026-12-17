@@ -168,19 +168,13 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     values.update(track_stage.adapter_values(m, bool(synth_shift(m.definition))))
     release = m.definition['resources'].get('releaseCallback', 0)
     values.update(RELEASE_METHOD=f'{m.prefix}_release' if release else 'noop',
+                  RELEASE_FLAG='true' if release else 'false',
+                  RELEASE_CALL=f"{m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, owner);" if release else '',
                   RELEASE_FUNCTION=f'''int {m.prefix}_release(void* self) {{
-    Handle* handle = static_cast<Handle*>(self);
-    // Remembered either way: a note that waits, or whose voice is freed while stock still
-    // renders it, gets its release when it takes a voice (begin).
-    if (Slot* slot = held(handle))
-        {m.definition['id']}::release({values['VOICE_OF_HELD']}, shared, slot->owner);
-    handle->released = 1;
+    sdk_pool.note_release(static_cast<Handle*>(self));
     return 0;
 }}
 ''' if release else '')
-    values.update(RELEASE_STATE=', released' if release else '',
-                  RELEASE_CLEAR='    handle->released = 0;' if release else '',
-                  RELEASE_PENDING=f"    if (handle->released) {m.definition['id']}::release({values['VOICE_OF_SLOT']}, shared, id);" if release else '')
     # Expand to the original mono text when omitted, preserving its native code.
     values.update(OUTPUT_FRAMES='opxy::block_frames' if values['CHANNELS'] == 1 else '2 * opxy::block_frames',
                   STEREO_METHOD='zero' if values['CHANNELS'] == 1 else 'stereo',
@@ -217,6 +211,22 @@ def generate_voice(directory, m, sweep=False, idle=False, memory=STANDARD):
     return append_callback(path, m) if m.kind == 'drum' else path
 
 
+def generate_loaded_voice(directory, m):
+    """A loaded synth's audio part's entries (interface 0.1, loaded_voice.cpp.in): its engine's
+    callbacks behind the C signatures the base's voice pool calls
+    (loaded_voices.hpp); the pool itself is the base's."""
+    release = m.definition['resources'].get('releaseCallback', 0)
+    values = dict(voice_values(m.definition), PREFIX=m.prefix,
+                  RELEASE_FUNCTION=f'''static void release(void* voice, void* shared, opxy::u32 owner) {{
+    {m.definition['id']}::release(voice_of(voice), shared_of(shared), owner);
+}}
+''' if release else '',
+                  RELEASE_ENTRY='reinterpret_cast<const void*>(&release)' if release else 'nullptr')
+    for key in ('PEAK', 'CHANNELS', 'RELEASE_CALLBACK'):
+        values.pop(key)
+    return expand('loaded_voice.cpp.in', values, Path(directory) / 'voice.cpp')
+
+
 # The idle cut's pieces of the synth voice adapter (voice.cpp.in), in builds with idle.
 VOICE_IDLE = {
     'IDLE_INCLUDE': '#include "idle_cut.hpp"\n#include "settles.hpp"\n',
@@ -244,7 +254,7 @@ template <> struct IdleLinks<true> {
 ''',
     'IDLE_SETTLED': '''// The idle cut's question (idle_cut.cpp): whether the voice may go.
 static int @PREFIX@_settled(void* self) {
-    const Slot* slot = held(static_cast<Handle*>(self));
+    const Slot* slot = sdk_pool.held(static_cast<Handle*>(self));
     return slot && !slot->next && slot->idle;
 }
 ''',
@@ -352,24 +362,9 @@ SHIFT_ROW = '''#include "synth_shift.hpp"
 static const opxy::u8 kShiftDefaults[8] = {{{defaults}}};
 static const opxy::u8 kShiftTops[8] = {{{tops}}};
 static const opxy::u32 kShiftBuckets[8] = {{{buckets}}};
-// The row's eight words as render receives them, from the track record's words 36 and
-// 37. A word without the mark that isn't 0 is a step-lock handle stock's lock pass has
-// just written there, which the SDK replaces with the step's row before the note
-// starts (synth_controls.cpp sdk_synth_shift_play): the voice keeps playing the last
-// row it read until then.
+// The row's eight words as render receives them (synth_shift.hpp play).
 static void shift_words(const opxy::i32* record, opxy::i32* out, opxy::i32* kept) {{
-    namespace row = opxy::platform::synth_shift;
-    opxy::i32 words[2];
-    for (opxy::u32 w = 0; w < 2; ++w) {{
-        words[w] = record[row::kFirstWord + w];
-        if (words[w] & row::kMark) kept[w] = words[w];
-        else if (words[w]) words[w] = kept[w];
-    }}
-    for (opxy::u32 i = 0; i < row::kEntries; ++i) {{
-        opxy::u32 field = row::field(words[i / row::kPerWord], i, kShiftDefaults);
-        if (field > kShiftTops[i]) field = kShiftTops[i];
-        out[i] = kShiftBuckets[i] ? row::choice(field, kShiftBuckets[i]) : kShiftTops[i] ? row::amount(field) : 0;
-    }}
+    opxy::platform::synth_shift::play(record, out, kept, kShiftDefaults, kShiftTops, kShiftBuckets);
 }}
 '''
 
@@ -862,10 +857,14 @@ def generate_display(directory, *, machine=None, definition=None, kind="synth", 
         assignment = {'symbol_prefix': 'local_preview'}
     namespace, prefix = namespace or definition['id'], symbol_prefix or assignment['symbol_prefix']
     display = definition['resources']['display']
+    layout = drawing_layout(display)
+    if machine is not None and getattr(machine, 'loadable', False):
+        frame = (extended_frame(display) if extended_display(display) else
+                 'opxy::draw::Frame<{PATHS}, {POINTS}, {NODES}, {TEXTS}, {PALETTE}>'.format(**layout))
+        return generate_loaded_display(Path(directory), namespace, prefix, display, layout, frame)
     if extended_display(display):
         effect = (machine.kind if machine is not None else kind) == 'effect'
         return generate_extended_display(Path(directory), definition, namespace, prefix, effect)
-    layout = drawing_layout(display)
     frame = 'opxy::draw::Frame<{PATHS}, {POINTS}, {NODES}, {TEXTS}, {PALETTE}>'.format(**layout)
     header = f'''// Generated by the SDK; no renderer addresses in author code.
 #pragma once
@@ -927,6 +926,34 @@ extern "C" unsigned {prefix}_display_validate(const Frame* frame) {{
     header = header.replace('namespace binding', 'namespace '+binding_namespace).replace('opxy::binding', 'opxy::'+binding_namespace)
     source = source.replace('opxy::binding', 'opxy::'+binding_namespace)
     (directory / 'display_binding.hpp').write_text(header, encoding='utf-8', newline='\n')
+    (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
+
+
+def generate_loaded_display(directory, namespace, prefix, display, layout, frame):
+    """A loaded synth's display unit (its GUI part's entries 0 and 1, tooling/loadable.py
+    GUI_ENTRIES): its own display_reset and display behind C entry points. The base clears
+    the frame's path keys on a reset and checks every frame before applying it (loadable.cpp.in
+    display_reset, frame_valid), so a fix there reaches the file without a rebuild."""
+    source = f'''// Generated: a loaded synth's display callbacks behind C entry points.
+#include "display.h"
+#include "display.cpp"
+typedef {frame} Frame;
+static_assert(sizeof({namespace}::DisplayState) == {display['stateBytes']},
+              "Declared display size differs from C++ type");
+static_assert(alignof({namespace}::DisplayState) == {display['stateAlignment']},
+              "Declared display alignment differs from C++ type");
+static_assert(__is_trivial({namespace}::DisplayState) && __is_standard_layout({namespace}::DisplayState),
+              "Display state must be trivial standard-layout data");
+static_assert(sizeof(Frame) == {layout['FRAME_BYTES']} && sizeof(Frame::path_type) == {layout['PATH_BYTES']} &&
+              __builtin_offsetof(Frame, nodes) == {layout['FRAME_NODES_AT']} &&
+              __builtin_offsetof(Frame, texts) == {layout['FRAME_TEXTS_AT']} &&
+              __builtin_offsetof(Frame, header) == {layout['FRAME_HEADER_AT']},
+              "Drawing frame layout differs from the declared display");
+extern "C" void {prefix}_display_reset({namespace}::DisplayState* state) {{ {namespace}::display_reset(*state); }}
+extern "C" void {prefix}_display_render({namespace}::DisplayState* state, const opxy::draw::Input* input, Frame* frame) {{
+    {namespace}::display(*state, *input, *frame);
+}}
+'''
     (directory / 'display_binding.cpp').write_text(source, encoding='utf-8', newline='\n')
 
 
@@ -1455,6 +1482,8 @@ def track_control(m):
 def generate_control(directory, m):
     """A synth's track control callbacks behind C entry points, with its state."""
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
+    if getattr(m, 'loadable', False):
+        return generate_loaded_control(directory, m, control, namespace, p)
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     source = f'''// Generated: {m.native_name}'s track control behind C entry points.
 #include "control.cpp"
@@ -1482,6 +1511,42 @@ extern "C" opxy::u32 {p}_control_save(opxy::u8* data) {{
 }}
 extern "C" void {p}_control_load(const opxy::u8* data, opxy::u32 bytes) {{
     {namespace}::control_load(states[0], data, bytes);
+}}
+'''
+    destination = Path(directory) / 'control_binding.cpp'
+    destination.write_text(source, encoding='utf-8', newline='\n')
+    return destination
+
+
+def generate_loaded_control(directory, m, control, namespace, p):
+    """A loaded synth's track control (its GUI part's entries 2..5, tooling/loadable.py
+    CONTROL_ENTRIES): its callbacks on a state the base holds and passes in (a copy per track,
+    or one for a unique machine: the part's control state block). The base picks the copy and
+    bounds what a save keeps (loadable.cpp.in LoadedControl)."""
+    state = f'{namespace}::ControlState'
+    source = f'''// Generated: a loaded synth's track control callbacks behind C entry points.
+#include "control.cpp"
+static_assert(sizeof({state}) == {control['stateBytes']},
+              "Declared track control state size differs from C++ type");
+static_assert(alignof({state}) == {control['stateAlignment']},
+              "Declared track control state alignment differs from C++ type");
+static_assert(__is_trivial({state}) && __is_standard_layout({state}),
+              "Track control state must be trivial standard-layout data");
+extern "C" void {p}_control_reset(void*) __asm__("{p}_control_reset");
+extern "C" void {p}_control(void*, const opxy::control::Input*, opxy::control::Overlay*) __asm__("{p}_control");
+extern "C" void {p}_control_reset(void* state) {{ {namespace}::control_reset(*static_cast<{state}*>(state)); }}
+extern "C" void {p}_control(void* state, const opxy::control::Input* input, opxy::control::Overlay* overlay) {{
+    {namespace}::control(*static_cast<{state}*>(state), *input, *overlay);
+}}
+'''
+    if 'savedBytes' in control:
+        source += f'''extern "C" opxy::u32 {p}_control_save(void*, opxy::u8*, opxy::u32) __asm__("{p}_control_save");
+extern "C" void {p}_control_load(void*, const opxy::u8*, opxy::u32) __asm__("{p}_control_load");
+extern "C" opxy::u32 {p}_control_save(void* state, opxy::u8* data, opxy::u32 most) {{
+    return {namespace}::control_save(*static_cast<{state}*>(state), data, most);
+}}
+extern "C" void {p}_control_load(void* state, const opxy::u8* data, opxy::u32 bytes) {{
+    {namespace}::control_load(*static_cast<{state}*>(state), data, bytes);
 }}
 '''
     destination = Path(directory) / 'control_binding.cpp'

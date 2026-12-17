@@ -1,0 +1,42 @@
+// A loaded synth's audio part (interface 0.1): its engine's callbacks behind the five entries
+// the base's voice pool calls (loaded_voices.hpp Audio), and nothing else of the voice
+// adapter: the base owns the pool, the method table, voice zeroing, the fade of a taken
+// note, the Shift row's words and the pitch increments, so a fix there reaches this file
+// without a rebuild. The base keeps the voices and shared state in its own block, from
+// the descriptor's voice record (tooling/loadable.py VOICE).
+#include "core.h"
+#include "engine.cpp"
+#include "voice_zero.hpp"
+using Voice = @NAMESPACE@::Voice;
+using Shared = @NAMESPACE@::Shared;
+static_assert(sizeof(Voice) == @VOICE_BYTES@, "Declared voice size differs from the compiled type");
+static_assert(alignof(Voice) == @VOICE_ALIGNMENT@, "Declared voice alignment differs from the compiled type");
+static_assert(alignof(Voice) >= 4 && sizeof(Voice) % 4 == 0, "A voice is cleared in whole words");
+static_assert(@SHARED_BYTES@ == 0 ? __is_empty(Shared) : sizeof(Shared) == @SHARED_BYTES@,
+              "Declared shared size differs from the compiled type");
+// What the packer reads into the descriptor's voice record (tooling/loadable.py
+// voice_record) from the compiled types: the voice's zeroed prefix (voice_zero.hpp) and the
+// shared state's alignment. The base never reads these words.
+extern "C" const opxy::u32 @PREFIX@_voice_layout[2] __asm__("@PREFIX@_voice_layout");
+const opxy::u32 @PREFIX@_voice_layout[2] __attribute__((used)) = {opxy::platform::voice_zero_extent<Voice>(0),
+                                                                 alignof(Shared)};
+static Voice& voice_of(void* voice) { return *static_cast<Voice*>(voice); }
+static Shared& shared_of(void* shared) { return *static_cast<Shared*>(shared); }
+static void initialize(void* voice, void* shared, opxy::u32 owner) {
+    @NAMESPACE@::initialize(voice_of(voice), shared_of(shared), owner);
+}
+static void start(void* voice, void* shared, opxy::u32 owner) { @NAMESPACE@::start(voice_of(voice), shared_of(shared), owner); }
+static void destroy(void* voice, void* shared, opxy::u32 owner) {
+    @NAMESPACE@::destroy(voice_of(voice), shared_of(shared), owner);
+}
+static void render(void* voice, void* shared, opxy::u32 owner, opxy::i32* output, const opxy::i32* controls,
+                   const opxy::u32* increments) {
+    @NAMESPACE@::render(voice_of(voice), shared_of(shared), owner, output, controls, increments);
+}
+@RELEASE_FUNCTION@// The part's one entry (tooling/loadable.py ENTRIES): its callbacks in the order of
+// loaded_voices.hpp Audio, release null without one. The on-chip loader re-points its
+// render word at a copy in L2 (tooling/l2_hot.py LOADED_VTABLE).
+extern "C" const void* const @PREFIX@_audio[5] __asm__("@PREFIX@_audio");
+const void* const @PREFIX@_audio[5] = {
+    reinterpret_cast<const void*>(&initialize), reinterpret_cast<const void*>(&start),
+    reinterpret_cast<const void*>(&destroy), reinterpret_cast<const void*>(&render), @RELEASE_ENTRY@};

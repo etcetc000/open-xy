@@ -269,7 +269,10 @@ the stock heap with standard memory keeps it in module memory with this
 option, where the meter counts it ([memory and limits](api.md#memory-and-limits)).
 The selection summary shows the choice,
 `build.json` and `layout.json` record it (`reserved_bytes`, and
-`"memory": "expanded"` in the layout). Loading an open-xy OS sets the option to what that OS
+`"memory": "expanded"` in the layout). Loader-base sites do not offer this
+option because expanding module memory shrinks the working heap that loaded
+synths share with stock; loading an expanded-memory OS or layout there falls
+back to standard memory. Loading an open-xy OS sets the option to what that OS
 used (a stock OS keeps the current choice), and so does restoring a `layout.json`
 that lists machines. An OS built at the earlier 4 MiB is recovered as stock OS
 1.2.1 with its machines to choose again, keeping the current choice. A layout

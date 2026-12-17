@@ -283,12 +283,33 @@ bool open_chooser(u32 track) {
 // opens a folder (0 when it can't), 8c0be6a4(folder) gives the next entry (its
 // name inline at +0xb) or 0, 8c0be7b2(folder) closes it; newlib's fopen family
 // reads the files.
-void* folder_open(const char* path) { return stock<void*(const char*)>(0x8c0be54a)(path); }
+// With the machine loader linked (loadable.cpp.in), its overlay adds the presets loaded mods carry in
+// their .xymod: the folders and files the same calls list, and the file's bytes (content_read). A build
+// without it resolves them to kit_absent (tooling/native.py service_fallbacks).
+extern "C" {
+int kit_absent() __asm__("kit_absent");
+void* sdk_loader_dir_open(const char*) __asm__("sdk_loader_dir_open");
+const char* sdk_loader_dir_next(void*) __asm__("sdk_loader_dir_next");
+int sdk_loader_dir_close(void*) __asm__("sdk_loader_dir_close");
+u32 sdk_loader_content_read(const char*, void*, u32) __asm__("sdk_loader_content_read");
+}
+bool loader() {
+    opxy::platform::Address open = reinterpret_cast<opxy::platform::Address>(&sdk_loader_dir_open);
+    opxy::platform::Address absent = reinterpret_cast<opxy::platform::Address>(&kit_absent);
+    __asm__("" : "+r"(open), "+r"(absent));  // two symbols the link may make one: compared, not assumed apart
+    return open != absent;
+}
+void* folder_open(const char* path) {
+    return loader() ? sdk_loader_dir_open(path) : stock<void*(const char*)>(0x8c0be54a)(path);
+}
 const char* folder_next(void* folder) {
-    const char* entry = stock<const char*(void*)>(0x8c0be6a4)(folder);
+    const char* entry = loader() ? sdk_loader_dir_next(folder) : stock<const char*(void*)>(0x8c0be6a4)(folder);
     return entry ? entry + 0xb : nullptr;
 }
-void folder_close(void* folder) { stock<void(void*)>(0x8c0be7b2)(folder); }
+void folder_close(void* folder) {
+    if (loader()) sdk_loader_dir_close(folder);
+    else stock<void(void*)>(0x8c0be7b2)(folder);
+}
 void* file_open(const char* path) { return stock<void*(const char*, const char*)>(0x8fed0348)(path, "rb"); }
 u32 file_read(void* data, u32 bytes, void* file) {
     return stock<u32(void*, u32, u32, void*)>(0x8fed05bc)(data, 1, bytes, file);
@@ -352,10 +373,14 @@ bool field(u32 length, const char* key, u32& at) {
 // Reads one preset file: true with its choice and controls when it can run on track.
 bool read_preset(const char* path, u32 track, Preset& preset) {
     void* file = file_open(path);
-    if (!file) return false;
-    // One byte more than a preset may hold, to tell a longer file.
-    const u32 length = file_read(text, kPresetBytes, file);
-    file_close(file);
+    u32 length = 0;
+    if (file) {
+        // One byte more than a preset may hold, to tell a longer file.
+        length = file_read(text, kPresetBytes, file);
+        file_close(file);
+    } else if (!loader() || (length = sdk_loader_content_read(path, text, kPresetBytes)) == ~0u) {
+        return false;
+    }
     if (!length || length >= kPresetBytes) return false;
     u32 at, end;
     if (!field(length, "type", at) || text[at] != '"') return false;

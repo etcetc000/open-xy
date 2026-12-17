@@ -71,11 +71,30 @@ export function listedBundles(kit, folder) {
   });
 }
 
+// Verified standalone loadable synth packages listed in kit.packages (tooling/browser_kit.py --packages),
+// read from OPEN_XY_PACKAGES (or packages/ beside OPEN_XY_KIT) and published at packages/<file>.
+export function listedPackages(kit, folder, kitPath = null) {
+  const index = kit ? JSON.parse(kit).packages ?? null : null;
+  if (!index?.packages?.length) return [];
+  const sourceDir = folder ? resolve(root, folder) : kitPath ? resolve(dirname(kitPath), 'packages') : null;
+  if (!sourceDir || !existsSync(sourceDir))
+    throw new Error('This kit lists loadable packages: set OPEN_XY_PACKAGES to the folder holding them.');
+  const files = [{fileName: 'packages/index.json', source: readFileSync(resolve(sourceDir, 'index.json'))}];
+  for (const pkg of index.packages) {
+    const source = readFileSync(resolve(sourceDir, basename(pkg.file)));
+    if (source.length !== pkg.bytes || createHash('sha256').update(source).digest('hex') !== pkg.sha256)
+      throw new Error(`packages/${pkg.file} differs from the kit's listing.`);
+    files.push({fileName: `packages/${basename(pkg.file)}`, source});
+  }
+  return files;
+}
+
 export default defineConfig(async ({command, mode}) => {
   const env = loadEnv(mode, root, 'OPEN_XY_');
   const configured = process.env.OPEN_XY_KIT ?? env.OPEN_XY_KIT;
   const output = process.env.OPEN_XY_OUT_DIR ?? env.OPEN_XY_OUT_DIR;
   const bundleFolder = process.env.OPEN_XY_BUNDLES ?? env.OPEN_XY_BUNDLES;
+  const packageFolder = process.env.OPEN_XY_PACKAGES ?? env.OPEN_XY_PACKAGES;
   const kitPath = configured ? resolve(root, configured) : null;
   if (mode === 'release' && !kitPath) throw new Error('OPEN_XY_KIT must identify a verified collection for a release build.');
   let kit = kitPath ? await readCollection(kitPath) : null;
@@ -143,6 +162,16 @@ export default defineConfig(async ({command, mode}) => {
             res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
             res.setHeader('Content-Type','application/json'); res.end(req.method === 'HEAD' ? undefined : bundle.source); return;
           }
+          if (path.startsWith('/packages/') && kit) {
+            let pkg = null;
+            try { pkg = listedPackages(kit, packageFolder, kitPath).find(p => '/' + p.fileName === path); }
+            catch (error) { server.config.logger.error(error.message); }
+            if (pkg) {
+              res.setHeader('Cache-Control','no-store'); res.setHeader('X-Content-Type-Options','nosniff');
+              res.setHeader('Content-Type', path.endsWith('.json') ? 'application/json' : 'application/octet-stream');
+              res.end(req.method === 'HEAD' ? undefined : pkg.source); return;
+            }
+          }
           if (!paths.has(path)) { res.writeHead(404); res.end(); return; }
           // Reject junctions/symlinks for authored files as well.
           const file = browserFiles.includes(path.slice(1)) ? resolve(browserRoot,path.slice(1))
@@ -190,6 +219,7 @@ export default defineConfig(async ({command, mode}) => {
         if (!kit) return;
         this.emitFile({type:'asset',fileName:'kit.json.gz',source:gzipSync(kit)});
         for (const bundle of listedBundles(kit, bundleFolder)) this.emitFile({type:'asset', ...bundle});
+        for (const pkg of listedPackages(kit, packageFolder, kitPath)) this.emitFile({type:'asset', ...pkg});
         const {version} = JSON.parse(kit);
         for (const file of kitModules) this.emitFile({type:'asset',fileName:`sdk/${version}/${file}`,source:readFileSync(resolve(root, file))});
       },

@@ -23,7 +23,7 @@ from .formats import require, sha
 from .machines import FIXED_NUMBERS, check_request, site_reserved
 from .pipeline import (ROOT, add_overwrite_argument, child, document, fresh_output, read, require_release_host,
                        resolve_toolchain, tool_paths)
-from . import checks, extensions, hot_code, kit_reuse, l2_loader, native, preview, rom_float, screen, voice_heap
+from . import checks, extensions, hot_code, kit_reuse, l2_loader, loadable, native, preview, rom_float, screen, voice_heap
 
 
 def notices(machines, runtime=False):
@@ -157,6 +157,7 @@ def machine_entry(m, profile, sources, output, preview_cxx):
             if m.grayscale_include:
                 entry['grayscaleCode'] = True
         entry['asset'] = m.native_name + '.svg'
+        entry['guiPageBytes'] = loadable.machine_gui_bytes(m)
         # A whole-screen canvas: its display file has no stock header (core.mjs buildAssets).
         if m.definition['resources'].get('display', {}).get('fullCanvas'):
             entry['fullCanvas'] = 1
@@ -329,8 +330,11 @@ def unit_sources(output, tools, compiler, profile, machines, objects):
     return sources
 
 
-def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None):
-    profile, machines, definitions = native.configuration(native.package_collection(package))
+def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, personal=False, compiler=None,
+           packages_dir=None):
+    loader_base = native.package_loadable_base(package)
+    require(packages_dir is None or loader_base, 'Packaged loadable synths require a --loader-base kit')
+    profile, machines, definitions = native.configuration(native.package_collection(package), loader_base=loader_base)
     refuse_adapter_capabilities(native.extensions_of(machines))
     # A kit carries the reviewed profile; the builder derives its experimental memory itself.
     require(native.package_memory(package) == native.STANDARD, 'Export a kit from a standard-memory package')
@@ -461,6 +465,44 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
         kit['layoutObjects'] = moved
     if looks:
         kit['graphicsObjects'] = looks
+    if loader_base:
+        generic = loadable.generic_page()
+        kit['loader'] = dict(
+            interface=f'{loadable.ABI_MAJOR}.{loadable.ABI_MINOR}',
+            abi=[loadable.ABI_MAJOR, loadable.ABI_MINOR],
+            format=loadable.STANDARD,
+            device=loadable.DEVICE,
+            os=loadable.OS,
+            slots=loadable.SLOTS,
+            heapBudget=loadable.HEAP_BUDGET,
+            heapBudgetExpanded=loadable.HEAP_BUDGET_EXPANDED,
+            guiBudget=loadable.GUI_BUDGET,
+            guiBudgetExpanded=loadable.GUI_BUDGET_EXPANDED,
+            heapBudgetReason=loadable.HEAP_BUDGET_REASON,
+            rowBytes=loadable.LOADER_ROW_BYTES,
+            companionBytes=loadable.COMPANION_ROW_BYTES,
+            asset=loadable.GENERIC_ASSET,
+            genericPage=generic.decode('utf-8'),
+            genericPageSha256=sha(generic),
+            capabilities=list(loadable.CAPABILITIES),
+            exports=[dict(name=name, symbol=symbol,
+                          **({'service': loadable.EXPORTS['services'][name]}
+                             if name in loadable.EXPORTS['services'] else {}))
+                     for name, symbol in zip(loadable.EXPORT_NAMES, loadable.EXPORT_SYMBOLS)],
+        )
+    if packages_dir is not None:
+        packages_path = Path(packages_dir)
+        package_index, _verified = loadable.verify_package_index(packages_path)
+        machine_ids = {m.id for m in machines}
+        for pkg in package_index['packages']:
+            require(pkg['id'] not in machine_ids,
+                    f'{pkg["id"]}: listed as both a compiled-in machine and a loadable package')
+        dest_packages = output / 'packages'
+        dest_packages.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(packages_path / 'index.json', dest_packages / 'index.json')
+        for pkg in package_index['packages']:
+            shutil.copyfile(packages_path / pkg['file'], dest_packages / pkg['file'])
+        kit['packages'] = package_index
     list_bundles(kit, personal)
     kit_path = output / 'kit.json'
     kit_path.write_text(json.dumps(kit, separators=(',', ':')), encoding='utf-8')
@@ -507,9 +549,16 @@ def write_builder(kit, output):
     require(app.startswith(imports), 'Unexpected browser imports')
     # Keep the public source as ES modules; inline a closed namespace for file://.
     exports = ('requireThat decode64 sha256 equal readObject readLayout readSelection bundleSelection offeredMachines assignNumbers chosenByDefault moduleBytes heapBytes offersExpandedMemory memoryKit graphicsKit previewModule openKit linkKit readLdr '
+               'LOADER_RECORDS_OBJECT loaderRecordsObject packageMachine allMachines partitionSelection offeredLoadableCapabilities unmetLoadableNeeds checkLoadableSelection validateLoadableSelection planLoadableBuild '
+               'packageAudioBytes packageGuiBytes loadableBudget '
+               'parseSettings mergeSettings decodeCont readXymod transferBuild '
                'patchFirmware recoverFirmware stepSettings extensionSelection sharedClaim claimLabel presetFiles artworkForGraphics selectArtwork graphicsForMachine buildAssets zipFiles sourceUrl sourceName '
                'KIT_KEYS kitWord kitKey kitModel kitGroup kitChoices kitSelectedKey kitMix kitHeader '
                'MACHINE_KEYWORDS keywordsByUse browseMachines machineNews machineAuthor machineTitle machineLabel CPU_HIGH_PERCENT cpuWorstCase cpuHigh PRESET_NAME_LIMIT readPresets savePreset deletePreset presetMatches applyPreset RECOVERABLE_LOOK_OWNERS').split()
+    # The page's Core is this closed list: a name app.mjs uses outside it would fail only in the delivered page.
+    used = set(re.findall(r'(?<![\w./])core\.(\w+)', re.sub(r'//[^\n]*', '', app)))
+    require(used <= set(exports), 'builder/app.mjs uses Core names the page does not export: ' +
+            ', '.join(sorted(used - set(exports))))
     bundled = 'const Graphics = (() => {\n' + read(ROOT / 'sdk/browser/graphics.mjs').decode(
         'utf-8').replace('export ', '') + '\nreturn {artworkForGraphics,selectArtwork};\n})();\n'
     bundled += 'const HotCode = (() => {\n' + read(ROOT / 'builder/hot_code.mjs').decode('utf-8').replace(
@@ -533,9 +582,9 @@ def write_builder(kit, output):
     wizard_import = ("import * as Ferret from './ferret.mjs';\n"
                      "import * as Mtp from './mtp.mjs';\n"
                      "import * as Visuals from './visuals.mjs';\n"
-                     "import {presetFiles, sha256} from './core.mjs';\n")
+                     "import {presetFiles, sha256, transferBuild} from './core.mjs';\n")
     require(wizard.startswith(wizard_import), 'Unexpected wizard imports')
-    bundled += 'const Wizard = (() => {\nconst {presetFiles, sha256} = Core;\n' + wizard[len(wizard_import):].replace(
+    bundled += 'const Wizard = (() => {\nconst {presetFiles, sha256, transferBuild} = Core;\n' + wizard[len(wizard_import):].replace(
         'export ', '') + '\nreturn {createWizard};\n})();\n'
     audition = read(ROOT / 'builder/audition.mjs').decode('utf-8')
     audition_imports = ("import engineSource from '../sdk/browser/engine.mjs?raw';\n"
@@ -575,6 +624,10 @@ def write_builder(kit, output):
     kit = dict(kit)
     kit['notices'] += '\n\nFerret device setup — Bag of Waffles\n\n' + read(
         ROOT / 'builder/ferret.LICENSE').decode('utf-8')
+    if kit.get('packages'):
+        # Allow fetching same-origin packages/<id>.xymod when served beside opxy-builder.html.
+        require("connect-src 'none'" in template, 'Unexpected builder CSP connect-src')
+        template = template.replace("connect-src 'none'", "connect-src 'self'", 1)
     html = template.replace('<!-- styles -->', '<style>' + read(ROOT / 'builder/style.css').decode('utf-8') + '</style>')
     html = html.replace('<!-- kit -->', '<script id="kit-data" type="application/json">' +
                         json.dumps(kit, separators=(',', ':')).replace('<', '\\u003c') + '</script>')
@@ -596,6 +649,22 @@ def list_bundles(kit, personal, catalog=None):
     if listed:
         kit['bundles'] = listed
     return kit
+
+
+def kit_collection_entries(args, packaged_ids):
+    """Collection entries for `sdk.py kit`: when `--packages` supplies loadable synths alongside
+    `--collection` (such as local/catalog/collection.json), omit those packaged synths from the
+    collection's compiled-in list while still preserving explicit `--machine` and `--extension`
+    arguments (so an explicit collision with `--packages` is still refused)."""
+    if not packaged_ids or not args.collection:
+        return native.selected_collection(args)
+    from .machines import machine_at, read_collection
+    collection_entries = read_collection(args.collection)
+    filtered = [
+        entry for entry in collection_entries
+        if 'path' not in entry or machine_at(entry['path']).id not in packaged_ids
+    ]
+    return filtered + read_collection(None, args.machine, args.extension)
 
 
 def reuse_arguments(args):
@@ -642,8 +711,13 @@ def main(argv=None):
                         help='with --personal: keep the finished export in this folder (default: the local app data '
                              "folder's OPXY-SDK/kit-reuse) and copy a kept one instead of building when every input it "
                              'read is unchanged (docs/builder.md#reuse)')
+    parser.add_argument('--loader-base', action='store_true',
+                        help='include the startup module loader in the exported browser kit')
+    parser.add_argument('--packages', type=Path,
+                        help='verified standalone .xymod packages directory (with index.json) to publish alongside a --loader-base kit')
     native.add_collection_arguments(parser)
     args = parser.parse_args(argv)
+    loader_base = bool(args.loader_base or args.packages is not None)
     if args.reuse is not None and not args.personal:
         parser.error('--reuse applies to personal kits; a release kit is always built and checked in full')
     if args.personal and args.reuse_check:
@@ -659,17 +733,24 @@ def main(argv=None):
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     try:
         # Refuse an unreviewed machine before the long build, not after it.
-        machines = native.configuration(native.selected_collection(args))[1]
+        packaged_ids = set()
+        if args.packages is not None:
+            package_index, _verified = loadable.verify_package_index(args.packages)
+            packaged_ids = {pkg['id'] for pkg in package_index['packages']}
+        entries = kit_collection_entries(args, packaged_ids)
+        machines = native.configuration(entries, loader_base=loader_base)[1]
         refuse_adapter_capabilities(native.extensions_of(machines))
         catalog_sources(machines, args.personal)
         extension_origins(native.extensions_of(machines), args.personal)
     except ValueError as error:
         parser.exit(1, 'ERROR: ' + str(error) + '\n')
     out = fresh_output(args.out, args.overwrite, [args.stock_os, args.stock_content, args.toolchain, args.compiler,
+                                                  *([args.packages] if args.packages is not None else []),
                                                   *(m.root for m in machines)])
     store = None
     if args.reuse is not None:
-        roots = [m.root for m in machines] + [e.root for e in native.extensions_of(machines)]
+        roots = ([m.root for m in machines] + [e.root for e in native.extensions_of(machines)] +
+                 ([args.packages] if args.packages is not None else []))
         store = kit_reuse.Store(args.reuse, reuse_arguments(args), roots)
         try:
             kept = store.lookup()
@@ -696,7 +777,8 @@ def main(argv=None):
     try:
         package = out / 'source'
         native.build(package, Path(args.toolchain), Path(args.compiler),
-                     Path(args.stock_os), Path(args.stock_content), native.selected_collection(args))
+                     Path(args.stock_os), Path(args.stock_content), entries,
+                     loader_base=loader_base)
         options = []
         for name in ('toolchain', 'compiler', 'stock_os', 'stock_content'):
             options += ['--' + name.replace('_', '-'), str(Path(getattr(args, name)).resolve())]
@@ -711,7 +793,8 @@ def main(argv=None):
                 status = error.code
             require(status == 0, 'The release checks failed (above)')
         export(package, out, tool_paths(args.toolchain), args.preview_cxx, compiler=Path(args.compiler),
-               stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal)
+               stock_catalog=read(Path(args.stock_content) / 'op1_factory.json'), personal=args.personal,
+               packages_dir=args.packages)
         # Validate firmware and content output against the independent Python writer.
         kit_reuse.check([sys.executable, str(ROOT / 'tools/check_browser_firmware.py'), str(out),
                          args.stock_os, args.stock_content], cwd=ROOT, check=True)

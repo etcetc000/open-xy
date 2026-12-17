@@ -226,6 +226,7 @@ class Machine:
     grayscale_include: str | None = None  # the grayscale design's own headers (graphics_variant), SDK 1.45
     native: tuple = ()  # its NativeUnits (native/<name>.s), in name order
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
+    loadable: int = False  # linked apart and loaded at run time: its place in --loadable, from 1 (tooling/loadable.py)
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
 
     @property
@@ -1479,11 +1480,11 @@ def read_collection(path=None, extra=(), extensions=()):
 COLLECTION_INPUTS = ('hot_code',)
 
 
-def collection(entries=None, layout=None):
+def collection(entries=None, layout=None, *, allow_empty=False):
     """Machines in firmware order, with their numbers in the layout: the order sets
     startup, catalog and link layout, never numbers. Entries come from read_collection."""
     entries = entries or []
-    require(any('path' in e or 'extension' in e for e in entries),
+    require(allow_empty or any('path' in e or 'extension' in e for e in entries),
             'Collection needs machines or extensions: pass --machine <folder>, --extension <folder>, '
             'or --collection local/catalog/collection.json after python sdk.py catalog fetch')
     machines = [machine_at(e['path']) for e in entries if 'path' in e]

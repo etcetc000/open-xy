@@ -26,6 +26,19 @@ static void mix(unsigned word) {
     for (int k = 0; k < 4; ++k) { hash ^= (word >> (8 * k)) & 0xffu; hash *= 16777619u; }
 }
 #include "voice.cpp"
+// The pool's block count, tick, handles and ages: the template's pool (voice_pool.hpp), or the
+// reference's globals (voice_scan.cpp.in, built with OPXY_REFERENCE_POOL).
+#ifdef OPXY_REFERENCE_POOL
+#define POOL_BLOCKS blocks
+#define POOL_COUNTED counted
+#define POOL_HANDLES handles
+#define POOL_AGE age
+#else
+#define POOL_BLOCKS sdk_pool.blocks()
+#define POOL_COUNTED sdk_pool.counted
+#define POOL_HANDLES sdk_pool.handles
+#define POOL_AGE sdk_pool.age
+#endif
 opxy::u32 sdk_synth_title_slot(opxy::u32, opxy::u32 index) { return index + 4; }
 opxy::u32 ticks;
 opxy::u32 sdk_voice_ticks() { return ticks; }
@@ -42,7 +55,7 @@ void handle_state(const Handle& h) {
 }
 // The shared state after a call on `handle` (null: every handle).
 void state(const void* handle) {
-    mix(blocks); mix(counted);
+    mix(POOL_BLOCKS); mix(POOL_COUNTED);
     for (unsigned i = 0; i < kVoices; ++i) {
         const Slot& v = voices[i];
         mix(v.owner); mix(v.since); mix(v.next); mix(v.born);
@@ -50,7 +63,7 @@ void state(const void* handle) {
         for (unsigned k = 0; k < sizeof(v.voice) / 4; ++k) mix(words[k]);
     }
     if (handle) handle_state(*static_cast<const Handle*>(handle));
-    else for (const Handle& h : handles) handle_state(h);
+    else for (const Handle& h : POOL_HANDLES) handle_state(h);
 }
 // A call made while an owned voice below the lowest free one has a waiting
 // note that a check would forget (forget(): the waiter missed two blocks).
@@ -59,7 +72,10 @@ void count_stale() {
     for (unsigned i = 0; i < kVoices; ++i) {
         const Slot& v = voices[i];
         if (!v.owner) return;  // the lowest free voice: none below it qualified
-        if (v.next && age(handles[v.next - 1].seen) > 2 && age(handles[v.next - 1].asked) > 2) { ++stale; return; }
+        if (v.next && POOL_AGE(POOL_HANDLES[v.next - 1].seen) > 2 && POOL_AGE(POOL_HANDLES[v.next - 1].asked) > 2) {
+            ++stale;
+            return;
+        }
     }
 }
 void trace(unsigned what, const void* voice, opxy::u32 owner) {
