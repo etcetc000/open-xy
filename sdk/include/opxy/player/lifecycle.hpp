@@ -1,7 +1,8 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 
-namespace opxy { namespace player {
+namespace opxy {
+namespace player {
 // Optional update(State&, const Controls&, Update&) yields changes to roots
 // already sounding after a press or release, and before every player step.
 // At most eight updates are drained per event/step, on the sequencer role.
@@ -12,10 +13,9 @@ namespace opxy { namespace player {
 //
 // SDK 1.38, each 0 or 1 in resources (docs/api.md#a-players-lifecycle-sdk-138):
 // - controlUpdates: update() also drains at the sequencer tick after a control
-//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses, turns), and once after
-//   the player is built, while stock does not step it (no chord record, not
-//   running): no step is added and no tone moves. A stepped player drains
-//   before its steps, as without the option.
+//   it reads changes (value, shift_value, shift_turns, clicks, shift_presses, turns), and once
+//   after the player is built, while stock does not step it (no chord record, not running): no step
+//   is added and no tone moves. A stepped player drains before its steps, as without the option.
 // - lifecycle: all-notes-off also clears every chord record; building the
 //   player on its track again this boot (from the player menu, or for a pattern)
 //   restores State (and the shift row and clicks beside it) as its reset left
@@ -38,8 +38,9 @@ namespace opxy { namespace player {
 // - saveShift: a one-page player's shift row is its parameter words 4..7,
 //   saved with the pattern; shift_value[k] is value[4 + k].
 //
-// SDK 1.41, projectState: 1 in resources, with lifecycle (docs/api.md#a-players-project-state-sdk-141):
-// the player on each instrument track keeps its own bytes with the project. It defines
+// SDK 1.41, projectState: 1 in resources, with lifecycle
+// (docs/api.md#a-players-project-state-sdk-141): the player on each instrument track keeps its own
+// bytes with the project. It defines
 //   u32 save(const State&, u8* out, u32 capacity);
 //   bool load(State&, const u8* in, u32 size);
 // save writes at most `capacity` (project_state_bytes) bytes and returns how many it
@@ -53,8 +54,8 @@ namespace opxy { namespace player {
 // that many bytes back; every other player keeps 1024.
 const unsigned project_state_bytes = 1024;
 
-// SDK 1.44, patternLoop: 1 in resources, with lifecycle (docs/api.md#a-players-pattern-loop-sdk-144):
-// the player defines
+// SDK 1.44, patternLoop: 1 in resources, with lifecycle
+// (docs/api.md#a-players-pattern-loop-sdk-144): the player defines
 //   void loop(State&, bool start);   or   void loop(State&);
 // which the SDK calls on the sequencer before the first sequenced note of each new pass
 // through the track's pattern and of each transport start (the first sequenced note since
@@ -67,9 +68,9 @@ const unsigned project_state_bytes = 1024;
 // running() alone decides, while the player stays on in the track's pattern. Without it a
 // player is stepped again only from its next press.
 //
-// SDK 1.44, globalState: 1 in resources, with projectState (docs/api.md#a-players-global-state-sdk-144):
-// the player keeps device-wide bytes, one set for every track and project, in user storage.
-// It defines
+// SDK 1.44, globalState: 1 in resources, with projectState
+// (docs/api.md#a-players-global-state-sdk-144): the player keeps device-wide bytes, one set for
+// every track and project, in user storage. It defines
 //   u32 save_global(const State&, u8* out, u32 capacity);
 //   void load_global(State&, const u8* in, u32 size);
 // save_global writes the device-wide part of State, at most `capacity` (global_state_bytes)
@@ -87,7 +88,10 @@ const unsigned global_state_bytes = 2048;
 // project service's buffers for it, in project_room_bytes(n) bytes: eight entries, the output
 // and the kept copy being read, n rounded to 4 each, and eight staged kept copies of 44 bytes
 // more each (player_project.cpp). Its units compile with OPXY_PLAYER_PROJECT_ROOM (n).
-constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u)); }
+constexpr unsigned project_room_bytes(unsigned n)
+{
+    return (8 + 2) * ((n + 3) & ~3u) + 8 * (44 + ((n + 3) & ~3u));
+}
 
 // SDK 1.44, stateExtraBytes: n in resources, with projectState (docs/api.md#extra-state): the SDK
 // keeps n more bytes for the player on each instrument track, beside State, for what State cannot
@@ -99,6 +103,8 @@ constexpr unsigned project_room_bytes(unsigned n) { return (8 + 2) * ((n + 3) & 
 // (the last 64 addresses asked), and state_extra_copy gives a copy of a State the original's.
 #if OPXY_PLAYER_STATE_EXTRA
 const unsigned state_extra_bytes = OPXY_PLAYER_STATE_EXTRA;
-#include <opxy/detail/target/player_state.hpp>
 #endif
-}} // namespace opxy::player
+} // namespace player
+} // namespace opxy
+
+#include <opxy/detail/target/player_state.hpp>

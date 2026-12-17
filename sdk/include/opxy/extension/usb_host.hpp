@@ -19,7 +19,8 @@
 // The services block the caller until the device answers, as the stack's own drivers do
 // from their probes. A copy of the Device that probe received stays usable with them, from
 // any task, until remove runs for it; after that the device is gone.
-namespace opxy { namespace usb {
+namespace opxy {
+namespace usb {
 
 // Which fields of a match entry the stack compares. A device-level flag compares the
 // device descriptor's field, an interface-level flag the interface descriptor's.
@@ -32,7 +33,7 @@ const u16 device_subclass = 1u << 4;
 const u16 device_protocol = 1u << 5;
 const u16 vendor = 1u << 6;
 const u16 product = 1u << 7;
-}
+} // namespace match
 
 // One entry of a driver's match table, laid out as the stock stack reads it.
 // A table ends with an all-zero entry.
@@ -50,12 +51,12 @@ struct Device {
     u8 speed, address;
     u16 vendor_id, product_id;
     u8 device_class, device_subclass, device_protocol;
-    u8 configuration_count;  // bNumConfigurations
+    u8 configuration_count; // bNumConfigurations
     // The configuration being tried: its value, interface count and bMaxPower.
     u8 configuration_value, interface_count, max_power;
     // The value of the configuration the device is set to, or -1 before any.
     i16 current_configuration;
-    u32 handle;  // the stack's device pointer, which the services use
+    u32 handle; // the stack's device pointer, which the services use
 };
 
 struct Services {
@@ -64,7 +65,8 @@ struct Services {
     // A control transfer on the device's default pipe (bmRequestType, bRequest, wValue,
     // wIndex, then the data stage, if any, in `data` of `length` bytes; 1 s timeout). Returns
     // the stack's status: negative on error. `data` should be 32-byte aligned.
-    i32 (*control)(const Device&, u8 request_type, u8 request, u16 value, u16 index, void* data, u16 length);
+    i32 (*control)(const Device&, u8 request_type, u8 request, u16 value, u16 index, void* data,
+                   u16 length);
     // SET_INTERFACE through the stack, which also opens the alternate setting's endpoints.
     // Returns 0, or a negative status.
     i32 (*set_interface)(const Device&, u8 interface, u8 alternate);
@@ -81,10 +83,10 @@ using Probe = u32 (*)(const Services&, const Device&, u32 interface);
 using Remove = void (*)(const Services&, const Device&, u32 context);
 
 struct Driver {
-    const char* name;      // 1-15 characters, for the stack's own use
-    const Match* matches;  // terminated by an all-zero entry
+    const char* name;     // 1-15 characters, for the stack's own use
+    const Match* matches; // terminated by an all-zero entry
     Probe probe;
-    Remove remove;         // optional
+    Remove remove; // optional
 };
 
 // Passed to usb_host_ready. At most two drivers per build.
@@ -95,4 +97,5 @@ struct Registry {
 };
 
 using OnUsbHostReady = void (*)(const Registry&);
-}}
+} // namespace usb
+} // namespace opxy

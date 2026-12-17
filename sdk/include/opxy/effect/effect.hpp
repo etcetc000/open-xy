@@ -1,7 +1,7 @@
 #pragma once
 #include <opxy/hardware/audio_format.hpp>
-#include <opxy/time/Transport.hpp>
 #include <opxy/music/Division.hpp>
+#include <opxy/time/Transport.hpp>
 
 namespace opxy {
 // Send effects process one 64-frame stereo block in place:
@@ -33,7 +33,7 @@ namespace opxy {
 // omit it to preserve the source dry level. Do not add dry audio in process.
 using Channel = i32* OPXY_RESTRICT;
 struct Buffer {
-    i32* words;   // null outside a send slot
-    u32 count;    // words: bufferBytes / 4, or 0
+    i32* words; // null outside a send slot
+    u32 count;  // words: bufferBytes / 4, or 0
 };
-}
+} // namespace opxy

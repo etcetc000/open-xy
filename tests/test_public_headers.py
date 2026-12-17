@@ -24,7 +24,7 @@ class PublicHeaders(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             files = []
             for h in sorted(API.rglob('*.hpp')):
-                if 'detail' in h.parts or h.name == 'segments.hpp':
+                if h.name == 'segments.hpp':
                     continue
                 relative = h.relative_to(INCLUDE).as_posix()
                 unit = Path(tmp) / (relative.replace('/', '_') + '.cpp')

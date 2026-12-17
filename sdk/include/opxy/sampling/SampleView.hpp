@@ -12,8 +12,11 @@ struct SampleView {
     u32 channels;
 };
 
-inline i16 sample_at(const SampleView& view, u32 frame, u32 channel = 0) {
-    if (frame >= view.frames) return 0;
+inline i16 sample_at(const SampleView& view, u32 frame, u32 channel = 0)
+{
+    if (frame >= view.frames) {
+        return 0;
+    }
     return view.data[frame * view.channels + (channel < view.channels ? channel : 0)];
 }
-}
+} // namespace opxy

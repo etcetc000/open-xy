@@ -10,4 +10,4 @@ struct Transport {
     u32 ticks96;
     bool playing;
 };
-}
+} // namespace opxy

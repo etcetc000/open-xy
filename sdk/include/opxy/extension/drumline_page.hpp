@@ -4,7 +4,8 @@
 #pragma once
 #include <opxy/hardware/audio_format.hpp>
 
-namespace opxy { namespace drumline {
+namespace opxy {
+namespace drumline {
 const u32 frames = block_frames, sample_rate = 44100;
 const u32 max_parameters = 4;
 
@@ -31,4 +32,5 @@ struct Processor {
     // samples after stock's level and envelope and before its pan, in place.
     void (*process)(Voice& voice, const Choices& choices, i32* block);
 };
-}} // namespace opxy::drumline
+} // namespace drumline
+} // namespace opxy

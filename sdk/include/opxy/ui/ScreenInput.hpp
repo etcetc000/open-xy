@@ -1,22 +1,28 @@
 #pragma once
 #include <opxy/ui/Frame.hpp>
 
-namespace opxy { namespace draw {
+namespace opxy {
+namespace draw {
 // The track's stock amplitude envelope as Q31 words, 0..0x7fffffff, on the
 // scale of slots: a larger attack or decay is a longer stage, but a larger
 // release is a shorter one (stock reads it mirrored). Sustain is a linear
 // gain. These are control positions, not times; stock uses only word >> 24.
-struct Envelope { i32 attack, decay, sustain, release; };
+struct Envelope {
+    i32 attack, decay, sustain, release;
+};
 struct Input {
     i32 parameters[page_controls];
-    i32 elapsed;             // Q10 seconds; the author clamps late/invalid frames.
-    u32 track;               // Track identity, not a device address.
-    union { u32 note_serial; u32 note_on_serial; }; // Same note-start counter; wraps modulo 2^32.
+    i32 elapsed; // Q10 seconds; the author clamps late/invalid frames.
+    u32 track;   // Track identity, not a device address.
+    union {
+        u32 note_serial;
+        u32 note_on_serial;
+    }; // Same note-start counter; wraps modulo 2^32.
     u32 reduced_motion;
-    u8 shown[page_controls];  // Declared parameter shown at each position: its own or an alternate.
-    i32 slots[parameter_slots];  // Every declared parameter's value, 0 beyond the declared ones.
-    u32 held_notes;          // Distinct gated MIDI pitches, 0..128; notes_unavailable if unknown.
-    u32 note_off_serial;     // Gate closures, excluding duplicate releases and audio release tails.
+    u8 shown[page_controls]; // Declared parameter shown at each position: its own or an alternate.
+    i32 slots[parameter_slots]; // Every declared parameter's value, 0 beyond the declared ones.
+    u32 held_notes;      // Distinct gated MIDI pitches, 0..128; notes_unavailable if unknown.
+    u32 note_off_serial; // Gate closures, excluding duplicate releases and audio release tails.
     // While Shift is held: 1, and each Shift control's choice, 0 beyond the
     // declared ones (an effect's shift row, SDK 1.7; a drum kit's, SDK 1.8).
     // A drum kit's choices are its selected key's model group, its model in
@@ -28,8 +34,9 @@ struct Input {
     // padRandom kit's fourth its key's random in percent (0..100), SDK 1.23.
     u32 shift;
     u8 choices[4];
-    u32 model;               // A drum kit's selected key's model (its machine); 0 for other kinds.
-    Envelope amp;            // The track's amp envelope (SDK 1.10); every word envelope_unavailable if unknown.
+    u32 model; // A drum kit's selected key's model (its machine); 0 for other kinds.
+    Envelope
+        amp; // The track's amp envelope (SDK 1.10); every word envelope_unavailable if unknown.
     // A padMix drum kit's selected key (SDK 1.10): its pan, -100..100 with 0
     // centred, and its level in whole dB, -30..0, as it plays; 0 otherwise.
     // line: the row the encoders (and on a padMix kit Shift) edit, 0 the first
@@ -55,19 +62,25 @@ struct Input {
 };
 const u32 notes_unavailable = 0xffffffffu;
 const i32 envelope_unavailable = -1;
-static inline bool envelope_known(const Envelope& envelope) {
-    return envelope.attack >= 0 && envelope.decay >= 0 && envelope.sustain >= 0 && envelope.release >= 0;
+static inline bool envelope_known(const Envelope& envelope)
+{
+    return envelope.attack >= 0 && envelope.decay >= 0 && envelope.sustain >= 0 &&
+           envelope.release >= 0;
 }
-static_assert(sizeof(Input) == 152 && __builtin_offsetof(Input, pan) == 104 && __builtin_offsetof(Input, level) == 105 &&
-              __builtin_offsetof(Input, line) == 106 && __builtin_offsetof(Input, selected_key) == 107 &&
-              __builtin_offsetof(Input, pad) == 108 &&
-              __builtin_offsetof(Input, elapsed) == 16 && __builtin_offsetof(Input, track) == 20 &&
-              __builtin_offsetof(Input, note_serial) == 24 && __builtin_offsetof(Input, reduced_motion) == 28 &&
-              __builtin_offsetof(Input, shown) == 32 && __builtin_offsetof(Input, slots) == 36 &&
-              __builtin_offsetof(Input, held_notes) == 68 && __builtin_offsetof(Input, note_off_serial) == 72 &&
-              __builtin_offsetof(Input, shift) == 76 && __builtin_offsetof(Input, choices) == 80 &&
-              __builtin_offsetof(Input, model) == 84 && __builtin_offsetof(Input, amp) == 88 &&
-              __builtin_offsetof(Input, trigger_key) == 112 && __builtin_offsetof(Input, trigger_model) == 116 &&
-              __builtin_offsetof(Input, trigger_controls) == 120,
-              "Drawing input layout (display.mjs)");
-}} // namespace opxy::draw
+static_assert(
+    sizeof(Input) == 152 && __builtin_offsetof(Input, pan) == 104 &&
+        __builtin_offsetof(Input, level) == 105 && __builtin_offsetof(Input, line) == 106 &&
+        __builtin_offsetof(Input, selected_key) == 107 && __builtin_offsetof(Input, pad) == 108 &&
+        __builtin_offsetof(Input, elapsed) == 16 && __builtin_offsetof(Input, track) == 20 &&
+        __builtin_offsetof(Input, note_serial) == 24 &&
+        __builtin_offsetof(Input, reduced_motion) == 28 && __builtin_offsetof(Input, shown) == 32 &&
+        __builtin_offsetof(Input, slots) == 36 && __builtin_offsetof(Input, held_notes) == 68 &&
+        __builtin_offsetof(Input, note_off_serial) == 72 &&
+        __builtin_offsetof(Input, shift) == 76 && __builtin_offsetof(Input, choices) == 80 &&
+        __builtin_offsetof(Input, model) == 84 && __builtin_offsetof(Input, amp) == 88 &&
+        __builtin_offsetof(Input, trigger_key) == 112 &&
+        __builtin_offsetof(Input, trigger_model) == 116 &&
+        __builtin_offsetof(Input, trigger_controls) == 120,
+    "Drawing input layout (display.mjs)");
+} // namespace draw
+} // namespace opxy

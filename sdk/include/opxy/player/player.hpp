@@ -1,10 +1,11 @@
 #pragma once
 #include <opxy/core/Types.hpp>
-#include <opxy/time/clock.hpp>
-#include <opxy/player/lifecycle.hpp>
 #include <opxy/parameters/EnumStepper.hpp>
+#include <opxy/player/lifecycle.hpp>
+#include <opxy/time/clock.hpp>
 
-namespace opxy { namespace player {
+namespace opxy {
+namespace player {
 // A note player transforms the notes a track receives, live or sequenced,
 // before they reach its instrument:
 //   struct State { ... };
@@ -43,7 +44,10 @@ struct Plan {
 #endif
 };
 
-enum UpdateMode { Replace, Add };
+enum UpdateMode {
+    Replace,
+    Add,
+};
 struct Update {
     u32 root;
     UpdateMode mode;
@@ -114,13 +118,12 @@ struct Update {
 //
 // SDK 1.44, appended last (after shift_presses, or instrument, where a player
 // has them): turns[row + k] sums the signed detents of every turn of encoder k
-// without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where row is 0 on the first
-// page and 4 on the second, whatever the encoder's control does: an enum's word
-// stops at its first and last choice, the count never does. turned[row + k] is
-// the detents of those turns since the counts the player was last handed in a
-// press or an update (update only where the player defines one, the first of a
-// drain: the rest of that drain see 0; display never takes them), as the
-// 16-bit difference of the counts (right up to 32767 detents either way between
+// without Shift (any turn, on a player without a shift row) on the player's page (wrapping), where
+// row is 0 on the first page and 4 on the second, whatever the encoder's control does: an enum's
+// word stops at its first and last choice, the count never does. turned[row + k] is the detents of
+// those turns since the counts the player was last handed in a press or an update (update only
+// where the player defines one, the first of a drain: the rest of that drain see 0; display never
+// takes them), as the 16-bit difference of the counts (right up to 32767 detents either way between
 // two takes; more wraps): act on it in each of them (an endless jog, a
 // crank, a relative edit) and keep nothing in State. The SDK keeps that mark
 // beside State, outside it: a Stop, all-notes-off, reset() (its own or the
@@ -133,22 +136,30 @@ struct Update {
 // counted now: their controls are not edited (e.g. a jog sharing a setting's
 // encoder). The GUI asks it on each such turn, before the next tick, with the
 // Controls that tick will read (a Shift-row turn not yet applied to State is
-// in shift_value), so a mode entered from the Shift row answers at once. The members exist only for a player declaring
-// resources.encoderTurns: the SDK compiles that player's own units with
+// in shift_value), so a mode entered from the Shift row answers at once. The members exist only for
+// a player declaring resources.encoderTurns: the SDK compiles that player's own units with
 // OPXY_PLAYER_TURNS. Every other player keeps its Controls and its code.
 //
 // SDK 1.46, appended last (after turns, shift_presses or instrument, where a player has
-// them): note_source says, in press, where the note came from (docs/api.md#a-players-note-source-sdk-146):
-// SequencedNote for a note the track's pattern plays; KeyboardNote for a key of the
-// OP-XY's own keyboard (and for a held key stock plays again: an octave change or a
-// track switch while keys are held, even of a held MIDI note); MidiNote for a note-on from
-// MIDI in (USB or the MIDI port), on the selected track or another; OtherNote for anything
-// else that reaches a player. update and display see OtherNote. The member exists only for
+// them): note_source says, in press, where the note came from
+// (docs/api.md#a-players-note-source-sdk-146): SequencedNote for a note the track's pattern plays;
+// KeyboardNote for a key of the OP-XY's own keyboard (and for a held key stock plays again: an
+// octave change or a track switch while keys are held, even of a held MIDI note); MidiNote for a
+// note-on from MIDI in (USB or the MIDI port), on the selected track or another; OtherNote for
+// anything else that reaches a player. update and display see OtherNote. The member exists only for
 // a player declaring resources.noteSource: the SDK compiles that player's own units with
 // OPXY_PLAYER_NOTE_SOURCE and links the player_source service. Every other player keeps its
 // Controls and its code.
-enum NoteSource : u32 { SequencedNote = 0, KeyboardNote = 1, MidiNote = 2, OtherNote = 3 };
-enum Instrument : u32 { OtherInstrument = 0, DrumInstrument = 1 };
+enum NoteSource : u32 {
+    SequencedNote = 0,
+    KeyboardNote = 1,
+    MidiNote = 2,
+    OtherNote = 3,
+};
+enum Instrument : u32 {
+    OtherInstrument = 0,
+    DrumInstrument = 1,
+};
 const u32 minus_button = 0, plus_button = 1;
 struct Controls {
     i32 value[8];
@@ -197,4 +208,5 @@ struct Display {
     u32 played[4];
     u32 lowest_key;
 };
-}}
+} // namespace player
+} // namespace opxy

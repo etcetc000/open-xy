@@ -13,13 +13,13 @@
 // "unique": true runs only while one track holds it; one that keeps data with
 // projects, or takes over an aux track, must be unique.
 #pragma once
-#include <opxy/time/Transport.hpp>
 #include <opxy/core/Types.hpp>
-
+#include <opxy/detail/abi/track_control.hpp>
 #include <opxy/hardware/Track.hpp>
 #include <opxy/hardware/TrackParameter.hpp>
-#include <opxy/detail/abi/track_control.hpp>
-namespace opxy { namespace control {
+#include <opxy/time/Transport.hpp>
+namespace opxy {
+namespace control {
 const u32 track_parameters = 58;
 const u32 overlay_capacity = 64;
 // Stored writes a machine may make in one tick (store).
@@ -35,7 +35,11 @@ const u32 longest_note_us = 8000000;
 const u32 turn_capacity = 16;
 // Live input is bounded per GUI tick; overflow means later events were dropped.
 const u32 input_note_capacity = 32;
-struct InputNote { u8 pitch, velocity; bool pressed; u8 reserved; };
+struct InputNote {
+    u8 pitch, velocity;
+    bool pressed;
+    u8 reserved;
+};
 // A machine that declares resources.trackControl.savedBytes (1..saved_capacity)
 // keeps data with each project, on the GUI side, through two more functions:
 //   u32 control_save(const ControlState&, u8* data, u32 capacity);
@@ -47,17 +51,27 @@ struct InputNote { u8 pitch, velocity; bool pressed; u8 reserved; };
 const u32 saved_capacity = 8192;
 
 // One parameter of an instrument track: an overlay entry or a stored write.
-struct Entry { u8 track, index; u16 reserved; i32 value; };
+struct Entry {
+    u8 track, index;
+    u16 reserved;
+    i32 value;
+};
 // A note to play on instrument track `track` (0..7): MIDI pitch 0..127,
 // velocity 1..127, sounding for length_us.
-struct Note { u8 track, pitch, velocity, reserved; u32 length_us; };
+struct Note {
+    u8 track, pitch, velocity, reserved;
+    u32 length_us;
+};
 // A turn of one of the machine's own encoders: the parameter slot its page
 // position shows (0..7) and the detents it covers, signed: +1 or -1 for a slow
 // detent, up to 8 either way when turned fast.
-struct Turn { u8 slot, reserved; i16 direction; };
+struct Turn {
+    u8 slot, reserved;
+    i16 direction;
+};
 
 struct Input {
-    u32 track;  // the aux track this machine holds (zero-based)
+    u32 track; // the aux track this machine holds (zero-based)
     // Each track's live values as stock sets them (sequenced, locked or
     // edited), without any machine's overlay.
     i32 values[all_tracks][track_parameters];
@@ -100,7 +114,7 @@ struct Input {
 // one parameter, the one on the later track wins; negative values are treated
 // as 0.
 struct Overlay {
-    u32 count;  // 0 on entry; at most overlay_capacity
+    u32 count; // 0 on entry; at most overlay_capacity
     Entry entries[overlay_capacity];
     // 0 on entry: words for the machine's own display, which reads them with
     // from_control. The control and display are separate code, so this is
@@ -131,14 +145,23 @@ struct Overlay {
 // GUI side, for a display: how many tracks hold the same machine as `track`,
 // `track` included. A unique machine runs only while exactly one does.
 // Browser previews answer 1.
-inline u32 copies(u32 track) { return sdk_control_copies(track); }
+inline u32 copies(u32 track)
+{
+    return sdk_control_copies(track);
+}
 // GUI side, for a display: word `index` of what the control on the selected
 // track last returned in Overlay::display, or 0 when it did not run then.
 // Browser previews answer 0.
-inline i32 from_control(u32 index) { return sdk_control_display(index); }
+inline i32 from_control(u32 index)
+{
+    return sdk_control_display(index);
+}
 
-inline void add(Overlay& overlay, u32 track, u32 index, i32 value) {
-    if (overlay.count >= overlay_capacity || track >= tracks || index >= track_parameters) return;
+inline void add(Overlay& overlay, u32 track, u32 index, i32 value)
+{
+    if (overlay.count >= overlay_capacity || track >= tracks || index >= track_parameters) {
+        return;
+    }
     Entry& entry = overlay.entries[overlay.count++];
     entry.track = static_cast<u8>(track);
     entry.index = static_cast<u8>(index);
@@ -156,8 +179,11 @@ inline void add(Overlay& overlay, u32 track, u32 index, i32 value) {
 // a negative value counts as 0. Under an overlay, the write is what the overlay's
 // release restores. A step's lock on the parameter plays on; stock's next step
 // plays the stored value.
-inline bool store(Overlay& overlay, u32 track, u32 index, i32 value) {
-    if (overlay.stored_count >= store_capacity || track >= tracks || index >= track_parameters) return false;
+inline bool store(Overlay& overlay, u32 track, u32 index, i32 value)
+{
+    if (overlay.stored_count >= store_capacity || track >= tracks || index >= track_parameters) {
+        return false;
+    }
     Entry& entry = overlay.stored[overlay.stored_count++];
     entry.track = static_cast<u8>(track);
     entry.index = static_cast<u8>(index);
@@ -166,8 +192,11 @@ inline bool store(Overlay& overlay, u32 track, u32 index, i32 value) {
     return true;
 }
 
-inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 length_us) {
-    if (overlay.note_count >= note_capacity) return;
+inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 length_us)
+{
+    if (overlay.note_count >= note_capacity) {
+        return;
+    }
     Note& note = overlay.notes[overlay.note_count++];
     note.track = static_cast<u8>(track < 256 ? track : 255);
     note.pitch = static_cast<u8>(pitch < 256 ? pitch : 255);
@@ -175,4 +204,5 @@ inline void play(Overlay& overlay, u32 track, u32 pitch, u32 velocity, u32 lengt
     note.reserved = 0;
     note.length_us = length_us;
 }
-}}
+} // namespace control
+} // namespace opxy

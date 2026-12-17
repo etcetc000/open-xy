@@ -10,5 +10,5 @@ const unsigned parameter_slots = 8;
 const unsigned effect_state_bytes = 476;
 const unsigned effect_buffered_state_bytes = 472;
 const unsigned effect_state_alignment = 4;
-const unsigned effect_buffer_bytes = 524288;  // at most, per send slot
+const unsigned effect_buffer_bytes = 524288; // at most, per send slot
 } // namespace opxy

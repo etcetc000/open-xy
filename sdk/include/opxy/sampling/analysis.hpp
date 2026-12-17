@@ -8,12 +8,16 @@ namespace opxy {
 // budget, and hands the machine's voices the completed, immutable result. The
 // meaning of `words` and `info` belongs to the machine.
 struct SampleAnalysis {
-    SampleView sample;  // the retained PCM this was prepared from
+    SampleView sample; // the retained PCM this was prepared from
     const u32* words;
     u32 word_count;
     u32 info;
 };
-enum PrepareStatus : u32 { prepare_failed = 0, prepare_done = 1, prepare_running = 2 };
+enum PrepareStatus : u32 {
+    prepare_failed = 0,
+    prepare_done = 1,
+    prepare_running = 2,
+};
 // A machine declaring sampleAnalysis implements, in its namespace:
 //   struct Preparation;  // job state, value-initialized before each sample
 //   u32 analysis_words(const SampleView&);  // storage the sample needs; 0 declines it
@@ -21,4 +25,4 @@ enum PrepareStatus : u32 { prepare_failed = 0, prepare_done = 1, prepare_running
 //   PrepareStatus prepare_step(Preparation&, u32 frames, u32& cursor);
 //       processes at most `frames` source frames; cursor reports progress.
 //   bool prepared(const Preparation&, SampleAnalysis&);  // words is the storage
-}
+} // namespace opxy

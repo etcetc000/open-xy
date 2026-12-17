@@ -9,4 +9,4 @@ using Output = i32* OPXY_RESTRICT;
 using Parameters = const i32* OPXY_RESTRICT;
 using Pitch = const u32* OPXY_RESTRICT;
 const unsigned block_frames = 64;
-}
+} // namespace opxy

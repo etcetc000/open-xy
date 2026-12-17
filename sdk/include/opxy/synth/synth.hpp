@@ -1,7 +1,8 @@
 #pragma once
 #include <opxy/ui/drawing.hpp>
 
-namespace opxy { namespace draw {
+namespace opxy {
+namespace draw {
 const u32 shift_entries = 8;
 
 // A synth's Shift row (SDK 1.13, docs/display.md#a-synths-shift-row) as its page
@@ -15,13 +16,19 @@ struct ShiftRow {
     u32 line;
     i32 values[shift_entries];
 };
-}}
+} // namespace draw
+} // namespace opxy
 
 // The Shift row of the synth on a track; never null. The device fills it for the
 // selected instrument track's synth; the browser preview from its host
 // (PreviewDisplay.tick's shift row); every other track and machine reads zeros.
 #include <opxy/detail/abi/synth_shift.hpp>
 
-namespace opxy { namespace draw {
-inline const ShiftRow& shift_row(const Input& input) { return *opxy_synth_shift(input.track); }
-}}
+namespace opxy {
+namespace draw {
+inline const ShiftRow& shift_row(const Input& input)
+{
+    return *opxy_synth_shift(input.track);
+}
+} // namespace draw
+} // namespace opxy

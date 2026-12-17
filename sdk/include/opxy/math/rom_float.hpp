@@ -9,8 +9,8 @@
 // can differ between the three, in edge cases by more than the last bit (docs/api.md#rom-float),
 // and host tests compare within the bounds below. The SDK has no <math.h> of its own, so a
 // machine's own header of that name is never shadowed.
-#include <opxy/detail/target/rom_float.hpp>
 #include <opxy/core/Types.hpp>
+#include <opxy/detail/target/rom_float.hpp>
 
 namespace opxy {
 namespace rom_float {
@@ -24,7 +24,8 @@ constexpr u32 sqrtf_ulps = 1, sinf_ulps = 2, logf_ulps = 2, log10f_ulps = 3;
 
 // The distance between two finite floats in units in the last place: how many floats lie from
 // one to the other, 0 for equal values (+0 and -0 too).
-inline u32 ulps_apart(float a, float b) {
+inline u32 ulps_apart(float a, float b)
+{
     u32 x, y;
     __builtin_memcpy(&x, &a, 4);
     __builtin_memcpy(&y, &b, 4);
@@ -34,5 +35,5 @@ inline u32 ulps_apart(float a, float b) {
     return x > y ? x - y : y - x;
 }
 
-}  // namespace rom_float
-}  // namespace opxy
+} // namespace rom_float
+} // namespace opxy

@@ -16,12 +16,18 @@
 // and none is referenced. Both must have the same type, which is checked
 // without referencing either.
 
-namespace opxy { namespace native { namespace detail {
-template <typename Device, typename Reference> struct same_signature;  // undefined: the types differ
-template <typename Function> struct same_signature<Function, Function> { typedef Function* pointer; };
-}}} // namespace opxy::native::detail
+namespace opxy {
+namespace native {
+namespace detail {
+template <typename Device, typename Reference> struct same_signature; // undefined: the types differ
+template <typename Function> struct same_signature<Function, Function> {
+    typedef Function* pointer;
+};
+} // namespace detail
+} // namespace native
+} // namespace opxy
 
-#define OPXY_NATIVE_POINTER(device, reference) \
+#define OPXY_NATIVE_POINTER(device, reference)                                                     \
     ::opxy::native::detail::same_signature<decltype(device), decltype(reference)>::pointer
 
 #include <opxy/detail/target/native.hpp>

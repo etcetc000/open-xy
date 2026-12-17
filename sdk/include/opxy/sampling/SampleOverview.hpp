@@ -1,7 +1,8 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 
-namespace opxy { namespace draw {
+namespace opxy {
+namespace draw {
 const u32 overview_bins = 96;
 
 // The sample a sample engine's own screen shows: the selected track's, as the
@@ -32,7 +33,8 @@ struct SampleOverview {
     i16 low[overview_bins], high[overview_bins];
     i32 gain;
 };
-}}
+} // namespace draw
+} // namespace opxy
 
 // The overview for the screen being drawn; never null. Only a sample engine's
 // own screen (display.md) receives a real one; the browser preview supplies

@@ -1,7 +1,8 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 
-namespace opxy { namespace draw {
+namespace opxy {
+namespace draw {
 // Retained drawing: the one display contract. The machine declares its frame's
 // budget in definition.json (resources.display) and names the same shape here:
 //   using Frame = opxy::draw::Frame<2, 64, 28, 1, 16>;  // paths, points, nodes, texts, palette
@@ -22,27 +23,47 @@ const i32 hidden_x = node_right, hidden_y = node_bottom;
 const u32 text_capacity = 24, header_capacity = 8;
 // The rgba_* paints and hidden belong to extended frames only (see "Extended
 // drawing" below); a Frame refuses them.
-enum Paint : u32 { keep = 0, stroke = 1, fill_and_stroke = 2,
-                   rgba_stroke = 3, rgba_fill_and_stroke = 4, rgba_fill = 5, hidden = 6 };
-struct Point { i32 x, y; };
+enum Paint : u32 {
+    keep = 0,
+    stroke = 1,
+    fill_and_stroke = 2,
+    rgba_stroke = 3,
+    rgba_fill_and_stroke = 4,
+    rgba_fill = 5,
+    hidden = 6,
+};
+struct Point {
+    i32 x, y;
+};
 // A clockwise rotation as a Q10 unit vector; {unit, 0} is no rotation.
-struct Turn { i32 cos, sin; };
-template <u32 Points> struct Path { u32 key; Point points[Points]; };
+struct Turn {
+    i32 cos, sin;
+};
+template <u32 Points> struct Path {
+    u32 key;
+    Point points[Points];
+};
 // Every frame sets each node's whole transform: its origin at (x, y), with a
 // uniform scale, turned by {cos, sin}. An element authored at its place on
 // screen, with no transform, stays there at (0, 0), unit scale and no turn.
 // Paint selects palette entry `shade` for its stroke, or its fill and stroke;
 // keep leaves the paint as it is.
-struct Node { i32 x, y, scale, cos, sin; u32 shade; Paint paint; };
+struct Node {
+    i32 x, y, scale, cos, sin;
+    u32 shade;
+    Paint paint;
+};
 // A text slot: its characters, placed like a node without turning.
-struct Text { i32 x, y, scale; char chars[text_capacity]; };
+struct Text {
+    i32 x, y, scale;
+    char chars[text_capacity];
+};
 // Paths are nodes 0..Paths-1: mutable outlines of exactly Points points.
 // Without paths or text slots, their array keeps one unused element, so every
 // frame is standard C++ with the layout the renderers expect.
 // header replaces the stock value shown for each control position; an empty
 // string keeps the stock value.
-template <u32 Paths, u32 Points, u32 Nodes, u32 Texts, u32 Palette>
-struct Frame {
+template <u32 Paths, u32 Points, u32 Nodes, u32 Texts, u32 Palette> struct Frame {
     static const u32 path_count = Paths;
     static const u32 point_count = Points;
     static const u32 node_count = Nodes;
@@ -55,4 +76,5 @@ struct Frame {
     char header[page_controls][header_capacity];
 };
 static_assert(sizeof(Node) == 28 && sizeof(Text) == 36, "Drawing frame layout (display.mjs)");
-}}
+} // namespace draw
+} // namespace opxy

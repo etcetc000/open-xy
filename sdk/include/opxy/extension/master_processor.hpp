@@ -1,7 +1,8 @@
 // One selectable stereo master processor; independent of its algorithm or UI.
 #pragma once
 #include <opxy/hardware/audio_format.hpp>
-namespace opxy { namespace master {
+namespace opxy {
+namespace master {
 const u32 frames = block_frames, sample_rate = 44100;
 struct Processor {
     const char* label;
@@ -9,4 +10,5 @@ struct Processor {
     void (*prepare)(Parameters parameters);
     void (*process)(i32* left, i32* right);
 };
-}} // namespace opxy::master
+} // namespace master
+} // namespace opxy
