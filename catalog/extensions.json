@@ -101,6 +101,12 @@
       "id": "variations",
       "kind": "extension",
       "maintainer": "codebrulee",
+      "status": "retired"
+    },
+    {
+      "id": "timeline",
+      "kind": "extension",
+      "maintainer": "codebrulee",
       "status": "reserved"
     },
     {
