@@ -81,7 +81,7 @@ const memoryStore = (map = new Map()) => ({map, get: async digests => new Map(di
 // `memory` stands in for the core's memory functions and link (the memory bar's tests): {profile, core}.
 async function bundlePage(t, {bundles = [], stored = {}, session = {}, gates = {}, fits = () => true, probeTitle, others = [], store,
   memory} = {}) {
-  const html = readFileSync(new URL('../builder/index.html', import.meta.url), 'utf8');
+  const html = readFileSync(new URL('../builder/install.html', import.meta.url), 'utf8');
   const elements = new Map([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => [id, new Element()]));
   const $ = id => { assert.ok(elements.has(id), id); return elements.get(id); };
   const steps = [1, 2, 3, 4].map(step => Object.assign(new Element(), {dataset: {step: String(step)}}));

@@ -317,7 +317,28 @@ npm run dev        # http://127.0.0.1:8918/
 npm run test:web
 ```
 
-Open `http://127.0.0.1:8918/#preview/machines` to browse and audition the machine
+The website root is the landing page; **Start installing** opens `install.html`,
+which retains the browser check and risk acknowledgement. The landing page
+randomly features up to four machines with custom artwork from the configured
+collection. **Shuffle machines** changes the sample and stops any current sound.
+The spotlight picks a machine with a synth or drum browser preview when one is
+available, while the other cards can also show static artwork. To try it,
+drag its knobs (Shift for fine control), press the on-screen keys, or use the
+computer-keyboard keys A W S E D F T G Y H U J K for C4–C5. Arrow keys adjust a
+focused knob; Space or Enter plays a focused piano key. Audio starts on a key
+press, with volume and **Stop sound** controls. Escape, leaving the page or
+losing focus stops playback. The screen updates with the controls and notes;
+the other screens remain frozen snapshots. Auditions use the SDK preview
+gate, without device envelopes or effects, and require no device access.
+Its public `showcase.json` lists
+machine descriptions; artwork and browser modules load only for the sampled
+machines from `showcase/<id>.json`. These files exclude firmware objects and
+stock content. Release builds derive them from the installer's verified kit.
+For landing-page styling without a kit, set `OPEN_XY_SHOWCASE` in `.env.local`
+to a JSON file containing a `machines` array of these public preview fields;
+this development-only override is ignored by builds.
+
+Open `http://127.0.0.1:8918/install.html#preview/machines` to browse and audition the machine
 collection without uploading an OS file. Append a machine ID, for example
 `#preview/machines/fm2op`, to open its details directly. Installation stays disabled;
 the **OS** button returns to the normal builder entry. A configured collection is
@@ -330,7 +351,7 @@ The extension picker has a direct preview at `#preview/extensions`, with no OS
 file required. Building remains disabled in preview mode.
 
 Installation screens have direct preview links, such as
-`http://127.0.0.1:8918/#preview/mac/transfer`, `#preview/mac/restart-com`
+`http://127.0.0.1:8918/install.html#preview/mac/transfer`, `#preview/mac/restart-com`
 and `#preview/mac/write-os`. The original-OS flow uses
 `#preview/source/mac/close-field-kit` and `#preview/source/mac/transfer`.
 Use `#preview/source/mac/missing-os` to preview the recovery side path.
