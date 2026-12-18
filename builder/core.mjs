@@ -901,6 +901,12 @@ export async function openKit(kit) {
   const objects = [];
   for (const o of kit.objects) {
     check(!names.has(o.name) && o.name !== RECORDS_OBJECT && (o.owner === null || ids.has(o.owner)), 'Duplicate or unowned object');
+    if (o.moduleUsers !== undefined || o.name.startsWith('sdk/modules/')) {
+      check(o.owner === null && o.name.startsWith('sdk/modules/') && Array.isArray(o.moduleUsers) &&
+        o.moduleUsers.length && new Set(o.moduleUsers).size === o.moduleUsers.length &&
+        o.moduleUsers.every(id => ids.has(id)) && o.service === undefined && !o.extension && !o.runtime,
+        'Invalid shared machine module');
+    }
     check(o.service === undefined || (o.owner === null && Object.hasOwn(kit.profile.services ?? {}, o.service)),
       'Undeclared service: ' + o.service);
     const inputVariant = o.requiresService ?? o.unlessService;
@@ -1620,7 +1626,8 @@ export function linkModule(kit, selection, layout = null, extensionIds = [], set
   const switchPairs = Object.entries(kit.switchUnits ?? {}).filter(([c]) => services.has(c)).flatMap(([, entries]) => entries.map(o => [o.name, o]));
   const replaced = new Map([...unitPairs, ...switchPairs]);
   check(replaced.size === unitPairs.length + switchPairs.length, 'Two capabilities choose one unit');
-  const objects = kit.objects.filter(o => !o.runtime && (o.extension === undefined || extensions.has(o.extension)) &&
+  const objects = kit.objects.filter(o => !o.runtime && (!o.moduleUsers || o.moduleUsers.some(id => selected.has(id))) &&
+    (o.extension === undefined || extensions.has(o.extension)) &&
     (!o.requiresService || services.has(o.requiresService)) && (!o.unlessService || !services.has(o.unlessService)) &&
     (o.owner === null ? !o.service || services.has(o.service) : selected.has(o.owner))).map(o => replaced.get(o.name) ?? o);
   // The selection's own object, its machines' records, after the kit's (tooling/native.py links it in
@@ -1694,7 +1701,8 @@ function placeObjects(kit, objects, definitions, extensions, services, limit, se
     for (const {o, s} of all) {
       cursor = align(cursor, s.alignment);
       placements.set(o.name + ':' + s.index, cursor);
-      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size});
+      if (s.size) segments.push({owner: o.owner, name: s.name, group, address: cursor, size: s.size,
+        ...(o.moduleUsers || o.name.startsWith('sdk/runtime/_opxy_') ? {library: true} : {})});
       cursor += s.size;
     }
     if (group === 'data') initializedEnd = cursor;

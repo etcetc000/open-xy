@@ -45,6 +45,23 @@ function fixture() {
   return {version:'0.0.2',profile:JSON.parse(profileBytes),definitions:{},fixed:{a:{engine:34,page:82}},machines:[machine('a',34,82)],objects:[object]};
 }
 
+test('shared modules link once for any user and disappear with the last user', () => {
+  const kit = fixture();
+  kit.machines.push(machine('b',35,83), machine('c',36,84));
+  kit.fixed.b = {engine:35,page:83};
+  kit.fixed.c = {engine:36,page:84};
+  kit.objects.push({...readObject(elf('other')), name:'c.o', owner:'c'});
+  kit.objects.push({...readObject(elf('pulse')), name:'sdk/modules/pulse_12345678_0.o',
+    owner:null, moduleUsers:['a','b']});
+  for (const selected of [['a'], ['b'], ['a','b'], ['c']]) {
+    const linked = linkKit(kit, selected);
+    assert.equal(linked.globals.has('pulse'), !selected.includes('c'));
+    const library = linked.segments.filter(s => s.library);
+    assert.equal(library.reduce((n,s) => n+s.size, 0), selected.includes('c') ? 0 : 4);
+    assert.ok(library.every(s => s.owner === null));
+  }
+});
+
 async function capsuleOf(name, owner, symbol, imports = []) {
   const bytes = elf(symbol, imports);
   return {name, owner, bytes:Buffer.from(bytes).toString('base64'), sha256:await sha256(bytes)};

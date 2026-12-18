@@ -244,7 +244,9 @@ def block_cost(m, host_cxx, scratch):
     binary = folder / ('bench.exe' if os.name == 'nt' else 'bench')
     from .parameters import paths
     includes = [ROOT / 'sdk/include', *paths(folder, m.definition, m.kind), m.root, *(m.root / extra for extra in m.includes)]
-    command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes),
+    from . import machine_modules
+    command = [host_cxx, PORTABLE_STD, '-O2', *machine_modules.flags(m), *('-I' + str(path) for path in includes),
+               *map(str, machine_modules.sources(m)),
                str(folder / 'bench.cpp'), *(str(m.root / s) for s in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=600, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: the CPU estimate does not compile:\n{result.stdout}{result.stderr}')

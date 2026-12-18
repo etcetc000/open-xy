@@ -49,7 +49,7 @@ MANIFEST_LIMIT = 65536
 # device: the preview computes them itself (docs/api.md#rom-float).
 FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
-SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
+SDK_SOURCES = ('tooling/preview.py', 'tooling/machine_modules.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
                'sdk/platform/opxy-1.2.1/audio/send_bus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
                'tooling/definition_v2.py', 'tooling/parameters.py', 'tooling/parameter_math.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
@@ -92,7 +92,13 @@ def run_check(script, *arguments):
     print(result.stdout.strip())
 
 
-def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
+def link_machine(compiler, out, units, paths, exports, machine, defines=()):
+    from . import machine_modules
+    link_wasm(compiler, out, [*units, *machine_modules.sources(machine)], paths, exports,
+              (*defines, *machine_modules.flags(machine)))
+
+
+def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth', machine=None):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
     from .parameters import paths as parameter_paths
@@ -112,7 +118,7 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     exports += EXTENDED_EXPORTS if extended else ()
     if kind == 'synth' and audio_telemetry.words(definition):
         exports += AUDIO_EXPORTS + TRANSPORT_EXPORTS
-    link_wasm(compiler, out, units, paths, exports)
+    link_machine(compiler, out, units, paths, exports, machine)
     # A drum kit's model count, for the contract to read every key and model the builder shows.
     models = (definition['resources']['modelCount'],) if kind == 'drum' else ()
     check_runtime(out / 'engine.wasm', display.get('paths', 0), display.get('points', 0), *models)
@@ -146,7 +152,7 @@ def compile_effect_preview(compiler, m, out):
     paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, m.root,
              *(m.root / extra for extra in m.includes), *([] if generated else [out])]
     exports = effect_exports(definition)
-    link_wasm(compiler, out, units, paths, exports)
+    link_machine(compiler, out, units, paths, exports, m)
     run_check('check_effect_preview.mjs', out / 'engine.wasm', json.dumps(sorted(exports)))
 
 
@@ -161,7 +167,7 @@ def compile_player_preview(compiler, m, out):
              *parameter_paths(out, m.definition, m.kind), m.root]
     units = [generate_player_preview(out, m), ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition)]
     # Controls.instrument and shift_presses, as the device unit has them (native.controls_defines).
-    link_wasm(compiler, out, units, paths, exports, controls_defines(m))
+    link_machine(compiler, out, units, paths, exports, m, controls_defines(m))
     run_check('check_player_preview.mjs', out / 'engine.wasm')
 
 
@@ -268,7 +274,7 @@ def build(compiler, m, out, overwrite=False):
         elif m.kind == 'effect':
             compile_effect_preview(compiler, m, out)
         else:
-            compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind)
+            compile_preview(compiler, m.definition, out, m.root, m.sources, m.includes, kind=m.kind, machine=m)
         return {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob('*')) if p.is_file()}
     # With kept units (OPXY_BUILD_CACHE): the same machine's preview built before by everything that decides it, its
     # contract checks passed then (kept_preview).

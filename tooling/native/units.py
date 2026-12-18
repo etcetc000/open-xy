@@ -238,7 +238,7 @@ def controls_defines(m):
 def own_unit_defines(m):
     """The defines machine `m`'s own units compile with, whatever else its build holds: a
     player's Controls defines (controls_defines); a player's lifecycle options
-    (adapters.player_lifecycle, SDK 1.38), theirs; none otherwise."""
+    (adapters.player_lifecycle, SDK 1.38), theirs; and namespace bindings for its declared modules."""
     lifecycle = tuple(PLAYER_LIFECYCLE_DEFINES[k] % len(shift_parameters(m.definition)) if k == 'saveShift'
                       else PLAYER_LIFECYCLE_DEFINES[k] for k in player_lifecycle(m))
     # A lifecycle player's step(State&) (SDK 1.42) runs once per sequencer step.
@@ -255,7 +255,8 @@ def own_unit_defines(m):
     # A room above the default (projectStateBytes, SDK 1.44): its adapter holds the service's buffers for it.
     from ..definitions import PROJECT_STATE_DEFAULT
     room = (PROJECT_ROOM_DEFINE + str(player_project_bytes(m)),) if player_project_bytes(m) > PROJECT_STATE_DEFAULT else ()
-    return controls_defines(m) + lifecycle + saved + loops + stored + after + room
+    from ..machine_modules import flags
+    return controls_defines(m) + lifecycle + saved + loops + stored + after + room + tuple(flags(m))
 
 
 def sdk_defines(machines):
@@ -311,6 +312,8 @@ def plan(machines, profile=None):
         units += [(f'{m.id}/{Path(step.removeprefix("source:")).stem}.o', m, step) for step in steps]
         # A machine's own routines (native/<name>.s), assembled into it alone.
         units += [(f'{m.id}/native_{unit.name}.o', m, 'native:' + unit.name) for unit in m.native]
+    from ..machine_modules import selection
+    units += [(name, None, 'module:' + name) for name in selection(machines)]
     services = active_services(profile or config(), service_users(machines))
     units += sdk_plan(services, [h for h in UNIT_HEADERS.values() if includes_header(machines, h)],
                       linked_extensions(machines), master_shared(machines))

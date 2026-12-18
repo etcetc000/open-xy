@@ -43,11 +43,12 @@ def host_tests(m, host_cxx, scratch):
         includes = [ROOT / 'sdk/include', *parameter_paths(m, scratch), m.root,
                     *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
+        from . import machine_modules
         from .native import own_unit_defines
         flags = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
                  *('-I' + str(path) for path in includes)]
         # Drum tests link their extra units. The other kinds include the sources they exercise.
-        sources = [test, *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
+        sources = [test, *machine_modules.sources(m), *(m.root / s for s in (m.sources if getattr(m, 'kind', None) == 'drum' else ()))]
         if getattr(m, 'kind', None) in ('synth', 'drum', 'sample', 'effect', 'player'):
             from . import runtime
             flags.append(runtime.TABLES)
@@ -93,7 +94,9 @@ int main() {{
     binary = scratch / (m.id + '-drum-storage' + ('.exe' if os.name == 'nt' else ''))
     includes = [ROOT / 'sdk/include', *parameter_paths(m, scratch), m.root,
                 *(m.root / extra for extra in getattr(m, 'includes', ()))]
-    command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes), str(probe),
+    from . import machine_modules
+    command = [host_cxx, PORTABLE_STD, '-O2', *machine_modules.flags(m), *('-I' + str(path) for path in includes),
+               str(probe), *map(str, machine_modules.sources(m)),
                *(str(m.root / source) for source in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its models\' control counts do not compile:\n{result.stdout}{result.stderr}')

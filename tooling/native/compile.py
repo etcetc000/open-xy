@@ -415,19 +415,27 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
     # The SDK units' sources first, one at a time (some are generated into the shared sdk folder); then each SDK
     # unit compiles on its own, and each machine's units in order in one job (they share its generated-source
     # folder). The jobs run side by side (build_jobs); every object is the same as built one at a time.
+    from .. import machine_modules
+    modules = machine_modules.selection(machines)
     units = plan(machines, profile)
     sdk_how = {}
     for name, m, step in units:
         if m is None:
             obj = directory / name
             obj.parent.mkdir(parents=True, exist_ok=True)
+            if name in modules:
+                continue
             sdk_how[name] = (sdk_unit if input_features else plain_sdk_unit)(obj.parent, step)
 
     inline_seen = {m.id: {} for m in machines}  # each machine runs serially in its own job
 
     def finished_unit(name, m, step):
         obj = directory / name
-        if m is None:
+        if name in modules:
+            module, source, _users = modules[name]
+            compile_cxx(gcc['cxx'], tools['as'], source, obj, ['sdk/include'], [module.define])
+            machine_modules.check_object(read(obj), module.namespace)
+        elif m is None:
             build_sdk_unit(gcc, tools, sdk_how[name], obj, sdk_asm)
         else:
             build_unit(obj, m, step)
@@ -492,6 +500,11 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   linked=[m.id for m in linked],
                   services=sorted(active_services(profile, service_users(linked))), device_operations=False,
                   hardware_tested=False, cpu_timing_measured=False)
+    from ..memory import library_bytes
+    from .objects import object_memory
+    shared = library_bytes(report['objects'], lambda name: sum(object_memory(read(directory / name))))
+    if any(shared.values()):
+        report['shared_library_bytes'] = shared  # Already part of memory.sdk. Never add it to the span.
     if memory == EXPANDED:
         report['module_memory'] = EXPANDED  # reserved_bytes names its size; 'memory' is each owner's share
     if available_members:

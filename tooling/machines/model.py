@@ -12,7 +12,7 @@ _WARNED_RELEASE = set()
 
 KINDS = ('synth', 'drum', 'sample', 'effect', 'player')
 FIELDS = {'schema', 'sdk', 'kind', 'description', 'identity', 'base', 'sources', 'includes', 'icon', 'presetDefaults',
-          'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title'}
+          'presets', 'samples', 'dryParameter', 'dryLevel', 'graphics', 'title', 'modules'}
 # Builder card glyph: SVG path data in a 46 x 48 box, drawn as a stroke.
 ICON = re.compile(r'[MLHVCSQTAZmlhvcsqtaz][MLHVCSQTAZmlhvcsqtaz0-9 .,-]{0,511}')
 # A machine's own presets (machine.json `presets`): <name>.json files the builder
@@ -79,6 +79,7 @@ class Machine:
     grayscale_include: str | None = None  # the grayscale design's own headers (graphics_variant), SDK 1.45
     native: tuple = ()  # its NativeUnits (native/<name>.s), in name order
     sdk: tuple = (1, 0)  # the SDK version machine.json declares, (major, minor)
+    modules: tuple = ()
     title: str = None  # the builder's name, machine.json `title` (SDK 1.32); `name` where absent
 
     @property
