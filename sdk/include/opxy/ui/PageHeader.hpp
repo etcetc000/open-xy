@@ -67,7 +67,7 @@ static inline void page_header(PageHeader& state, const Input& input, F& frame,
             state.elapsed >= settle
                 ? target
                 : target + floor_q10((state.position - target) *
-                                     static_cast<i32>(ui::easing::remaining(dt) >> 6));
+                                     static_cast<i32>(page_header_detail::remaining(dt) >> 6));
     }
     state.initialized = 1;
     state.track = input.track;

@@ -1,5 +1,6 @@
 #include <opxy/testing/ScreenRecorder.hpp>
 #include <opxy/ui/LevelMeter.hpp>
+#include <opxy/ui/PageHeader.hpp>
 #include <opxy/ui/NoteTracker.hpp>
 #include <opxy/ui/Waveform.hpp>
 #include <opxy/ui/affine.hpp>
@@ -76,6 +77,7 @@ int main()
     input.held_notes = 1;
     OPXY_REQUIRE(tracker.update(input).hold_started);
     for (u32 t = 1; t <= 154; ++t) {
+        OPXY_REQUIRE(draw::page_header_detail::remaining(t - 1) == ui::easing::remaining(t - 1));
         OPXY_REQUIRE(ui::easing::remaining(t) < ui::easing::remaining(t - 1));
     }
     return 0;

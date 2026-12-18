@@ -40,12 +40,15 @@ class PublicHeaders(unittest.TestCase):
             self.assertNotRegex(source, r'__bfin__|__wasm__|__asm__|\basm\s*\(|extern\s+"C"', str(h))
 
     def test_legacy_and_current_paths_can_mix(self):
-        headers = sorted(h.name for h in API.glob('*.hpp') if h.name != 'segments.hpp')
+        headers = sorted(h.name for h in (API / 'v1').glob('*.hpp') if h.name != 'segments.hpp')
+        current = {h.name for h in API.glob('*.hpp') if h.name != 'segments.hpp'}
+        self.assertEqual(current, set(headers) | {'module.hpp'})
         self.assertEqual(len(headers), 35)
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'mix.cpp'
             src.write_text(''.join(f'#include <opxy/{prefix}{name}>\n' for name in headers
-                                   for prefix in ('', 'v1/')), encoding='utf-8')
+                                   for prefix in ('', 'v1/')) + '#include <opxy/module.hpp>\n',
+                           encoding='utf-8')
             compile_host('-fsyntax-only', src)
 
     def test_display_and_audio_doubles(self):

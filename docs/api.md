@@ -14,75 +14,6 @@ The [first-machine walkthrough](first-machine.md) creates a standalone synth
 and previews it without native integration. SDK adapters own allocation,
 C linkage and stock registration.
 
-## Sharing a machine module
-
-A family can distribute the same C++ library with each machine. Each machine
-remains independently buildable. Put the library in `modules/osc/` under the
-machine folder and add this member to `machine.json`.
-
-```json
-"modules": [{
-  "name": "osc",
-  "repository": "example/synths",
-  "license": "MIT",
-  "upstream": "https://github.com/example/osc",
-  "sources": ["wave.cpp"],
-  "headers": ["wave.hpp"]
-}]
-```
-
-Use the declaring repository's canonical name and the actual upstream and
-license. Keep copyright notices and check redistribution rights. Both file
-lists are relative to the module folder. Do not repeat files in the machine's
-own `sources`. This example uses the following public header in `wave.hpp`.
-
-```cpp
-#pragma once
-#include <opxy/module.hpp>
-#include <opxy/core/Types.hpp>
-
-OPXY_MODULE_NAMESPACE_BEGIN(osc)
-opxy::i32 sample(opxy::u32 phase);
-OPXY_MODULE_NAMESPACE_END
-```
-
-In `wave.cpp`, keep includes outside the namespace and pass any state from
-the voice or shared object.
-
-```cpp
-#include "wave.hpp"
-#include <opxy/math/oscillator.hpp>
-
-OPXY_MODULE_NAMESPACE_BEGIN(osc)
-opxy::i32 sample(opxy::u32 phase)
-{
-    return opxy::math::sinQ15(phase);
-}
-OPXY_MODULE_NAMESPACE_END
-```
-
-Include `"modules/osc/wave.hpp"` in the machine and call `osc::sample(phase)`.
-Use literal quoted includes for private headers below the including folder
-and angle brackets for public SDK headers. Native compilation gives each
-module its own namespace based on its declaration, transitive inputs and
-compiler settings. Two revisions coexist. A machine-local parameter header,
-ROM float substitution or machine-specific define cannot configure a shared
-unit. Module objects with writable storage or exports outside their namespace
-fail the native build.
-
-The native linker and browser keep one copy for the selected users. The
-builder's **Shared** allocation includes this code, referenced SDK tables and
-alignment. A module disappears when its last user is deselected. Standalone
-previews and machine tests compile the declared sources automatically.
-
-The [music helpers](../sdk/include/opxy/music/README.md),
-[fixed-point math](../sdk/include/opxy/math/README.md),
-[noise generators](../sdk/include/opxy/dsp/README.md) and
-[display helpers](../sdk/include/opxy/ui/README.md) are opt-in. Before replacing
-sound code, compare renders at the same seeds, notes, control positions and
-event times. Preserve the original implementation if the results differ unless
-the author listens and explicitly chooses the change.
-
 ## Platform rules
 
 These come from the stock firmware, not from SDK convention. Breaking one
@@ -3173,3 +3104,72 @@ Not verified on a device: none of it has run on an OP-XY. What stock itself does
 with Shift + minus or plus on the player page is not known from its code (its
 top controller's shifted key handler, then a global one); a declaring player
 gives that up on its own page.
+
+## Sharing a machine module
+
+A family can distribute the same C++ library with each machine. Each machine
+remains independently buildable. Put the library in `modules/osc/` under the
+machine folder and add this member to `machine.json`.
+
+```json
+"modules": [{
+  "name": "osc",
+  "repository": "example/synths",
+  "license": "MIT",
+  "upstream": "https://github.com/example/osc",
+  "sources": ["wave.cpp"],
+  "headers": ["wave.hpp"]
+}]
+```
+
+Use the declaring repository's canonical name and the actual upstream and
+license. Keep copyright notices and check redistribution rights. Both file
+lists are relative to the module folder. Do not repeat files in the machine's
+own `sources`. This example uses the following public header in `wave.hpp`.
+
+```cpp
+#pragma once
+#include <opxy/module.hpp>
+#include <opxy/core/Types.hpp>
+
+OPXY_MODULE_NAMESPACE_BEGIN(osc)
+opxy::i32 sample(opxy::u32 phase);
+OPXY_MODULE_NAMESPACE_END
+```
+
+In `wave.cpp`, keep includes outside the namespace and pass any state from
+the voice or shared object.
+
+```cpp
+#include "wave.hpp"
+#include <opxy/math/oscillator.hpp>
+
+OPXY_MODULE_NAMESPACE_BEGIN(osc)
+opxy::i32 sample(opxy::u32 phase)
+{
+    return opxy::math::sinQ15(phase);
+}
+OPXY_MODULE_NAMESPACE_END
+```
+
+Include `"modules/osc/wave.hpp"` in the machine and call `osc::sample(phase)`.
+Use literal quoted includes for private headers below the including folder
+and angle brackets for public SDK headers. Native compilation gives each
+module its own namespace based on its declaration, transitive inputs and
+compiler settings. Two revisions coexist. A machine-local parameter header,
+ROM float substitution or machine-specific define cannot configure a shared
+unit. Module objects with writable storage or exports outside their namespace
+fail the native build.
+
+The native linker and browser keep one copy for the selected users. The
+builder's **Shared** allocation includes this code, referenced SDK tables and
+alignment. A module disappears when its last user is deselected. Standalone
+previews and machine tests compile the declared sources automatically.
+
+The [music helpers](../sdk/include/opxy/music/README.md),
+[fixed-point math](../sdk/include/opxy/math/README.md),
+[noise generators](../sdk/include/opxy/dsp/README.md) and
+[display helpers](../sdk/include/opxy/ui/README.md) are opt-in. Before replacing
+sound code, compare renders at the same seeds, notes, control positions and
+event times. Preserve the original implementation if the results differ unless
+the author listens and explicitly chooses the change.

@@ -1,7 +1,7 @@
 # Noise
 
 Include `<opxy/dsp/noise.hpp>`. Store one generator per independent stream.
-All arithmetic is deterministic modulo 2??. Each sample advances the state
+All arithmetic is deterministic modulo 2^32. Each sample advances the state
 once. A note restart only resets the stream if the caller resets it.
 
 - `XorShift32{seed}` uses shifts 13, 17 and 5. Seed zero stays zero.
@@ -12,5 +12,7 @@ once. A note restart only resets the stream if the caller resets it.
 uses its signed top 16 bits. Both recurrences expose `nextU32()`. Map
 that word with `highQ15Offset` for a 15-bit output centered at zero.
 These mappings are exact and have different amplitudes.
+
+See [measured utility costs](../../../../docs/profiling.md#fixed-point-utility-costs).
 
 The SDK maintainers own this public machine interface.
