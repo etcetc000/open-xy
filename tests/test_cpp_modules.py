@@ -10,6 +10,7 @@ from tooling.language import PORTABLE_STD
 from tooling.native import CXX_FLAGS, compiler_paths
 from tooling.pipeline import NO_WINDOW, ROOT
 from tooling.preview import FLAGS as PREVIEW_FLAGS
+from tooling.runtime import TABLES
 
 CPP = ROOT / 'tests/cpp'
 MODULES = sorted(path for path in CPP.glob('*.cpp') if path.name != 'require.cpp')
@@ -59,7 +60,7 @@ class CppModules(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which(PREVIEW), 'WebAssembly compiler required')
     def test_preview(self):
-        self.check_target(PREVIEW, PREVIEW_FLAGS)
+        self.check_target(PREVIEW, [*PREVIEW_FLAGS, TABLES])
 
     @unittest.skipUnless((COMPILER / 'bin').is_dir(), 'Blackfin compiler required')
     def test_device(self):
