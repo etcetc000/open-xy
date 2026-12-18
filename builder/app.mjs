@@ -1354,6 +1354,8 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const limit = machineLimit, over = Math.max(0, allocated - limit);
     const system = memory.profile.table_bytes + core.moduleBytes(memory.profile) - limit;
     const total = Math.max(allocated, limit) + system;
+    // Included in Shared once, even when several machines use the same table or module.
+    const library = segments.reduce((sum, segment) => sum + (segment.library ? segment.size : 0), 0);
     const allocations = kit.machines.filter(m => selected.includes(m.id)).map(m => ({name: core.machineTitle(m),
       size: segments.filter(s => s.owner === m.id).reduce((n, s) => n + s.size, 0),
       color: colors[kit.machines.indexOf(m) % colors.length]}));
@@ -1363,10 +1365,13 @@ export async function createBuilder({core = Core, wizardApi = Wizard, retained =
     const share = n => n / total * 100 + '%';
     for (const a of allocations) {
       const segment = node('div', undefined, 'memory-segment'); segment.style.width = share(a.size);
-      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size); $('memory-map').append(segment);
+      segment.style.background = a.color; segment.title = a.name + ': ' + kib(a.size);
+      if (library && a.name === 'Shared') segment.title += ' (includes ' + kib(library) + ' of SDK tables and machine modules)';
+      $('memory-map').append(segment);
       const legend = node('span', a.name + ' ' + kib(a.size)); legend.style.setProperty('--swatch', a.color); $('memory-legend').append(legend);
     }
     let label = allocations.map(a => a.name + ': ' + kib(a.size)).join(', ');
+    if (library) label += ', Shared includes ' + kib(library) + ' of SDK tables and machine modules';
     if (over) {
       const overflow = node('div', undefined, 'memory-overflow');
       overflow.style.left = share(limit); overflow.style.width = share(over);

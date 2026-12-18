@@ -395,3 +395,36 @@ ready, generate the report, explain both mean and peak and their measured scope,
 and add the complete `cpu` member to the catalog entry. If hardware or valid
 captures are unavailable, leave the entry reserved and report profiling pending;
 do not fabricate evidence or weaken the catalog check.
+
+## Fixed-point utility costs
+
+Two sweeps of the same OP-XY 1.2.1 build gave the following estimated
+incremental cycles per sample. Both runs agreed to the precision shown.
+These are measurements of specific compiled loops. Inlining, code placement,
+input range and surrounding work can change them.
+
+| Expression | Cycles per sample |
+| --- | ---: |
+| `XorShift32::nextU32` | 6.02 |
+| `Lcg32::nextU32` | 3.11 |
+| `WhiteNoise::nextQ31` | 8.16 |
+| `sinQ31` | 31.27 |
+| `sinQ15` | 28.50 |
+| `sinParabolicQ31` | 16.19 |
+| `sinParabolicQ15` | 14.04 |
+| `exp2Q16` | 31.27 |
+
+Generate a fresh collection with
+`python tests/utility_cycles.py --generate local/utility-probes`.
+Include its nine machines in a profiling build with `--sweep on --mix on`.
+After an authorized hardware run, use
+`python tests/utility_cycles.py --read PACKAGE CAPTURE.json`.
+Both commands run offline.
+
+The reader uses each single-machine, two-voice mix. It subtracts the
+reference loop's mean cycles per block and divides by 128 voice samples.
+The reference adds pitch to the previous result and writes output.
+The other loops insert a dependent utility call, including any seed or input
+conversion, between the addition and the store. The difference includes
+changes to the generated loop and measurement quantization. Use the actual
+machine sweep to assess a port.

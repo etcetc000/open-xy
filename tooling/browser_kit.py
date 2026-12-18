@@ -351,12 +351,16 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
     mixed_aux = {'aux', 'input_overlay'} <= active
     aux_objects = {'sdk/aux_tracks.o', 'sdk/aux_hooks.o'} if mixed_aux else set()
     plain_objects = native.plain_extension_variants(active)
+    from .machine_modules import selection
+    modules = selection(machines)
     for name, owner in owners.items():
         data = read(child(package / 'analysis', name))
         destination = child(object_dir, name)
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_bytes(data)
         entry = dict(name=name, owner=owner, bytes=base64.b64encode(data).decode('ascii'), sha256=sha(data))
+        if name in modules:
+            entry['moduleUsers'] = modules[name][2]
         if name in services:
             entry['service'] = services[name]
         if name in runtime_names:

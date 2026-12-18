@@ -406,13 +406,15 @@ def machine_at(root, identity=None):
         require_sdk(version, MACHINE_TITLE_SDK, 'A builder title (title)')
         require(isinstance(title, str) and 0 < len(title) <= 40 and title == title.strip() and title.isprintable(),
                 'title is the builder\'s name for the machine: 1 to 40 printable characters, no surrounding spaces')
+    from .. import machine_modules
+    modules = machine_modules.read(root, value['modules'], sources) if 'modules' in value else ()
     result = Machine(id=identity, kind=kind, name=definition['name'], description=value['description'],
                    display=display, sources=sources, includes=includes,
                    definition=definition,
                    identity=requested, preset_defaults=defaults,
                    root=root, icon=icon, dry_parameter=dry_parameter, dry_level=dry_level, presets=presets, samples=samples,
                    grayscale=grayscale, grayscale_include=grayscale_include, native=native, sdk=version,
-                   title=title)
+                   title=title, modules=modules)
     if grayscale:
         from ..native import validate_panel
         validate_panel(result)

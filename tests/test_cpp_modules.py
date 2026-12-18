@@ -70,7 +70,8 @@ class CppModules(unittest.TestCase):
         for code, reason in [
             ('struct X { ~X() {} }; Optional<X> bad;', 'trivially copyable'),
             ('enum E { Bad }; Result<int, E> bad = Result<int, E>::failure(Bad);', 'enum class'),
-            ('enum class E { Bad }; void f() { Result<void, E>::success(); }', 'unused-result'),
+            # GCC and Clang use different warning groups for discarding a nodiscard result.
+            ('enum class E { Bad }; void f() { Result<void, E>::success(); }', 'nodiscard'),
             ('constexpr auto bad = Optional<int>{}.value();', 'constant expression'),
             ('enum class E { Bad }; constexpr auto bad = Result<int,E>::success(1).error();',
              'constant expression'),

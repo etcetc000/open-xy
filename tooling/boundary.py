@@ -102,10 +102,14 @@ def host_imports(machine, objects):
 
 def host_tables(imports):
     """LLVM includes the type when demangling a Microsoft C++ data symbol."""
-    name = 'opxy::draw::sine_q10'
-    if any(s == name or s.endswith(' ' + name) or s.startswith('?sine_q10@draw@opxy@@') for s in imports):
-        return [str(ROOT / 'sdk/src/sine_q10.cpp')]
-    return []
+    tables = ('draw::sine_q10', 'math::sine_q31', 'math::exp_q30', 'text::note_names', 'music::octave_q16')
+    result = []
+    for table in tables:
+        namespace, symbol = table.split('::')
+        name = 'opxy::' + table
+        if any(s == name or s.endswith(' ' + name) or s.startswith(f'?{symbol}@{namespace}@opxy@@') for s in imports):
+            result.append(str(ROOT / f'sdk/src/{symbol}.cpp'))
+    return result
 
 
 def host_providers(imports):

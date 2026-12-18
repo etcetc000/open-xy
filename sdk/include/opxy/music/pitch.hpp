@@ -1,4 +1,5 @@
 #pragma once
+#include <opxy/detail/music/octave_q16.hpp>
 #include <opxy/core/Types.hpp>
 
 namespace opxy {
@@ -6,8 +7,6 @@ namespace opxy {
 // within one Q16 unit plus 1 part in 100,000.
 inline u32 tone_ratio_q16(i32 semitones)
 {
-    static const u32 kOctave[12] = {65536, 69433, 73562,  77936,  82570,  87480,
-                                    92682, 98193, 104032, 110218, 116772, 123715};
     if (semitones < -48) {
         semitones = -48;
     }
@@ -16,6 +15,17 @@ inline u32 tone_ratio_q16(i32 semitones)
     }
     const u32 up = static_cast<u32>(semitones + 48);
     const u32 octaves = (up * 683u) >> 13;                       // up / 12 for 0..96
-    return ((kOctave[up - octaves * 12u] << octaves) + 8u) >> 4; // rounded
+    return ((music::octave_q16[up - octaves * 12u] << octaves) + 8u) >> 4; // rounded
 }
 } // namespace opxy
+
+namespace opxy::music {
+/// Pitch multiplier in Q16, with 65536 at unison and 131072 one octave up.
+/// @param semitones Signed offset clamped to -48 through 48.
+/// @return The SDK tone ratio, within one Q16 unit plus 10 parts per million.
+/// @see timestretch and chords for semitone offsets.
+inline u32 semitoneRatioQ16(i32 semitones)
+{
+    return tone_ratio_q16(semitones);
+}
+} // namespace opxy::music

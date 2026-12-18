@@ -1,6 +1,7 @@
 #pragma once
 #include <opxy/text/format.hpp>
 #include <opxy/ui/drawing.hpp>
+#include <opxy/ui/easing.hpp>
 
 namespace opxy {
 namespace draw {
@@ -19,14 +20,6 @@ const u32 page_header_nodes = 8, page_header_texts = 16;
 const u8 page_header_slots[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}};
 
 namespace page_header_detail {
-static inline u32 remaining(u32 time)
-{
-    // Exponential ease: halve the distance every 21 ms; settle after 0.15 s.
-    const u32 table[9] = {65536, 60097, 55109, 50535, 46341, 42495, 38968, 35734, 32768};
-    const u32 octaves = time * 1496, whole = octaves >> 15;
-    const u32 eighth = (octaves >> 12) & 7, fraction = octaves & 4095;
-    return (table[eighth] - (((table[eighth] - table[eighth + 1]) * fraction) >> 12)) >> whole;
-}
 static inline i32 mix(i32 a, i32 b, i32 position)
 {
     return a + floor_q10((b - a) * position);
