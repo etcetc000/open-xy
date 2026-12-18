@@ -2978,8 +2978,8 @@
       "maintainer": "iofthebehodler",
       "status": "published",
       "repository": "https://github.com/iofthebehodler/scales-plus-open-xy",
-      "tag": "v7",
-      "commit": "b626f4f9b88a32f241e23e594fab7541313146bc",
+      "tag": "v8",
+      "commit": "42257e5dff08f39b9bef1df59923afbbdff8c2fd",
       "path": ".",
       "keywords": [
         "chord"
