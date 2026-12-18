@@ -52,7 +52,7 @@ void publish(bool reset_audio = false) {
     static u32 sequence = 0;
     sequence = (sequence + 1) & 0x1fffffu;
     u32 count = 0;
-    parameters(count, menu.type);
+    master_processor::parameters(count, menu.type);
     stock<void(u32, i32)>(0x8d4dc84c)(message_id,
                                       static_cast<i32>((sequence << 10) | (count << 5) | (reset_audio ? 512u : 0u) | menu.type));
     for (u32 i = 0; i < count; ++i)
@@ -108,7 +108,7 @@ u32 buttons(void *controller, const u32 *event, bool shifted) {
         const u32 encoder = key - 10, slot = menu.shown[encoder];
         menu.click(encoder);
         u32 count = 0;
-        parameters(count);
+        master_processor::parameters(count);
         if (slot < count && menu.shown[encoder] == slot)
             master_processor::parameter_reset(slot);
         publish_edit(before);
@@ -125,7 +125,7 @@ void sdk_master_turn(void *controller, u32 position, const i32 *event) {
         const u32 encoder = position & 3u;
         if (menu.type) {
             u32 count = 0;
-            const Parameter *p = parameters(count);
+            const Parameter *p = master_processor::parameters(count);
             const u32 slot = menu.shown[encoder];
             if (slot < count) {
                 const u32 before = menu.signature();
@@ -168,7 +168,7 @@ void sdk_master_receive(u32 base, u32 id, i32 value) {
             const u32 word=static_cast<u32>(value);
             staged.type=word&31u;staged_count=(word>>5)&15u;
             staged_reset=(word&512u)!=0;staged_sequence=word>>10;
-            u32 count=0;parameters(count,staged.type);
+            u32 count=0;master_processor::parameters(count,staged.type);
             if(staged.type>processor_count() || staged_count!=count || staged_count>parameter_slots)staging=false;
         } else if(staging && id==commit_id) {
             if(value>=0 && static_cast<u32>(value)==staged_sequence && staged_mask==((1u<<staged_count)-1)) {

@@ -4,6 +4,8 @@
 #pragma once
 #include <opxy/types.hpp>
 
+namespace opxy { namespace parameters { struct ParameterDescriptor; }}
+
 namespace opxy { namespace platform {
 // A synth's Shift row (SDK 1.13, synth_shift.hpp): count entries, entry i under
 // page i / 4 at position i % 4. choices[i] is an enum's choice count (2..128),
@@ -77,6 +79,12 @@ struct LegacyCaption {
 bool legacyCaption(const LegacyCaption& item, i32 word, char* text);
 template<const auto& Entries> bool formatControls(u32 slot, i32 word, char* text) {
     return slot < sizeof(Entries) / sizeof(*Entries) && legacyCaption(Entries[slot], word, text);
+}
+// Keep only the table lookup in each record. All descriptor tables share
+// the same out-of-line GUI formatter in the platform translation unit.
+bool descriptorCaption(const parameters::ParameterDescriptor& item, i32 word, char* text);
+template<const auto& Table> bool formatParameters(u32 slot, i32 word, char* text) {
+    return slot < Table.kCount && descriptorCaption(Table[slot], word, text);
 }
 inline u32 control_choice(i32 value, u32 count) {
     return value < 0 ? 0 : ((static_cast<u32>(value) >> 16) * count) >> 15;

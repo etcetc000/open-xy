@@ -48,6 +48,19 @@ class SynthSteps(unittest.TestCase):
         for i, n in ((0, 3), (2, 17), (3, 256)):
             self.assertIn(f'LegacyStyle::Choice, {n}, steps_labels{i}', text)
 
+    def test_descriptor_formatter_shared_only_by_v2_control_tables(self):
+        from tooling.native import sdk_unit_source
+        from tooling.adapters.controls import captions
+        v1 = SimpleNamespace(kind='synth', definition={'schema': 1})
+        v2 = SimpleNamespace(kind='effect', prefix='test', definition={'schema': 2, 'id': 'test'})
+        player = SimpleNamespace(kind='player', definition={'schema': 2})
+        self.assertIn('opxy::platform::formatParameters<test::params::kTable>', '\n'.join(captions(v2)))
+        with tempfile.TemporaryDirectory() as folder:
+            for headers in ((), ('control_interaction',)):
+                for machines, expected in (([v1, player], False), ([v1, v2], True)):
+                    unit = sdk_unit_source(machines, (), headers, set(), '0.0.0')(folder, 'synth_controls')
+                    self.assertEqual('-DOPXY_DESCRIPTOR_CAPTIONS' in unit[3], expected)
+
     def test_hook_replaces_the_step_count_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_param_steps']
         self.assertEqual(len(hooks), 1)

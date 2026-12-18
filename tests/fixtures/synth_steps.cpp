@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#define OPXY_DESCRIPTOR_CAPTIONS 1
 #include <synth_controls.cpp>
 // This fixture has no synthesis drum kits.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
@@ -96,6 +97,15 @@ int main() {
     // centre and both edges, negative values first.
     const char* const labels[] = {"play", "wr a", "wr b"};
     char text[16];
+    static opxy::parameters::Table<2> table{};
+    table.entries[0].caption = opxy::parameters::Caption::EnumLabel;
+    table.entries[0].choices = labels;
+    table.entries[0].count = 3;
+    table.entries[1].caption = opxy::parameters::Caption::Custom;
+    const auto shared = opxy::platform::formatParameters<table>;
+    require(shared(0, centre(1, 3), text) && std::strcmp(text, "wr a") == 0, "Descriptor label");
+    require(!shared(1, 0, text), "Custom caption should stay with the machine");
+    require(!shared(2, 0, text), "Slot outside the table");
     for (u32 index = 0; index < 3; ++index) {
         opxy::platform::legacyCaption({opxy::platform::LegacyStyle::Choice, 3, labels}, centre(index, 3), text);
         require(std::strcmp(text, labels[index]) == 0, "Label not the stored choice");

@@ -72,7 +72,7 @@ def captions(m):
         from ..parameters import include
         table = m.definition['id'] + '::params::kTable'
         return [f'#include <{include(m.definition)}>',
-                f'static constexpr auto {name}_format = opxy::parameters::format<{table}>;']
+                f'static constexpr auto {name}_format = opxy::platform::formatParameters<{table}>;']
     words = list(m.definition['parameters'])
     shift = shift_parameters(m.definition) or synth_shift(m.definition)
     if shift:
