@@ -300,7 +300,8 @@ class Definitions(unittest.TestCase):
         self.assertEqual(row.group(1), '0, 1, 2, 5, 4, 3, 6, 7')
         self.assertEqual(int(row.group(2)) & 24, 0)
         self.assertEqual(row.group(3), '24')
-        self.assertNotIn('    case 3:', text.split('gap_format')[1].split('default:')[0])
+        captions = text.split('LegacyCaption gap_captions[] = {')[1].split('};')[0]
+        self.assertEqual(re.findall(r'LegacyStyle::(\w+)', captions)[3], 'Stock')
 
     def test_a_paged_synth_can_blank_a_position_on_its_second_page(self):
         # Slots: the engine's four, then page 2: a real alternate on 0, an absent one on 1.

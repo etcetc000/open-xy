@@ -54,7 +54,8 @@ class StockContentNames(unittest.TestCase):
         value['id'] = 'monitor'
         with self.refused('content/display/monitor.svg'):
             definitions.validate_definition(value, 'synth')
-        with self.refused('content/display/monitor.svg'):
+        with self.assertRaisesRegex(ValueError, r"definition\.json:3: /id: Machine monitor: its ID names the "
+                                               r"OP-XY's own content/display/monitor\.svg\. .*Rename it"):
             machines.machine_at(renamed_fixture(self.directory, 'monitor'))
 
     def test_a_preset_or_sample_folder_named_after_stock_is_refused(self):

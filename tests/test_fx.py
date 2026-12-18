@@ -129,8 +129,8 @@ void process(State&, opxy::Buffer buffer, opxy::Channel left, opxy::Channel, opx
         # The control table names the row and captions its choices as slots 8 and 9.
         self.assertIn('static const char* const probefx_shift_titles[] = {"s 0", "s 1"};', table)
         self.assertIn('probefx_format, true, false, 0, 0, 2, {3, 2, 1, 1}, probefx_shift_titles},', table)
-        self.assertIn('case 8: {', table)
-        self.assertIn('case 9: {', table)
+        self.assertIn('LegacyStyle::Choice, 3, probefx_labels8', table)
+        self.assertIn('LegacyStyle::Choice, 2, probefx_labels9', table)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_a_shift_row_packs_and_unpacks_every_choice(self):
@@ -300,13 +300,11 @@ void process(State& state, opxy::Channel left, opxy::Channel right, opxy::Parame
         effect = replace(fixture('probefx'), definition=dict(fixture('probefx').definition, parameters=parameters))
         with tempfile.TemporaryDirectory() as directory:
             text = adapters.generate_synth_controls(Path(directory), [effect]).read_text()
-            body = text[text.index('static bool probefx_format'):text.index('static const opxy::platform::SynthControls')]
-            self.assertIn('case 0:\n        control_division(text, value);', body)
-            self.assertNotIn('case 1', body)
-            self.assertNotIn('control_tenths', body)
+            body = text.split('LegacyCaption probefx_captions[] = {')[1].split('};')[0]
+            self.assertEqual(re.findall(r'LegacyStyle::(\w+)', body), ['Division'] + ['Stock'] * (len(parameters) - 1))
 
     def test_device_and_browser_name_divisions_alike(self):
-        native = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_controls.cpp').read_text()
+        native = (ROOT / 'sdk/include/opxy/text/TextBuilder.hpp').read_text()
         browser = (ROOT / 'sdk/browser/controls.mjs').read_text()
         self.assertIn('#include <opxy/music/division_labels.inc>', native)
         labels = (ROOT / 'sdk/include/opxy/music/division_labels.inc').read_text()

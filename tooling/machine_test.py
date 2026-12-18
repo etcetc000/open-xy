@@ -29,13 +29,19 @@ from .pipeline import NO_WINDOW, ROOT
 from .language import PORTABLE_STD
 
 
+def parameter_paths(m, scratch):
+    from .parameters import paths
+    return paths(scratch, getattr(m, 'definition', None) or {}, m.kind) if hasattr(m, 'kind') else []
+
+
 def host_tests(m, host_cxx, scratch):
     """Compiles and runs each tests/*.cpp of a machine or extension; its own checks."""
     tests = sorted((m.root / 'tests').glob('*.cpp'))
     for test in tests:
         binary = scratch / (m.id + '-' + test.stem + ('.exe' if os.name == 'nt' else ''))
         # The folder's include paths, as its preview and native builds use them.
-        includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
+        includes = [ROOT / 'sdk/include', *parameter_paths(m, scratch), m.root,
+                    *(m.root / extra for extra in getattr(m, 'includes', ()))]
         # Its own units' defines (native.own_unit_defines): a track instrument player's Controls.instrument.
         from .native import own_unit_defines
         flags = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', *own_unit_defines(m),
@@ -85,7 +91,8 @@ int main() {{
 }}
 ''', encoding='utf-8')
     binary = scratch / (m.id + '-drum-storage' + ('.exe' if os.name == 'nt' else ''))
-    includes = [ROOT / 'sdk/include', m.root, *(m.root / extra for extra in getattr(m, 'includes', ()))]
+    includes = [ROOT / 'sdk/include', *parameter_paths(m, scratch), m.root,
+                *(m.root / extra for extra in getattr(m, 'includes', ()))]
     command = [host_cxx, PORTABLE_STD, '-O2', *('-I' + str(path) for path in includes), str(probe),
                *(str(m.root / source) for source in m.sources), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
@@ -171,6 +178,7 @@ int main() {{
     # The device unit's warnings, and its Controls (native.controls_defines: instrument, shift_presses).
     command = [host_cxx, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-variable',
                *controls_defines(m),
+               *('-I' + str(path) for path in parameter_paths(m, scratch)),
                '-I' + str(ROOT / 'sdk/include'), '-I' + str(m.root), str(probe), '-o', str(binary)]
     result = subprocess.run(command, capture_output=True, text=True, timeout=300, creationflags=NO_WINDOW)
     require(result.returncode == 0, f'{m.id}: its own page does not compile with player.cpp, as the device unit '
@@ -187,6 +195,9 @@ def check_machine(root, cxx, host_cxx, no_cpu, scratch):
     """A machine's preview build, host tests and CPU estimate; its report."""
     m = machine_at(root)
     scratch.mkdir(parents=True)
+    if m.definition.get('schema') == 2:
+        from .parameters import editor_copy
+        editor_copy(m.root, m.definition, m.kind)
     done = [f'{m.kind} {m.id} ({m.root})']
     from .preview import build, workbench_previewed
     if workbench_previewed(m):

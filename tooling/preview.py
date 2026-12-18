@@ -51,6 +51,7 @@ FLOAT_MATHS = 'sdk/host/float_maths.cpp'
 # Shared inputs of every curated preview; the machine's own folder is added per build.
 SDK_SOURCES = ('tooling/preview.py', 'tools/check_player_preview.mjs', 'tools/check_effect_preview.mjs', 'sdk/host/effect_preview.cpp.in',
                'sdk/platform/opxy-1.2.1/audio/send_bus.hpp', 'tooling/platform_files.py', 'tooling/boundary.py', 'tooling/runtime.py', 'tooling/definitions.py',
+               'tooling/definition_v2.py', 'tooling/parameters.py', 'tooling/parameter_math.py',
                'tooling/contributors.py', 'tooling/graphics.py', 'tools/check_preview_contract.mjs', 'sdk/host/voice_preview.cpp.in',
                'sdk/host/display_preview.cpp', 'sdk/host/display_preview_extended.cpp', 'tooling/audio_telemetry.py',
                'sdk/platform/blackfin/memory.cpp', FLOAT_MATHS)
@@ -94,6 +95,8 @@ def run_check(script, *arguments):
 def compile_preview(compiler, definition, out, root, sources=(), includes=(), *, kind='synth'):
     """One WebAssembly module: the SDK voice preview, the machine's sources and its display transport."""
     from .adapters import generate_display, generate_voice_preview
+    from .parameters import paths as parameter_paths
+    generated = parameter_paths(out, definition, kind)
     units = [generate_voice_preview(out, definition, kind=kind), *(root / s for s in sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
     generate_display(out, definition=definition, kind=kind)
@@ -101,8 +104,8 @@ def compile_preview(compiler, definition, out, root, sources=(), includes=(), *,
     extended = extended_display(display)
     units += [out / 'display_binding.cpp',
               ROOT / ('sdk/host/display_preview_extended.cpp' if extended else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', root,
-             *(root / extra for extra in includes), out]
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, root,
+             *(root / extra for extra in includes), *([] if generated else [out])]
     # A synth with a Shift row (SDK 1.13) also exports the row its display reads.
     exports = VOICE_EXPORTS + DISPLAY_EXPORTS + (('opxy_display_shift',) if kind == 'synth' and synth_shift(definition) else ())
     exports += DRUM_EXPORTS if kind == 'drum' else ()
@@ -130,6 +133,8 @@ def compile_effect_preview(compiler, m, out):
     """A send effect's workbench module: its wrapper, sources and, with a page, the display
     transport as compile_preview builds it, in the one fixed allowance; the contract is then checked."""
     from .adapters import generate_display, generate_effect_preview
+    from .parameters import paths as parameter_paths
+    generated = parameter_paths(out, m.definition, m.kind)
     definition = m.definition
     units = [generate_effect_preview(out, m), *(m.root / s for s in m.sources),
              ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(definition)]
@@ -138,8 +143,8 @@ def compile_effect_preview(compiler, m, out):
         generate_display(out, definition=definition, kind='effect')
         units += [out / 'display_binding.cpp',
                   ROOT / ('sdk/host/display_preview_extended.cpp' if extended_display(display) else 'sdk/host/display_preview.cpp')]
-    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root,
-             *(m.root / extra for extra in m.includes), out]
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', *generated, m.root,
+             *(m.root / extra for extra in m.includes), *([] if generated else [out])]
     exports = effect_exports(definition)
     link_wasm(compiler, out, units, paths, exports)
     run_check('check_effect_preview.mjs', out / 'engine.wasm', json.dumps(sorted(exports)))
@@ -151,7 +156,9 @@ def compile_player_preview(compiler, m, out):
     from .adapters import generate_player_preview
     from .native import controls_defines
     exports = PLAYER_EXPORTS + (('opxy_display_extension',) if extended_display(m.definition['resources']['display']) else ())
-    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding', m.root]
+    from .parameters import paths as parameter_paths
+    paths = [ROOT / 'sdk/include', ROOT / 'sdk/platform/blackfin/freestanding',
+             *parameter_paths(out, m.definition, m.kind), m.root]
     units = [generate_player_preview(out, m), ROOT / 'sdk/platform/blackfin/memory.cpp', *float_maths(m.definition)]
     # Controls.instrument and shift_presses, as the device unit has them (native.controls_defines).
     link_wasm(compiler, out, units, paths, exports, controls_defines(m))

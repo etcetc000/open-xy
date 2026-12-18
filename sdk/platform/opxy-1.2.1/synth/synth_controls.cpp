@@ -815,29 +815,31 @@ void sdk_send_refresh() {
     }
 }
 
+#include <opxy/text/TextBuilder.hpp>
+
 namespace opxy { namespace platform {
-void control_tenths(char* text, u32 tenths, const char* suffix) {
-    u32 n = 0, whole = tenths / 10;
-    char reverse[10];
-    do { reverse[n++] = static_cast<char>('0' + whole % 10); whole /= 10; } while (whole);
-    while (n) *text++ = reverse[--n];
-    *text++ = '.';
-    *text++ = static_cast<char>('0' + tenths % 10);
-    while (*suffix) *text++ = *suffix++;
-    *text = 0;
-}
-void control_division(char* text, i32 value) {
-    static const char* const names[] = {
-#include <opxy/music/division_labels.inc>
-    };
-    for (const char* name = names[division(value)]; (*text = *name); ++text, ++name) {}
-}
-void control_label(char* text, i32 value, const char* const* labels, u32 count) {
-    for (const char* label = labels[control_choice(value, count)]; (*text = *label); ++text, ++label) {}
-}
-u32 control_ratio(i32 value, const u32* anchors, u32 count) {
-    const u32 q15 = value < 0 ? 0 : static_cast<u32>(value) >> 16;
-    const u32 position = q15 * (count - 1), index = position >> 15;
-    return anchors[index] + ((anchors[index + 1] - anchors[index]) * (position & 32767) + 16384) / 32768;
+bool legacyCaption(const LegacyCaption& item, i32 value, char* out) {
+    if (item.style == LegacyStyle::Stock) return false;
+    text::TextBuilder writer(out, 16);
+    const u32 word = value < 0 ? 0 : static_cast<u32>(value);
+    switch (item.style) {
+    case LegacyStyle::Choice:
+        writer.append(static_cast<const char* const*>(item.data)[control_choice(value, item.count)]);
+        break;
+    case LegacyStyle::Division:
+        writer.appendDivision(music::fromControl(value));
+        break;
+    case LegacyStyle::Ratio: {
+        // The original firmware captions use Q15 segments with anchors rounded to tenths.
+        const auto* anchors = static_cast<const u32*>(item.data);
+        const u32 position = (word >> 16) * (item.count - 1), index = position >> 15;
+        const u32 delta = anchors[index + 1] - anchors[index];
+        writer.appendDecimal(anchors[index] + (delta * (position & 32767) + 16384) / 32768, 1).append(":1");
+        break;
+    }
+    default:
+        writer.appendDecimal(((word >> 10) * 1000 + (1u << 20)) >> 21, 1);
+    }
+    return true;
 }
 }}

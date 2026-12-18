@@ -105,7 +105,11 @@ def compile_machine_cxx(gcc, tools, m, source, obj, offered, compile=None):
     gives back the native build's object. Returns compile_cxx's result (or `compile`'s, which machine_unit_reads
     passes to take the same form)."""
     compile = compile or compile_cxx
-    return compile(gcc['cxx'], tools['as'], source, obj, includes(m), own_unit_defines(m),
+    paths = includes(m)
+    if m.definition.get('schema') == 2:
+        from ..parameters import write
+        paths.insert(1, str(write(obj.parent, m.definition, m.kind)))
+    return compile(gcc['cxx'], tools['as'], source, obj, paths, own_unit_defines(m),
                    (hot_functions(m) or ()) if offered else None)
 
 
@@ -144,7 +148,13 @@ def machine_unit_reads(gcc, m, source, offered):
     """Every file machine `m`'s C++ unit `source` includes, compiled as compile_machine_cxx compiles it (the driver
     with -M), as resolved paths."""
     from . import compile_machine_cxx
-    form = compile_machine_cxx(gcc, {'as': None}, m, source, None, offered,
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as scratch:
+        return _unit_reads(gcc, m, source, offered, Path(scratch))
+
+
+def _unit_reads(gcc, m, source, offered, scratch):
+    form = compile_machine_cxx(gcc, {'as': None}, m, source, scratch / 'probe.o', offered,
                                lambda _cxx, _as, _source, _obj, *form: form)  # the form its compile takes
     flags, name, cwd = cxx_command(source, *form)
     result = subprocess.run([str(gcc['cxx']), *flags, '-M', str(name)], cwd=cwd, capture_output=True, text=True,
@@ -155,7 +165,7 @@ def machine_unit_reads(gcc, m, source, offered):
     own = os.path.normcase(os.path.realpath(Path(cwd) / name))
     require(own in found and all(os.path.isfile(path) for path in found),
             f'Listing what {source} includes gave files that are not there: {sorted(found)[:4]}')
-    return found
+    return {p for p in found if not Path(p).is_relative_to(scratch)}
 
 
 @functools.lru_cache(maxsize=1)
@@ -195,7 +205,8 @@ def compile_cxx(cxx, assembler, source, obj, includes=(), defines=(), hot=None):
                             cwd=cwd, check=True, capture_output=True, text=True,
                             timeout=300, creationflags=NO_WINDOW)
     if tracing:
-        boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, obj.parent.glob('*.hpp'),
+        generated = [*obj.parent.glob('*.hpp'), *obj.parent.glob('opxy_generated/*/parameters.hpp')]
+        boundary.check_edges(result.stderr, Path(cwd) / name, includes.root, generated,
                              Path(cxx).resolve().parents[1] / 'lib/gcc/bfin-elf/8.0.0/include')
     found = mark_hot_functions(assembly, hot) if hot is not None else None
     execute([assembler, '-mcpu=bf707', '-o', obj, assembly])

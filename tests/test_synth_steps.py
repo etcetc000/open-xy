@@ -44,10 +44,9 @@ class SynthSteps(unittest.TestCase):
         # Stock steps at most 255 buckets, so the 256-choice enum stays with stock.
         self.assertEqual(row.group(2), '3, 0, 17, 0, 0, 0, 0, 0')
         # Every enum's value text is its selected label, including the one stock steps.
-        self.assertIn('static const char* const labels[] = {"c0", "c1", "c2"};', text)
-        self.assertIn('control_label(text, value, labels, 3);', text)
-        self.assertIn('control_label(text, value, labels, 17);', text)
-        self.assertIn('control_label(text, value, labels, 256);', text)
+        self.assertIn('static const char* const steps_labels0[] = {"c0", "c1", "c2"};', text)
+        for i, n in ((0, 3), (2, 17), (3, 256)):
+            self.assertIn(f'LegacyStyle::Choice, {n}, steps_labels{i}', text)
 
     def test_hook_replaces_the_step_count_call(self):
         hooks = [p for p in config()['patches'] if p.get('symbol') == 'sdk_param_steps']

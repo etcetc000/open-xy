@@ -46,6 +46,8 @@ def control_cycles(definition):
 def enum_steps(parameter):
     """An enum's choice count, for stock's stepped encoder edits; 0 for any other control and for an
     enum too large for stock's step table (fewer than 256 steps)."""
+    if 'steps' in parameter:
+        return parameter['steps']
     labels = parameter['mapping'].get('labels', []) if parameter['mapping']['kind'] == 'enum' else []
     return len(labels) if len(labels) < 256 else 0
 
@@ -60,9 +62,42 @@ def lfo_row(m):
                f'{{{m.prefix}_engine_id, {m.prefix}_record_ready, {len(m.definition["parameters"])}, {{{controls}}}}}')
 
 
-# What a format function's cases call (synth_controls.hpp).
-CONTROL_USINGS = ('opxy::platform::control_tenths', 'opxy::platform::control_ratio', 'opxy::platform::control_division',
-                  'opxy::platform::control_label')
+CONTROL_USINGS = ()
+
+
+def captions(m):
+    """One formatter per descriptor table, without generated switch statements."""
+    name = m.prefix
+    if m.definition.get('schema') == 2:
+        from ..parameters import include
+        table = m.definition['id'] + '::params::kTable'
+        return [f'#include <{include(m.definition)}>',
+                f'static constexpr auto {name}_format = opxy::parameters::format<{table}>;']
+    words = list(m.definition['parameters'])
+    shift = shift_parameters(m.definition) or synth_shift(m.definition)
+    if shift:
+        words.extend([None] * (SHIFT_SLOT - len(words)) + shift)
+    lines, rows = [], []
+    for i, p in enumerate(words):
+        tag, count, data = 'Stock', 0, 'nullptr'
+        if p and not p.get('absent'):
+            mapping = p['mapping']
+            if mapping['kind'] == 'enum':
+                tag, count, data = 'Choice', len(mapping['labels']), f'{name}_labels{i}'
+                values = ', '.join(map(json.dumps, mapping['labels']))
+                lines.append(f'static const char* const {data}[] = {{{values}}};')
+            elif p['display'] == 'division':
+                tag = 'Division'
+            elif m.kind != 'effect':
+                tag = 'Amount'
+                if (p['display'] == 'ratio' and mapping['kind'] == 'anchors'
+                        and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000):
+                    tag, count, data = 'Ratio', len(mapping['values']), f'{name}_ratio{i}'
+                    values = ', '.join(str(math.floor(v * 10 + 0.5)) for v in mapping['values'])
+                    lines.append(f'static const opxy::u32 {data}[] = {{{values}}};')
+        rows.append(f'    {{opxy::platform::LegacyStyle::{tag}, {count}, {data}}},')
+    return [*lines, f'static const opxy::platform::LegacyCaption {name}_captions[] = {{', *rows, '};',
+            f'static constexpr auto {name}_format = opxy::platform::formatControls<{name}_captions>;']
 
 
 def synth_control_row(m):
@@ -88,39 +123,7 @@ def synth_control_row(m):
     # The engine or effect ID is an absolute symbol the linker supplies.
     id_symbol = m.prefix + ('_fx_id' if effect else '_engine_id')
     declarations.append(f'extern const char {id_symbol}[] __asm__("{id_symbol}");')
-    body = [f'static bool {m.prefix}_format(opxy::u32 slot, opxy::i32 value, char* text) {{', '    switch (slot) {']
-    # An effect's shift-row controls caption as slots 8..11.
-    captioned = list(enumerate(m.definition['parameters']))
-    captioned += [(SHIFT_SLOT + i, p) for i, p in enumerate(shift_parameters(m.definition) or synth_shift(m.definition))]
-    for i, p in captioned:
-        mapping = p['mapping']
-        if p.get('absent'):
-            continue
-        # The selected choice's label, on synth and send pages alike.
-        if mapping['kind'] == 'enum':
-            labels = ', '.join(json.dumps(label) for label in mapping['labels'])
-            body.extend([f'    case {i}: {{', f'        static const char* const labels[] = {{{labels}}};',
-                         f'        control_label(text, value, labels, {len(mapping["labels"])});',
-                         '        return true;', '    }'])
-            continue
-        # Stock delay's note-length names. Send pages keep stock captions
-        # for every other control.
-        if p['display'] == 'division':
-            body.extend([f'    case {i}:', '        control_division(text, value);', '        return true;'])
-            continue
-        if effect:
-            continue
-        # Compact native ratio captions; unusual/signed ranges retain the
-        # stock normalized display, with an extra decimal place.
-        if p['display'] == 'ratio' and mapping['kind'] == 'anchors' and 0 <= mapping['values'][0] < mapping['values'][-1] <= 1000:
-            anchors = ', '.join(str(math.floor(v * 10 + 0.5)) for v in mapping['values'])
-            body.extend([f'    case {i}: {{', f'        static const opxy::u32 anchors[] = {{{anchors}}};',
-                         f'        control_tenths(text, control_ratio(value, anchors, {len(mapping["values"])}), ":1");',
-                         '        return true;', '    }'])
-        else:
-            body.extend([f'    case {i}:', '        control_tenths(text, value < 0 ? 0 : ((static_cast<opxy::u32>(value) >> 10) * 1000 + (1u << 20)) >> 21, "");',
-                         '        return true;'])
-    body.extend(['    default: return false;', '    }', '}'])
+    body = captions(m)
     # A drum kit's press pages its whole row, on a key that has a second row
     # (synth_controls.cpp second_row).
     page = m.kind == 'drum' or own_screen and count > 4 or paged(m.definition)

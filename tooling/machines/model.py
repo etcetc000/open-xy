@@ -44,7 +44,7 @@ REGION_GAIN = (-30, 20)
 # as a newly loaded sample has them. pitch.keycenter tunes a region in semitones.
 REGION_NEUTRAL = ('tune', 'pan', 'fade.in', 'fade.out', 'loop.crossfade')
 # Folders inside a machine that are never its source: version control, caches, tools.
-IGNORED = {'.git', '__pycache__', 'node_modules', '.venv'}
+IGNORED = {'.git', '__pycache__', 'node_modules', '.venv', '.opxy'}
 
 
 def tree(root):

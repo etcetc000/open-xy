@@ -1,0 +1,173 @@
+"""Definition upgrades, generated headers and one set of caption vectors for all clients."""
+from contextlib import redirect_stdout
+from copy import deepcopy
+from dataclasses import replace
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from machine_fixtures import fixture
+from test_cpp_modules import HOST
+from tooling import definition_v2, definitions, parameter_math, parameters
+from tooling.adapters.registration import default_preset
+from tooling.custom_preview import scaffold
+from tooling.machines import machine_at
+from tooling.migrate import migrate
+from tooling.pipeline import NO_WINDOW, ROOT
+
+
+def vectors():
+    cases = json.loads((ROOT / 'tests/fixtures/captions.json').read_bytes())
+    for case in cases:
+        p = case['descriptor']
+        p.update(id='knob', label='Knob', default=0)
+        definition_v2.parameter(p, '/parameters/0', 0, 'synth', False)
+    return cases
+
+
+def run(*args, data=None):
+    result = subprocess.run(args, input=data, capture_output=True, text=True, timeout=120,
+                            creationflags=NO_WINDOW)
+    if result.returncode:
+        raise AssertionError(result.stdout + result.stderr + f' (exit {result.returncode})')
+    return result.stdout
+
+
+class Captions(unittest.TestCase):
+    def test_python(self):
+        for case in vectors():
+            with self.subTest(case=case['expected']):
+                self.assertEqual(parameters.caption(case['descriptor'], case['word']), case['expected'])
+
+    @unittest.skipUnless(shutil.which('node'), 'Node required')
+    def test_browser(self):
+        cases = vectors()
+        module = (ROOT / 'sdk/browser/controls.mjs').as_uri()
+        result = run('node', '--input-type=module', '-e',
+                     f"import {{parameterCaption}} from '{module}';"
+                     "import {readFileSync} from 'node:fs';"
+                     "console.log(JSON.stringify(JSON.parse(readFileSync(0,'utf8')).map("
+                     "v=>parameterCaption(v.descriptor,v.word))));", data=json.dumps(cases))
+        self.assertEqual(json.loads(result), [v['expected'] for v in cases])
+
+    def test_generated_cpp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = Path(folder) / ('test.exe' if os.name == 'nt' else 'test')
+            source = exe.with_suffix('.cpp')
+            cases = vectors()
+            statements = []
+            with source.open('w', encoding='utf-8') as out:
+                out.write('#include <cstdio>\n')
+                for i, case in enumerate(cases):
+                    name = f'knob{i}'
+                    p = case['descriptor']
+                    definition = dict(schema=2, id=name, resources={}, parameters=[p])
+                    parameters.write(folder, definition, 'synth')
+                    out.write(f'#include <{parameters.include(definition)}>\n')
+                    statements.append(f'opxy::parameters::caption({name}::params::kTable[0],'
+                                      f'{case["word"]}, text, sizeof(text)); std::puts(text);')
+                    word = case['word']
+                    if p['mapping']['kind'] == 'enum':
+                        choice = parameter_math.choice(word, len(p['choiceIds']))
+                        statements.append(f'{{ const opxy::i32 w[] = {{{word}}}; '
+                                          f'if (unsigned({name}::params::Values(w).knob()) != {choice}) return 3; }}')
+                    elif p.get('samples'):
+                        scale = {'cents': 100, 'none': 10000}.get(p['unit'], p['scale'])
+                        table = parameter_math.integer_table(p['mapping'], scale)
+                        expected = parameter_math.interpolate(word, table)
+                        getter = 'knobCentiCents' if p['unit'] == 'cents' else 'knobMapped'
+                        statements.append(f'{{ const opxy::i32 w[] = {{{word}}}; '
+                                          f'if ({name}::params::Values(w).{getter}() != {expected} || '
+                                          f'{name}::params::Values::kKnobScale != {scale}) return 4; }}')
+                for name in ('probesynth', 'probefx', 'probeplayer', 'probesample', 'probekit21'):
+                    m = fixture(name)
+                    definition = definition_v2.upgrade(m.definition)
+                    if m.kind == 'drum':
+                        definition['models'] = [dict(name=s, count=1, labels=['Tone'], defaults=[n])
+                                                for n, s in enumerate(('Kick', 'Hat'))]
+                        statements.append('opxy::u8 model{}, words[8]{}; '
+                                          'probekit21::drum_defaults(54, &model, words); '
+                                          'if (words[0]!=1 || probekit21::parameter_count(model)!=1) return 2;')
+                    checked = definitions.validate_definition(definition, m.kind)
+                    parameters.write(folder, checked, m.kind)
+                    out.write(f'#include <{parameters.include(checked)}>\n')
+                out.write('int main(){char text[64];\n' + '\n'.join(statements) + '\n}\n')
+            run(*HOST, '-I', folder, source, '-o', exe)
+            self.assertEqual(run(exe).splitlines(), [v['expected'] for v in cases])
+
+
+class Upgrade(unittest.TestCase):
+    def test_saved_words(self):
+        for name in ('probesynth', 'probeshift'):
+            old = fixture(name)
+            upgraded = definition_v2.upgrade(old.definition)
+            checked = definitions.validate_definition(upgraded, old.kind)
+            self.assertEqual(default_preset(old), default_preset(replace(old, definition=checked)))
+            for amount in (0, .32, .5, 1):
+                values = {p['id']: amount for p in checked.get('shift', [])}
+                for pack in (definitions.shift_words, definitions.shift_preset_params):
+                    self.assertEqual(pack(old.definition, values), pack(checked, values))
+
+    def test_upgrade_is_repeatable_and_safe(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            root = Path(folder) / 'probe'
+            shutil.copytree(fixture('probesynth').root, root)
+            path = root / 'definition.json'
+            original = json.loads(path.read_bytes())
+            original['parameters'][0].update(mapping=dict(kind='enum', labels=['One', 'Two']), display='enum')
+            path.write_text(json.dumps(original), encoding='utf-8')
+            baseline = Path(folder) / 'published.json'
+            shutil.copyfile(path, baseline)
+            snapshot = {p: p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            migrate(root, True)
+            self.assertEqual(snapshot, {p: p.read_bytes() for p in root.rglob('*') if p.is_file()})
+            migrate(root, False, against=baseline)
+            data = path.read_bytes()
+            migrate(root, False)
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(machine_at(root).definition['schema'], 2)
+            self.assertTrue(all(p == path or p.read_bytes() == before for p, before in snapshot.items()))
+            new = json.loads(data)
+            labels = new['parameters'][0]['mapping']['labels']
+            labels[0]['label'] = 'First'
+            definitions.validate_definition(new, 'synth')
+            labels.reverse()
+            with self.assertRaisesRegex(ValueError, '/savedOrder'):
+                definitions.validate_definition(new, 'synth')
+            del new['savedOrder']
+            path.write_text(json.dumps(new), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '/savedOrder'):
+                migrate(root, False, against=baseline)
+            self.assertEqual(json.loads(path.read_bytes()), new)
+
+    def test_pointer_and_line(self):
+        for schema in (1, 2):
+            d = deepcopy(fixture('probesynth').definition)
+            if schema == 2:
+                d = definition_v2.upgrade(d)
+            d['parameters'][2]['mapping'] = dict(kind='linear', minimum=0, maximum=-123)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / 'definition.json'
+                data = json.dumps(d, indent=2)
+                path.write_text(data, encoding='utf-8')
+                line = data[:data.index('-123')].count('\n') + 1
+                with self.assertRaisesRegex(ValueError, f'json:{line}: /parameters/2/mapping/maximum: .*above'):
+                    definition_v2.read(path, 'synth')
+
+    def test_schema_two_starters(self):
+        with tempfile.TemporaryDirectory() as folder, redirect_stdout(io.StringIO()):
+            for kind, n in (('synth', 4), ('synth', 7), ('effect', 4)):
+                name = f'new{kind}{n}'
+                path = Path(folder) / name
+                scaffold(path, name, 'New', kind, controls=n, schema=2)
+                d = machine_at(path).definition
+                self.assertEqual(d['schema'], 2)
+                self.assertTrue((path / '.opxy/generated' / parameters.include(d)).is_file())
+                if kind == 'synth':
+                    self.assertNotIn('Frame<', (path / 'display.h').read_text())
+                    self.assertIn('ParameterHeader', (path / 'display.cpp').read_text())

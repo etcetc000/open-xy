@@ -5,11 +5,12 @@ inline void display_reset(DisplayState& state) { state.phase = 0; state.header.r
 
 inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
     using namespace opxy::draw;
-    const char* const titles[8] = {"Blend", "Width", "Level", "Motion", "Drive", "Crush", "Rectify", "Smooth"};
-    char values[8][header_capacity];
-    for (opxy::u32 i = 0; i < 8; ++i) header_amount(values[i], header_capacity, input.slots[i]);
-    const opxy::u8 slots[2][4] = {{0, 1, 2, 3}, {@PAGE_SLOTS@}};
-    page_header(state.header, input, frame, titles, values, 2, slots);
+@SCHEMA1@     const char* const titles[8] = {"Blend", "Width", "Level", "Motion", "Drive", "Crush", "Rectify", "Smooth"};
+@SCHEMA1@     char values[8][header_capacity];
+@SCHEMA1@     for (opxy::u32 i = 0; i < 8; ++i) header_amount(values[i], header_capacity, input.slots[i]);
+@SCHEMA1@     const opxy::u8 slots[2][4] = {{0, 1, 2, 3}, {@PAGE_SLOTS@}};
+@SCHEMA1@     page_header(state.header, input, frame, titles, values, 2, slots);
+@SCHEMA2@     opxy::ui::ParameterHeader<params::kTable>(state.header).draw(input, frame, 2);
     if (input.held_notes > 0 && input.held_notes <= 128 && !input.reduced_motion)
         state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed, 0, 102))) & 8191u;
     const opxy::i32 motion = input.reduced_motion ? 0

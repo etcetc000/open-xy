@@ -638,7 +638,8 @@ class PlayerInstrument(unittest.TestCase):
         for m in every[1:]:
             self.assertEqual(native.own_unit_defines(m), ())
         source = (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
-        self.assertIn("source, obj, includes(m), own_unit_defines(m),\n", source)
+        self.assertIn('paths = includes(m)', source)
+        self.assertIn("source, obj, paths, own_unit_defines(m),\n", source)
         # The build links the track instrument's units only with a declaring player.
         services = native.active_services(config(), native.service_users([pads, plain]))
         self.assertIn('track_instrument', services)

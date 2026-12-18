@@ -293,10 +293,10 @@ class Generation(unittest.TestCase):
                       '{8, {0, 0, 5, 0, 0, 1, 0, 0}, {0, 25, 2, 0, 0, 0, 50, 50}, probeshift_shift_titles};', table)
         self.assertIn('probeshift_format, false, true, 0, 0, 0, {1, 1, 1, 1}, nullptr, {0, 0, 0, 0}, &probeshift_shift_row},', table)
         # Entries caption as slots 8..15; the absent one (13) has no caption.
-        format_ = table[table.index('static bool probeshift_format'):table.index('static bool probesynth_format')]
-        for slot in (8, 9, 10, 11, 12, 14, 15):
-            self.assertIn(f'case {slot}', format_)
-        self.assertNotIn('case 13', format_)
+        body = table.split('LegacyCaption probeshift_captions[] = {')[1].split('};')[0]
+        slots = [line.split('LegacyStyle::')[1].split(',')[0] for line in body.splitlines() if 'LegacyStyle::' in line]
+        self.assertEqual(len(slots), 16)
+        self.assertEqual([i for i in range(8, 16) if slots[i] == 'Stock'], [13])
         self.assertIn('probesynth_format, false, false, 0, 0},', table)
 
     def test_the_preview_renders_sixteen_words(self):

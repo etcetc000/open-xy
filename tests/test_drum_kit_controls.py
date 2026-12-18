@@ -1102,7 +1102,8 @@ class Services(unittest.TestCase):
         source += (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
         self.assertIn("kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()", source)
         self.assertIn('defines = (KIT_CONTROLS_DEFINE,) if kit else ()', source)
-        self.assertIn("source, obj, includes(m), own_unit_defines(m),", source)
+        self.assertIn('paths = includes(m)', source)
+        self.assertIn("source, obj, paths, own_unit_defines(m),", source)
         # A machine's own units never see it: they take their own machine's defines alone.
         from tooling import native
         from machine_fixtures import fixture

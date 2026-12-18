@@ -5,6 +5,8 @@ inline void display_reset(DisplayState& state) { state.phase = 0; }
 
 inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
     using namespace opxy::draw;
+@SCHEMA2@     opxy::draw::PageHeader header{};
+@SCHEMA2@     opxy::ui::ParameterHeader<params::kTable>(header).draw(input, frame);
     if (!input.reduced_motion)
         state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed, 0, 102))) & 8191u;
     const opxy::i32 motion = input.reduced_motion ? 0
