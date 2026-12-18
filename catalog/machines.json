@@ -2971,6 +2971,12 @@
           "value": 268435455
         }
       }
+    },
+    {
+      "id": "warble",
+      "kind": "effect",
+      "maintainer": "iofthebehodler",
+      "status": "reserved"
     }
   ]
 }
