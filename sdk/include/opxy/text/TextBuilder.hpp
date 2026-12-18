@@ -1,5 +1,6 @@
 #pragma once
 #include <opxy/music/Division.hpp>
+#include <opxy/music/MidiNote.hpp>
 
 namespace opxy::text {
 enum class NoteStyle : u8 {
@@ -96,17 +97,22 @@ public:
     {
         return appendInteger(n).append("c");
     }
-    TextBuilder& appendNoteName(u32 note, NoteStyle style = NoteStyle::Sharp)
+    /// Append a validated key using scientific pitch notation, with middle C at C4.
+    /// @see euclid_arp and chained_arp for note readouts.
+    TextBuilder& appendNoteName(music::MidiNote note, NoteStyle style = NoteStyle::Sharp)
     {
-        if (note > kHighestNote) {
-            return append("?");
-        }
         const char* const sharp[] = {"C",  "C#", "D",  "D#", "E",  "F",
                                      "F#", "G",  "G#", "A",  "A#", "B"};
         const char* const flat[] = {"C",  "Db", "D",  "Eb", "E",  "F",
                                     "Gb", "G",  "Ab", "A",  "Bb", "B"};
-        return append((style == NoteStyle::Sharp ? sharp : flat)[note % kOctave])
-            .appendInteger(static_cast<i32>(note / kOctave) - 1);
+        return append((style == NoteStyle::Sharp ? sharp : flat)[note.pitchClass()])
+            .appendInteger(note.octave());
+    }
+    /// Append a raw MIDI key or a question mark if the key is out of range.
+    TextBuilder& appendNoteName(u32 note, NoteStyle style = NoteStyle::Sharp)
+    {
+        const auto key = music::MidiNote::fromNumber(note);
+        return key ? appendNoteName(key.value(), style) : append("?");
     }
     TextBuilder& appendDivision(music::Division id)
     {
@@ -121,8 +127,6 @@ private:
     static constexpr u32 kBase = 10;
     static constexpr u32 kDigits = 10;
     static constexpr u32 kStockMaximum = 99;
-    static constexpr u32 kHighestNote = 127;
-    static constexpr u32 kOctave = 12;
     constexpr void put(char c)
     {
         if (used_ + 1 >= capacity_) {

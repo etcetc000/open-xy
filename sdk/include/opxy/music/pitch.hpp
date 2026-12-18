@@ -19,3 +19,14 @@ inline u32 tone_ratio_q16(i32 semitones)
     return ((kOctave[up - octaves * 12u] << octaves) + 8u) >> 4; // rounded
 }
 } // namespace opxy
+
+namespace opxy::music {
+/// Pitch multiplier in Q16, with 65536 at unison and 131072 one octave up.
+/// @param semitones Signed offset clamped to -48 through 48.
+/// @return The SDK tone ratio, within one Q16 unit plus 10 parts per million.
+/// @see timestretch and chords for semitone offsets.
+inline u32 semitoneRatioQ16(i32 semitones)
+{
+    return tone_ratio_q16(semitones);
+}
+} // namespace opxy::music
