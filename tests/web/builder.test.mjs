@@ -31,11 +31,15 @@ test('dev server serves browser sources and rejects private paths and writes', a
     // The landing remains styled if its preview module graph cannot load.
     assert.match(html,/<link rel="stylesheet" href="\/landing.css">/);
     assert.match(html,/href="\.\/install.html"/);
+    assert.match(html,/href="\.\/machines.html"/);
+    const catalog = await (await fetch(url+'/machines.html')).text();
+    assert.match(catalog,/src="\/machines.mjs"/);
+    assert.match(catalog,/All community machines/);
     const installer = await (await fetch(url+'/install.html')).text();
     assert.match(installer,/src="\/entry.mjs"/);
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(await (await fetch(url+'/showcase.json')).json(),{machines:[]});
-    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/spotlight.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
+    for (const path of ['/landing.mjs','/landing.css','/showcase.mjs','/spotlight.mjs','/machines.mjs','/cards.mjs','/pagination.mjs','/preview-dialog.mjs','/entry.mjs','/style.css','/app.mjs','/graphics-configuration.mjs','/machine-snapshots.mjs','/graphics-dialog.mjs','/browser.mjs','/wizard.mjs','/ferret.mjs','/mtp.mjs','/visuals.mjs','/audition.mjs','/site-bundle.mjs','/hot_code.mjs']) {
       const response = await fetch(url+path); assert.equal(response.status,200,path);
     }
     // Vite's client and the shared renderers load through /@fs/ on every platform.
@@ -69,7 +73,8 @@ test('public UI build works without a collection; release build requires one', a
     const html = await readFile(join(directory,'index.html'),'utf8');
     assert.doesNotMatch(html,/@vite\/client|ws:\/\//);
     assert.match(html,/assets\//);
-    assert.match(html,/New machines/);
+    assert.match(html,/Custom firmware/);
+    assert.match(await readFile(join(directory,'machines.html'),'utf8'),/All community machines/);
     const installer = await readFile(join(directory,'install.html'),'utf8');
     assert.match(installer,/id="risk-gate"/);
     assert.deepEqual(JSON.parse(await readFile(join(directory,'showcase.json'),'utf8')),{machines:[]});

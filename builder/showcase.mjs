@@ -20,25 +20,37 @@ export function showcaseFromCollection(collection) {
   };
 }
 
+// A machine the browser can play: a synth or drum with a preview module.
+export const isPlayable = machine => Boolean(machine.preview && ['synth','drum'].includes(machine.kind));
+
 export function showcaseFiles(collection) {
   const {machines} = showcaseFromCollection(collection);
-  // Fetch heavy browser modules only for the random sample, rather than the
-  // entire catalog. Every allowed URL is derived from a valid machine ID.
+  // showcase.json lists every machine without its heavy browser module; a page
+  // fetches showcase/<id>.json only for the machines it shows. Every allowed
+  // URL is derived from a valid machine ID.
   const eligible = machines.filter(machine => /^[a-z][a-z0-9_]{0,31}$/.test(machine.id));
   return new Map([
-    ['showcase.json', JSON.stringify({machines:eligible.map(({id,name,description,kind,source,preview}) =>
-      ({id,name,description,kind,source,artwork:true,playable:Boolean(preview && ['synth','drum'].includes(kind))}))})],
+    ['showcase.json', JSON.stringify({machines:eligible.map(machine => {
+      const {id,name,description,kind,source} = machine;
+      return {id,name,description,kind,source,artwork:true,playable:isPlayable(machine)};
+    })})],
     ...eligible.map(machine => ['showcase/' + machine.id + '.json', JSON.stringify(machine)]),
   ]);
 }
 
+// The spotlight's machine: a playable one when there is any, undefined for no machines.
 export function sampleSpotlight(machines, random = Math.random) {
-  const playable = machines.filter(machine => machine.playable && machine.artwork);
-  const [featured] = sampleMachines(playable.length ? playable : machines,1,random);
-  return featured ? [featured,...sampleMachines(machines.filter(machine => machine.id !== featured.id),3,random)] : [];
+  const playable = machines.filter(machine => machine.playable);
+  return sampleMachines(playable.length ? playable : machines, 1, random)[0];
 }
 
-export function sampleMachines(machines, count = 4, random = Math.random) {
+// The cards under the spotlight: a fresh sample of the other machines on every shuffle.
+export const CARD_COUNT = 3;
+export function sampleCards(machines, featuredId, random = Math.random) {
+  return sampleMachines(machines.filter(machine => machine.id !== featuredId), CARD_COUNT, random);
+}
+
+export function sampleMachines(machines, count, random = Math.random) {
   const sample = machines.filter(machine => machine.artwork).slice();
   for (let i = sample.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));

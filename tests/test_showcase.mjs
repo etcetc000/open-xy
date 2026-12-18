@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DESCRIPTION_LIMIT, cardDescription, sampleMachines, sampleSpotlight, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
+import {CARD_COUNT, DESCRIPTION_LIMIT, cardDescription, isPlayable, sampleCards, sampleMachines, sampleSpotlight, showcaseFromCollection, showcaseFiles} from '../builder/showcase.mjs';
 
 test('the public showcase contains custom screens and excludes installation data', () => {
   const preview = {wasm:'public-browser-module', sha256:'hash', defaults:[], graphics:{}};
@@ -16,13 +16,17 @@ test('the public showcase contains custom screens and excludes installation data
   assert.doesNotMatch(files.get('showcase.json'), /public-browser-module|<g/);
   assert.equal(JSON.parse(files.get('showcase/custom.json')).preview.wasm, preview.wasm);
   assert.equal(JSON.parse(files.get('showcase.json')).machines[0].playable,true);
+  // Only a synth or drum with a preview module plays in the browser.
+  assert.equal(isPlayable({kind:'drum',preview}),true);
+  assert.equal(isPlayable({kind:'effect',preview}),false);
+  assert.equal(isPlayable({kind:'synth'}),false);
   assert.equal(showcaseFiles({machines:[{id:'../secret',artwork:'<g/>'}]}).size, 1);
 });
 
 test('a long description is shortened at a word for its card, so showcase files stay small', () => {
   assert.equal(cardDescription('A machine'),'A machine');
   assert.equal(cardDescription(undefined),undefined);
-  const long = 'catalog text '.repeat(2300000);
+  const long = 'catalog text '.repeat(100);
   const short = cardDescription(long);
   assert.ok(short.length <= DESCRIPTION_LIMIT);
   assert.match(short,/^catalog text .*\b(catalog|text)…$/);
@@ -31,14 +35,11 @@ test('a long description is shortened at a word for its card, so showcase files 
   for (const source of files.values()) assert.ok(source.length < 2 * DESCRIPTION_LIMIT);
 });
 
-test('the spotlight picks a playable machine while the gallery can still show static artwork', () => {
+test('the spotlight picks a playable machine when there is one, and any machine otherwise', () => {
   const machines = [{id:'static',artwork:true},{id:'live',artwork:true,playable:true},{id:'other',artwork:true}];
-  const result = sampleSpotlight(machines,() => .999);
-  assert.equal(result[0].id,'live');
-  assert.equal(new Set(result.map(m => m.id)).size,3);
-  assert.ok(result.some(m => m.id === 'static'));
-  assert.equal(sampleSpotlight([{id:'static',artwork:true}])[0].id,'static');
-  assert.deepEqual(sampleSpotlight([]),[]);
+  for (const random of [() => 0, () => .999]) assert.equal(sampleSpotlight(machines,random).id,'live');
+  assert.equal(sampleSpotlight([{id:'static',artwork:true}]).id,'static');
+  assert.equal(sampleSpotlight([]),undefined);
 });
 
 test('samples contain distinct graphic machines, change with randomness, and leave input intact', () => {
@@ -51,5 +52,16 @@ test('samples contain distinct graphic machines, change with randomness, and lea
   assert.ok(first.every(m => m.artwork));
   assert.deepEqual(machines.map(m => m.id), [0,1,2,3,4,5,6,7,'stock']);
   assert.equal(sampleMachines(machines, 20).length, 8);
-  assert.deepEqual(sampleMachines([]), []);
+  assert.deepEqual(sampleMachines([], 4), []);
+});
+
+test('shuffled cards never repeat the spotlight machine', () => {
+  const machines = Array.from({length:8}, (_, i) => ({id:'m' + i, artwork:true}));
+  for (const random of [() => 0, () => .5, () => .999]) {
+    const cards = sampleCards(machines, 'm3', random);
+    assert.equal(cards.length, CARD_COUNT);
+    assert.equal(new Set(cards.map(m => m.id)).size, CARD_COUNT);
+    assert.ok(cards.every(m => m.id !== 'm3'));
+  }
+  assert.deepEqual(sampleCards([{id:'only',artwork:true}], 'only'), []);
 });

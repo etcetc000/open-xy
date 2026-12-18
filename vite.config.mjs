@@ -17,7 +17,9 @@ const sharedModules = [resolve(root, 'harness/knobs.mjs')];
 // Published unbundled at /sdk/<kit version>/ with the kit, so other sites can load the builder that matches it.
 const kitModules = ['builder/core.mjs', 'builder/hot_code.mjs', 'sdk/browser/graphics.mjs', 'tooling/default_preset.json'];
 const crossOrigin = '  Access-Control-Allow-Origin: https://xy-forever.trappar.com';
-const browserFiles = ['index.html', 'install.html', 'landing.mjs', 'landing.css', 'showcase.mjs', 'spotlight.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
+// The site's pages: the landing page, the installer and the list of every machine.
+const pages = ['index.html', 'install.html', 'machines.html'];
+const browserFiles = [...pages, 'landing.mjs', 'landing.css', 'showcase.mjs', 'spotlight.mjs', 'machines.mjs', 'cards.mjs', 'pagination.mjs', 'preview-dialog.mjs', 'entry.mjs', 'style.css', 'app.mjs', 'graphics-configuration.mjs', 'machine-snapshots.mjs', 'graphics-dialog.mjs', 'core.mjs', 'browser.mjs', 'wizard.mjs', 'ferret.mjs', 'mtp.mjs', 'visuals.mjs', 'audition.mjs', 'site-bundle.mjs', 'hot_code.mjs'];
 // Vite's /@fs/ URLs: C:/x becomes /@fs/C:/x and /x becomes /@fs/x.
 const fsUrl = path => posix.join('/@fs/', normalizePath(path));
 const fsFile = url => { const path = url.slice(5); return /^[A-Za-z]:\//.test(path) ? path : '/' + path; };
@@ -86,13 +88,14 @@ export default defineConfig(async ({command, mode}) => {
   // Release showcases always come from the same verified kit as the installer.
   const previewSource = process.env.OPEN_XY_SHOWCASE ?? env.OPEN_XY_SHOWCASE;
   const previewPath = command === 'serve' && previewSource ? resolve(root, previewSource) : null;
-  const readShowcase = () => showcaseFiles(kit ? JSON.parse(kit)
-    : previewPath ? JSON.parse(readFileSync(previewPath, 'utf8')) : {machines:[]});
+  const noShowcase = () => showcaseFiles({machines:[]});
+  const readShowcase = () => kit ? showcaseFiles(JSON.parse(kit))
+    : previewPath ? showcaseFiles(JSON.parse(readFileSync(previewPath, 'utf8'))) : noShowcase();
   let showcase = readShowcase();
   let releaseOutput;
   const clientDir = resolve(root, 'node_modules/vite/dist/client');
   const allowedFs = [...renderers, ...sharedData, ...sharedModules, resolve(clientDir, 'env.mjs')];
-  const paths = new Set(['/', '/index.html', '/kit.json', '/showcase.json', '/@vite/client', '/@vite/env',
+  const paths = new Set(['/', '/kit.json', '/@vite/client', '/@vite/env',
     ...browserFiles.map(name => '/' + name),
     ...allowedFs.map(fsUrl)]);
   return {
@@ -106,7 +109,7 @@ export default defineConfig(async ({command, mode}) => {
     },
     preview: {host:'127.0.0.1', port:8919, strictPort:true},
     build: {outDir:resolve(root, output || 'dist/open-xy'), emptyOutDir:!kit, target:'es2022', sourcemap:false,
-      rollupOptions:{input:{home:resolve(browserRoot,'index.html'),install:resolve(browserRoot,'install.html')}}},
+      rollupOptions:{input:pages.map(page => resolve(browserRoot, page))}},
     plugins: [{
       name:'open-xy-browser-only',
       configResolved(config) {
@@ -171,24 +174,22 @@ export default defineConfig(async ({command, mode}) => {
           }
           next();
         });
-        if (kitPath) {
-          server.watcher.add(kitPath);
-          server.watcher.on('change', async path => {
-            if (resolve(path) !== kitPath) return;
-            try { kit = await readCollection(kitPath); showcase = readShowcase(); }
-            catch (error) { kit = null; showcase = showcaseFiles({machines:[]}); server.config.logger.error(error.message); }
-            server.ws.send({type:'full-reload'});
-          });
-        } else server.config.logger.info('UI-only mode: set OPEN_XY_KIT in .env.local to use a verified machine collection.');
-        if (previewPath) {
-          server.watcher.add(previewPath);
-          server.watcher.on('change', path => {
-            if (resolve(path) !== previewPath) return;
-            try { showcase = readShowcase(); }
-            catch (error) { showcase = showcaseFiles({machines:[]}); server.config.logger.error(error.message); }
-            server.ws.send({type:'full-reload'});
-          });
-        }
+        if (!kitPath) server.config.logger.info('UI-only mode: set OPEN_XY_KIT in .env.local to use a verified machine collection.');
+        // The collection and the UI-only showcase reload the pages when their file changes.
+        const watched = [kitPath, previewPath].filter(Boolean);
+        server.watcher.add(watched);
+        server.watcher.on('change', async path => {
+          const changed = resolve(path);
+          if (!watched.includes(changed)) return;
+          try {
+            if (changed === kitPath) kit = await readCollection(kitPath);
+            showcase = readShowcase();
+          } catch (error) {
+            if (changed === kitPath) kit = null;
+            showcase = noShowcase(); server.config.logger.error(error.message);
+          }
+          server.ws.send({type:'full-reload'});
+        });
       },
       generateBundle() {
         this.emitFile({type:'asset', fileName:'_headers', source:[
@@ -197,14 +198,9 @@ export default defineConfig(async ({command, mode}) => {
           '  Referrer-Policy: no-referrer',
           '  X-Frame-Options: DENY',
           '  Permissions-Policy: midi=(self), usb=(self)',
-          '/',
-          '  Cache-Control: no-cache',
-          '/showcase.json',
-          '  Cache-Control: no-cache',
-          '/showcase/*',
-          '  Cache-Control: no-cache',
-          '/install.html',
-          '  Cache-Control: no-cache',
+          // Pages and the showcase are revalidated on every visit; hashed assets below are not.
+          ...['/', ...pages.slice(1).map(page => '/' + page), '/showcase.json', '/showcase/*']
+            .flatMap(path => [path, '  Cache-Control: no-cache']),
           '/kit.json.gz',
           '  Cache-Control: no-cache',
           crossOrigin,
