@@ -1,9 +1,11 @@
 """Execute drum GUI routing with real SDK controls and stock boundary doubles."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from types import SimpleNamespace
 
 from tooling.adapters import generate_drum_callbacks
@@ -23,8 +25,8 @@ class DrumServices(unittest.TestCase):
             binary = folder / ('classification.exe' if os.name == 'nt' else 'classification')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                       '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
-                       str(generated), str(platform / 'drum_machines.cpp'),
+                       '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
+                       str(generated), str(platform / platform_files.relative('drum_machines.cpp')),
                        str(ROOT / 'tests/fixtures/drum_classification.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -72,7 +74,7 @@ class DrumServices(unittest.TestCase):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='drum-services-') as folder:
             folder = Path(folder)
-            stock = (platform / 'stock.hpp').read_text()
+            stock = (platform / platform_files.relative('stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -81,19 +83,19 @@ class DrumServices(unittest.TestCase):
             (folder / 'stock.hpp').write_text(stock)
             # Keep the shared inline decoder beside the mocked stock header.
             for header in ('drum_values.hpp', 'drum_lock_store.hpp'):
-                (folder / header).write_text((platform / header).read_text())
+                copy_unit(folder, header)
             sources = []
             units = ('synth_controls.cpp', 'drum_synthesis_stock.cpp', 'drum_values_stock.cpp', 'drum_machines.cpp')
             for name in units + (('drum_kit_controls.cpp',) if kit_controls else ()):
                 target = folder / name
-                target.write_text((platform / name).read_text())
+                target.write_text((platform / platform_files.relative(name)).read_text())
                 sources.append(str(target))
             binary = folder / ('drum_gui.exe' if os.name == 'nt' else 'drum_gui')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *(['-DOPXY_KIT_CONTROLS=1'] if kit_controls else []),
                        *(['-DOPXY_MODEL_EDIT=1'] if model_edit else []),
                        '-I' + str(folder),
-                       '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                       '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/drum_gui.cpp'), *sources, '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -125,7 +127,7 @@ class PadSetupStock(unittest.TestCase):
             offset = mapped_offset(blocks, address, 4)
             return int.from_bytes(stock[offset:offset + 4], 'little')
 
-        header = (ROOT / 'sdk/platform/opxy-1.2.1/drum_storage.hpp').read_text(encoding='utf-8')
+        header = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_storage.hpp').read_text(encoding='utf-8')
         ready = int(re.search(r'kDrumPadReady = (0x[0-9a-f]+);', header).group(1), 16)
 
         def is_ready(value):
@@ -201,7 +203,7 @@ class DrumHookUnits(unittest.TestCase):
             if patch.get('service') != 'drums' or patch['kind'] != 'hook':
                 continue
             symbol = patch['symbol']
-            defining = [f.stem for f in sorted(platform.iterdir()) if f.suffix in ('.cpp', '.s') and
+            defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix in ('.cpp', '.s') and
                         re.search(r'^\.global %s$|^[\w:* ]*\b%s\([^;]*\)\s*\{' % (symbol, symbol),
                                   f.read_text(encoding='utf-8'), re.M)]
             with self.subTest(symbol=symbol):
@@ -220,7 +222,7 @@ class DrumHookUnits(unittest.TestCase):
         from tooling.pipeline import config
         from machine_fixtures import fixture
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
-        defining = [f.stem for f in sorted(platform.iterdir()) if f.suffix == '.cpp' and
+        defining = [f.stem for f in sorted(platform.rglob('*')) if f.suffix == '.cpp' and
                     re.search(r'^void sdk_drum_trigger\(', f.read_text(encoding='utf-8'), re.M)]
         self.assertEqual(defining, ['drum_trigger'])
         synth, shift = fixture('probesynth'), fixture('probeshift')

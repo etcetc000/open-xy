@@ -2,10 +2,11 @@
 it could free (none when every owned voice rendered since the last one and no note waits) and leaving a render that
 holds its voice the waiting steps, chooses what the full scan and sweep chose: every engine callback (which voice,
 which owner), the adapter's whole shared state after every call (voices, handles, block count) and every rendered
-word of the adapter (sdk/platform/opxy-1.2.1/voice.cpp.in) equal those of the adapter
+word of the adapter (sdk/platform/opxy-1.2.1/audio/voice.cpp.in) equal those of the adapter
 without that step (tests/fixtures/voice_scan.cpp.in), on seeded random call streams: stock-like play on fixed and
 moving voice indices with releases, restarts, takes and clock pauses, and calls in any order
 (tests/fixtures/voice_pick.cpp). Capacities 1 to 256, with and without the release callback."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -85,7 +86,7 @@ class VoicePick(unittest.TestCase):
         (folder / 'engine.cpp').write_text(ENGINE.replace('@RELEASE@', RELEASE if release else ''), encoding='utf-8')
         binary = folder / ('pick.exe' if os.name == 'nt' else 'pick')
         command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                   *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+                   *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                    '-include', str(folder / 'core.h'), str(FIXTURES / 'voice_pick.cpp'), '-o', str(binary)]
         result = subprocess.run(command, capture_output=True, text=True, timeout=180, **HIDDEN)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -128,7 +129,7 @@ class VoicePick(unittest.TestCase):
     def test_the_pool_s_shortcuts_are_in_the_template_only(self):
         # The new template takes the lowest free voice in one step, sweeps at a counted block only the voices it
         # could free, and leaves a render that holds its voice the waiting steps; the reference does none of these.
-        text = (ROOT / 'sdk/platform/opxy-1.2.1/voice.cpp.in').read_text(encoding='utf-8')
+        text = (ROOT / 'sdk/platform/opxy-1.2.1/audio/voice.cpp.in').read_text(encoding='utf-8')
         reference = (FIXTURES / 'voice_scan.cpp.in').read_text(encoding='utf-8')
         for line in ('    if (const opxy::u32 free_bits = ~owned_bits & (0xffffffffu >> (32 - kVoices))) {\n',
                      '        else if (const opxy::u32 quiet = owned_bits & ~rendered_bits) sweep_some(quiet, counted);\n',

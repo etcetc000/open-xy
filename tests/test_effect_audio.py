@@ -1,5 +1,6 @@
 """An effect's audio snapshots (docs/display.md#audio-snapshots): the same keys a synth
 declares, published per send by its process and read by its own page on the device."""
+from tooling import platform_files
 import copy
 from dataclasses import replace
 import os
@@ -7,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from tooling import adapters, audio_telemetry, definitions, native, records
 from tooling.firmware import active_services
 from tooling.pipeline import ROOT, config
@@ -121,7 +123,7 @@ class EffectAudio(unittest.TestCase):
                                                                '__builtin_offsetof(Object, state) == sizeof(void*)'))
             audio_telemetry.generate_registry(folder, [m, scope_synth()])
             platform = ROOT / 'sdk/platform/opxy-1.2.1'
-            stock = (platform / 'stock.hpp').read_text()
+            stock = (platform / platform_files.relative('stock.hpp')).read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*'):
@@ -132,7 +134,7 @@ class EffectAudio(unittest.TestCase):
             # substituted one.
             for name in ('audio_transport_native.hpp', 'audio_telemetry.hpp', 'telemetry/protocol.hpp', 'send_fade.hpp'):
                 (folder / name).parent.mkdir(exist_ok=True)
-                (folder / name).write_bytes((platform / name).read_bytes())
+                copy_unit(folder, name)
             # A link-time number is a symbol's address on the device; the host maps the symbol to it.
             transport = (folder / 'audio_transport_native.hpp').read_text()
             for text in ('inline u32 link_number(const char* symbol) {',):
@@ -146,7 +148,7 @@ class EffectAudio(unittest.TestCase):
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             for level in ('-O0', '-O2'):
                 command = [HOST_CXX, PORTABLE_STD, level, '-Wall', '-Werror', '-I' + str(folder),
-                           '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform), str(folder / 'test.cpp'),
+                           '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS, str(folder / 'test.cpp'),
                            str(platform / 'telemetry/protocol.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -1,4 +1,5 @@
 """Enum controls step one choice per detent and show their label."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 from types import SimpleNamespace
 
 from tooling.adapters import generate_synth_controls
@@ -70,20 +72,20 @@ class SynthSteps(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='synth-steps-') as directory:
             folder = Path(directory)
             # Substitute only the stock-address boundary, as other SDK fixtures do.
-            stock = (platform / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (platform / platform_files.relative('stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock, encoding='utf-8')
-            (folder / 'synth_controls.cpp').write_bytes((platform / 'synth_controls.cpp').read_bytes())
+            (folder / 'synth_controls.cpp').write_bytes((platform / platform_files.relative('synth_controls.cpp')).read_bytes())
             # The lock store's inline stock calls belong beside the substituted header too.
-            (folder / 'drum_lock_store.hpp').write_bytes((platform / 'drum_lock_store.hpp').read_bytes())
+            copy_unit(folder, 'drum_lock_store.hpp')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(platform),
+                '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                 str(ROOT / 'tests/fixtures/synth_steps.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

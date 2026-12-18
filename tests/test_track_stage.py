@@ -7,6 +7,7 @@ per-key sends alone enters their own handler (sdk_drum_send_track), unchanged, a
 with a track stage enters the shared one (sdk_track_call, track_call.s), which resets the
 per-key sends, runs stock's loop and then the stage. A build without either leaves the site
 stock. The host fixtures drive the runtime's block (track_stage.hpp) and the probe's stage."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -112,12 +113,12 @@ class TrackCall(unittest.TestCase):
         self.assertEqual(list(patch['symbols'].items()), [('track_stage', 'sdk_track_call'), ('mixer', 'sdk_drum_send_track')])
         # The instruction it replaces calls the voice loop, which the shared handler calls in its place.
         self.assertEqual(decode_branch(int(SITE, 16), bytes.fromhex(patch['before'])), (LOOP, True))
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         self.assertIn('P0.H = 0x%04x; P0.L = 0x%04x;\n    CALL (P0);' % (LOOP >> 16, LOOP & 0xffff), handler)
-        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'mixer_hooks.s').read_text(encoding='utf-8'))
+        self.assertIn('P0.H = 0x8d51; P0.L = 0xc708;\n    JUMP (P0);', (PLATFORM / 'audio/mixer_hooks.s').read_text(encoding='utf-8'))
 
     def test_the_shared_handler_runs_the_sends_reset_the_loop_and_the_stage_in_order(self):
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_track_call:\n'):handler.index('.size sdk_track_call')]
         calls = re.findall(r'CALL (\S+);', body)
         self.assertEqual(calls, ['sdk_mixer_begin', '(P0)', 'sdk_track_stage'])   # the mixer: the studio's block and the sends' reset
@@ -272,7 +273,7 @@ class Adapter(unittest.TestCase):
     def test_a_synth_without_a_stage_keeps_its_adapter(self):
         m = SimpleNamespace(kind='synth', definition=fixture('probesynth').definition, prefix='probe',
                             native_name='probe', identity=dict(engine=5, page=85), sdk=(1, 1))
-        template = (PLATFORM / 'voice.cpp.in').read_text(encoding='utf-8')
+        template = (PLATFORM / 'audio/voice.cpp.in').read_text(encoding='utf-8')
         self.assertTrue(template.endswith('};\n}@TRACK_STAGE@\n'))
         with tempfile.TemporaryDirectory() as directory:
             text = generate_voice(Path(directory), m).read_text(encoding='utf-8')
@@ -322,7 +323,7 @@ class Adapter(unittest.TestCase):
 def host_run(test, folder, sources, includes=()):
     binary = Path(folder) / ('test.exe' if os.name == 'nt' else 'test')
     command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-               *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM, *includes)), *map(str, sources),
+               *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, *includes)), *map(str, sources),
                '-o', str(binary)]
     built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
     test.assertEqual(built.returncode, 0, built.stdout + built.stderr)
@@ -474,7 +475,7 @@ def run_simulator(out=None):
     flags = ['-mcpu=bf707', '-O2', DEVICE_STD, '-ffreestanding', '-fno-exceptions', '-fno-rtti',
              '-fno-threadsafe-statics', '-fno-use-cxa-atexit', '-fno-asynchronous-unwind-tables', '-fno-unwind-tables',
              '-fno-common', '-fno-tree-loop-distribute-patterns', '-fomit-frame-pointer', '-nostdinc++',
-             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', f'-I{PLATFORM}']
+             '-ffunction-sections', '-fdata-sections', f'-I{ROOT / "sdk/include"}', *platform_files.FLAGS]
     with tempfile.TemporaryDirectory(prefix='track-call-sim-') as scratch:
         folder = Path(out or scratch)
         folder.mkdir(parents=True, exist_ok=True)
@@ -486,13 +487,13 @@ def run_simulator(out=None):
             return r.stdout + r.stderr
 
         # The handler as built, its call of stock's loop sent to the stub.
-        handler = (PLATFORM / 'track_call.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'track/track_call.s').read_text(encoding='utf-8')
         loop = '    P0.H = 0x8d51; P0.L = 0xc708;\n'
         if handler.count(loop) != 1:
             raise AssertionError('track_call.s no longer loads the loop address this probe replaces')
         (folder / 'track_call.s').write_text(handler.replace(loop, '    P0.H = stub_loop; P0.L = stub_loop;\n'))
         run([compiler, *flags, '-S', SIM / 'harness.cpp', '-o', 'harness_cpp.s'])
-        run([compiler, *flags, '-S', PLATFORM / 'track_stage.cpp', '-o', 'track_stage.s'])
+        run([compiler, *flags, '-S', PLATFORM / 'synth/track_stage.cpp', '-o', 'track_stage.s'])
         for source, obj in (('harness_cpp.s', 'harness.o'), ('track_stage.s', 'stage.o'), ('track_call.s', 'call.o'),
                             (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])

@@ -9,6 +9,7 @@ parameter_receive service, and a build with the identity enters its receiver, wh
 passes every other number on to the master processor's receiver or stock's setter. The
 host fixture drives the real unit against stock doubles; the browser preview and host
 builds give the documented preview identity."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -32,7 +33,7 @@ from test_service_links import TOOLS, run, symbols
 from tooling.language import PORTABLE_STD
 
 PLATFORM = ROOT / 'sdk/platform/opxy-1.2.1'
-HEADER = ROOT / 'sdk/include/opxy/device_identity.hpp'
+HEADER = ROOT / 'sdk/include/opxy/system/device_identity.hpp'
 HIDDEN = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
 LOOP_SITE, RECEIVE_SITE = '0x8c0b73a8', '0x8d5b145e'
 UNITS = ('device_identity', 'device_identity_hooks')
@@ -136,7 +137,7 @@ class Profile(unittest.TestCase):
         before = bytes.fromhex(patch['before'])
         self.assertEqual(int.from_bytes(before[:2], 'little') & 0xff00, 0xde00)
         self.assertEqual(int.from_bytes(before[2:4], 'little') << 16 | int.from_bytes(before[4:6], 'little'), 0x8d57c0f8)
-        handler = (PLATFORM / 'device_identity_hooks.s').read_text(encoding='utf-8')
+        handler = (PLATFORM / 'runtime/device_identity_hooks.s').read_text(encoding='utf-8')
         body = handler[handler.index('sdk_identity_gui_tick:\n'):handler.index('.size sdk_identity_gui_tick')]
         self.assertEqual(body, 'sdk_identity_gui_tick:\n    LINK 0;\n    SP += -12;\n    P0.H = 0x8d57; P0.L = 0xc0f8;\n'
                                '    CALL (P0);\n    SP += 12;\n    HOOK_SAVE\n    CALL sdk_identity_gui_service;\n'
@@ -152,7 +153,7 @@ class Profile(unittest.TestCase):
                                                           ('master_bus', 'sdk_master_receive')])
         # The call it replaces is stock's setter, which the receiver calls without the master processor.
         self.assertEqual(decode_branch(int(RECEIVE_SITE, 16), bytes.fromhex(patch['before'])), (0x8d50eb8c, True))
-        unit = (PLATFORM / 'device_identity.cpp').read_text(encoding='utf-8')
+        unit = (PLATFORM / 'runtime/device_identity.cpp').read_text(encoding='utf-8')
         self.assertIn('kStockSet = 0x8d50eb8c', unit)
         self.assertIn('stock<Receiver>(kStockSet)(base, id, value);', unit)
         services = profile['services']
@@ -232,14 +233,17 @@ class Plan(unittest.TestCase):
         self.assertEqual(native.service_fallbacks(active_services(profile, ['synth', 'deviceIdentity', 'master_filter'])),
                          {'master_bus': {'sdk_master_receive': 'kit_absent'}, **site_kit_controls(),
                           'player_project': native.PLAYER_PROJECT_FALLBACKS})
-        unit = (PLATFORM / 'device_identity.cpp').read_text(encoding='utf-8')
+        unit = (PLATFORM / 'runtime/device_identity.cpp').read_text(encoding='utf-8')
         self.assertIn('if (reinterpret_cast<Address>(master) == absent) stock<Receiver>(kStockSet)(base, id, value);', unit)
-        self.assertIn('int kit_absent() __asm__("kit_absent");', (PLATFORM / 'startup.cpp.in').read_text(encoding='utf-8'))
+        self.assertIn('int kit_absent() __asm__("kit_absent");', (PLATFORM / 'runtime/startup.cpp.in').read_text(encoding='utf-8'))
 
     def test_the_header_calls_only_the_sdk_unit_on_the_device(self):
         header = HEADER.read_text(encoding='utf-8')
         # On the device the header only calls the SDK unit; elsewhere it gives the preview identity.
-        self.assertIn('return opxy_device_identity(output, size);', header)
+        target = ROOT / 'sdk/include/opxy/detail/target/blackfin/device_identity.hpp'
+        self.assertIn('return detail::device_identity(output, size);', header)
+        self.assertIn('return opxy_device_identity(output, size);', target.read_text(encoding='utf-8'))
+        header = (ROOT / 'sdk/include/opxy/detail/abi/device_identity.hpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'0x([0-9a-f]{2})', header[header.index('preview_device_identity['):])[:18],
                          ['%02x' % (0xa0 + i) for i in range(18)])
 
@@ -248,17 +252,17 @@ class Host(unittest.TestCase):
     def test_the_service_reads_sends_and_receives(self):
         """The unit's GUI and audio paths against stock doubles (tests/fixtures/device_identity.cpp)."""
         with tempfile.TemporaryDirectory(prefix='device-identity-') as folder:
-            stock = (PLATFORM / 'stock.hpp').read_text(encoding='utf-8')
+            stock = (PLATFORM / 'runtime/stock.hpp').read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
                 stock = stock.replace('reinterpret_cast<' + pointer + '>(address)',
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (Path(folder) / 'stock.hpp').write_text(stock, encoding='utf-8')
-            shutil.copy(PLATFORM / 'device_identity.cpp', Path(folder) / 'device_identity_unit.cpp')
+            shutil.copy(PLATFORM / 'runtime/device_identity.cpp', Path(folder) / 'device_identity_unit.cpp')
             binary = Path(folder) / ('device_identity' + ('.exe' if os.name == 'nt' else ''))
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-D__builtin_bfin_ssync()=host_barrier()',
-                       '-I' + folder, '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                       '-I' + folder, '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/device_identity.cpp'), '-o', str(binary)]
             # With the master processor's receiver, and with kit_absent in its place.
             for setter in (0, 1):

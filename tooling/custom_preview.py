@@ -115,8 +115,8 @@ def grayscale_source(files):
 
 def source_hashes(files):
     from .preview import SDK_FOLDERS, SDK_SOURCES
-    paths = set(SDK_SOURCES) | {'tooling/custom_preview.py', 'tooling/native.py'}
-    for folder in SDK_FOLDERS:
+    paths = set(SDK_SOURCES) | {'tooling/custom_preview.py'}
+    for folder in (*SDK_FOLDERS, 'tooling/native'):
         paths |= {p.relative_to(ROOT).as_posix() for p in (ROOT / folder).rglob('*')
                   if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.md'}
     return {'machine': {name: sha(data) for name, data in sorted(files.items())},

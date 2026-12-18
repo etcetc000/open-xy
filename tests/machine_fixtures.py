@@ -35,7 +35,7 @@ no machines of its own; these are small, valid folders, not copies of published 
 - probefloat: a saw whose screen draws with float operations and the maths functions, which
   run in the chip's boot ROM (romFloat, SDK 1.34); not in NAMES.
 - probeinline: probesynth whose engine and screen both index one `static constexpr` table, which C++17
-  defines in each unit (tooling/native.py localize_inline_definitions); not in NAMES.
+  defines in each unit (tooling/native.py fold_inline_definitions); not in NAMES.
 """
 from pathlib import Path
 import os

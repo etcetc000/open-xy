@@ -1,5 +1,6 @@
 """opxy::divide::quotient16: the portable quotient, and the device form inline; and a
 drum pad's remainder by 24 compiled without a library call."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
@@ -75,7 +76,7 @@ class DivideTest(unittest.TestCase):
             source.write_text('#include "stock_sample.hpp"\n'
                               'opxy::u32 pad(opxy::u32 k, opxy::i32 o) { return opxy::platform::sample_drum_key(k, o); }\n')
             subprocess.run([str(blackfin_compiler()), *CXX_FLAGS, '-I', str(ROOT / 'sdk/include'),
-                            '-I', str(ROOT / 'sdk/platform/opxy-1.2.1'), '-S', str(source), '-o', str(listing)], check=True)
+                            *platform_files.FLAGS, '-S', str(source), '-o', str(listing)], check=True)
             self.assertNotIn('call', listing.read_text())
 
 

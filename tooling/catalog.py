@@ -582,27 +582,33 @@ def fetched(entry, cache, repositories):
     return m
 
 
-def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS):
+def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JOBS, keep_going=False):
     """fetch() of each entry, in their order; with `tags`, first confirms each release tag still names its commit
     (one ls-remote per repository). Repositories are read side by side, each one's entries one after another;
-    the first failure in entry order is raised once all have run, so the message does not depend on timing."""
+    the first failure in entry order is raised once all have run. With keep_going each failed entry returns
+    its exception in place of its folder, and later entries in that repository are checked too."""
     groups = {}
     for index, entry in enumerate(entries):
         groups.setdefault(entry['repository'], []).append(index)
 
     def repository(indexes):
-        results, i = {}, indexes[0]
-        try:
-            if tags:
-                named = tag_commits(entries[i]['repository'], sorted({entries[j]['tag'] for j in indexes}))
-            for i in indexes:
-                entry = entries[i]
+        results = {}
+        if tags:
+            try:
+                named = tag_commits(entries[indexes[0]]['repository'], sorted({entries[j]['tag'] for j in indexes}))
+            except Exception as error:
+                return dict.fromkeys(indexes, error)
+        for i in indexes:
+            entry = entries[i]
+            try:
                 if tags:
                     require(named[entry['tag']] == entry['commit'],
                             f"{entry['id']}: tag {entry['tag']} no longer names the catalog's commit")
                 results[i] = fetch(entry, cache, repositories)
-        except Exception as error:  # every failure, so the first in entry order is the one raised
-            results[i] = error
+            except Exception as error:
+                results[i] = error
+                if not keep_going:
+                    break
         return results
 
     found = {}
@@ -610,7 +616,7 @@ def fetch_all(entries, cache=CACHE, repositories=None, tags=False, jobs=FETCH_JO
         for results in pool.map(repository, groups.values()):
             found.update(results)
     failed = [found[i] for i in sorted(found) if isinstance(found[i], BaseException)]
-    if failed:
+    if failed and not keep_going:
         raise failed[0]
     return [found[i] for i in range(len(entries))]
 
@@ -747,22 +753,29 @@ def main(argv=None):
                 print(f'PASS: {len(entries)} {listed[:-1]} entr{"y" if len(entries) == 1 else "ies"}; '
                       'IDs are unique.')
             return 0
-        found, tested = {}, {}
+        found, tested, failures = {}, {}, []
+        keep_going = args.command == 'test' and args.keep_going
         for listed, path, entries in catalogs:
             found[listed], tested[listed] = [], []
             earlier = ({e['id']: e for e in base_entries(args.changed_from, listed, path)}
                        if getattr(args, 'changed_from', None) else {})
             published = [e for e in entries if e['status'] == 'published']
-            for entry, fetched in zip(published, fetch_all(published, args.cache, args.repositories, args.tags)):
+            folders = fetch_all(published, args.cache, args.repositories, args.tags, keep_going=keep_going)
+            for entry, fetched in zip(published, folders):
+                if isinstance(fetched, Exception):
+                    failures.append(dict(kind=listed[:-1], id=entry['id'], root=entry['path'], status='fail',
+                                         error=f"{entry['id']}: {fetched}"))
+                    continue
                 found[listed].append(fetched.root)
                 # An entry whose keywords alone changed builds as before, so it needs no test of its own.
                 if not earlier or release_fields(earlier.get(entry['id'])) != release_fields(entry):
                     tested[listed].append(fetched.root)
                 print(f"Fetched {fetched.id} {entry['tag']} ({entry['commit'][:12]}): {fetched.root}")
         # Every published machine and extension, in catalog order: a collection for any build command.
-        collection = write_collection(args.cache, found['machines'], found['extensions'])
-        print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
-        if args.prune:
+        if not failures:
+            collection = write_collection(args.cache, found['machines'], found['extensions'])
+            print(f'Collection: {collection} (pass it to build, compile or kit with --collection)')
+        if args.prune and not failures:
             for name in prune(args.cache, [f for folders in found.values() for f in folders]):
                 print(f'Removed {name}: the catalog no longer pins it')
         if args.command != 'test':
@@ -771,14 +784,14 @@ def main(argv=None):
             # For a change to the catalog alone: the other entries passed against this same SDK.
             print(f"Testing {len(tested['machines'])} machine and {len(tested['extensions'])} extension "
                   f'entries that differ from {args.changed_from}')
-        if tested['machines'] or tested['extensions']:
+        if tested['machines'] or tested['extensions'] or failures:
             from .machine_test import main as test
             return test([*(f'--machine={folder}' for folder in tested['machines']),
                          *(f'--extension={folder}' for folder in tested['extensions']),
                          '--cxx', args.cxx, '--host-cxx', args.host_cxx, '--jobs', str(args.jobs),
                          *(['--no-cpu'] if args.no_cpu else []),
                          *(['--keep-going'] if args.keep_going else []),
-                         *(['--report', str(args.report)] if args.report else [])])
+                         *(['--report', str(args.report)] if args.report else [])], fetch_failures=failures)
         return 0
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print('FAIL: ' + str(error), file=sys.stderr)

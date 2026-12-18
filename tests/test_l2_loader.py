@@ -1,6 +1,7 @@
 """The l2_loader capability (docs/cpu-capabilities.md#l2_loader): its build side (tooling/l2_loader.py, l2_hot.py),
 its profile edits against stock, its state machine on the host (tests/fixtures/l2_loader.cpp) and its device code
 on the BF707 simulator in both board roles (tests/fixtures/l2_loader_sim)."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -360,7 +361,7 @@ class Records(unittest.TestCase):
                          l2_loader.records_bytes([dict(b, patches=[]) for b in blobs]), 8 * 3)
         self.assertEqual(l2_loader.records_bytes(blobs) -
                          l2_loader.records_bytes([dict(b, addresses=[]) for b in blobs]), 12 * 2)
-        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         self.assertIn('struct Segment { u32 source, bytes, offset; };', header)
         self.assertIn('struct Patch { u32 offset, value; };', header)
         self.assertIn('struct Address { u32 offset, high, target; };', header)
@@ -432,10 +433,10 @@ class Profile(unittest.TestCase):
         profile = document(ROOT / 'profiles/opxy-1.2.1.json')
         self.assertEqual(profile['data_symbols']['stock_voice_wrappers'], '0x84c69838')
         self.assertEqual(native.data_symbols(profile, set())['stock_voice_wrappers'], 0x84c69838)
-        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('__asm__("stock_voice_wrappers")', loader)
         for name in ('l2_loader.cpp', 'l2_loader.hpp', 'l2_loader_hooks.s'):
-            source = (PLATFORM / name).read_text(encoding='utf-8')
+            source = (PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
             for literal in re.findall(r'0x([0-9a-fA-F]{8})\b', source):
                 self.assertFalse(0x84c6899c <= int(literal, 16) < 0x84c69aa4, f'{name}: 0x{literal}')
         # With the block moved, the browser builder's link (and the native one, data_moves) defines the symbol at the
@@ -506,7 +507,7 @@ class Profile(unittest.TestCase):
         self.assertEqual(len(tick), 1)
         self.assertEqual(tick[0]['service'], 'audio_tick')
         self.assertEqual(tick[0]['symbols'], {'l2_loader': 'sdk_l2_tick_hook', 'telemetry': 'sdk_telemetry_tick'})
-        hooks = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
+        hooks = (PLATFORM / 'runtime/l2_loader_hooks.s').read_text(encoding='utf-8')
         body = hooks[hooks.index('sdk_l2_tick_hook:'):]
         # Stock's work (the transport's handler, else stock's routine: sdk_telemetry_tick falls back to kit_absent)
         # first, then the loader's tick.
@@ -527,20 +528,20 @@ class Profile(unittest.TestCase):
         offset = ((h0 & 0xff) << 16) | h1
         offset -= (1 << 24) if offset & 0x800000 else 0
         self.assertEqual(int(hook['address'], 16) + 2 * offset, 0x8d50e81c)
-        source = (PLATFORM / 'l2_loader_hooks.s').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader_hooks.s').read_text(encoding='utf-8')
         body = source[source.index('sdk_l2_note_hook:'):]
         self.assertIn('P1.L = 0xe81c;', body)
         self.assertIn('P1.H = 0x8d50;', body)
-        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('if (post && !skipped) { sdk_l2_state.pending = 0; post = false; }', loader)
         self.assertIn('if (gui && from != kBenchmarkCall) return;', loader)
         self.assertIn('if (post && gui) { sdk_l2_state.pending = 0; post = false; }', loader)
 
     def test_flush_comes_before_the_words(self):
-        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         flush = header.index('p.flush(at, at + b.bytes);')
         self.assertLess(flush, header.index('p.store(', flush))
-        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
         body = loader[loader.index('void flush(u32 first, u32 end) {'):]
         body = body[:body.index('\n}\n')]
         self.assertLess(body.index('FLUSHINV'), body.index('IFLUSH'))
@@ -561,7 +562,7 @@ class Profile(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='l2-flush-') as folder:
             listing = Path(folder) / 'l2_loader.s'
             subprocess.run([str(compiler), *CXX_FLAGS, *('-I' + str(ROOT / path) for path in includes()), '-S',
-                            str(PLATFORM / 'l2_loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
+                            str(PLATFORM / 'runtime/l2_loader.cpp'), '-o', str(listing)], check=True, capture_output=True,
                            timeout=300, **HIDDEN)
             text = listing.read_text(encoding='utf-8')
         start = text.index('__ZN12_GLOBAL__N_15flushEjj:')
@@ -581,7 +582,7 @@ class Profile(unittest.TestCase):
         self.assertGreaterEqual(tail.count('SYSCFG ='), 3, tail)   # enabled, disabled for the wait, restored
 
     def test_unchanged_requests_post_nothing(self):
-        header = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         body = header[header.index('inline bool request('):]
         self.assertLess(body.index('if (unchanged(s, t, slot, number))'), body.index('s.generation = s.generation + 1;'))
 
@@ -662,7 +663,7 @@ class Loader(unittest.TestCase):
         for defines in ((), ('-DOPXY_L2_WIDE=1',), ('-DOPXY_L2_PLACEMENT=1',), ('-DOPXY_L2_WIDE=1', '-DOPXY_L2_PLACEMENT=1')):
             with self.subTest(defines=defines), tempfile.TemporaryDirectory(prefix='l2-loader-') as folder:
                 binary = Path(folder) / ('loader.exe' if os.name == 'nt' else 'loader')
-                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, '-I' + str(PLATFORM),
+                command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *defines, *platform_files.FLAGS,
                            str(ROOT / 'tests/fixtures/l2_loader.cpp'), '-o', str(binary)]
                 result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -683,7 +684,7 @@ class Loader(unittest.TestCase):
         # The fixture's refused case fails against a loader whose placement takes the second range whatever
         # wide_check decided (l2_loader.hpp usable made always true): the test would see that mistake.
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         honest = 'inline bool usable(const State& s, u32 r) { return r == 0 || s.wide == 1; }'
         self.assertIn(honest, source)
         with tempfile.TemporaryDirectory(prefix='l2-loader-mutant-') as folder:
@@ -986,8 +987,8 @@ def run_simulator(out=None):
                 raise AssertionError(f'{command[0]} failed:\n' + (r.stdout + r.stderr).decode(errors='replace')[-3000:])
             return r.stdout + r.stderr
 
-        for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'l2_loader.cpp', 'loader')):
-            run([compiler, *flags, f'-I{PLATFORM}', '-S', source, '-o', obj + '.gs'])
+        for source, obj in ((SIM / 'probe.cpp', 'probe'), (PLATFORM / 'runtime/l2_loader.cpp', 'loader')):
+            run([compiler, *flags, *platform_files.FLAGS, '-S', source, '-o', obj + '.gs'])
             run([tool('as'), '-mcpu=bf707', obj + '.gs', '-o', obj + '.o'])
         run([tool('as'), '-mcpu=bf707', SIM / 'blobs.s', '-o', 'blobs.o'])
         (folder / 'native.ld').write_text(

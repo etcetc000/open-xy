@@ -115,7 +115,7 @@ is tagged `v<milestone>` with generated release notes, and closes its milestone.
 Before it merges, the [catalog canary](docs/catalog.md#catalog-canary) passes on
 the commit it ships, and each encrypted bundle's owner reports theirs.
 
-The SDK version (`tooling/machines.py` `SDK_VERSION`) and the drawing ABI
+The SDK version (`tooling/machines/versions.py` `SDK_VERSION`) and the drawing ABI
 (`draw::Input`, `sdk/browser/display.mjs`) are numbered at merge: a pull request
 takes the next free number on `staging` when it lands, never one reserved for
 another open pull request, and every other open pull request that claimed the

@@ -297,7 +297,7 @@ CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
 CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
 # The aux tracks (1-based) a machine may take over: those whose stock role the
-# SDK can keep silent (sdk/platform/opxy-1.2.1/aux_tracks.cpp).
+# SDK can keep silent (sdk/platform/opxy-1.2.1/track/aux_tracks.cpp).
 AUX_TRACKS = (12,)
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = 8192
@@ -321,7 +321,7 @@ SYNTH_POSITIONS = 4
 SHIFT_STATES = 1 << 20
 # A synth's Shift row (SDK 1.13): up to eight controls, entry i under the engine
 # page's page i // 4 at position i % 4, packed four to a track word in 7-bit
-# fields (sdk/platform/opxy-1.2.1/synth_shift.hpp). A continuous entry steps
+# fields (sdk/platform/opxy-1.2.1/synth/synth_shift.hpp). A continuous entry steps
 # 0..100; an enum has at most 128 choices.
 SYNTH_SHIFT_ENTRIES, SHIFT_AMOUNT_TOP, SHIFT_CHOICES = 8, 100, 128
 
@@ -670,7 +670,7 @@ def shift_preset_params(definition, values=None):
     """The four `params` of the region that keeps a synth's Shift row in a preset: the
     eight 7-bit fields of the row at its defaults (or at `values[id]`, normalized), first
     entry lowest, 15 bits a word, as stock's preset writer exports a Drumline key's four
-    parameter words (sdk/platform/opxy-1.2.1/drum_storage.hpp drum_pack, model 0). The
+    parameter words (sdk/platform/opxy-1.2.1/drum/drum_storage.hpp drum_pack, model 0). The
     region names `"model": "fm slap"`; see docs/api.md#a-synths-shift-row."""
     shift = synth_shift(definition)
     fields = [shift_field(p, (values or {}).get(p['id'], p['default'])) for p in shift]

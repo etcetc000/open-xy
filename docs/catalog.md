@@ -510,6 +510,17 @@ the release pull request:
 python sdk.py test --machine <folder> [--machine <folder> ...] --keep-going --report canary.json --firmware
 ```
 
+Check the exit code and the report's overall `status`. The `passed` and
+`failed` counts cover individual folders. With `--firmware`, the separate
+`firmware` result is `pass`, `fail` or `skipped` (a folder failed first).
+The report also records the selected module memory. The default is
+`standard`. For a bundle built with the browser's experimental expanded
+memory, add `--memory expanded` to the command above. This layout reduces
+the stock application heap.
+
+A failed fetch counts as a failed folder. A partial fetch never writes a
+collection.
+
 ## Submit a machine
 
 1. **Develop in your own repository.** Use `sdk.py new --repository` as described

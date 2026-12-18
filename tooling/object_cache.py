@@ -44,7 +44,7 @@ import time
 from .pipeline import ROOT, hidden_process, host_pins
 
 VARIABLE = 'OPXY_BUILD_CACHE'
-FORMAT = 1
+FORMAT = 2  # Domain-qualified SDK paths and generated dependencies.
 MAX_BYTES = 4 << 30
 MAX_ENTRIES = 200000
 MAX_AGE = 30 * 24 * 3600

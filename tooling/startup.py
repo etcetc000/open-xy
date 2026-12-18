@@ -5,7 +5,7 @@ from .definitions import ROOT
 from .formats import require
 from .stock_tables import ENGINE_SENTINEL
 
-TEMPLATE = 'sdk/platform/opxy-1.2.1/startup.cpp.in'
+TEMPLATE = 'sdk/platform/opxy-1.2.1/runtime/startup.cpp.in'
 
 
 # Every call into the step-lock handles (lock_handles.cpp, the drum_locks service) from

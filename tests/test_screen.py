@@ -1,4 +1,5 @@
 """Platform SVG contract; host structure checks are not hardware rendering."""
+from tooling import platform_files
 import os
 import re
 import subprocess
@@ -67,7 +68,7 @@ class DrawingContract(unittest.TestCase):
             binary = os.path.join(folder, 'header.exe')
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                                      '-I', str(ROOT / 'sdk/include'),
-                                     '-I', str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                                     *platform_files.FLAGS,
                                      str(ROOT / 'tests/fixtures/screen_header.cpp'), '-o', binary],
                                     capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

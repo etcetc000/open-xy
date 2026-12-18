@@ -1,4 +1,5 @@
 """Active polyline counts retain exact topology within a fixed native allocation."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -121,7 +122,7 @@ int main(){
         with tempfile.TemporaryDirectory() as temp:
             folder=Path(temp);cpp=folder/'test.cpp';cpp.write_text(source);binary=folder/'test.exe'
             self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-I'+str(ROOT/'sdk/include'),
-                              '-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),cpp,'-o',binary]);self.run_command([binary])
+                              *platform_files.FLAGS,cpp,'-o',binary]);self.run_command([binary])
 
     @unittest.skipUnless(shutil.which('clang++') and shutil.which('node'),'WASM and Node required')
     def test_compiled_counts_reach_browser_without_padded_segments(self):

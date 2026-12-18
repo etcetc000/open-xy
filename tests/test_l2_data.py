@@ -2,6 +2,7 @@
 on-chip L2. Its planner on the host (tests/fixtures/l2_data.cpp), mutants of it the fixture must catch, its page-table
 edits (against stock when OPXY_TEST_STOCK_OS names an image), and what a build with it generates and compiles
 differently (and a build without it does not)."""
+from tooling import platform_files
 import copy
 from dataclasses import replace
 import os
@@ -30,7 +31,7 @@ def run_fixture(header_dir, wide_bytes=None):
         binary = Path(folder) / ('data.exe' if os.name == 'nt' else 'data')
         command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', *DEFINES, f'-DFIXTURE_WIDE_BYTES={wide_bytes:#x}',
                    '-I' + str(header_dir),
-                   '-I' + str(PLATFORM), str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
+                   *platform_files.FLAGS, str(ROOT / 'tests/fixtures/l2_data.cpp'), '-o', str(binary)]
         built = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
         if built.returncode:
             return built
@@ -51,11 +52,11 @@ class Planner(unittest.TestCase):
     def mutant(self, old, new, expect):
         """The fixture fails against l2_loader.hpp with `old` replaced by `new`, naming `expect`."""
         self.assertTrue(HOST_CXX, 'No working host C++ compiler: set OPXY_TEST_HOST_CXX')
-        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         self.assertEqual(source.count(old), 1, old)
         with tempfile.TemporaryDirectory(prefix='l2-data-mutant-') as folder:
             (Path(folder) / 'l2_loader.hpp').write_text(source.replace(old, new), encoding='utf-8')
-            (Path(folder) / 'l2_data.hpp').write_text((PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8'),
+            (Path(folder) / 'l2_data.hpp').write_text((PLATFORM / 'runtime/l2_data.hpp').read_text(encoding='utf-8'),
                                                       encoding='utf-8')
             result = run_fixture(folder)
         self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -76,7 +77,7 @@ class Planner(unittest.TestCase):
     def test_the_code_loader_is_the_one_without_it(self):
         # Code placement neither reads data regions nor waits for them: the loader's code path has no l2_data branch
         # before the data planner, which comes after every code function.
-        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         code = source.split('namespace opxy { namespace platform { namespace l2_loader {', 1)[1]
         code = code.split('// ------------------------------------------------------------------------------------------------ l2_data', 1)[0]
         self.assertEqual(code.count('OPXY_L2_DATA'), 2)    # the state's region records and the planner's own #ifdef
@@ -93,7 +94,7 @@ class Planner(unittest.TestCase):
         self.assertEqual((code, l2_loader.CODE_END % 8192), (255 * 1024, 0))
         self.assertEqual(l2_loader.DATA_END - l2_loader.CODE_END, 576 * 1024)
         self.assertTrue(l2_loader.WIDE_START < l2_loader.CODE_END < l2_loader.WIDE_END)
-        header = (PLATFORM / 'l2_data.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'runtime/l2_data.hpp').read_text(encoding='utf-8')
         self.assertIn(f'kFloor = {l2_loader.CODE_END:#010x};', header)
         self.assertIn(f'kUpper = {l2_loader.DATA_START:#010x};', header)
         self.assertIn(f'kTop = {l2_loader.DATA_END:#010x};', header)
@@ -157,7 +158,7 @@ class Planner(unittest.TestCase):
             l2_loader.records_text([], True)              # without l2_data nothing is checked
 
     def test_the_device_check_refuses_records_past_the_split(self):
-        source = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
         check = source.split('void data_check() {', 1)[1].split('\n}\n', 1)[0]
         self.assertIn('ll::data_split_ok(sdk_l2_table)', check)
 
@@ -171,7 +172,7 @@ class Planner(unittest.TestCase):
     def test_the_audio_side_is_a_lookup(self):
         # The init's call takes no lock, loops over the four region records only and writes nothing but the flag
         # and a counter: no allocation, copy or zero fill on the audio task.
-        source = (PLATFORM / 'l2_loader.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'runtime/l2_loader.hpp').read_text(encoding='utf-8')
         take = source.split('inline u32 data_take(', 1)[1].split('\n}\n', 1)[0]
         self.assertNotIn('data_put', take)
         self.assertNotIn('mask', take)
@@ -300,12 +301,12 @@ class Build(unittest.TestCase):
         self.assertIn('- fx: effect buffer in on-chip L2 at 0x08040000 (to the KB), line phase 0 modulo 8 KB.', lines)
 
     def test_the_benchmark_unit_reports_only_with_it(self):
-        source = (PLATFORM / 'benchmark.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'benchmark/benchmark.cpp').read_text(encoding='utf-8')
         self.assertEqual(source.count('#ifdef OPXY_L2_DATA'), 7)
         # Armed only for an effect the loader's table lists, for its one allocation of exactly its buffer's bytes.
         self.assertIn('if (l2_armed && bytes == l2_armed) {', source)
         self.assertIn('l2_armed = sdk_l2_effects.effect[k].bytes;', source)
-        loader = (PLATFORM / 'l2_loader.cpp').read_text(encoding='utf-8')
+        loader = (PLATFORM / 'runtime/l2_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('ll::data_release(sdk_l2_state, effect_alive, effect_built, flag(), cycles(), kSettle);', loader)
 
 

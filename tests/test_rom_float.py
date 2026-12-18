@@ -61,7 +61,7 @@ class Declaration(unittest.TestCase):
         self.assertEqual(m.sdk, ROM_FLOAT_SDK)
         self.assertEqual(m.definition['resources']['romFloat'], 1)
         self.assertGreaterEqual(SDK_VERSION, ROM_FLOAT_SDK)
-        for path in (rom_float.SOURCE, 'tooling/rom_float.py', 'sdk/include/opxy/rom_float.hpp',
+        for path in (rom_float.SOURCE, 'tooling/rom_float.py', 'sdk/include/opxy/math/rom_float.hpp',
                      preview.FLOAT_MATHS):
             self.assertIn('SDK 1.34', (ROOT / path).read_text(encoding='utf-8'), path)
 

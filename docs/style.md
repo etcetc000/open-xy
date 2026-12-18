@@ -56,11 +56,11 @@ Machine callbacks keep the names their adapters call (`render`, `process`,
   header, `<opxy/…>`, the machine's or module's own headers, then the few
   allowed system headers (`<stdint.h>`, `<stddef.h>`).
 - `static constexpr` class constants and `inline` functions can be shared by a
-  machine's files: each file keeps its own copy of read-only inline
-  definitions ([toolchain pitfalls](toolchain.md#build-and-link-pitfalls)).
+  machine's files. Identical read-only definitions share one address
+  ([toolchain pitfalls](toolchain.md#build-and-link-pitfalls)).
   Writable inline data, such as a static inside an inline function, must be
   defined once at file scope. Put a large table in one `.cpp` file, `extern`
-  in its header, so it isn't copied into every file.
+  in its header, to avoid compiling it in every file.
 - `constexpr` functions and constructors wherever possible, and literal types
   for value types, so they work in zero-initialized machine state.
 - Fixed-capacity arrays; no heap; no `extern` global singletons in the public

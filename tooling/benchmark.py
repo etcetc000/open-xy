@@ -411,7 +411,7 @@ def append_callback(path, m):
     """Compile the diagnostic beside the real callback, without duplicating author code."""
     resources = m.definition['resources']
     if m.kind == 'drum':
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/benchmark_drum.cpp.in').read_text(encoding='utf-8')
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/benchmark/benchmark_drum.cpp.in').read_text(encoding='utf-8')
         source = (source.replace('@PREFIX@', m.prefix).replace('@NAMESPACE@', m.definition['id'])
                   .replace('@CAPACITY@', str(resources['voiceCapacity']))
                   .replace('@MODEL_COUNT@', str(resources['modelCount'])))
@@ -464,7 +464,7 @@ def append_callback(path, m):
     if (completed.words != analysis_memory.data || completed.word_count > words ||
         completed.sample.data != data || completed.sample.frames != sample_frames) return stats;
     analysis = &completed;"""
-    source = (ROOT / f'sdk/platform/opxy-1.2.1/benchmark_{m.kind}.cpp.in').read_text()
+    source = (ROOT / f'sdk/platform/opxy-1.2.1/benchmark/benchmark_{m.kind}.cpp.in').read_text()
     for key, value in values.items():
         source = source.replace('@' + key + '@', str(value))
     require('@' not in source, 'Unexpanded diagnostic callback')

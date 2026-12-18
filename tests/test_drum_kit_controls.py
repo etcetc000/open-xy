@@ -4,6 +4,7 @@ Their validation and version gate, what a kit's generated code gets from them (a
 kit without them gets what it had), the adapter's audio on the host, the services and
 fallbacks a build selects, and the fixture kit that declares them. The GUI side runs in
 tests/fixtures/drum_gui.cpp (test_drum_services, with OPXY_KIT_CONTROLS)."""
+from tooling import platform_files
 import contextlib
 import copy
 import io
@@ -433,7 +434,7 @@ def kit(**resources):
 def host_kit_header(test):
     """drum_kit_voice.hpp with stock's step tables read from the host driver's doubles
     (host_attack_steps, host_fade_steps, host_decay_steps)."""
-    header = (PLATFORM / 'drum_kit_voice.hpp').read_text(encoding='utf-8')
+    header = (PLATFORM / 'drum/drum_kit_voice.hpp').read_text(encoding='utf-8')
     for native, double in (('reinterpret_cast<const i32*>(0x8404650c)', 'host_attack_steps'),
                            ('reinterpret_cast<const i32*>(0x840512e4)', 'host_fade_steps'),
                            ('reinterpret_cast<const i32*>(0x8404670c)', 'host_decay_steps')):
@@ -833,7 +834,7 @@ class Generation(unittest.TestCase):
             text = generate_voice(directory, self.machine(sdk=(1, 21))).read_text(encoding='utf-8')
         self.assertIn('const opxy::u32 kKitControls = 0;', text)
         self.assertIn('struct Slot : opxy::platform::DrumKitState<kKitControls> {', text)
-        source = (PLATFORM / 'drum_kit_voice.hpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/drum_kit_voice.hpp').read_text(encoding='utf-8')
         self.assertIn('template <> struct DrumKitState<0> {};', source)
         for bits, resources in ((1, dict(padVolume=1)), (2, dict(padRandom=1)), (4, dict(ampEnvelope=1)),
                                 (7, dict(padVolume=1, padRandom=1, ampEnvelope=1)), (8, dict(trackEnvelope=1)),
@@ -902,7 +903,7 @@ class Adapter(unittest.TestCase):
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM, folder)),
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -938,7 +939,7 @@ class Adapter(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_track_envelope_hook_answers_0_for_such_a_kit_and_stocks_answer_otherwise(self):
         # drum_track_envelope.cpp with stock's drum predicate as a host double (drum engines 4 and 9).
-        source = (PLATFORM / 'drum_track_envelope.cpp').read_text(encoding='utf-8')
+        source = (PLATFORM / 'drum/drum_track_envelope.cpp').read_text(encoding='utf-8')
         native = 'stock<opxy::u32(opxy::u32)>(0x8d5b79f0)'
         self.assertEqual(source.count(native), 1)
         driver = source.replace(native, 'host_drum_predicate').replace(
@@ -967,7 +968,7 @@ int main() {
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', PLATFORM)),
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -988,7 +989,7 @@ class TrackEnvelopeEquivalence(unittest.TestCase):
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (folder, ROOT / 'sdk/include', PLATFORM)),
+                       *('-I' + str(path) for path in (folder, ROOT / 'sdk/include', *platform_files.INCLUDES)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -1086,9 +1087,9 @@ class Services(unittest.TestCase):
         self.assertNotIn('track_envelope', active_services(profile, service_users([new])))
         self.assertEqual(service_fallbacks({'kit_controls'})['kit_controls'], dict.fromkeys(KIT_CONTROLS_CALLS, 'kit_absent'))
         # Every entry point the shared units call has its fallback.
-        shared = ''.join((PLATFORM / name).read_text(encoding='utf-8')
+        shared = ''.join((PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
                          for name in ('drum_values.hpp', 'drum_synthesis_stock.cpp', 'sample_cache.cpp'))
-        header = (PLATFORM / 'drum_kit_controls.hpp').read_text(encoding='utf-8')
+        header = (PLATFORM / 'drum/drum_kit_controls.hpp').read_text(encoding='utf-8')
         called = {name for name in ('sdk_drum_kit_unpack', 'sdk_drum_kit_keeps', 'sdk_drum_kit_setup', 'sdk_drum_kit_edit',
                                     'sdk_drum_amp_tick', 'sdk_drum_kit_readout', 'sdk_drum_kit')
                   if name + '(' in shared or (name == 'sdk_drum_kit_keeps' and 'drum_kit_keep(' in shared)}
@@ -1097,7 +1098,8 @@ class Services(unittest.TestCase):
             self.assertIn(f'__asm__("{name}")', header)
 
     def test_only_a_build_with_such_a_kit_compiles_the_shared_units_with_the_define(self):
-        source = (ROOT / 'tooling/native.py').read_text(encoding='utf-8')
+        source = (ROOT / 'tooling/native/units.py').read_text(encoding='utf-8')
+        source += (ROOT / 'tooling/native/compile.py').read_text(encoding='utf-8')
         self.assertIn("kit = 'kit_controls' in active_services(profile, service_users(machines)) or 'kit_controls' in site_features()", source)
         self.assertIn('defines = (KIT_CONTROLS_DEFINE,) if kit else ()', source)
         self.assertIn("source, obj, includes(m), own_unit_defines(m),", source)
@@ -1107,7 +1109,7 @@ class Services(unittest.TestCase):
         for name in ('probesynth', 'probekit23', 'probekit25', 'probesample', 'probefx', 'probepads'):
             self.assertNotIn(native.KIT_CONTROLS_DEFINE, native.own_unit_defines(fixture(name)))
         for name in ('drum_values.hpp', 'drum_synthesis_stock.cpp', 'sample_cache.cpp'):
-            text = (PLATFORM / name).read_text(encoding='utf-8')
+            text = (PLATFORM / platform_files.relative(name)).read_text(encoding='utf-8')
             self.assertIn('#if OPXY_KIT_CONTROLS', text)
 
 

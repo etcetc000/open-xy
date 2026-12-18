@@ -1,4 +1,5 @@
 """A whole-screen canvas reads its controls without writing the stock header it does not have."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
@@ -13,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class DisplayControls(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_full_canvas_reads_controls_without_stock_header_writes(self):
-        native = (ROOT / 'sdk/platform/opxy-1.2.1/extended_drawing.hpp').read_text(encoding='utf-8')
+        native = (ROOT / 'sdk/platform/opxy-1.2.1/display/extended_drawing.hpp').read_text(encoding='utf-8')
         start = native.index('inline bool canvas_controls(')
         body = native[start:native.index('\n}\n', start) + 3]
         source = r'''#include "synth_controls.hpp"
@@ -65,17 +66,17 @@ int main() {
             path.write_text(source, encoding='utf-8')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             for command in ([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                             '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                             '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                              path, '-o', binary], [binary]):
                 result = subprocess.run(list(map(str, command)), capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_plain_screens_keep_the_stock_header_path(self):
         # The plain renderer and its control bridge are unchanged: no full-canvas branch.
-        screen = (ROOT / 'sdk/platform/opxy-1.2.1/screen.hpp').read_text(encoding='utf-8')
+        screen = (ROOT / 'sdk/platform/opxy-1.2.1/display/screen.hpp').read_text(encoding='utf-8')
         self.assertIn('inline bool send_controls(Base* o, Controls& controls) {', screen)
         self.assertNotIn('full_canvas', screen)
-        self.assertNotIn('full_canvas', (ROOT / 'sdk/platform/opxy-1.2.1/screen_drawing.hpp').read_text(encoding='utf-8'))
+        self.assertNotIn('full_canvas', (ROOT / 'sdk/platform/opxy-1.2.1/display/screen_drawing.hpp').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

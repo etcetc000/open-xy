@@ -1,4 +1,5 @@
 """Opt-in synth stereo contract: real adapters and asymmetric L/R audio."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -137,7 +138,7 @@ class StereoSynth(unittest.TestCase):
             (folder / 'test.cpp').write_text(NATIVE)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                               folder / 'test.cpp', '-o', binary])
             self.run_command([binary])
             m.id, m.kind, m.root, m.sources, m.includes = 'probe', 'synth', folder, (), ()

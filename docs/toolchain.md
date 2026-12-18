@@ -124,14 +124,14 @@ assets are reproducible from the same inputs.
 
 Each of these has failed a build that passed somewhere else first.
 
-- **One definition for shared code.** The native build compiles each source
-  file on its own, and nothing is merged at link time. Read-only inline
-  definitions a machine's file keeps out of line (inline functions, member
-  functions defined in a class, `static constexpr` members, `inline`
-  constants) become local to that file
-  ([`localize_inline_definitions`](../tooling/native.py)), so a machine's
-  `engine.cpp` and `display.cpp` can share a header; each file keeps its
-  own copy. Writable inline data, such as a static inside an inline function
+- **One definition for shared code.** The native build and browser kit use the
+  same objects. Within one machine the SDK keeps one copy of identical
+  read-only inline definitions, including functions and C++17 constant
+  tables. A callback or table shared by the engine and display has one
+  address. The SDK checks code, data and relocation targets before sharing
+  them. If definitions differ or reference private symbols, put the
+  definition in one source file and a declaration in the header.
+  Writable inline data, such as a static inside an inline function
   or a non-`const` `inline` variable, stays global and fails to link when two
   files define it: move it to one definition at file scope. A build also fails,
   naming both machines and the symbol, when two machines in its collection

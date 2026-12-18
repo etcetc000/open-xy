@@ -2469,7 +2469,7 @@ value: an effect that adds gain needs a smaller N, one bit less for each 6 dB it
 adds. Nothing checks N at build time, because the bus level is only known
 while a project plays; listen for flat-topped peaks on loud sends.
 
-[`send_bus.hpp`](../sdk/platform/opxy-1.2.1/send_bus.hpp) holds the shifts. On
+[`send_bus.hpp`](../sdk/platform/opxy-1.2.1/audio/send_bus.hpp) holds the shifts. On
 the device they compile to about 18 instructions a frame, 6 to raise and 12 to
 lower both channels, so about 1,150 a block plus memory stalls. That count is
 from the compiled code, not a measurement. The SDK's CPU figures for an effect,
@@ -2630,7 +2630,7 @@ effect numbers (34..62 among them), which effects have to themselves apart
 from three fixed machines' numbers. Four core machines, which the
 first Open-XY firmware shipped, have fixed numbers held in every firmware
 whether it includes them or not
-(`FIXED_NUMBERS` in [`tooling/machines.py`](../tooling/machines.py)); three of
+(`FIXED_NUMBERS` in [`tooling/machines/layout.py`](../tooling/machines/layout.py)); three of
 them are the only engines on effect numbers (26, 34 and 35), apart from an
 engine an existing layout holds on an effect number below 34, outside the engine pool, which keeps it.
 Every other machine is numbered by the firmware's **layout**: its record of

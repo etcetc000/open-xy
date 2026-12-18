@@ -3,6 +3,7 @@ arena reserved from the stock heap at boot (tooling/voice_heap.py, voice_heap.hp
 
 Placement follows the declared voice size and capacity alone. The host traces drive the
 generated adapter both ways and require the same notes, steals, fades and releases."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -228,7 +229,7 @@ class HostTraces(unittest.TestCase):
             (folder / 'test.cpp').write_text(with_prelude(source, prelude), encoding='utf-8')
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-Wno-unused-function',
-                       *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1', folder)),
+                       *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES, folder)),
                        str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **HIDDEN)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

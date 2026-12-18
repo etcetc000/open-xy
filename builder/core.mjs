@@ -919,7 +919,7 @@ export async function openKit(kit) {
         !(o.requiresService !== undefined && o.unlessService !== undefined), 'Invalid input overlay variant');
     }
     check(o.runtime === undefined || (o.runtime === true && o.owner === null && o.service === undefined &&
-      /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid arithmetic runtime object');
+      /^sdk\/runtime\/_[A-Za-z0-9_]+\.o$/.test(o.name)), 'Invalid runtime object');
     check(o.extension === undefined || (o.owner === null && o.service === undefined && extensionIds.has(o.extension)),
       'Undeclared extension object');
     names.add(o.name);
@@ -1088,8 +1088,8 @@ export function activeServices(profile, machines) {
     .map(([name]) => name));
 }
 
-// Same lazy arithmetic-member closure as tooling.runtime.select. Keeping this
-// separate from ordinary SDK objects preserves integer-only selections exactly.
+// Arithmetic members and SDK tables are both lazy. Resolve the selected machines'
+// imports before allocating sections, so an unreferenced table costs zero bytes.
 export function selectRuntime(objects, candidates, definitions = {}) {
   const defined = new Set(Object.keys(definitions)), undefinedNames = new Set();
   const names = o => {
@@ -1108,6 +1108,10 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   }
   const entries = candidates.map(o => ({o, ...names(o)})).sort((a, b) => a.o.name < b.o.name ? -1 : 1);
   const chosen = new Set();
+  for (const {o, exports} of entries) {
+    if (o.name.startsWith('sdk/runtime/_opxy_'))
+      check(![...exports].some(n => defined.has(n)), 'Object replaces SDK table: ' + o.name);
+  }
   while (true) {
     const pending = new Set([...undefinedNames].filter(n => !defined.has(n)));
     const additions = entries.filter(e => !chosen.has(e.o) && [...e.exports].some(n => pending.has(n)));
@@ -1122,7 +1126,7 @@ export function selectRuntime(objects, candidates, definitions = {}) {
   return entries.filter(e => chosen.has(e.o)).map(e => e.o);
 }
 
-// Machine records (sdk/platform/opxy-1.2.1/machine_record.hpp, tooling/records.py). Each
+// Machine records (sdk/platform/opxy-1.2.1/runtime/machine_record.hpp, tooling/records.py). Each
 // machine's own objects define its record; a selection's one object of its own lists the
 // selected machines' records by kind, then ID, and reserves the space startup builds the
 // shared tables in, RECORD_TABLE_BYTES per machine and once more (machine_record.hpp

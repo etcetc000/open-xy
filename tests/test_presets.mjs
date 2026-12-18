@@ -79,7 +79,7 @@ const own = (changes = {}) => ({engine: {params: [1, 2, 3, 4, 5, 6, 7, 8], volum
 test('full-canvas effect assets match native composition without synth preview metadata', async () => {
   const effect = {...machines[3], artwork:'<g id="probefx_panel"/>', asset:'probefx.svg', fullCanvas:1};
   const {kit, catalog} = await fixture([effect]);
-  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   kit.profile.screen_template_sha256 = JSON.parse(read('profiles/opxy-1.2.1.json')).screen_template_sha256;
   const files = await buildAssets(kit, ['probefx'], catalog, numbers);
   assert.equal(new TextDecoder().decode(files['content/display/probefx.svg']),
@@ -96,7 +96,7 @@ test("a whole-screen drum kit's display file carries the header after its drawin
   const drum = {...machines[0], id:'probekit', kind:'drum', catalog:entry('probekit', [0, 0, 0, 0, 0, 0, 0, 0]),
     artwork:'<g id="probekit_panel"/>', asset:'probekit.svg', fullCanvas:1};
   const {kit, catalog} = await fixture([drum]);
-  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/screen.svg');
+  kit.screenTemplate = read('sdk/platform/opxy-1.2.1/display/screen.svg');
   kit.profile.screen_template_sha256 = JSON.parse(read('profiles/opxy-1.2.1.json')).screen_template_sha256;
   const svg = new TextDecoder().decode((await buildAssets(kit, ['probekit'], catalog, numbers))['content/display/probekit.svg']);
   const values = kit.screenTemplate.indexOf('<g id="values">');

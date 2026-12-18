@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 from .formats import require, sha
 from .pipeline import config
 
-TEMPLATE = Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/screen.svg'
+TEMPLATE = Path(__file__).resolve().parents[1] / 'sdk/platform/opxy-1.2.1/display/screen.svg'
 HEADER = Path(__file__).resolve().parents[1] / 'sdk/templates/shared/page_header.svg.in'
 NS = '{http://www.w3.org/2000/svg}'
 

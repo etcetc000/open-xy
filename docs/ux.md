@@ -150,7 +150,7 @@ How a screen looks is the machine's own. These hold whatever it draws.
   closer than about 3 px, text under about 8 px, and a difference shown only by
   a slightly dimmer grey. Prefer fewer, larger, higher-contrast parts.
 - **Measure captions.** The device draws text in Univers Next Pro Light, the
-  font the [screen template](../sdk/platform/opxy-1.2.1/screen.svg) names.
+  font the [screen template](../sdk/platform/opxy-1.2.1/display/screen.svg) names.
   Check every caption a control can show by its width in that font, not by
   counting characters: a 20 px header value has about 53 px before the next
   column, and `5.5mm` needs 64.

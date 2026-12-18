@@ -32,9 +32,9 @@ RESERVED = {'runtime', 'collection', 'stock', *'''alignas alignof and and_eq asm
 # optional note for its one limit. Short on purpose: people scan, not read.
 TEXT_LIMITS = {'name': 32, 'description': 140, 'note': 100}
 MAX_EXTENSIONS = 16
-HEADER = 'sdk/include/opxy/extension.hpp'
-DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
-RUNTIME = 'sdk/platform/extension_runtime.hpp'
+HEADER = 'sdk/include/opxy/extension/extension.hpp'
+DEVICE_IDENTITY_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]opxy/(?:v1/|system/)?device_identity\.hpp[>"]|\bopxy_device_identity\b', re.M)
+RUNTIME = 'sdk/platform/common/extension/extension_runtime.hpp'
 SOURCE_SUFFIXES = ('.cpp', '.cc', '.h', '.hpp', '.inc')
 
 # Stock Drumline's second page (docs/drumline-page.md): 1-4 parameters packed into
@@ -409,7 +409,7 @@ def generate_drumline_page(extension):
     own object (one drumline_page extension per build)."""
     rows = extension.drumline_page
     quote = lambda text: '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
-    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drumline_page.hpp').as_posix() + '"', 'namespace {']
+    lines = ['#include "' + (ROOT / 'sdk/platform/opxy-1.2.1/drum/drumline_page.hpp').as_posix() + '"', 'namespace {']
     for i, r in enumerate(rows):
         lines.append('const char* const sdk_drumline_choices_%d[] = {%s};' % (i, ', '.join(quote(c) for c in r['choices'])))
     lines.append('const opxy::platform::DrumlinePageParameter sdk_drumline_parameters[] = {' + ', '.join(
@@ -721,7 +721,7 @@ def generate_processor_panel(folder, extension):
     source+='static const char* const master_display_ids[] = {'+','.join('"'+i+'"' for i in ids)+'};\n'
     source+='static const char* const master_header_ids[] = {'+','.join('"'+i+'"' for i in header_ids(e.id))+'};\n'
     source+='#define OPXY_MASTER_ASSET "'+Path(e.master_processor['artwork']).name+'"\n'
-    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/master_processor_panel.hpp').as_posix()+'"\n'
+    source+='#include "'+(ROOT/'sdk/platform/opxy-1.2.1/extension/master_processor_panel.hpp').as_posix()+'"\n'
     symbol='sdk_extension_'+e.id+'_panel'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() __asm__("'+symbol+'");\n'
     source+='extern "C" const opxy::platform::master_processor::Display* '+symbol+'() {\n'

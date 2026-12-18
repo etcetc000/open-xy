@@ -1,3 +1,4 @@
+from tooling import platform_files
 import copy
 import dataclasses
 import os
@@ -438,7 +439,7 @@ class Definitions(unittest.TestCase):
                     hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                     result = subprocess.run(
                         [LAYOUT_CXX, '-m32', DEVICE_STD, '-fsyntax-only', '-Wall', '-Werror', '-ffreestanding',
-                         *('-I' + str(path) for path in (ROOT / 'sdk/include', ROOT / 'sdk/platform/opxy-1.2.1',
+                         *('-I' + str(path) for path in (ROOT / 'sdk/include', *platform_files.INCLUDES,
                                                          FOLDER / 'probesynth')), source.name],
                         cwd=directory, capture_output=True, text=True, timeout=120, **hidden)
                     self.assertEqual(result.returncode, 0, result.stderr)

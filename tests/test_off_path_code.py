@@ -42,8 +42,8 @@ class WithoutCapabilities(unittest.TestCase):
                     self.assertFalse((bare / source).exists())
             self.assertFalse(any('@IDLE_' in t.read_text(encoding='utf-8') for t in (bare / 'sdk/platform').rglob('*.in')))
             # Everything else is the checkout's, byte for byte.
-            for rel in ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp', 'tooling/adapters.py',
-                        'sdk/platform/opxy-1.2.1/drum_send.cpp'):
+            for rel in ('sdk/platform/blackfin/divide.s', 'sdk/platform/blackfin/memory.cpp', 'tooling/adapters/synth.py',
+                        'sdk/platform/opxy-1.2.1/drum/drum_send.cpp'):
                 self.assertEqual((bare / rel).read_bytes(), (ROOT / rel).read_bytes(), rel)
 
 

@@ -1,4 +1,5 @@
 """A synth's Shift row (SDK 1.13): its definition, generated adapters and packing."""
+from tooling import platform_files
 import copy
 from dataclasses import replace
 from fractions import Fraction
@@ -139,7 +140,7 @@ class Definition(unittest.TestCase):
         # Export's region choice packs the row first; import's neutral offsets stay a kit's.
         self.assertEqual(symbols['0x8d4e74b0'], 'extensions_preset_export_regions')
         self.assertEqual(symbols['0x8d4e39c0'], 'extensions_drum_compare_r0')
-        hooks = (ROOT / 'sdk/platform/opxy-1.2.1/drum_hooks.s').read_text()
+        hooks = (ROOT / 'sdk/platform/opxy-1.2.1/drum/drum_hooks.s').read_text()
         for stub in ('extensions_drum_preset_import', 'extensions_drum_export_empty',
                      'extensions_drum_export_parameters', 'extensions_drum_export_gain'):
             body = hooks[hooks.index(stub + ':'):hooks.index('.size ' + stub)]
@@ -255,7 +256,7 @@ int main() {
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             command = [HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(ROOT / 'sdk/include'),
-                       '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'), str(folder / 'test.cpp'), '-o', str(binary)]
+                       *platform_files.FLAGS, str(folder / 'test.cpp'), '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -328,11 +329,11 @@ class ShiftPress(unittest.TestCase):
         self.assertEqual((hook['kind'], int(hook['address'], 16), hook['length'], hook['before'], hook['call'],
                           hook['service']), ('hook', 0x8c0b2a5e, 8, 'ffe358fe0160492f', True, 'synth_shift'))
         self.assertEqual(profile['services']['synth_shift'], ['synthShift'])
-        stub = (ROOT / 'sdk/platform/opxy-1.2.1/synth_shift_hooks.s').read_text()
+        stub = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_shift_hooks.s').read_text()
         body = stub[stub.index('sdk_synth_shift_press_hook:'):stub.index('.size sdk_synth_shift_press_hook')]
         for line in ('CALL sdk_synth_shift_press;', 'R1 = 0;', 'P0.H = 0x8c0b;', 'P0.L = 0x28f6;', 'JUMP (P0);'):
             self.assertIn(line, body)
-        source = (ROOT / 'sdk/platform/opxy-1.2.1/synth_controls.cpp').read_text()
+        source = (ROOT / 'sdk/platform/opxy-1.2.1/synth/synth_controls.cpp').read_text()
         press = source[source.index('void sdk_synth_shift_press(u32 track'):]
         press = press[:press.index('\n}\n')].split('\n')
         # Stock's action first, as the replaced call made it; then only a synth with a row.

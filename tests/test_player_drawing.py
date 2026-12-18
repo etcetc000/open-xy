@@ -1,4 +1,5 @@
 """A note player's own drawn page (SDK 1.26): its contract, generated unit and renderer."""
+from tooling import platform_files
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit
 
 from tooling import adapters, native
 from tooling.machine_test import drawn_player
@@ -132,7 +134,7 @@ class PlayerDrawnPage(unittest.TestCase):
             with tempfile.TemporaryDirectory() as directory:
                 unit = adapters.generate_player_object(directory, m)
                 includes = [*(str((ROOT / path).resolve()) for path in ('.', 'sdk/include', 'sdk/platform',
-                                                                          'sdk/platform/opxy-1.2.1')),
+                                                                          *platform_files.INCLUDES)),
                             str(self.root), str(ROOT / 'sdk/platform/blackfin/freestanding')]
                 result = subprocess.run([clang, '--target=i686-unknown-elf', '-fsyntax-only', '-O2', DEVICE_STD,
                                          '-ffreestanding', '-fno-exceptions', '-fno-rtti', '-fno-threadsafe-statics',
@@ -204,7 +206,7 @@ class PlayerDrawnPage(unittest.TestCase):
         double = ROOT / 'tests/fixtures/screen_player_drawing_host.hpp'
         for name in ('retained_drawing', 'note_activity', 'amp_envelope', 'players'):
             shutil.copy(double, host / (name + '.hpp'))
-        shutil.copy(PLATFORM / 'screen_player_drawing.hpp', host)
+        copy_unit(host, 'screen_player_drawing.hpp')
         binary = host / ('screen.exe' if os.name == 'nt' else 'screen')
         subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror', '-I' + str(host),
                         '-I' + str(ROOT / 'sdk/include'), str(ROOT / 'tests/fixtures/screen_player_drawing.cpp'),

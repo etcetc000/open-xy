@@ -127,7 +127,8 @@ class Keys(unittest.TestCase):
         with object_cache.verifying(), self.assertRaisesRegex(ValueError, 'one|One'):
             with object_cache.verifying():
                 pass
-        source = Path(native.__file__).read_text(encoding='utf-8')
+        import inspect
+        source = inspect.getsource(native.verification)
         self.assertIn("object_cache.verifying() as tally:", source)
 
     def test_the_reviewed_compiler_files_are_its_identity(self):

@@ -416,7 +416,7 @@ def export(package, output, tools, preview_cxx='clang++', *, stock_catalog, pers
                profile=profile,
                profileSource=base64.b64encode(read(ROOT / ('profiles/' + profile['id'] + '.json'))).decode('ascii'),
                definitions=stock, fixed=FIXED_NUMBERS, linked=linked,
-               machines=kit_machines, objects=objects, notices=notices(machines, bool(runtime_members)),
+               machines=kit_machines, objects=objects, notices=notices(machines, native.runtime.uses_archive(runtime_members)),
                extensions=extensions.metadata(native.extensions_of(machines),
                                               extension_origins(native.extensions_of(machines), personal)),
                stockCatalog=base64.b64encode(stock_catalog).decode('ascii'),

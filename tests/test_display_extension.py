@@ -1,4 +1,5 @@
 """Affine/full-canvas and per-track audio telemetry integration."""
+from tooling import platform_files
 import copy
 import json
 import os
@@ -112,7 +113,7 @@ int main() {
             folder = Path(temp); path = folder / 'test.cpp'; path.write_text(source)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             self.run_command([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                              '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                              '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                               path, '-o', binary])
             self.run_command([binary])
 

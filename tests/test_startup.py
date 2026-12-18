@@ -2,6 +2,7 @@
 
 Its behavior runs on the host in test_sample_services.py (fixtures/startup.cpp).
 """
+from tooling import platform_files
 import re
 import subprocess
 import tempfile
@@ -54,7 +55,7 @@ class Startup(unittest.TestCase):
     def test_startup_compiles_without_warnings(self):
         with tempfile.TemporaryDirectory(prefix='startup-') as folder:
             generate(folder)
-            stock = (ROOT / 'sdk/platform/opxy-1.2.1/stock.hpp').read_text()
+            stock = (ROOT / 'sdk/platform/opxy-1.2.1/runtime/stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -62,7 +63,7 @@ class Startup(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (Path(folder) / 'stock.hpp').write_text(stock)
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-Wall', '-Werror', '-fsyntax-only', '-I' + folder,
-                                     '-I' + str(ROOT / 'sdk/include'), '-I' + str(ROOT / 'sdk/platform/opxy-1.2.1'),
+                                     '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                                      str(Path(folder) / 'startup.cpp')], capture_output=True, text=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

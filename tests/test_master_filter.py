@@ -1,9 +1,11 @@
 """Shared master-filter adapter, using a passthrough probe extension."""
+from tooling import platform_files
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from platform_fixture import copy_unit, host_source
 
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import config
@@ -182,7 +184,7 @@ class MasterFilter(unittest.TestCase):
     def test_mix_hooks_selector_transport_and_project_reset(self):
         with tempfile.TemporaryDirectory(prefix='master-hooks-') as folder:
             folder = Path(folder)
-            stock = (PLATFORM / 'stock.hpp').read_text()
+            stock = (PLATFORM / 'runtime/stock.hpp').read_text()
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
                                   'typedef __UINTPTR_TYPE__ Address;\nAddress host_stock_address(Address);')
             for pointer in ('T*', 'const volatile u32*', 'const volatile unsigned char*'):
@@ -190,13 +192,13 @@ class MasterFilter(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'stock.hpp').write_text(stock)
             for name in ('stock_browser.hpp', 'stock_browser.cpp'):
-                (folder / name).write_bytes((PLATFORM / name).read_bytes())
-            (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'master_filter_stock.cpp').read_bytes())
+                copy_unit(folder, name)
+            (folder / 'master_filter_stock_fixture.cpp').write_bytes((PLATFORM / 'extension/master_filter_stock.cpp').read_bytes())
             binary = folder / ('hooks.exe' if os.name == 'nt' else 'hooks')
             command = [services.HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
-                       '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), '-I' + str(PLATFORM),
+                       '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
                        str(ROOT / 'tests/fixtures/master_filter_stock.cpp'),
-                       str(PLATFORM / 'master_filter_state.cpp'),
+                       str(PLATFORM / 'extension/master_filter_state.cpp'),
                        str(folder / 'stock_browser.cpp'),
                        '-o', str(binary)]
             result = subprocess.run(command, capture_output=True, text=True, timeout=120)
@@ -246,7 +248,7 @@ class MasterFilter(unittest.TestCase):
             # assertions except the pointer-sized screen base remain active.
             # Native release verification checks the unchanged 32-bit assertion.
             for name in ('master_processor_panel.hpp','retained_drawing.hpp','screen_header.hpp','screen.hpp'):
-                text=(PLATFORM/name).read_text()
+                text=host_source(name)
                 if name=='screen.hpp':
                     text=text.replace('static_assert(sizeof(Base) == 76 && __builtin_offsetof(Base, values) == 24, "Stock 1.2.1 screen object");','')
                 (folder/name).write_text(text)
@@ -272,9 +274,9 @@ class MasterFilter(unittest.TestCase):
                 entry=extensions.extension_at(fixture.root);entries.append(entry)
                 source=extensions.generate_extension(folder,entry);obj=folder/(name+'.o');objects.append(obj)
                 panel=folder/('panel_'+name)/'panel.cpp'
-                panel.write_text(panel.read_text().replace((PLATFORM/'master_processor_panel.hpp').as_posix(),(folder/'master_processor_panel.hpp').as_posix()))
+                panel.write_text(panel.read_text().replace((PLATFORM/'extension/master_processor_panel.hpp').as_posix(),(folder/'master_processor_panel.hpp').as_posix()))
                 result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
-                    '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
+                    '-I'+str(folder),'-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,'-I'+str(fixture.root),'-c',str(source),'-o',str(obj)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             registry=extensions.generate_master_collection(folder,extensions.check_collection(entries))
@@ -291,8 +293,8 @@ class MasterFilter(unittest.TestCase):
                     ('' if omitted else 'if(registration(1).display==registration(2).display)return 4;\n')+'return 0;}\n')
                 binary=folder/('registry.exe' if os.name=='nt' else 'registry')
                 result=subprocess.run([services.HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror',
-                    '-I'+str(ROOT/'sdk/include'),'-I'+str(PLATFORM),str(main),str(registry),
-                    str(PLATFORM/'master_filter_state.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
+                    '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,str(main),str(registry),
+                    str(PLATFORM/'extension/master_filter_state.cpp'),*(str(o) for o in objects[int(omitted):]),'-o',str(binary)],
                     capture_output=True,text=True,timeout=120)
                 self.assertEqual(result.returncode,0,result.stdout+result.stderr)
                 result=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)

@@ -1,6 +1,7 @@
 """Stock work every block pays, done exactly with less: the LFO evaluator's pass check
 without its two DDR calls (sdk_lfo_pass) and the tape track while the tape is silent
 (sdk_tape_play, sdk_tape_tail), all in floor_hooks.s."""
+from tooling import platform_files
 import functools
 import os
 from pathlib import Path
@@ -63,7 +64,7 @@ def stock_bytes(regions, address, count):
 
 class FloorHooks(unittest.TestCase):
     def test_block_trims_jumps_to_the_three_hooks(self):
-        source = (PLATFORM / 'floor_hooks.s').read_text()
+        source = (PLATFORM / 'runtime/floor_hooks.s').read_text()
         for symbol, (address, length, before, backs) in HOOKS.items():
             found = [p for p in config()['patches'] if p.get('symbol') == symbol]
             self.assertEqual(len(found), 1, symbol)
@@ -150,10 +151,10 @@ def run_simulator(stock_os, out=None):
             while len(data) % 4:
                 data += b'\0'
             (folder / f'img_{start:08x}.bin').write_bytes(bytes(data))
-        hooks = (PLATFORM / 'floor_hooks.s').read_text()
+        hooks = (PLATFORM / 'runtime/floor_hooks.s').read_text()
         hooks = hooks.replace('    P1 = 0x11a0451c;\n    JUMP (P1);', '    JUMP.L lfo_return;')
         (folder / 'floor_hooks.s').write_text(hooks)
-        run([compiler, *flags, f'-I{SIM}', f'-I{PLATFORM}', '-S', SIM / 'harness.cpp', '-o', 'harness.gs'])
+        run([compiler, *flags, f'-I{SIM}', *platform_files.FLAGS, '-S', SIM / 'harness.cpp', '-o', 'harness.gs'])
         for source, obj in (('harness.gs', 'harness.o'), ('floor_hooks.s', 'hooks.o'), (SIM / 'harness.s', 'glue.o')):
             run([tool('as'), '-mcpu=bf707', '-I', ROOT, source, '-o', obj])
         (folder / 'native.ld').write_text(

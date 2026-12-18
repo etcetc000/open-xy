@@ -1,4 +1,5 @@
 """Opt-in release delivery: real native adapter, host ABI and browser WASM."""
+from tooling import platform_files
 import copy
 import os
 from pathlib import Path
@@ -118,7 +119,7 @@ class SynthRelease(unittest.TestCase):
                 (p/(name+'.cpp')).write_text(source)
                 binary=p/(name+('.exe' if os.name=='nt' else ''))
                 self.run_command([HOST_CXX,PORTABLE_STD,'-O2','-Wall','-Werror','-Wno-unused',
-                    '-I'+str(ROOT/'sdk/include'),'-I'+str(ROOT/'sdk/platform/opxy-1.2.1'),p/(name+'.cpp'),'-o',binary])
+                    '-I'+str(ROOT/'sdk/include'),*platform_files.FLAGS,p/(name+'.cpp'),'-o',binary])
                 self.run_command([binary])
 
     @unittest.skipUnless(shutil.which(WASM_CXX) and shutil.which('node'),'WASM compiler and Node required')
